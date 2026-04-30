@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+.next/
+dist/
+out/
+.turbo/
+coverage/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Vercel
+.vercel/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# TypeScript
+*.tsbuildinfo
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tooling
+.claude/
+.docs/
+.playwright-mcp/
+.grepai/
+
+# Rust / Tauri
+target/
+src-tauri/target/
+*.dSYM/
+
+# Generated local state
+*.local.db
+*.sqlite
+*.sqlite3
