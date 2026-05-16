@@ -207,20 +207,20 @@ function DeleteButton({
   if (confirmOpen) {
     return (
       <div
-        className="flex h-8 items-center gap-0.5 overflow-hidden rounded-md border border-white/[0.10] bg-white/[0.04]"
+        className="pixel-shadow-sm flex h-8 items-center gap-0.5 overflow-hidden rounded-none border-2 border-[var(--sev-high)] bg-[var(--bg-card)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <span className="px-2 text-[11px] font-medium leading-none text-neutral-300">Remove?</span>
+        <span className="px-2 text-[10px] font-medium uppercase tracking-[0.08em] leading-none text-[var(--cream)]">Remove?</span>
         <IconButton
           onClick={confirm}
-          className="size-7 border-transparent bg-transparent text-rose-300 hover:border-rose-400/20 hover:bg-rose-400/[0.08] hover:text-rose-200"
+          className="size-7 rounded-none border-transparent bg-transparent text-[var(--sev-high)] hover:bg-[color-mix(in_srgb,var(--sev-high)_15%,transparent)]"
           aria-label="Confirm remove"
         >
           <Check />
         </IconButton>
         <IconButton
           onClick={cancel}
-          className="size-7 border-transparent bg-transparent text-neutral-400 hover:text-neutral-200"
+          className="size-7 rounded-none border-transparent bg-transparent text-[var(--muted)] hover:text-[var(--cream)]"
           aria-label="Cancel delete"
         >
           <X />
@@ -232,7 +232,7 @@ function DeleteButton({
   return (
     <IconButton
       onClick={openConfirm}
-      className="size-8 border-white/[0.07] bg-white/[0.02] text-neutral-500 hover:border-rose-400/25 hover:bg-rose-400/[0.06] hover:text-rose-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="pixel-shadow-sm btn-press size-8 rounded-none border-2 border-[var(--border-pixel)] bg-[var(--bg-raised)] text-[var(--muted)] hover:border-[var(--sev-high)] hover:text-[var(--sev-high)] focus-visible:outline-none"
       aria-label="Remove project"
     >
       <Trash2 />
@@ -301,26 +301,26 @@ function ProjectCard({
   if (view === "list") {
     return (
       <div
-        className={`grid min-h-11 grid-cols-[minmax(0,1.5fr)_96px_88px_88px_96px_140px] items-center gap-3 border-b border-white/[0.05] px-3 py-2 transition-colors hover:bg-white/[0.025]
-          ${isActive ? "bg-primary/[0.025]" : ""}
+        className={`grid min-h-11 grid-cols-[minmax(0,1.5fr)_96px_88px_88px_96px_140px] items-center gap-3 border-b-2 border-(--border-pixel) px-3 py-2 transition-colors hover:bg-(--bg-raised)
+          ${isActive ? "bg-[color-mix(in_srgb,var(--lime)_4%,transparent)]" : ""}
           ${isQueued ? "opacity-70" : ""}
         `}
       >
         <div className="min-w-0">
-          <p className="truncate font-mono text-[10px] leading-[1.4] text-neutral-500">{owner}/</p>
-          <h3 className="truncate text-[13px] font-medium leading-[1.25] text-neutral-100">{repo}</h3>
+          <p className="truncate font-mono text-[10px] leading-[1.4] text-(--muted)">{owner}/</p>
+          <h3 className="truncate text-[13px] font-medium leading-[1.25] text-(--cream)">{repo}</h3>
         </div>
-        <span className="font-mono text-[11px] leading-none text-neutral-400">
+        <span className="font-mono text-[10px] uppercase leading-none tracking-[0.08em] text-(--cream-dark)">
           {isCompleted ? "done" : isActive ? "analyzing" : isQueued ? "queued" : "failed"}
         </span>
-        <span className="font-mono text-[11px] leading-none text-neutral-300 tabular-nums">{isCompleted ? formatNumber(project.fileCount ?? 0) : "—"}</span>
-        <span className="font-mono text-[11px] leading-none text-neutral-300 tabular-nums">{isCompleted ? formatNumber(project.lineCount ?? 0) : "—"}</span>
-        <span className="font-mono text-[11px] leading-none text-neutral-500">{timeAgo(project.createdAt)}</span>
+        <span className="font-mono text-[11px] leading-none text-(--cream) tabular-nums">{isCompleted ? formatNumber(project.fileCount ?? 0) : "—"}</span>
+        <span className="font-mono text-[11px] leading-none text-(--cream) tabular-nums">{isCompleted ? formatNumber(project.lineCount ?? 0) : "—"}</span>
+        <span className="font-mono text-[10px] uppercase leading-none tracking-[0.08em] text-(--muted)">{timeAgo(project.createdAt)}</span>
         <div className="flex justify-end gap-1.5">
           {isProcessing && (
             <button
               onClick={(e) => { e.preventDefault(); onCancel(project.id) }}
-              className="flex size-8 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-neutral-500 transition-colors hover:border-white/[0.14] hover:bg-white/[0.05] hover:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="pixel-shadow-sm btn-press flex size-8 items-center justify-center rounded-none border-2 border-(--border-pixel) bg-(--bg-raised) text-(--muted) transition-colors hover:border-(--border-light) hover:text-(--cream) focus-visible:outline-none"
               title="Stop parsing"
               aria-label="Stop parsing"
             >
@@ -330,7 +330,7 @@ function ProjectCard({
           {isCompleted && (
             <Link
               href={`/project?id=${encodeURIComponent(project.id)}`}
-              className="flex h-8 items-center rounded-md border border-primary/25 bg-primary/[0.08] px-3 text-[11px] font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="pixel-shadow-accent btn-press flex h-8 items-center rounded-none border-2 border-[#0d0d0f] bg-primary px-3 text-[10px] font-semibold uppercase tracking-[0.05em] text-[#0d0d0f] transition-colors hover:bg-primary focus-visible:outline-none"
             >
               Open
             </Link>
@@ -338,7 +338,7 @@ function ProjectCard({
           {isFailed && (
             <button
               onClick={(e) => { e.preventDefault(); onRetry(project) }}
-              className="flex h-8 items-center rounded-md border border-white/[0.08] bg-white/[0.03] px-3 text-[11px] font-medium text-neutral-300 transition-colors hover:border-white/[0.14] hover:bg-white/[0.05] hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="pixel-shadow-sm btn-press flex h-8 items-center rounded-none border-2 border-(--border-pixel) bg-(--bg-raised) px-3 text-[10px] font-medium uppercase tracking-[0.05em] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream) focus-visible:outline-none"
             >
               Retry
             </button>
@@ -351,26 +351,26 @@ function ProjectCard({
 
   return (
     <div
-      className={`group/card relative flex ${view === "grid" ? "min-h-[240px] flex-col" : "min-h-[92px] flex-row"} overflow-hidden rounded-xl border p-1.5 shadow-lg shadow-black/40 backdrop-blur-xl bg-gradient-to-b from-neutral-900/95 to-neutral-950/95 transition-[border-color,background-color,transform,box-shadow] duration-200 ease-out motion-reduce:transition-none
-        ${isCompleted ? "border-white/[0.10] hover:border-primary/30 hover:from-neutral-900 hover:to-neutral-950 hover:-translate-y-px" : ""}
-        ${isActive ? "border-primary/40 from-primary/[0.07] to-primary/[0.02]" : ""}
-        ${isQueued ? "border-white/[0.08] opacity-70" : ""}
-        ${isFailed ? "border-rose-400/20" : ""}
+      className={`group/card pixel-shadow relative flex ${view === "grid" ? "min-h-[240px] flex-col" : "min-h-[92px] flex-row"} overflow-hidden border-2 p-1.5 bg-card transition-[border-color,background-color,transform] duration-150 ease-out motion-reduce:transition-none
+        ${isCompleted ? "border-[var(--border-light)] hover:border-primary hover:-translate-y-px" : ""}
+        ${isActive ? "border-primary bg-[color-mix(in_srgb,var(--lime)_4%,var(--bg-card))]" : ""}
+        ${isQueued ? "border-[var(--border-pixel)] opacity-70" : ""}
+        ${isFailed ? "border-[var(--sev-high)]" : ""}
       `}
     >
       {/* Active — scanning line */}
       {isActive && (
-        <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-t-xl">
+        <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden">
           <div className="h-full bg-primary animate-[scan_2s_ease-in-out_infinite]" />
         </div>
       )}
 
       {/* 3D city preview pane */}
       {isCompleted && view === "grid" && (
-        <div className="relative h-32 overflow-hidden rounded-lg border border-white/[0.08] bg-[#080809]">
+        <div className="relative h-32 overflow-hidden border-2 border-[var(--border-pixel)] bg-[var(--bg-deep)]">
           {snapshotLoading && (
-            <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-[#080809]">
-              <span className="relative z-10 flex items-center gap-2 text-[10px] font-mono text-neutral-500">
+            <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-[var(--bg-deep)]">
+              <span className="relative z-10 flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.08em] text-[var(--muted)]">
                 <Loader2 className="size-3 animate-spin" />
                 loading city…
               </span>
@@ -382,8 +382,8 @@ function ProjectCard({
             </div>
           )}
           {!snapshotLoading && !snapshot && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#080809]">
-              <span className="text-[10px] font-mono text-neutral-500">preview unavailable</span>
+            <div className="absolute inset-0 flex items-center justify-center bg-[var(--bg-deep)]">
+              <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-[var(--muted)]">preview unavailable</span>
             </div>
           )}
         </div>
@@ -404,24 +404,24 @@ function ProjectCard({
 
           {/* Status pill */}
           {isCompleted && (
-            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-400/[0.08] px-2 text-[10px] font-medium leading-none text-emerald-300">
+            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-none border-2 border-[var(--lime)] bg-[color-mix(in_srgb,var(--lime)_10%,transparent)] px-2 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-[var(--lime)]">
               <Check className="size-3" />
               done
             </span>
           )}
           {isActive && (
-            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-primary/25 bg-primary/[0.10] px-2 text-[10px] font-medium leading-none text-primary">
+            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-none border-2 border-primary bg-[color-mix(in_srgb,var(--lime)_12%,transparent)] px-2 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-primary">
               <Loader2 className="size-3 animate-spin" />
               analyzing
             </span>
           )}
           {isQueued && (
-            <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-300/20 bg-amber-300/[0.06] px-2 text-[10px] font-medium leading-none text-amber-200">
+            <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-none border-2 border-[var(--sev-med)] bg-[color-mix(in_srgb,var(--sev-med)_8%,transparent)] px-2 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-[var(--sev-med)]">
               queued
             </span>
           )}
           {isFailed && (
-            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-rose-400/25 bg-rose-400/[0.08] px-2 text-[10px] font-medium leading-none text-rose-300">
+            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-none border-2 border-[var(--sev-high)] bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] px-2 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-[var(--sev-high)]">
               <AlertCircle className="size-3" />
               failed
             </span>
@@ -474,22 +474,22 @@ function ProjectCard({
 
         {/* Error */}
         {isFailed && project.error && (
-          <p className="line-clamp-2 rounded-md border border-rose-400/15 bg-rose-400/[0.04] px-3 py-2 font-mono text-[11px] leading-[1.4] text-rose-200/80">
+          <p className="line-clamp-2 rounded-none border-2 border-[var(--sev-high)] bg-[color-mix(in_srgb,var(--sev-high)_6%,transparent)] px-3 py-2 font-mono text-[11px] leading-[1.4] text-[var(--sev-high)]">
             {project.error}
           </p>
         )}
 
         {/* Footer */}
-        <div className="mt-auto flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+        <div className="mt-auto flex items-center justify-between gap-2 border-t-2 border-dashed border-[var(--border-pixel)] pt-3">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 font-mono text-[11px] leading-none text-neutral-500">{timeAgo(project.createdAt)}</span>
+            <span className="shrink-0 font-mono text-[11px] leading-none text-[var(--muted)]">{timeAgo(project.createdAt)}</span>
             {isExternal && project.repoUrl && (
               <a
                 href={project.repoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex size-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/[0.05] hover:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="inline-flex size-7 items-center justify-center rounded-none text-[var(--muted)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] focus-visible:outline-none"
                 title="Open on GitHub"
                 aria-label="Open repository on GitHub"
               >
@@ -503,7 +503,7 @@ function ProjectCard({
             {isFailed && (
               <button
                 onClick={(e) => { e.preventDefault(); onRetry(project) }}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-3 text-[11px] font-medium text-neutral-300 transition-colors hover:border-white/[0.14] hover:bg-white/[0.05] hover:text-neutral-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="pixel-shadow-sm btn-press flex h-8 items-center gap-1.5 rounded-none border-2 border-[var(--border-pixel)] bg-[var(--bg-raised)] px-3 text-[10px] font-medium uppercase tracking-[0.05em] text-[var(--cream-dark)] transition-colors hover:border-[var(--border-light)] hover:text-[var(--cream)] focus-visible:outline-none"
               >
                 <RefreshCw className="size-3" />
                 Retry
@@ -513,7 +513,7 @@ function ProjectCard({
             {isProcessing && (
               <button
                 onClick={(e) => { e.preventDefault(); onCancel(project.id) }}
-                className="flex size-8 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.03] text-neutral-500 transition-colors hover:border-white/[0.14] hover:bg-white/[0.05] hover:text-neutral-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="pixel-shadow-sm btn-press flex size-8 items-center justify-center rounded-none border-2 border-[var(--border-pixel)] bg-[var(--bg-raised)] text-[var(--muted)] transition-colors hover:border-[var(--border-light)] hover:text-[var(--cream)] focus-visible:outline-none"
                 title="Stop parsing"
                 aria-label="Stop parsing"
               >
@@ -526,7 +526,7 @@ function ProjectCard({
               <Link
                 href={`/project?id=${encodeURIComponent(project.id)}`}
                 onClick={(e) => e.stopPropagation()}
-                className="flex h-8 items-center gap-1.5 rounded-md border border-primary/25 bg-primary/[0.08] px-3 text-[11px] font-medium leading-none text-primary transition-colors hover:border-primary/40 hover:bg-primary/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="pixel-shadow-accent btn-press flex h-8 items-center gap-1.5 rounded-none border-2 border-[#0d0d0f] bg-primary px-3 text-[10px] font-semibold uppercase leading-none tracking-[0.05em] text-[#0d0d0f] transition-colors hover:bg-primary focus-visible:outline-none"
               >
                 Open
                 <ExternalLink className="size-3" />
@@ -603,17 +603,17 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
     return (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} className="h-60 rounded-xl border border-white/[0.08] bg-neutral-900/60 p-1.5">
-            <div className="h-32 rounded-lg bg-white/[0.03] animate-pulse" />
+          <div key={i} className="pixel-shadow-sm h-60 border-2 border-[var(--border-light)] bg-card p-1.5">
+            <div className="h-32 bg-[var(--bg-raised)] animate-pulse" />
             <div className="space-y-3 p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-2">
-                  <div className="h-2 w-16 rounded-full bg-white/[0.05] animate-pulse" />
-                  <div className="h-3.5 w-32 rounded-md bg-white/[0.06] animate-pulse" />
+                  <div className="h-2 w-16 bg-[var(--border-light)] animate-pulse" />
+                  <div className="h-3.5 w-32 bg-[var(--border-light)] animate-pulse" />
                 </div>
-                <div className="h-6 w-14 rounded-md bg-white/[0.05] animate-pulse" />
+                <div className="h-6 w-14 bg-[var(--border-light)] animate-pulse" />
               </div>
-              <div className="h-3 w-40 rounded-md bg-white/[0.04] animate-pulse" />
+              <div className="h-3 w-40 bg-[var(--border-light)] animate-pulse" />
             </div>
           </div>
         ))}
@@ -623,19 +623,19 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
 
   if (projects.length === 0) {
     return (
-      <div className="flex min-h-72 items-center justify-center rounded-lg border border-dashed border-white/[0.10] bg-[#101012]">
+      <div className="flex min-h-72 items-center justify-center border-2 border-dashed border-[var(--border-light)] bg-card">
         <div className="flex flex-col items-center px-6 py-10 text-center">
-          <div className="mb-4 flex size-12 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03]">
-            <HugeIcon icon={Building03Icon} className="size-6 text-primary/70" />
+          <div className="pixel-shadow-sm mb-4 flex size-12 items-center justify-center border-2 border-[var(--border-light)] bg-[var(--bg-raised)]">
+            <HugeIcon icon={Building03Icon} className="size-6 text-primary" />
           </div>
-          <p className="text-[14px] font-semibold leading-[1.25] text-neutral-200">No cities yet</p>
-          <p className="mt-2 max-w-xs text-[12px] leading-[1.5] text-neutral-500">
+          <p className="text-[14px] font-semibold leading-[1.25] text-[var(--cream)] uppercase tracking-[0.05em]">No cities yet</p>
+          <p className="mt-2 max-w-xs text-[12px] leading-[1.5] text-[var(--cream-dark)]">
             Analyze a GitHub repo to generate an interactive 3D city from its codebase.
           </p>
           <Button
             onClick={() => onCreateCity?.()}
             size="sm"
-            className="mt-5 h-8 gap-1.5 rounded-md bg-primary px-4 text-[12px] font-medium leading-none text-white hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="pixel-shadow-accent btn-press mt-5 h-9 gap-2 rounded-none border-2 border-[#0d0d0f] bg-primary px-4 text-[12px] font-medium uppercase leading-none tracking-[0.05em] text-[#0d0d0f] hover:bg-primary focus-visible:outline-none"
           >
             <HugeIcon icon={Add01Icon} className="size-3.5" />
             New City
@@ -657,9 +657,9 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
       <div className="space-y-2.5">
         <div className="flex items-center gap-2 px-0.5">
           {icon}
-          <span className="text-[12px] font-semibold uppercase leading-none tracking-[0.08em] text-neutral-400">{label}</span>
-          <div className="h-px flex-1 bg-white/[0.06]" />
-          <span className="font-mono text-[10px] leading-none text-neutral-500 tabular-nums">{items.length}</span>
+          <span className="text-[11px] font-semibold uppercase leading-none tracking-[0.08em] text-(--cream)">{label}</span>
+          <div className="h-px flex-1 border-t border-dashed border-(--border-pixel)" />
+          <span className="font-mono text-[10px] leading-none text-(--muted) tabular-nums">{items.length}</span>
         </div>
         {renderProjectCollection(items)}
       </div>
@@ -676,8 +676,8 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
     }
 
     return (
-      <div className="overflow-hidden rounded-lg border border-white/[0.07] bg-[#101012]">
-        <div className="grid grid-cols-[minmax(0,1.5fr)_96px_88px_88px_96px_140px] gap-3 border-b border-white/[0.07] px-3 py-2.5 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-neutral-500">
+      <div className="pixel-shadow overflow-hidden rounded-none border-2 border-(--border-light) bg-card">
+        <div className="grid grid-cols-[minmax(0,1.5fr)_96px_88px_88px_96px_140px] gap-3 border-b-2 border-(--border-pixel) bg-(--bg-raised) px-3 py-2.5 text-[10px] font-medium uppercase leading-none tracking-[0.08em] text-(--muted)">
           <span>City</span>
           <span>Status</span>
           <span>Files</span>
@@ -717,7 +717,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         <DashboardStat tone="violet" icon={<HugeIcon icon={CodeIcon} className="size-3.5" />} label="lines" value={formatNumber(totalLines)} />
         <Button
           onClick={() => onCreateCity?.()}
-          className="col-span-2 h-11 self-stretch gap-1.5 rounded-lg border border-primary/30 bg-primary px-4 text-[12px] font-semibold leading-none text-white hover:border-primary/45 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 lg:col-span-1"
+          className="pixel-shadow-accent btn-press col-span-2 h-11 self-stretch gap-2 rounded-none border-2 border-[#0d0d0f] bg-primary px-4 text-[12px] font-semibold uppercase leading-none tracking-[0.05em] text-[#0d0d0f] hover:bg-primary focus-visible:outline-none lg:col-span-1"
         >
           <HugeIcon icon={Add01Icon} className="size-3.5" />
           New City
@@ -725,11 +725,11 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
       </div>
 
       <div className="flex justify-end">
-        <div className="flex items-center gap-0.5 rounded-md border border-white/[0.07] bg-white/[0.02] p-0.5">
+        <div className="flex items-center gap-0 border-2 border-[var(--border-pixel)] bg-card p-0.5">
           <button
             type="button"
             onClick={() => setView("grid")}
-            className={`flex size-8 items-center justify-center rounded transition-colors ${view === "grid" ? "bg-white/[0.08] text-neutral-100" : "text-neutral-500 hover:text-neutral-200"}`}
+            className={`flex size-8 items-center justify-center transition-colors ${view === "grid" ? "bg-[var(--bg-raised)] text-[var(--cream)]" : "text-[var(--muted)] hover:text-[var(--cream)]"}`}
             title="Grid view"
             aria-label="Grid view"
             aria-pressed={view === "grid"}
@@ -739,7 +739,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
           <button
             type="button"
             onClick={() => setView("list")}
-            className={`flex size-8 items-center justify-center rounded transition-colors ${view === "list" ? "bg-white/[0.08] text-neutral-100" : "text-neutral-500 hover:text-neutral-200"}`}
+            className={`flex size-8 items-center justify-center transition-colors ${view === "list" ? "bg-[var(--bg-raised)] text-[var(--cream)]" : "text-[var(--muted)] hover:text-[var(--cream)]"}`}
             title="List view"
             aria-label="List view"
             aria-pressed={view === "list"}
@@ -753,17 +753,17 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         <div className="space-y-2.5">
           <div className="flex items-center gap-2 px-0.5">
             <HugeIcon icon={WorkflowSquare01Icon} className="size-3 text-primary" />
-            <span className="text-[12px] font-semibold uppercase leading-none tracking-[0.08em] text-primary">Running</span>
-            <div className="h-px flex-1 bg-white/[0.06]" />
-            <span className="font-mono text-[10px] leading-none text-neutral-500 tabular-nums">{processingProjects.length}</span>
+            <span className="text-[11px] font-semibold uppercase leading-none tracking-[0.08em] text-primary">Running</span>
+            <div className="h-px flex-1 border-t border-dashed border-primary opacity-40" />
+            <span className="font-mono text-[10px] leading-none text-(--muted) tabular-nums">{processingProjects.length}</span>
           </div>
           {renderProjectCollection(processingProjects)}
         </div>
       )}
 
-      {renderGroup("Cities", <HugeIcon icon={Building03Icon} className="size-3 text-neutral-500" />, settledProjects)}
+      {renderGroup("Cities", <HugeIcon icon={Building03Icon} className="size-3 text-(--muted)" />, settledProjects)}
       {failedProjects.length > 0 && (
-        <div className="rounded-lg border border-rose-400/15 bg-rose-400/[0.04] px-3 py-2.5 font-mono text-[11px] leading-[1.4] text-rose-200/80">
+        <div className="rounded-none border-2 border-(--sev-high) bg-[color-mix(in_srgb,var(--sev-high)_6%,transparent)] px-3 py-2.5 font-mono text-[11px] uppercase leading-[1.4] tracking-[0.05em] text-(--sev-high)">
           {failedProjects.length} failed analysis {failedProjects.length === 1 ? "needs" : "need"} attention.
         </div>
       )}
@@ -783,21 +783,21 @@ function DashboardStat({
   tone: "blue" | "amber" | "emerald" | "violet"
 }) {
   const tones = {
-    blue: "border-sky-400/18 bg-sky-400/[0.055] text-sky-300",
-    amber: "border-amber-300/18 bg-amber-300/[0.055] text-amber-200",
-    emerald: "border-emerald-300/18 bg-emerald-300/[0.055] text-emerald-200",
-    violet: "border-violet-300/18 bg-violet-300/[0.055] text-violet-200",
+    blue: "border-[var(--sev-low)] bg-[color-mix(in_srgb,var(--sev-low)_8%,transparent)] text-[var(--sev-low)]",
+    amber: "border-[var(--sev-med)] bg-[color-mix(in_srgb,var(--sev-med)_8%,transparent)] text-[var(--sev-med)]",
+    emerald: "border-[var(--lime)] bg-[color-mix(in_srgb,var(--lime)_10%,transparent)] text-[var(--lime)]",
+    violet: "border-[var(--sev-high)] bg-[color-mix(in_srgb,var(--sev-high)_8%,transparent)] text-[var(--sev-high)]",
   }
 
   return (
-    <div className="flex h-11 items-center justify-between rounded-lg border border-white/[0.07] bg-[#101012] px-3">
+    <div className="pixel-shadow-sm flex h-11 items-center justify-between border-2 border-[var(--border-light)] bg-card px-3">
       <div className="flex items-center gap-2">
-        <span className={`flex size-7 items-center justify-center rounded-md border ${tones[tone]}`}>
+        <span className={`flex size-7 items-center justify-center border-2 ${tones[tone]}`}>
           {icon}
         </span>
-        <span className="text-[12px] font-medium leading-none text-neutral-400">{label}</span>
+        <span className="text-[11px] font-medium uppercase leading-none tracking-[0.08em] text-[var(--muted)]">{label}</span>
       </div>
-      <span className="font-mono text-[13px] leading-none text-neutral-100 tabular-nums">{value}</span>
+      <span className="font-mono text-[13px] leading-none text-[var(--cream)] tabular-nums">{value}</span>
     </div>
   )
 }

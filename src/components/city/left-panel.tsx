@@ -1,5 +1,6 @@
 "use client"
 
+import { useMemo } from "react"
 import type { CitySnapshot } from "@/lib/types/city"
 import { Minimap } from "./minimap"
 import { DistrictLegend } from "./district-legend"
@@ -12,8 +13,19 @@ interface LeftPanelProps {
   collapsed: boolean
 }
 
+function extractRepoName(repoUrl: string): string {
+  if (!repoUrl) return "src"
+  const cleaned = repoUrl.replace(/\.git$/, "").replace(/\/$/, "").replace(/\\/g, "/")
+  const parts = cleaned.split("/").filter(Boolean)
+  return parts[parts.length - 1] || "src"
+}
+
 export function LeftPanel({ snapshot, collapsed }: LeftPanelProps) {
   const toggleLeftPanel = useCityStore((s) => s.toggleLeftPanel)
+  const repoUrl = useCityStore((s) => s.repoUrl)
+  const repoName = useMemo(() => extractRepoName(repoUrl), [repoUrl])
+  const fileCount = snapshot.files.length
+  const districtCount = snapshot.districts.length
 
   return (
     <>
@@ -31,16 +43,37 @@ export function LeftPanel({ snapshot, collapsed }: LeftPanelProps) {
           w-[calc(100vw-3rem)] sm:w-[240px]
           ${collapsed ? "opacity-0 -translate-x-full pointer-events-none" : "opacity-100 translate-x-0"}`}
       >
-        <div className="bg-black/40 backdrop-blur-2xl border border-white/[0.07] rounded-lg shadow-2xl shadow-black/50 h-full flex flex-col overflow-hidden">
+        <div className="pixel-shadow flex h-full flex-col overflow-hidden border-2 border-(--border-light) bg-(--bg-deep)">
+          {/* Header */}
+          <div className="shrink-0 border-b-2 border-(--border-pixel) bg-(--bg-card) px-3 py-2.5">
+            <span className="block truncate font-mono text-[11px] uppercase tracking-[0.08em] text-(--cream-dark)">
+              <span className="text-(--dim)">~/</span><span className="text-primary normal-case tracking-normal">{repoName}</span>
+            </span>
+          </div>
+
           {/* File tree — fills all remaining space, owns the scroll */}
-          <div className="flex-1 overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent min-h-0">
+          <div className="flex-1 overflow-y-auto overscroll-contain scroll-thin min-h-0">
             <FileTree snapshot={snapshot} />
           </div>
-          {/* Bottom widgets — capped height so they never crush the tree */}
-          <div className="shrink-0 border-t border-white/[0.04] p-2 space-y-2 max-h-[280px] overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
+
+          {/* Bottom widgets — capped height */}
+          <div className="shrink-0 border-t-2 border-dashed border-(--border-pixel) p-2 space-y-2 max-h-[280px] overflow-y-auto overscroll-contain scroll-thin">
             <ExtensionFilter snapshot={snapshot} />
             <DistrictLegend snapshot={snapshot} />
             <Minimap snapshot={snapshot} />
+          </div>
+
+          {/* Terminal footer */}
+          <div className="shrink-0 border-t-2 border-(--border-pixel) bg-(--bg-card) px-3 py-1.5">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-(--muted)">
+              <span>
+                <span className="text-(--dim)">{">"}</span>{" "}
+                <span className="text-(--cream-dark) tabular-nums">{fileCount}</span> files
+              </span>
+              <span className="text-(--dim)">
+                <span className="text-(--cream-dark) tabular-nums">{districtCount}</span> districts
+              </span>
+            </div>
           </div>
         </div>
       </div>
