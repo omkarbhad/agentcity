@@ -6,6 +6,7 @@ import Benefits from "../components/sections/Benefits.astro"
 import Tagline from "../components/sections/Tagline.astro"
 import HowItWorks from "../components/sections/HowItWorks.astro"
 import Views from "../components/sections/Views.astro"
+import Spotlight from "../components/sections/Spotlight.astro"
 import Developers from "../components/sections/Developers.astro"
 import OpenSource from "../components/sections/OpenSource.astro"
 import Faq from "../components/sections/Faq.astro"
@@ -19,7 +20,7 @@ const schema = [
     "@type": "SoftwareApplication",
     name: "CodeCity",
     applicationCategory: "DeveloperApplication",
-    operatingSystem: "macOS, Windows, Linux",
+    operatingSystem: "macOS, Windows",
     softwareVersion: SITE.version,
     license: "https://opensource.org/licenses/MIT",
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -44,6 +45,7 @@ const schema = [
   <Tagline />
   <HowItWorks />
   <Views />
+  <Spotlight />
   <Developers />
   <OpenSource />
   <Faq />

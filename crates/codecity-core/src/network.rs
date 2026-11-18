@@ -29,6 +29,8 @@ struct NodeBuild {
 /// FCoSE on it. Mutates `files` to stamp file-level degree/community/position
 /// so non-network views still see them, then emits the full node + edge set
 /// in the returned NetworkAnalysis.
+// The last `phase!()` resets the timer and nothing reads it after that
+#[allow(unused_assignments)]
 pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     if files.is_empty() {
         return NetworkAnalysis::default();
