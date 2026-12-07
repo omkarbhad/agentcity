@@ -72,8 +72,7 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "sql", "dockerignore", "gitignore", "gitattributes", "editorconfig", "properties", "plist",
     "xcconfig", "bicep", "cue", "dhall", "ron", "rego", "nomad", "hurl", "http", "rest", "vhd",
     "vhdl", "sv", "svh", "matlab", "octave", "sas", "stata", "do", "qml", "qss", "plantuml",
-    "puml", "mermaid", "mmd", "txt", "jsonl", "tag", "png", "jpg", "jpeg", "webp", "gif", "ico",
-    "mp4", "webm", "mov", "mp3", "wav", "ogg", "m4a", "flac", "pdf",
+    "puml", "mermaid", "mmd", "txt", "jsonl", "tag",
 ];
 
 /// Extension-less file names that should be analyzed (Dockerfile, Makefile,

@@ -460,25 +460,38 @@ fn run_tool(
             let Some(root) = repo_root else {
                 return json!({ "error": "Source reading is only available for local or cloned repositories." }).to_string();
             };
+            // Block `.git/` internals and `.env*` secret files from being read by the model.
+            let rel_path = std::path::Path::new(path);
+            let is_sensitive = rel_path.components().any(|c| {
+                let s = c.as_os_str().to_string_lossy();
+                s == ".git" || s == ".env" || s.starts_with(".env.")
+            });
+            if is_sensitive {
+                return json!({ "error": "Reading .git or .env files is not permitted." })
+                    .to_string();
+            }
+
             let start = args
                 .get("start_line")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(1)
-                .max(1) as usize;
+                .clamp(1, 1_000_000) as usize;
             let end_req = args
                 .get("end_line")
                 .and_then(|v| v.as_u64())
-                .map(|v| v as usize)
-                .unwrap_or(start + 120);
-            let end = end_req.min(start + MAX_SOURCE_LINES - 1);
+                .map(|v| v.min(1_000_000) as usize)
+                .unwrap_or_else(|| start.saturating_add(120));
+            let end = end_req
+                .max(start)
+                .min(start.saturating_add(MAX_SOURCE_LINES - 1));
 
             match files::resolve_readable_in_root(root, path) {
-                Ok(abs) => match std::fs::read_to_string(&abs) {
+                Ok(abs) => match files::read_text(&abs) {
                     Ok(content) => {
                         let lines: Vec<&str> = content.lines().collect();
                         let total = lines.len();
                         let s_idx = start.saturating_sub(1).min(total);
-                        let e_idx = end.min(total);
+                        let e_idx = end.min(total).max(s_idx);
                         let snippet = lines[s_idx..e_idx]
                             .iter()
                             .enumerate()
@@ -511,11 +524,59 @@ struct PendingToolCall {
     arguments: String,
 }
 
-pub fn is_localhost_url(url: &str) -> bool {
-    let lower = url.trim().to_lowercase();
-    lower.starts_with("http://localhost")
-        || lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://[::1]")
+pub fn is_localhost_url(raw: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return false;
+    }
+    matches!(
+        url.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    )
+}
+
+pub fn validate_base_url(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw.trim())
+        .map_err(|_| "Provider Base URL is not a valid URL".to_string())?;
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return Err("Provider Base URL must use https:// (or http:// for localhost)".to_string());
+    }
+    let Some(host) = url.host_str() else {
+        return Err("Provider Base URL must include a hostname".to_string());
+    };
+    let lower = host.to_ascii_lowercase();
+    let is_loopback = matches!(lower.as_str(), "localhost" | "127.0.0.1" | "[::1]" | "::1");
+    if scheme == "http" && !is_loopback {
+        return Err("Remote provider endpoints must use https://".to_string());
+    }
+    // Block cloud metadata & link-local IPs (e.g. 169.254.169.254, 0.0.0.0, fe80::).
+    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if blocked {
+            return Err("Link-local or unspecified IP addresses are not allowed".to_string());
+        }
+    }
+    Ok(url)
+}
+
+fn redact_url_for_error(raw: &str) -> String {
+    if let Ok(mut u) = reqwest::Url::parse(raw) {
+        let _ = u.set_username("");
+        let _ = u.set_password(None);
+        u.set_query(None);
+        u.set_fragment(None);
+        u.to_string()
+    } else {
+        "endpoint".to_string()
+    }
 }
 
 pub fn chat_completions_url(base_url: &str) -> String {
@@ -734,10 +795,8 @@ fn build_demo_openui_response(
 }
 
 pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
+    let _ = validate_base_url(base_url)?;
     let trimmed = base_url.trim().trim_end_matches('/');
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err("Base URL must start with http:// or https://".to_string());
-    }
     let url = format!("{trimmed}/models");
     let client = build_http_client(Some(8))?;
     let mut req = client.get(&url);
@@ -747,7 +806,7 @@ pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Ve
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("Could not reach {url}: {}", format_reqwest_error(&e)))?;
+        .map_err(|e| format!("Could not reach {}: {}", redact_url_for_error(&url), format_reqwest_error(&e)))?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
         let body = resp.text().await.unwrap_or_default();
@@ -869,9 +928,7 @@ pub fn spawn_chat_stream(
             .flatten()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_DIRECT_BASE_URL.to_string());
-        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-            return Err("Provider Base URL must start with http:// or https://".to_string());
-        }
+        let _ = validate_base_url(&base_url)?;
         let saved_model = db
             .get_setting(SETTING_MODEL)
             .ok()
@@ -974,7 +1031,7 @@ pub fn spawn_chat_stream(
                         let _ = app_handle.emit(&event_name, json!({
                             "kind": "error",
                             "errorType": "network_error",
-                            "message": format!("Could not reach {endpoint_url}: {}", format_reqwest_error(&e)),
+                            "message": format!("Could not reach {}: {}", redact_url_for_error(&endpoint_url), format_reqwest_error(&e)),
                         }));
                         break 'rounds;
                     }
@@ -1002,7 +1059,8 @@ pub fn spawn_chat_stream(
             }
 
             let mut resp = resp;
-            let mut buffer = String::new();
+            let mut raw_buf: Vec<u8> = Vec::new();
+            const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
             let mut assistant_content = String::new();
             let mut tool_calls_map: HashMap<usize, PendingToolCall> = HashMap::new();
             let mut cancelled = false;
@@ -1013,19 +1071,48 @@ pub fn spawn_chat_stream(
                         cancelled = true;
                         break;
                     }
-                    c = resp.chunk() => c,
+                    c = tokio::time::timeout(std::time::Duration::from_secs(60), resp.chunk()) => match c {
+                        Ok(res) => res,
+                        Err(_) => {
+                            let _ = app_handle.emit(
+                                &event_name,
+                                json!({
+                                    "kind": "error",
+                                    "errorType": "timeout",
+                                    "message": "Model stream timed out after 60s without data.",
+                                }),
+                            );
+                            cancelled = true;
+                            break;
+                        }
+                    },
                 };
 
-                let chunk = match next_chunk {
-                    Ok(Some(bytes)) => bytes,
-                    Ok(None) => break,
+                let eof = match next_chunk {
+                    Ok(Some(bytes)) => {
+                        if raw_buf.len().saturating_add(bytes.len()) > MAX_SSE_BUFFER_BYTES {
+                            let _ = app_handle.emit(
+                                &event_name,
+                                json!({
+                                    "kind": "error",
+                                    "errorType": "stream_error",
+                                    "message": "Upstream SSE line exceeded 4 MiB safety limit.",
+                                }),
+                            );
+                            cancelled = true;
+                            break;
+                        }
+                        raw_buf.extend_from_slice(&bytes);
+                        false
+                    }
+                    Ok(None) => true,
                     Err(e) => {
                         let _ = app_handle.emit(
                             &event_name,
                             json!({
                                 "kind": "error",
                                 "errorType": "stream_error",
-                                "message": format!("Stream interrupted: {e}"),
+                                "message": format!("Stream interrupted: {}", format_reqwest_error(&e)),
                             }),
                         );
                         cancelled = true;
@@ -1033,12 +1120,17 @@ pub fn spawn_chat_stream(
                     }
                 };
 
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                loop {
+                    let line_bytes = if let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
+                        let out: Vec<u8> = raw_buf.drain(..=pos).collect();
+                        out
+                    } else if eof && !raw_buf.is_empty() {
+                        std::mem::take(&mut raw_buf)
+                    } else {
+                        break;
+                    };
 
-                while let Some(newline_idx) = buffer.find('\n') {
-                    let line = buffer[..newline_idx].trim().to_string();
-                    buffer.drain(..=newline_idx);
-
+                    let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
                     if line.is_empty() || line.starts_with(':') {
                         continue;
                     }
@@ -1062,7 +1154,7 @@ pub fn spawn_chat_stream(
                         let err_msg = err
                             .get("message")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("OpenUI Gateway returned an error.");
+                            .unwrap_or("Model returned an error.");
                         let _ = app_handle.emit(
                             &event_name,
                             json!({
@@ -1115,6 +1207,10 @@ pub fn spawn_chat_stream(
                             }
                         }
                     }
+                }
+
+                if eof || cancelled {
+                    break;
                 }
             }
 

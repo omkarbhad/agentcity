@@ -416,6 +416,18 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filt
     }
   }, [searchQuery, allFolderPaths])
 
+  const emptyFolderPaths = useMemo(() => {
+    const empty = new Set<string>()
+    function walk(node: TreeNode) {
+      if (!node.isFile && node.path && node.children.length === 0) {
+        empty.add(node.path)
+      }
+      for (const child of node.children) walk(child)
+    }
+    walk(tree)
+    return empty
+  }, [tree])
+
   const toggleFolder = useCallback(
     (path: string) => {
       setExpandedFolders((prev) => {
@@ -423,7 +435,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filt
         const opening = !next.has(path)
         if (opening) {
           next.add(path)
-          if (repoUrl && !loadedDirsRef.current.has(path)) {
+          if (repoUrl && emptyFolderPaths.has(path) && !loadedDirsRef.current.has(path)) {
             loadedDirsRef.current.add(path)
             void listProjectDir(repoUrl, path)
               .then((entries) => {
@@ -441,7 +453,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filt
         return next
       })
     },
-    [repoUrl]
+    [repoUrl, emptyFolderPaths]
   )
 
   return (

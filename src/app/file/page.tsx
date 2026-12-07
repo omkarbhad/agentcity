@@ -604,7 +604,7 @@ function FileViewer() {
           ) : kind === "mermaid" && preview ? (
             <MermaidDiagram code={content} variant="standalone" />
           ) : kind === "jsonl" && preview ? (
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div className="h-full min-h-0 flex-1 overflow-hidden">
               <JsonlViewer source={content} />
             </div>
           ) : kind === "json" && preview ? (

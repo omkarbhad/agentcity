@@ -30,8 +30,17 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
   const [reloadKey, setReloadKey] = useState(0)
 
   const srcDoc = useMemo(() => {
-    if (!isSvg) return source
-    return `<!doctype html><html><head><meta charset="utf-8"/><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:transparent;}svg{max-width:95vw;max-height:95vh;height:auto;}</style></head><body>${source}</body></html>`
+    const csp = isSvg
+      ? "default-src 'none'; style-src 'unsafe-inline'; img-src data:;"
+      : "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:;"
+    const cspTag = `<meta http-equiv="Content-Security-Policy" content="${csp}" />`
+    if (isSvg) {
+      return `<!doctype html><html><head><meta charset="utf-8"/>${cspTag}<style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:transparent;}svg{max-width:95vw;max-height:95vh;height:auto;}</style></head><body>${source}</body></html>`
+    }
+    if (/<head[^>]*>/i.test(source)) {
+      return source.replace(/<head([^>]*)>/i, `<head$1>${cspTag}`)
+    }
+    return `<!doctype html><html><head><meta charset="utf-8"/>${cspTag}</head><body>${source}</body></html>`
   }, [source, isSvg])
 
   const hasRelativeAssets = useMemo(
@@ -95,8 +104,8 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
       <div className="flex min-h-0 flex-1 justify-center overflow-auto p-3">
         <iframe
           key={reloadKey}
-          title="Webpage preview"
-          sandbox="allow-scripts"
+          title={isSvg ? "SVG preview" : "Webpage preview"}
+          sandbox={isSvg ? "" : "allow-scripts"}
           srcDoc={srcDoc}
           style={{ width: currentWidth }}
           className={cn(

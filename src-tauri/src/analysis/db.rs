@@ -139,7 +139,9 @@ impl Database {
     /// or quit mid-analysis); mark them failed so they can be retried.
     pub fn reap_interrupted_jobs(&self) -> Result<usize, String> {
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         let projects = tx
             .execute(
                 "UPDATE projects SET status = 'FAILED', error = 'Interrupted: CodeCity was closed during analysis. Try again.' \
@@ -262,7 +264,8 @@ impl Database {
                 seq INTEGER NOT NULL,
                 role TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(thread_id, seq)
             );
 
             CREATE INDEX IF NOT EXISTS idx_openui_threads_project
@@ -540,7 +543,9 @@ impl Database {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         tx.execute(delete_sql, params![project_id])
             .map_err(|e| e.to_string())?;
         tx.execute(insert_sql, params![id, project_id, compressed, now])
@@ -685,22 +690,39 @@ impl Database {
     }
 
     /// Direct provider API key (Gemini / DashScope Qwen / custom OpenAI-compatible).
-    /// Optional for local servers (llama-server, Ollama, LM Studio). Never returned to WebView.
+    /// Scoped strictly to the saved base URL's host or official provider host so
+    /// keys are never exfiltrated to arbitrary URLs. Never returned to WebView.
     pub fn direct_api_key(&self, base_url: &str) -> Option<String> {
-        if let Some(key) = direct_keychain_entry()
-            .and_then(|entry| entry.get_password().ok())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
-            return Some(key);
+        let target_host = reqwest::Url::parse(base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))?;
+
+        // Only return the saved keychain key if the requested host matches the saved base URL's host.
+        let saved_host = self
+            .get_setting("openui_base_url")
+            .ok()
+            .flatten()
+            .and_then(|u| reqwest::Url::parse(&u).ok())
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+        if saved_host.as_deref() == Some(target_host.as_str()) {
+            if let Some(key) = direct_keychain_entry()
+                .and_then(|entry| entry.get_password().ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                return Some(key);
+            }
         }
-        let lower = base_url.to_lowercase();
-        let env_candidates: &[&str] = if lower.contains("generativelanguage.googleapis.com") {
+
+        // Only read environment keys for their exact official provider hosts.
+        let env_candidates: &[&str] = if target_host == "generativelanguage.googleapis.com" {
             &["GEMINI_API_KEY", "GOOGLE_API_KEY"]
-        } else if lower.contains("dashscope") {
+        } else if target_host == "dashscope-intl.aliyuncs.com"
+            || target_host == "dashscope.aliyuncs.com"
+        {
             &["DASHSCOPE_API_KEY", "QWEN_API_KEY"]
         } else {
-            &["QWEN_API_KEY", "DASHSCOPE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+            &[]
         };
         for var in env_candidates {
             if let Ok(val) = std::env::var(var) {
@@ -858,7 +880,9 @@ impl Database {
         }
         let now = chrono::Utc::now().to_rfc3339();
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         let next_seq: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM openui_messages WHERE thread_id = ?1",
@@ -1001,7 +1025,9 @@ impl Database {
             return Ok(());
         }
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
         {
             let mut stmt = tx
                 .prepare(

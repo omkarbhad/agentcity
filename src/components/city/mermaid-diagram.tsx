@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type WheelEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react"
 import {
   CheckIcon,
   CodeXmlIcon,
@@ -191,15 +191,28 @@ export function MermaidDiagram({ code, variant = "inline", className }: MermaidD
   const zoomIn = useCallback(() => setZoom((z) => clampZoom(z + 0.2)), [])
   const zoomOut = useCallback(() => setZoom((z) => clampZoom(z - 0.2)), [])
 
-  const handleWheel = useCallback(
-    (e: WheelEvent<HTMLDivElement>) => {
-      if (variant !== "standalone" || (!e.ctrlKey && !e.metaKey)) return
+  const stageRef = useRef<HTMLDivElement | null>(null)
+
+  // Non-passive native wheel listener so Ctrl/Cmd+scroll zooms cleanly without passive warning.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || variant !== "standalone") return
+    const onWheel = (e: globalThis.WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       const delta = e.deltaY < 0 ? 0.12 : -0.12
       setZoom((z) => clampZoom(z + delta))
-    },
-    [variant]
-  )
+    }
+    el.addEventListener("wheel", onWheel, { passive: false })
+    return () => el.removeEventListener("wheel", onWheel)
+  }, [variant])
+
+  // Render Mermaid SVG via data URI inside <img> so scripts never execute and
+  // diagram <style> rules can never leak into the host Tauri DOM.
+  const svgDataUrl = useMemo(() => {
+    if (!svg) return null
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  }, [svg])
 
   const handlePointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
@@ -263,7 +276,7 @@ export function MermaidDiagram({ code, variant = "inline", className }: MermaidD
     return (
       <div className={cn("relative flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)", className)}>
         <div
-          onWheel={handleWheel}
+          ref={stageRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -273,17 +286,18 @@ export function MermaidDiagram({ code, variant = "inline", className }: MermaidD
             dragging ? "cursor-grabbing" : "cursor-grab"
           )}
         >
-          {rendering && !svg ? (
+          {rendering && !svgDataUrl ? (
             <span className="text-[13px] text-(--muted)">Rendering diagram…</span>
-          ) : svg ? (
+          ) : svgDataUrl ? (
             <div
-              className="origin-center [&_svg]:max-h-none [&_svg]:max-w-none"
+              className="origin-center"
               style={{
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
                 transition: dragging ? "none" : "transform 120ms ease-out",
               }}
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
+            >
+              <img src={svgDataUrl} alt="Mermaid diagram" draggable={false} className="block max-h-none max-w-none" />
+            </div>
           ) : null}
         </div>
 
@@ -389,13 +403,14 @@ export function MermaidDiagram({ code, variant = "inline", className }: MermaidD
         <div className="p-6 text-center text-[12.5px] text-(--muted)">Empty Mermaid diagram.</div>
       ) : rendering && !svg ? (
         <div className="p-6 text-center text-[12.5px] text-(--muted)">Rendering diagram…</div>
-      ) : svg ? (
+      ) : svgDataUrl ? (
         <div className="overflow-x-auto p-4">
           <div
-            className="mx-auto flex w-fit origin-top justify-center transition-transform duration-150 [&_svg]:h-auto [&_svg]:max-w-full"
+            className="mx-auto flex w-fit origin-top justify-center transition-transform duration-150"
             style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: "top center" } : undefined}
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
+          >
+            <img src={svgDataUrl} alt="Mermaid diagram" draggable={false} className="block h-auto max-w-full" />
+          </div>
         </div>
       ) : null}
     </div>

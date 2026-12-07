@@ -50,10 +50,15 @@ struct Opened {
 
 /// Find the natural workspace root for an opened file: the nearest enclosing
 /// `.git` directory (stopping before the user's home or filesystem root), or
-/// the file's own parent folder when it isn't in a git repo.
+/// the file's own parent folder when it isn't in a git repo — NEVER `$HOME`,
+/// filesystem root `/`, or shared OS directories (`Desktop`, `Downloads`, `Documents`, etc.).
 fn opened_file_root(canonical_file: &Path) -> Option<PathBuf> {
     let parent = canonical_file.parent()?;
+    parent.parent()?;
     let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+    if home.as_deref() == Some(parent) {
+        return None;
+    }
 
     let mut cur = Some(parent);
     while let Some(dir) = cur {
@@ -68,7 +73,65 @@ fn opened_file_root(canonical_file: &Path) -> Option<PathBuf> {
         }
         cur = dir.parent();
     }
+
+    // Refuse auto-widening to top-level shared OS folders directly under $HOME.
+    if let Some(ref home_dir) = home {
+        if parent.parent() == Some(home_dir.as_path()) {
+            const SHARED_HOME_DIRS: &[&str] = &[
+                "Desktop",
+                "Downloads",
+                "Documents",
+                "Library",
+                "Pictures",
+                "Movies",
+                "Music",
+                "Public",
+                "Applications",
+            ];
+            if parent
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| SHARED_HOME_DIRS.iter().any(|d| d.eq_ignore_ascii_case(n)))
+            {
+                return None;
+            }
+        }
+    }
+
     Some(parent.to_path_buf())
+}
+
+/// Explicit passive media/image allowlist for `codecity-media://`.
+/// Never serves active web content (HTML, SVG, JS) or config/secret files.
+pub fn is_safe_media_extension(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "ico"
+            | "bmp"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "m4v"
+            | "ogv"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "m4a"
+            | "flac"
+            | "aac"
+            | "opus"
+    )
 }
 
 #[derive(Debug, serde::Serialize)]

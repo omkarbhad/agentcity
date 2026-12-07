@@ -409,7 +409,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         ) : preview && kind === "mermaid" ? (
           <MermaidDiagram code={tab.content} variant="standalone" />
         ) : preview && kind === "jsonl" ? (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="h-full min-h-0 flex-1 overflow-hidden">
             <JsonlViewer source={tab.content} />
           </div>
         ) : preview && kind === "json" ? (

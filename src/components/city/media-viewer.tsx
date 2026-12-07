@@ -204,7 +204,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
         </div>
         <h2 className="mt-4 text-[14px] font-semibold text-(--cream)">{name}</h2>
         <p className="mt-1 text-[12.5px] text-(--muted) tabular-nums">
-          Binary file{[size !== undefined ? formatBytes(size) : null, mime].filter(Boolean).join(" · ")}
+          {["Binary file", size !== undefined ? formatBytes(size) : null, mime].filter(Boolean).join(" · ")}
         </p>
         <p className="mt-2 text-[12px] text-(--dim)">
           This file format isn&apos;t plain text and cannot be displayed as source code.

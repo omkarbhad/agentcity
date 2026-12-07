@@ -1089,6 +1089,13 @@ fn handle_media_request(
     if !canonical.is_file() {
         return bad(404, "Not a file");
     }
+    if canonical
+        .components()
+        .any(|c| c.as_os_str() == ".git")
+        || !files::is_safe_media_extension(&canonical)
+    {
+        return bad(403, "Unsupported media type");
+    }
 
     let opened_ok = app
         .try_state::<files::OpenedFiles>()
@@ -1134,6 +1141,8 @@ fn handle_media_request(
         return tauri::http::Response::builder()
             .status(206)
             .header("Content-Type", mime)
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy", "default-src 'none'; sandbox")
             .header("Accept-Ranges", "bytes")
             .header("Content-Range", format!("bytes {start}-{end}/{total}"))
             .header("Content-Length", len.to_string())
@@ -1146,15 +1155,20 @@ fn handle_media_request(
     if total > MAX_FULL {
         return bad(413, "File requires byte-range streaming");
     }
-    let mut buf = Vec::with_capacity(total as usize);
-    if file.read_to_end(&mut buf).is_err() {
+    let mut buf = Vec::with_capacity(total.min(MAX_FULL) as usize);
+    if file.take(MAX_FULL + 1).read_to_end(&mut buf).is_err() {
         return bad(500, "Failed to read file");
+    }
+    if buf.len() as u64 > MAX_FULL {
+        return bad(413, "File requires byte-range streaming");
     }
     tauri::http::Response::builder()
         .status(200)
         .header("Content-Type", mime)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox")
         .header("Accept-Ranges", "bytes")
-        .header("Content-Length", total.to_string())
+        .header("Content-Length", buf.len().to_string())
         .body(buf)
         .unwrap()
 }
