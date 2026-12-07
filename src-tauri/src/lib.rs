@@ -10,10 +10,12 @@ use codecity_core::{
 pub mod analysis;
 mod agents;
 mod files;
+mod openui;
 
 pub struct AppState {
     db: analysis::Database,
     app_handle: AppHandle,
+    openui_streams: openui::ActiveStreams,
 }
 
 #[derive(Debug, Deserialize)]
@@ -198,6 +200,59 @@ struct ScanIdParams {
 struct ParseFileParams {
     path: String,
     content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiKeyParams {
+    api_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiConfigParams {
+    provider: String,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiDiscoverParams {
+    base_url: String,
+    #[serde(default)]
+    api_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiCreateThreadParams {
+    project_id: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiUpdateThreadParams {
+    thread_id: String,
+    title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiThreadIdParams {
+    thread_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenUiCancelParams {
+    request_id: String,
 }
 
 #[tauri::command]
@@ -582,6 +637,183 @@ async fn dispatch_rpc(
             let params: ScanIdParams = parse_params(params)?;
             analysis::cancel_security_scan(&params.scan_id);
             Ok(Value::Null)
+        }
+
+        // OpenUI Assistant (Built-in Demo / Direct Qwen / Gemini / OpenUI Gateway + SQLite threads)
+        "openui.status" => {
+            let provider = state
+                .db
+                .get_setting(openui::SETTING_PROVIDER)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "demo".to_string());
+            let base_url = state
+                .db
+                .get_setting(openui::SETTING_BASE_URL)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| openui::DEFAULT_DIRECT_BASE_URL.to_string());
+            let direct_model = state
+                .db
+                .get_setting(openui::SETTING_MODEL)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| openui::DEFAULT_DIRECT_MODEL.to_string());
+            let has_gateway_key = state.db.thesys_api_key().is_some();
+            let has_direct_key = state.db.direct_api_key(&base_url).is_some();
+            let direct_saved = state
+                .db
+                .get_setting(openui::SETTING_BASE_URL)
+                .ok()
+                .flatten()
+                .is_some();
+            let configured = if provider == "demo" {
+                true
+            } else if provider == "gateway" {
+                has_gateway_key
+            } else {
+                direct_saved && (openui::is_localhost_url(&base_url) || has_direct_key)
+            };
+            Ok(json!({
+                "configured": configured,
+                "provider": provider,
+                "baseUrl": base_url,
+                "model": if provider == "demo" {
+                    "built-in-demo".to_string()
+                } else if provider == "gateway" {
+                    openui::DEFAULT_MODEL.to_string()
+                } else {
+                    direct_model
+                },
+                "hasGatewayKey": has_gateway_key,
+                "hasDirectKey": has_direct_key,
+                "keySource": state.db.thesys_key_source(),
+                "defaultModel": openui::DEFAULT_MODEL,
+                "models": openui::ALLOWED_MODELS,
+            }))
+        }
+        "openui.setConfig" => {
+            let params: OpenUiConfigParams = parse_params(params)?;
+            let provider = match params.provider.as_str() {
+                "gateway" => "gateway",
+                "demo" => "demo",
+                _ => "direct",
+            };
+            state
+                .db
+                .set_setting(openui::SETTING_PROVIDER, provider)
+                .map_err(internal_error)?;
+            if let Some(url) = params.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                state
+                    .db
+                    .set_setting(openui::SETTING_BASE_URL, url)
+                    .map_err(internal_error)?;
+            }
+            if let Some(model) = params.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                state
+                    .db
+                    .set_setting(openui::SETTING_MODEL, model)
+                    .map_err(internal_error)?;
+            }
+            if let Some(key) = params.api_key.as_deref() {
+                if provider == "gateway" {
+                    if !key.trim().is_empty() {
+                        state.db.set_thesys_api_key(key).map_err(internal_error)?;
+                    }
+                } else if !key.trim().is_empty() {
+                    state.db.set_direct_api_key(key).map_err(internal_error)?;
+                }
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "openui.discoverModels" => {
+            let params: OpenUiDiscoverParams = parse_params(params)?;
+            let key = params
+                .api_key
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| state.db.direct_api_key(&params.base_url));
+            let models = openui::discover_models(&params.base_url, key.as_deref())
+                .await
+                .map_err(internal_error)?;
+            Ok(json!({ "models": models }))
+        }
+        "openui.setKey" => {
+            let params: OpenUiKeyParams = parse_params(params)?;
+            state
+                .db
+                .set_setting(openui::SETTING_PROVIDER, "gateway")
+                .map_err(internal_error)?;
+            state
+                .db
+                .set_thesys_api_key(&params.api_key)
+                .map_err(internal_error)?;
+            Ok(json!({ "configured": true, "keySource": "keychain" }))
+        }
+        "openui.clearKey" => {
+            state.db.clear_thesys_api_key().map_err(internal_error)?;
+            state.db.clear_direct_api_key().map_err(internal_error)?;
+            Ok(json!({
+                "configured": false,
+                "keySource": state.db.thesys_key_source(),
+            }))
+        }
+        "openui.threads.list" => {
+            let params: ProjectIdParams = parse_params(params)?;
+            let threads = state
+                .db
+                .list_openui_threads(&params.project_id)
+                .map_err(internal_error)?;
+            to_value(threads)
+        }
+        "openui.threads.create" => {
+            let params: OpenUiCreateThreadParams = parse_params(params)?;
+            let thread = state
+                .db
+                .create_openui_thread(&params.project_id, &params.title)
+                .map_err(internal_error)?;
+            to_value(thread)
+        }
+        "openui.threads.update" => {
+            let params: OpenUiUpdateThreadParams = parse_params(params)?;
+            let thread = state
+                .db
+                .update_openui_thread(&params.thread_id, &params.title)
+                .map_err(internal_error)?;
+            to_value(thread)
+        }
+        "openui.threads.delete" => {
+            let params: OpenUiThreadIdParams = parse_params(params)?;
+            state
+                .db
+                .delete_openui_thread(&params.thread_id)
+                .map_err(internal_error)?;
+            Ok(Value::Null)
+        }
+        "openui.threads.messages" => {
+            let params: OpenUiThreadIdParams = parse_params(params)?;
+            let messages = state
+                .db
+                .get_openui_messages(&params.thread_id)
+                .map_err(internal_error)?;
+            to_value(messages)
+        }
+        "openui.chat" => {
+            let params: openui::ChatRequestParams = parse_params(params)?;
+            openui::spawn_chat_stream(
+                app_handle.clone(),
+                &state.db,
+                state.openui_streams.clone(),
+                params,
+            )
+            .map_err(internal_error)?;
+            Ok(json!({ "started": true }))
+        }
+        "openui.cancel" => {
+            let params: OpenUiCancelParams = parse_params(params)?;
+            let cancelled = state.openui_streams.cancel(&params.request_id);
+            Ok(json!({ "cancelled": cancelled }))
         }
 
         _ => Err(JsonRpcError {
@@ -1060,7 +1292,11 @@ pub fn run() {
                 Err(error) => log::warn!("Could not reap interrupted jobs: {error}"),
             }
             let handle = app.handle().clone();
-            app.manage(AppState { db, app_handle: handle.clone() });
+            app.manage(AppState {
+                db,
+                app_handle: handle.clone(),
+                openui_streams: openui::ActiveStreams::default(),
+            });
             if let Ok(cwd) = std::env::current_dir() {
                 open_files(&handle, paths_from_args(std::env::args(), &cwd));
             }

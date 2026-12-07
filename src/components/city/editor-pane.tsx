@@ -16,6 +16,7 @@ import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
 import { JsonViewer } from "./json-viewer"
+import { JsonlViewer } from "./jsonl-viewer"
 import { MarkdownPreview } from "./markdown-preview"
 import { MediaViewer } from "./media-viewer"
 import { MermaidDiagram } from "./mermaid-diagram"
@@ -111,7 +112,7 @@ function useFileCapabilities() {
 
 // ── Tab strip ───────────────────────────────────────────────────────────────
 
-export function EditorTabStrip() {
+export function EditorTabStrip({ embedded = false }: { embedded?: boolean }) {
   const tabs = useEditorStore((s) => s.tabs)
   const active = useEditorStore((s) => s.active)
   const activate = useEditorStore((s) => s.activate)
@@ -121,12 +122,22 @@ export function EditorTabStrip() {
 
   const tabClass = (on: boolean) =>
     cn(
-      "group flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] pl-2 pr-1 text-[13px] transition-colors",
+      "group flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] pl-2 pr-1 text-[12.5px] transition-colors",
       on ? "bg-(--bg-raised) font-medium text-(--cream)" : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
     )
 
   return (
-    <div data-tauri-drag-region role="tablist" aria-label="Open files" className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-(--border-pixel) px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div
+      data-tauri-drag-region
+      role="tablist"
+      aria-label="Open files"
+      className={cn(
+        "flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        embedded
+          ? "h-10 min-w-0 flex-1 px-1.5"
+          : "h-10 shrink-0 border-b border-(--border-pixel) px-2"
+      )}
+    >
       <button type="button" role="tab" aria-selected={active === null} onClick={() => activate(null)} className={cn(tabClass(active === null), "pr-2.5")}>
         <AppIcon icon={Building2Icon} className="size-4" active={active === null} />
         City
@@ -183,15 +194,15 @@ export function EditorTabStrip() {
 
 // ── Editor for the front tab ────────────────────────────────────────────────
 
-export function EditorPane() {
+export function EditorPane({ projectName }: { projectName?: string } = {}) {
   const tabs = useEditorStore((s) => s.tabs)
   const active = useEditorStore((s) => s.active)
   const tab = tabs.find((t) => t.path === active)
   if (!tab) return null
-  return <FileEditor key={tab.path} tab={tab} />
+  return <FileEditor key={tab.path} tab={tab} projectName={projectName} />
 }
 
-function FileEditor({ tab }: { tab: EditorTab }) {
+function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string }) {
   const repoUrl = useCityStore((s) => s.repoUrl)
   const edit = useEditorStore((s) => s.edit)
   const save = useEditorStore((s) => s.save)
@@ -270,11 +281,22 @@ function FileEditor({ tab }: { tab: EditorTab }) {
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
-      {/* Toolbar: where the file is, then how it is shown, its save state, and one menu for the rest */}
-      <div className="flex h-10 shrink-0 items-center gap-2.5 border-b border-(--border-pixel) bg-[color-mix(in_srgb,var(--bg-deep)_45%,var(--bg))] pl-4 pr-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] text-(--muted)" title={tab.path}>
-          {folders.length > 0 && <span className="min-w-0 shrink truncate">{folders.join(" / ")}</span>}
-          {folders.length > 0 && <span className="shrink-0 text-(--dim)">/</span>}
+      {/* Breadcrumb bar: project > folder > file, then view mode, save state, and actions */}
+      <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-(--border-pixel) bg-(--bg) pl-3.5 pr-2.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[12px] text-(--muted)" title={tab.path}>
+          {projectName && (
+            <>
+              <span className="shrink-0 text-(--muted)">{projectName}</span>
+              <span className="shrink-0 text-(--dim)">›</span>
+            </>
+          )}
+          {folders.map((folder, idx) => (
+            <span key={`${folder}-${idx}`} className="flex min-w-0 shrink items-center gap-1.5">
+              <span className="truncate">{folder}</span>
+              <span className="shrink-0 text-(--dim)">›</span>
+            </span>
+          ))}
+          <FileIcon name={baseName(tab.path)} className="!size-3.5 shrink-0" />
           <span className="shrink-0 font-medium text-(--cream)">{baseName(tab.path)}</span>
         </span>
 
@@ -305,10 +327,10 @@ function FileEditor({ tab }: { tab: EditorTab }) {
         {hasPreview && (
           <div className="cc-seg" role="group" aria-label="File view mode">
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
-              {kind === "json" ? "Viewer" : "Preview"}
+              {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </button>
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
-              {kind === "json" ? "Text" : editable ? "Edit" : "Source"}
+              {kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
             </button>
           </div>
         )}
@@ -386,6 +408,10 @@ function FileEditor({ tab }: { tab: EditorTab }) {
           <MarkdownPreview source={tab.content} mdx={kind === "mdx"} />
         ) : preview && kind === "mermaid" ? (
           <MermaidDiagram code={tab.content} variant="standalone" />
+        ) : preview && kind === "jsonl" ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <JsonlViewer source={tab.content} />
+          </div>
         ) : preview && kind === "json" ? (
           <JsonViewer source={tab.content} editable={editable} onChange={(val) => edit(tab.path, val)} />
         ) : preview && (kind === "webpage" || kind === "svg") ? (

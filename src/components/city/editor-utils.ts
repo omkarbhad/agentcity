@@ -5,6 +5,7 @@ export type FileKind =
   | "mdx"
   | "mermaid"
   | "json"
+  | "jsonl"
   | "webpage"
   | "svg"
   | "video"
@@ -27,6 +28,9 @@ export function getFileKind(path: string): FileKind {
     case "jsonc":
     case "webmanifest":
       return "json"
+    case "jsonl":
+    case "ndjson":
+      return "jsonl"
     case "html":
     case "htm":
       return "webpage"
@@ -70,6 +74,7 @@ export function hasPreviewMode(kind: FileKind): boolean {
     kind === "mdx" ||
     kind === "mermaid" ||
     kind === "json" ||
+    kind === "jsonl" ||
     kind === "webpage" ||
     kind === "svg"
   )
@@ -81,7 +86,7 @@ export function getLang(path: string): string {
     ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
     py: "python", rs: "rust", go: "go", java: "java", c: "c", cpp: "cpp",
     h: "c", hpp: "cpp", cu: "cpp", cuh: "cpp", ptx: "asm", ll: "llvm",
-    hlsl: "glsl", wgsl: "glsl", css: "css", scss: "css", html: "html", json: "json",
+    hlsl: "glsl", wgsl: "glsl", css: "css", scss: "css", html: "html", json: "json", jsonl: "json", ndjson: "json",
     md: "markdown", mdx: "mdx", mmd: "mermaid", mermaid: "mermaid", yaml: "yaml", yml: "yaml", toml: "toml", sh: "bash",
     zsh: "bash", rb: "ruby", php: "php", swift: "swift", kt: "kotlin",
   }

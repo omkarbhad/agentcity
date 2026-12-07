@@ -84,11 +84,29 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenUiThreadRecord {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// Older versions stored the token here, in plain text.
 const LEGACY_TOKEN_KEY: &str = "github_token";
 
 fn github_keychain_entry() -> Option<keyring::Entry> {
     keyring::Entry::new("com.codecity.desktop", "github").ok()
+}
+
+fn thesys_keychain_entry() -> Option<keyring::Entry> {
+    keyring::Entry::new("com.codecity.desktop", "thesys_api_key").ok()
+}
+
+fn direct_keychain_entry() -> Option<keyring::Entry> {
+    keyring::Entry::new("com.codecity.desktop", "openui_direct_api_key").ok()
 }
 
 /// Connection settings that SQLite does not persist in the file.
@@ -229,6 +247,28 @@ impl Database {
                 ON security_findings(scan_id);
             CREATE INDEX IF NOT EXISTS idx_security_findings_project_severity
                 ON security_findings(project_id, severity);
+
+            CREATE TABLE IF NOT EXISTS openui_threads (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS openui_messages (
+                id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES openui_threads(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_openui_threads_project
+                ON openui_threads(project_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_openui_messages_thread
+                ON openui_messages(thread_id, seq ASC);
             ",
         )?;
         Self::add_column_if_missing(&conn, "projects", "progress", "REAL NOT NULL DEFAULT 0")?;
@@ -587,6 +627,266 @@ impl Database {
             }
         }
         self.delete_setting(LEGACY_TOKEN_KEY)
+    }
+
+    /// Thesys OpenUI Gateway API key — stored in the OS keychain, or read from
+    /// the `THESYS_API_KEY` environment variable. Never returned to the WebView.
+    pub fn thesys_api_key(&self) -> Option<String> {
+        if let Some(key) = thesys_keychain_entry()
+            .and_then(|entry| entry.get_password().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(key);
+        }
+        std::env::var("THESYS_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn thesys_key_source(&self) -> &'static str {
+        if thesys_keychain_entry()
+            .and_then(|entry| entry.get_password().ok())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            return "keychain";
+        }
+        if std::env::var("THESYS_API_KEY")
+            .ok()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+        {
+            return "env";
+        }
+        "none"
+    }
+
+    pub fn set_thesys_api_key(&self, key: &str) -> Result<(), String> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return Err("API key cannot be empty".to_string());
+        }
+        thesys_keychain_entry()
+            .ok_or_else(|| "Keychain is unavailable".to_string())?
+            .set_password(trimmed)
+            .map_err(|e| format!("Could not save the OpenUI Gateway key to the keychain: {e}"))
+    }
+
+    pub fn clear_thesys_api_key(&self) -> Result<(), String> {
+        if let Some(entry) = thesys_keychain_entry() {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(format!("Could not remove the OpenUI Gateway key: {e}")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Direct provider API key (Gemini / DashScope Qwen / custom OpenAI-compatible).
+    /// Optional for local servers (llama-server, Ollama, LM Studio). Never returned to WebView.
+    pub fn direct_api_key(&self, base_url: &str) -> Option<String> {
+        if let Some(key) = direct_keychain_entry()
+            .and_then(|entry| entry.get_password().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(key);
+        }
+        let lower = base_url.to_lowercase();
+        let env_candidates: &[&str] = if lower.contains("generativelanguage.googleapis.com") {
+            &["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+        } else if lower.contains("dashscope") {
+            &["DASHSCOPE_API_KEY", "QWEN_API_KEY"]
+        } else {
+            &["QWEN_API_KEY", "DASHSCOPE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+        };
+        for var in env_candidates {
+            if let Ok(val) = std::env::var(var) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn set_direct_api_key(&self, key: &str) -> Result<(), String> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return self.clear_direct_api_key();
+        }
+        direct_keychain_entry()
+            .ok_or_else(|| "Keychain is unavailable".to_string())?
+            .set_password(trimmed)
+            .map_err(|e| format!("Could not save API key to the keychain: {e}"))
+    }
+
+    pub fn clear_direct_api_key(&self) -> Result<(), String> {
+        if let Some(entry) = direct_keychain_entry() {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(e) => return Err(format!("Could not remove the API key: {e}")),
+            }
+        }
+        Ok(())
+    }
+
+    pub fn list_openui_threads(&self, project_id: &str) -> Result<Vec<OpenUiThreadRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, project_id, title, created_at, updated_at
+                 FROM openui_threads
+                 WHERE project_id = ?1
+                 ORDER BY updated_at DESC, created_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id], |r| {
+                Ok(OpenUiThreadRecord {
+                    id: r.get(0)?,
+                    project_id: r.get(1)?,
+                    title: r.get(2)?,
+                    created_at: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_openui_thread(
+        &self,
+        project_id: &str,
+        title: &str,
+    ) -> Result<OpenUiThreadRecord, String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let clean_title = title.trim();
+        let title_str = if clean_title.is_empty() {
+            "New thread"
+        } else {
+            clean_title
+        };
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO openui_threads (id, project_id, title, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![id, project_id, title_str, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(OpenUiThreadRecord {
+            id,
+            project_id: project_id.to_string(),
+            title: title_str.to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn update_openui_thread(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<OpenUiThreadRecord, String> {
+        let now = chrono::Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE openui_threads SET title = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, title.trim(), now],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id, project_id, title, created_at, updated_at FROM openui_threads WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok(OpenUiThreadRecord {
+                    id: r.get(0)?,
+                    project_id: r.get(1)?,
+                    title: r.get(2)?,
+                    created_at: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            },
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn delete_openui_thread(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM openui_threads WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_openui_messages(&self, thread_id: &str) -> Result<Vec<serde_json::Value>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT payload_json FROM openui_messages
+                 WHERE thread_id = ?1
+                 ORDER BY seq ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![thread_id], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let raw = row.map_err(|e| e.to_string())?;
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                out.push(val);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn append_openui_messages(
+        &self,
+        thread_id: &str,
+        messages: &[serde_json::Value],
+    ) -> Result<(), String> {
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let next_seq: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM openui_messages WHERE thread_id = ?1",
+                params![thread_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        for (idx, msg) in messages.iter().enumerate() {
+            let id = uuid::Uuid::new_v4().to_string();
+            let role = msg
+                .get("role")
+                .and_then(|v| v.as_str())
+                .unwrap_or("assistant");
+            let payload = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO openui_messages (id, thread_id, seq, role, payload_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, thread_id, next_seq + idx as i64, role, payload, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute(
+            "UPDATE openui_threads SET updated_at = ?2 WHERE id = ?1",
+            params![thread_id, now],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {

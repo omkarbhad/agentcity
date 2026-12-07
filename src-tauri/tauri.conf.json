@@ -89,6 +89,8 @@
         "ext": [
           "json",
           "jsonc",
+          "jsonl",
+          "ndjson",
           "html",
           "htm",
           "svg",
@@ -149,7 +151,7 @@
   },
   "plugins": {
     "shell": {
-      "open": "^https://github\\.com/.*"
+      "open": "^https://.*"
     },
     "updater": {
       "endpoints": [

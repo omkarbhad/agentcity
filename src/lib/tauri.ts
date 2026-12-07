@@ -391,3 +391,114 @@ export async function getSecurityScan(projectId: string): Promise<SecurityScanRe
   )
 }
 
+// ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
+
+export interface OpenUiModelOption {
+  id: string
+  label: string
+  provider: string
+}
+
+export interface OpenUiStatus {
+  configured: boolean
+  provider: "demo" | "direct" | "gateway"
+  baseUrl: string
+  model: string
+  hasGatewayKey: boolean
+  hasDirectKey: boolean
+  keySource: "keychain" | "env" | "none"
+  defaultModel: string
+  models: OpenUiModelOption[]
+}
+
+export interface OpenUiThreadRecord {
+  id: string
+  projectId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+}
+
+export async function getOpenUiStatus(): Promise<OpenUiStatus> {
+  return rpc<OpenUiStatus>("openui.status").catch(
+    emptyWhenBackendUnavailable<OpenUiStatus>({
+      configured: false,
+      provider: "direct",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      model: "qwen2.5-coder",
+      hasGatewayKey: false,
+      hasDirectKey: false,
+      keySource: "none",
+      defaultModel: "openai/gpt-5",
+      models: [
+        { id: "openai/gpt-5", label: "GPT-5", provider: "OpenAI" },
+        { id: "anthropic/claude-sonnet-4-5", label: "Claude Sonnet 4.5", provider: "Anthropic" },
+      ],
+    })
+  )
+}
+
+export async function setOpenUiConfig(params: {
+  provider: "demo" | "direct" | "gateway"
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+}): Promise<{ ok: boolean }> {
+  return rpc<{ ok: boolean }>("openui.setConfig", params)
+}
+
+export async function discoverOpenUiModels(
+  baseUrl: string,
+  apiKey?: string
+): Promise<{ models: string[] }> {
+  return rpc<{ models: string[] }>("openui.discoverModels", { baseUrl, apiKey })
+}
+
+export async function setOpenUiApiKey(apiKey: string): Promise<{ configured: boolean; keySource: string }> {
+  return rpc<{ configured: boolean; keySource: string }>("openui.setKey", { apiKey })
+}
+
+export async function clearOpenUiApiKey(): Promise<{ configured: boolean; keySource: string }> {
+  return rpc<{ configured: boolean; keySource: string }>("openui.clearKey")
+}
+
+export async function listOpenUiThreads(projectId: string): Promise<OpenUiThreadRecord[]> {
+  return rpc<OpenUiThreadRecord[]>("openui.threads.list", { projectId }).catch(
+    emptyWhenBackendUnavailable([])
+  )
+}
+
+export async function createOpenUiThread(projectId: string, title: string): Promise<OpenUiThreadRecord> {
+  return rpc<OpenUiThreadRecord>("openui.threads.create", { projectId, title })
+}
+
+export async function updateOpenUiThread(threadId: string, title: string): Promise<OpenUiThreadRecord> {
+  return rpc<OpenUiThreadRecord>("openui.threads.update", { threadId, title })
+}
+
+export async function deleteOpenUiThread(threadId: string): Promise<void> {
+  await rpc<null>("openui.threads.delete", { threadId })
+}
+
+export async function getOpenUiMessages(threadId: string): Promise<unknown[]> {
+  return rpc<unknown[]>("openui.threads.messages", { threadId }).catch(
+    emptyWhenBackendUnavailable([])
+  )
+}
+
+export async function startOpenUiChat(params: {
+  requestId: string
+  projectId: string
+  threadId: string
+  model: string
+  userMessage: unknown
+}): Promise<{ started: boolean }> {
+  return rpc<{ started: boolean }>("openui.chat", params)
+}
+
+export async function cancelOpenUiChat(requestId: string): Promise<{ cancelled: boolean }> {
+  return rpc<{ cancelled: boolean }>("openui.cancel", { requestId }).catch(
+    emptyWhenBackendUnavailable({ cancelled: false })
+  )
+}
+

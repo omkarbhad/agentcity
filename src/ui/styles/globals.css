@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@openuidev/react-ui/layered/styles/index.css";
 
 @custom-variant dark (&:is(.dark *));
 @source "../";
@@ -21,27 +22,27 @@
   /* ── Type families ─────────────────────────────────────── */
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
   --font-reading: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono-stack: "SF Mono", var(--font-mono), "DM Mono", ui-monospace, monospace;
+  --font-mono-stack: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* ── Backgrounds ───────────────────────────────────────── */
-  --bg:           #121212;   /* page card */
-  --bg-raised:    #262626;   /* hover and active fills */
-  --bg-card:      #1e1e1e;   /* raised surfaces, segment track */
-  --bg-deep:      #0a0a0a;   /* window frame, sidebar */
-  --bg-on:        #303030;   /* selected segment */
+  --bg:           #131316;   /* main canvas & editor */
+  --bg-raised:    #232329;   /* hover and active fills */
+  --bg-card:      #1a1a1f;   /* raised surfaces, inputs */
+  --bg-deep:      #0e0e10;   /* window chrome, sidebar */
+  --bg-on:        #2c2c34;   /* selected segment/tab */
 
-  /* ── Borders ───────────────────────────────────────────── */
-  --border-pixel:        #262626;
-  --border-light:        #333333;
-  --border-strong:       #0a0a0a;
+  /* ── Borders (delicate hairlines) ──────────────────────── */
+  --border-pixel:        rgba(255, 255, 255, 0.075);
+  --border-light:        rgba(255, 255, 255, 0.13);
+  --border-strong:       #09090b;
 
   /* ── Text ramp (cool neutral, bright → dim) ────────────── */
-  --cream:        #f3f3f3;
-  --cream-dark:   #b4b4b4;
-  --warm:         #d4d4d4;
-  --muted:        #8f8f8f;
-  --dim:          #5f5f5f;
-  --very-dim:     #3a3a3a;
+  --cream:        #ececf0;
+  --cream-dark:   #a6a6b2;
+  --warm:         #d2d2da;
+  --muted:        #787886;
+  --dim:          #52525e;
+  --very-dim:     #32323b;
 
   --fg-1: var(--cream);
   --fg-2: var(--warm);
@@ -112,31 +113,31 @@
    ============================================================ */
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", var(--font-mono), "DM Mono", ui-monospace, monospace;
+  --font-mono: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-background: #121212;
-  --color-foreground: #d4d4d4;
+  --color-background: #131316;
+  --color-foreground: #d2d2da;
 
-  --color-card: #1e1e1e;
-  --color-card-foreground: #f3f3f3;
+  --color-card: #1a1a1f;
+  --color-card-foreground: #ececf0;
 
-  --color-popover: #1e1e1e;
-  --color-popover-foreground: #f3f3f3;
+  --color-popover: #1a1a1f;
+  --color-popover-foreground: #ececf0;
 
   --color-primary: #ef4444;
   --color-primary-foreground: #ffffff;
 
-  --color-secondary: #262626;
-  --color-secondary-foreground: #f3f3f3;
+  --color-secondary: #232329;
+  --color-secondary-foreground: #ececf0;
 
-  --color-muted: #1e1e1e;
-  --color-muted-foreground: #8f8f8f;
+  --color-muted: #1a1a1f;
+  --color-muted-foreground: #787886;
 
-  --color-accent: #262626;
-  --color-accent-foreground: #f3f3f3;
+  --color-accent: #232329;
+  --color-accent-foreground: #ececf0;
 
-  --color-border: #262626;
-  --color-input: #333333;
+  --color-border: rgba(255, 255, 255, 0.075);
+  --color-input: rgba(255, 255, 255, 0.13);
   --color-ring: #ef4444;
 
   --color-destructive: #ff3d8a;
@@ -176,17 +177,18 @@
     @apply bg-background text-foreground;
     background: var(--bg);
     font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
-  ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--cream); }
-
-  /* Block style: every control is a soft-cornered block. */
-  :where(button, input, select, textarea, kbd, [role="button"]) { border-radius: var(--r); }
+  ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--cream); }
 
   /* Keyboard focus is always visible. Components that draw their own
      focus ring (outline-none + ring) keep it: utilities beat this layer. */
   :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--cream) 55%, transparent);
+    outline: 1.5px solid color-mix(in srgb, var(--cream) 45%, transparent);
     outline-offset: 2px;
   }
 }
@@ -202,10 +204,9 @@
 }
 
 /* Segmented toggle (view, layout and mode switches).
-   Mark the active button with aria-pressed="true".
-   Block style: a recessed track holding solid blocks. */
+   Mark the active button with aria-pressed="true". */
 .cc-seg {
-  display: flex;
+  display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   gap: 2px;
@@ -215,25 +216,29 @@
   background: var(--bg-deep);
 }
 .cc-seg-btn {
-  display: flex;
+  display: inline-flex;
   height: 1.625rem;
   align-items: center;
   gap: 0.375rem;
   padding-inline: 0.625rem;
   border-radius: 6px;
   font-family: var(--font-display);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted);
   cursor: pointer;
-  transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease);
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), box-shadow 140ms var(--ease);
 }
 .cc-seg-btn:hover { color: var(--cream); }
-.cc-seg-btn:active { transform: translateY(1px); }
-/* Selected: a crisp elevated block, never noisy. */
-.cc-seg-btn[aria-pressed="true"] { background: var(--bg-raised); color: var(--cream); }
+.cc-seg-btn:active { transform: translateY(0.5px); }
+/* Selected: crisp elevated segment with subtle top highlight. */
+.cc-seg-btn[aria-pressed="true"] {
+  background: var(--bg-on);
+  color: var(--cream);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.28);
+}
 .cc-seg-btn:focus-visible { outline-offset: -2px; }
-.cc-seg-btn svg { width: 0.9375rem; height: 0.9375rem; }
+.cc-seg-btn svg { width: 0.875rem; height: 0.875rem; }
 
 /* ── Animations ── */
 @keyframes fade-in {
@@ -266,23 +271,43 @@
   .cc-drill-in { animation: none; }
 }
 
-/* ── Scrollbar styling ── */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: var(--bg-deep); }
+/* ── Scrollbar styling (minimal overlay-like hairlines, transparent track) ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+}
+:root[data-theme="light"] * {
+  scrollbar-color: rgba(15, 15, 20, 0.12) transparent;
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: var(--border-light);
+  background: rgba(255, 255, 255, 0.09);
   border-radius: 999px;
 }
-::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+::-webkit-scrollbar-thumb:active { background: rgba(255, 255, 255, 0.3); }
 
-/* Thin scrollbar for panels */
-.scroll-thin::-webkit-scrollbar { width: 4px; }
+:root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 15, 20, 0.11);
+}
+:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 15, 20, 0.24);
+}
+
+/* Ultra-thin scrollbar for dense sidebars */
+.scroll-thin::-webkit-scrollbar { width: 4px; height: 4px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: var(--border-light);
+  background: rgba(255, 255, 255, 0.07);
   border-radius: 999px;
 }
-.scroll-thin::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+.scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
+.scroll-thin::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.26); }
+:root[data-theme="light"] .scroll-thin::-webkit-scrollbar-thumb { background: rgba(15, 15, 20, 0.08); }
+:root[data-theme="light"] .scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(15, 15, 20, 0.18); }
 
 /* ============================================================
    Block utilities (class names kept from the pixel theme)
@@ -321,13 +346,13 @@
    Sidebar — pixel theme bridge
    ============================================================ */
 :root {
-  --sidebar: #0a0a0a;
-  --sidebar-foreground: #f3f3f3;
+  --sidebar: #0e0e10;
+  --sidebar-foreground: #ececf0;
   --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #262626;
-  --sidebar-accent-foreground: #f3f3f3;
-  --sidebar-border: #262626;
+  --sidebar-accent: #232329;
+  --sidebar-accent-foreground: #ececf0;
+  --sidebar-border: rgba(255, 255, 255, 0.075);
   --sidebar-ring: #ef4444;
 }
 
@@ -343,13 +368,13 @@
 }
 
 .dark {
-  --sidebar: #0a0a0a;
-  --sidebar-foreground: #f3f3f3;
+  --sidebar: #0e0e10;
+  --sidebar-foreground: #ececf0;
   --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #262626;
-  --sidebar-accent-foreground: #f3f3f3;
-  --sidebar-border: #262626;
+  --sidebar-accent: #232329;
+  --sidebar-accent-foreground: #ececf0;
+  --sidebar-border: rgba(255, 255, 255, 0.075);
   --sidebar-ring: #ef4444;
 }
 
@@ -372,15 +397,15 @@
    (set by ThemeApplier as <html data-theme="light">)
    ============================================================ */
 :root[data-theme="light"] {
-  --bg:           #ffffff;   /* page card */
-  --bg-raised:    #e4e4e7;   /* hover and active fills */
-  --bg-card:      #ececee;   /* raised surfaces, segment track */
-  --bg-deep:      #f5f5f6;   /* window frame, sidebar */
-  --bg-on:        #ffffff;   /* selected segment */
+  --bg:           #ffffff;   /* main canvas & editor */
+  --bg-raised:    #eaecef;   /* hover and active fills */
+  --bg-card:      #f4f4f6;   /* subtle cards, inputs, pills */
+  --bg-deep:      #f8f8fa;   /* sidebar, titlebar */
+  --bg-on:        #ffffff;   /* selected segment/tab */
 
-  --border-pixel: #e5e5e7;
-  --border-light: #d6d6da;
-  --border-strong:#f5f5f6;
+  --border-pixel: rgba(15, 15, 20, 0.08);
+  --border-light: rgba(15, 15, 20, 0.14);
+  --border-strong:#f8f8fa;
 
   --cream:        #111113;
   --cream-dark:   #4a4a50;
@@ -432,25 +457,29 @@
   --color-input: #d6d6da;
   --color-destructive: #d1245f;
 
-  --sidebar: #f5f5f6;
+  --sidebar: #f8f8fa;
   --sidebar-foreground: #111113;
-  --sidebar-accent: #e4e4e7;
+  --sidebar-accent: #eaecef;
   --sidebar-accent-foreground: #111113;
-  --sidebar-border: #e5e5e7;
+  --sidebar-border: rgba(15, 15, 20, 0.08);
 
-  --syn-keyword:  #8839ef;
-  --syn-string:   #2f8a1c;
-  --syn-number:   #d35400;
-  --syn-comment:  #9a9aa2;
-  --syn-function: #1e66f5;
-  --syn-type:     #b7791f;
-  --syn-property: #0b84b8;
-  --syn-tag:      #c4264b;
+  --syn-keyword:  #7c3aed;
+  --syn-string:   #15803d;
+  --syn-number:   #c2410c;
+  --syn-comment:  #8a8a96;
+  --syn-function: #2563eb;
+  --syn-type:     #a16207;
+  --syn-property: #0369a1;
+  --syn-tag:      #be123c;
 
   color-scheme: light;
 }
 /* A selected pill on a light track needs a lift to read as raised. */
-:root[data-theme="light"] .cc-seg-btn[aria-pressed="true"] { box-shadow: 0 1px 2px rgba(16, 16, 24, 0.1); }
+:root[data-theme="light"] .cc-seg-btn[aria-pressed="true"] {
+  background: #ffffff;
+  color: #111113;
+  box-shadow: 0 1px 2px rgba(15, 15, 20, 0.08), 0 0 0 1px rgba(15, 15, 20, 0.05);
+}
 
 /* Light mode: lime fails as text on white (1.4:1), so primary-coloured text uses the dark lime. */
 :root[data-theme="light"] .text-primary {
@@ -471,4 +500,42 @@
   padding: 0;
   color: inherit;
   font-size: inherit;
+}
+
+/* ── Scoped OpenUI AgentInterface overrides for CodeCity side panel ── */
+.cc-openui-shell .openui-agent-container {
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+}
+.cc-openui-docked .openui-agent-container {
+  padding: 0 !important;
+  gap: 0 !important;
+}
+.cc-openui-docked .openui-agent-sidebar-container {
+  display: none !important;
+}
+.cc-openui-docked .openui-agent-thread-container,
+.cc-openui-docked .openui-agent-main-container,
+.cc-openui-docked .openui-agent-content-container {
+  min-width: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen {
+  padding-inline: 16px !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen__header {
+  max-width: 100% !important;
+}
+.cc-openui-docked .openui-agent-welcome-glow {
+  max-width: 100% !important;
+}
+.cc-openui-docked .openui-agent-welcome-screen__desktop-starters {
+  flex-wrap: wrap !important;
+  justify-content: center !important;
 }

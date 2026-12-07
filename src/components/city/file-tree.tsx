@@ -5,6 +5,8 @@ import { ChevronDownIcon, ChevronRightIcon, FileSearchIcon, EyeIcon, EyeOffIcon 
 import { AppIcon } from "@/components/ui/app-icon"
 import { FileIcon } from "./file-icons"
 import { FileContextMenu } from "./editor-pane"
+import { useEditorStore } from "./use-editor-store"
+import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
 import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden as isStorePathHidden, useCityStore } from "./use-city-store"
@@ -13,6 +15,8 @@ import { getExtension } from "./extension-filter"
 interface FileTreeProps {
   snapshot: CitySnapshot
   selectionSnapshot?: CitySnapshot
+  /** Repository URL or local path used to lazily expand heavy directories on click. */
+  repoUrl?: string
   /** When set, only files whose path contains this text are listed (the Search panel). */
   filterQuery?: string
 }
@@ -27,7 +31,12 @@ interface TreeNode {
   fileCount: number
 }
 
-function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filterQuery = ""): TreeNode {
+function buildTree(
+  snapshot: CitySnapshot,
+  hiddenExtensions: Set<string>,
+  filterQuery = "",
+  lazyEntries: OpenedTreeEntry[] = []
+): TreeNode {
   const needle = filterQuery.trim().toLowerCase()
   const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0 }
 
@@ -41,10 +50,18 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
   // Every node by its path, so each path segment is a map lookup, not a scan of siblings.
   const nodesByPath = new Map<string, TreeNode>()
 
-  const entries =
+  const baseEntries =
     snapshot.sourceTree && snapshot.sourceTree.length > 0
       ? snapshot.sourceTree
       : snapshot.files.map((file) => ({ path: file.path, isFile: true, parsed: true }))
+
+  const entries =
+    lazyEntries.length > 0
+      ? [
+          ...baseEntries,
+          ...lazyEntries.map((e) => ({ path: e.path, isFile: e.isFile, parsed: false })),
+        ]
+      : baseEntries
 
   for (const entry of entries) {
     if (entry.isFile && hiddenExtensions.has(getExtension(entry.path))) {
@@ -88,8 +105,8 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
   function sortAndCount(node: TreeNode): number {
     if (node.isFile) {
       node.parsed = parsedPaths.has(node.path) || node.parsed
-      node.fileCount = node.parsed ? 1 : 0
-      return node.fileCount
+      node.fileCount = 1
+      return 1
     }
     node.children.sort((a, b) => {
       if (a.isFile !== b.isFile) return a.isFile ? 1 : -1
@@ -105,15 +122,18 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
   }
   sortAndCount(root)
 
-  function pruneEmptyFolders(node: TreeNode): boolean {
-    if (node.isFile) return true
-
-    node.children = node.children.filter(pruneEmptyFolders)
-    node.fileCount = node.children.reduce((total, child) => total + child.fileCount, 0)
-    node.parsed = node.fileCount > 0
-    return node.children.length > 0
+  // Only prune empty folders when filtering by search query or hidden extensions;
+  // otherwise keep every folder (including lazy-loaded folders like node_modules/.git) visible.
+  if (needle || hiddenExtensions.size > 0) {
+    function pruneEmptyFolders(node: TreeNode): boolean {
+      if (node.isFile) return true
+      node.children = node.children.filter(pruneEmptyFolders)
+      node.fileCount = node.children.reduce((total, child) => total + child.fileCount, 0)
+      node.parsed = node.fileCount > 0
+      return node.children.length > 0
+    }
+    pruneEmptyFolders(root)
   }
-  pruneEmptyFolders(root)
 
   return root
 }
@@ -171,15 +191,16 @@ const TreeNodeItem = memo(function TreeNodeItem({
 }) {
   // Boolean selectors: a selection or visibility change re-renders only the rows it affects.
   const isSelected = useCityStore((s) => s.selectedFile === node.path)
+  const isActiveTab = useEditorStore((s) => s.active === node.path)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const isPathHidden = useCityStore((s) => isStorePathHidden(node.path, s.hiddenPaths))
   const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
   const isExpanded = expandedFolders.has(node.path)
   const isHidden = isPathHidden
-  const isUnparsed = !node.parsed
   const selectableIndex = node.isFile ? selectableFiles.get(node.path) : undefined
-  const isSelectable = selectableIndex !== undefined && !isHidden
+  const isInCity = selectableIndex !== undefined && !isHidden
+  const isHighlighted = isSelected || isActiveTab
 
   // Highlight search matches
   const isMatch = searchQuery && node.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -192,13 +213,11 @@ const TreeNodeItem = memo(function TreeNodeItem({
     return (
       <FileContextMenu path={node.path} isFile>
       <div
-        className={`group relative mx-1.5 flex h-7 select-none items-center rounded-md pr-2 text-[12px] transition-colors ${isSelectable ? "cursor-pointer" : "cursor-default"} ${
-          isSelected
+        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] transition-colors ${
+          isHighlighted
             ? "bg-(--bg-on) text-(--cream) shadow-[inset_0_0_0_1px_var(--border-light)]"
             : isHidden
               ? "text-(--muted)"
-              : isUnparsed
-                ? "text-(--muted)"
               : isMatch
                 ? "bg-[color-mix(in_srgb,var(--lime)_6%,transparent)] text-primary"
                 : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
@@ -206,26 +225,27 @@ const TreeNodeItem = memo(function TreeNodeItem({
         style={{ paddingLeft: indent }}
         role="treeitem"
         tabIndex={0}
-        aria-selected={isSelected}
-        aria-disabled={!isSelectable || undefined}
+        aria-selected={isHighlighted}
         title={node.path}
         data-file-path={node.path}
-        data-selected-file={isSelected ? "true" : undefined}
+        data-selected-file={isHighlighted ? "true" : undefined}
         onClick={() => {
-          if (isSelectable) selectFile(node.path, selectableIndex)
+          if (isInCity) selectFile(node.path, selectableIndex)
+          else openCodeViewer(node.path)
         }}
         onDoubleClick={() => {
-          if (isSelectable) openCodeViewer(node.path)
+          openCodeViewer(node.path)
         }}
         onKeyDown={(e) => {
-          if (e.target !== e.currentTarget || !isSelectable) return
+          if (e.target !== e.currentTarget) return
           if (e.key === "Enter") {
             e.preventDefault()
-            if (isSelected) openCodeViewer(node.path)
-            else selectFile(node.path, selectableIndex)
+            if (isInCity && !isSelected) selectFile(node.path, selectableIndex)
+            else openCodeViewer(node.path)
           } else if (e.key === " ") {
             e.preventDefault()
-            selectFile(node.path, selectableIndex)
+            if (isInCity) selectFile(node.path, selectableIndex)
+            else openCodeViewer(node.path)
           }
         }}
       >
@@ -234,14 +254,9 @@ const TreeNodeItem = memo(function TreeNodeItem({
         <FileIcon
           name={node.name}
           color={node.districtColor}
-          className={`mr-1.5 ${isHidden ? "opacity-30" : isUnparsed ? "opacity-35 grayscale" : ""}`}
+          className={`mr-1.5 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
-        {isUnparsed && !isHidden && (
-          <span className="ml-1 shrink-0 rounded-full bg-(--bg-card) px-1.5 py-px text-[11px] text-(--muted) rounded-md">
-            skip
-          </span>
-        )}
         <button
           type="button"
           onClick={(event) => {
@@ -266,8 +281,6 @@ const TreeNodeItem = memo(function TreeNodeItem({
         className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] transition-colors ${
           isHidden
             ? "text-(--muted)"
-            : isUnparsed
-              ? "text-(--muted)"
             : isMatch
               ? "text-primary"
               : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
@@ -297,12 +310,14 @@ const TreeNodeItem = memo(function TreeNodeItem({
           name={node.name}
           folder
           expanded={isExpanded}
-          className={`mr-1.5 ${isHidden ? "opacity-30" : isUnparsed ? "opacity-35 grayscale" : ""}`}
+          className={`mr-1.5 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`flex-1 truncate font-semibold ${isHidden ? "line-through" : ""}`}>{node.name}</span>
-        <span className="mr-1 text-[11px] tabular-nums text-(--muted)">
-          {node.fileCount}
-        </span>
+        {node.fileCount > 0 && (
+          <span className="mr-1 text-[11px] tabular-nums text-(--muted)">
+            {node.fileCount}
+          </span>
+        )}
         <button
           type="button"
           onClick={(event) => {
@@ -333,14 +348,25 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 })
 
-export function FileTree({ snapshot, selectionSnapshot = snapshot, filterQuery }: FileTreeProps) {
+export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filterQuery }: FileTreeProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const showAllPaths = useCityStore((s) => s.showAllPaths)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const tree = useMemo(() => buildTree(snapshot, hiddenExtensions, filterQuery), [hiddenExtensions, snapshot, filterQuery])
+  const [lazyEntries, setLazyEntries] = useState<OpenedTreeEntry[]>([])
+  const loadedDirsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    setLazyEntries([])
+    loadedDirsRef.current.clear()
+  }, [snapshot, repoUrl])
+
+  const tree = useMemo(
+    () => buildTree(snapshot, hiddenExtensions, filterQuery, lazyEntries),
+    [hiddenExtensions, snapshot, filterQuery, lazyEntries]
+  )
   const isFiltering = !!filterQuery?.trim()
   const selectableFiles = useMemo(() => {
     const files = new Map<string, number>()
@@ -390,17 +416,33 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, filterQuery }
     }
   }, [searchQuery, allFolderPaths])
 
-  const toggleFolder = useCallback((path: string) => {
-    setExpandedFolders((prev) => {
-      const next = new Set(prev)
-      if (next.has(path)) {
-        next.delete(path)
-      } else {
-        next.add(path)
-      }
-      return next
-    })
-  }, [])
+  const toggleFolder = useCallback(
+    (path: string) => {
+      setExpandedFolders((prev) => {
+        const next = new Set(prev)
+        const opening = !next.has(path)
+        if (opening) {
+          next.add(path)
+          if (repoUrl && !loadedDirsRef.current.has(path)) {
+            loadedDirsRef.current.add(path)
+            void listProjectDir(repoUrl, path)
+              .then((entries) => {
+                if (entries.length > 0) {
+                  setLazyEntries((curr) => [...curr, ...entries])
+                }
+              })
+              .catch(() => {
+                loadedDirsRef.current.delete(path)
+              })
+          }
+        } else {
+          next.delete(path)
+        }
+        return next
+      })
+    },
+    [repoUrl]
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">

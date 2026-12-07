@@ -118,7 +118,7 @@ function AnalyzeContent() {
     <main className="flex min-h-screen items-center justify-center bg-(--bg) px-4">
       <section
         aria-labelledby="analyze-title"
-        className="w-full max-w-md border border-(--border-light) bg-(--bg-card) rounded-md"
+        className="w-full max-w-md rounded-[14px] border border-(--border-pixel) bg-(--bg-card)"
       >
         <header className="flex items-center gap-3 border-b border-(--border-pixel) px-5 py-4">
           <LogoMark className="size-9" />
@@ -198,7 +198,7 @@ function AnalyzeContent() {
             <div className="flex gap-2 border-t border-(--border-pixel) pt-4">
               <Link
                 href="/dashboard"
-                className="flex h-9 flex-1 items-center justify-center gap-2 text-[12px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+                className="flex h-8 flex-1 items-center justify-center gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg) text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream) active:translate-y-px"
               >
                 <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
                 Dashboard
@@ -207,7 +207,7 @@ function AnalyzeContent() {
                 type="button"
                 onClick={handleCancel}
                 disabled={cancelling || !project}
-                className="flex h-9 flex-1 items-center justify-center gap-2 text-[12px] text-(--cream-dark) transition-colors hover:text-(--sev-high) disabled:opacity-50 active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+                className="flex h-8 flex-1 items-center justify-center gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg) text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--sev-high)/40 hover:text-(--sev-high) disabled:opacity-50 active:translate-y-px"
               >
                 <AppIcon icon={SquareIcon} className="size-3.5" />
                 {cancelling ? "Cancelling…" : "Cancel"}

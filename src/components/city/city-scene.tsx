@@ -121,8 +121,15 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
-  // Resolution follows the measured frame rate: full (up to 2x) while smooth, 1x when it struggles
-  const [dpr, setDpr] = useState<number | [number, number]>([1, 2])
+  // Cap resolution at 1.5x for crisp Retina rendering without 4x fragment shader cost.
+  const [dpr, setDpr] = useState<number | [number, number]>([1, 1.5])
+  const [docHidden, setDocHidden] = useState(false)
+  useEffect(() => {
+    const onVis = () => setDocHidden(document.visibilityState === "hidden")
+    onVis()
+    document.addEventListener("visibilitychange", onVis)
+    return () => document.removeEventListener("visibilitychange", onVis)
+  }, [])
   const containerRef = useRef<HTMLDivElement>(null)
   const handleContextLost = useCallback(() => setCanvasKey((k) => k + 1), [])
   const cityBounds = useMemo(() => getCityBounds(snapshot.files), [snapshot.files])
@@ -170,13 +177,14 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
       key={canvasKey}
       gl={{
         antialias: true,
+        powerPreference: "high-performance",
         // Neutral keeps saturated district colours saturated; ACES washed lit walls out to pastel
         toneMapping: THREE.NeutralToneMapping,
         toneMappingExposure: 1.0,
       }}
-      // Continuous while visible: beacons, selection ring, pipe particles and damping all animate every frame
-      frameloop={paused ? "never" : "always"}
-      shadows="percentage"
+      // Pause WebGL completely when covered by an editor tab or when window is hidden.
+      frameloop={paused || docHidden ? "never" : "always"}
+      shadows
       dpr={dpr}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
       style={{ width: "100%", height: "100%" }}
@@ -184,7 +192,7 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
     >
       <ContextLossHandler onLost={handleContextLost} />
       <color attach="background" args={[look.fog]} />
-      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 2])} flipflops={3} onFallback={() => setDpr(1)} />
+      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 1.5])} flipflops={3} onFallback={() => setDpr(1)} />
       <Suspense fallback={null}>
         <Lighting snapshot={snapshot} cityBounds={cityBounds} />
         <Ground snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} />

@@ -274,12 +274,30 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
           )}
 
           {/* Type glyph */}
-          <span className="shrink-0 text-[11px] font-semibold text-(--muted)">
+          <span
+            className={cn(
+              "shrink-0 text-[11px] font-semibold",
+              t === "object"
+                ? "text-(--syn-keyword)"
+                : t === "array"
+                  ? "text-(--syn-function)"
+                  : "text-(--dim)"
+            )}
+          >
             {t === "object" ? "{}" : t === "array" ? "[]" : "•"}
           </span>
 
           {/* Key name */}
-          <span className="shrink-0 text-(--cream)">
+          <span
+            className={cn(
+              "shrink-0",
+              keyLabel === null
+                ? "font-semibold text-(--cream)"
+                : typeof keyLabel === "number"
+                  ? "text-(--syn-number)"
+                  : "text-(--syn-property)"
+            )}
+          >
             {keyLabel === null ? "JSON" : typeof keyLabel === "number" ? `[${keyLabel}]` : keyLabel}
           </span>
 

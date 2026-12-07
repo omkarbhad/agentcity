@@ -29,6 +29,7 @@ import { editorSyntax } from "@/components/city/editor-pane"
 import { getFileKind, hasPreviewMode, isMediaKind } from "@/components/city/editor-utils"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
+import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
@@ -452,10 +453,10 @@ function FileViewer() {
         {hasPreview && content !== null && (
           <div className="cc-seg" role="group" aria-label="File view mode">
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => setPreview(true)}>
-              {kind === "json" ? "Viewer" : "Preview"}
+              {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </button>
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
-              {kind === "json" ? "Text" : "Source"}
+              {kind === "json" || kind === "jsonl" ? "Text" : "Source"}
             </button>
           </div>
         )}
@@ -602,6 +603,10 @@ function FileViewer() {
             <MarkdownPreview source={content} mdx={kind === "mdx"} />
           ) : kind === "mermaid" && preview ? (
             <MermaidDiagram code={content} variant="standalone" />
+          ) : kind === "jsonl" && preview ? (
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <JsonlViewer source={content} />
+            </div>
           ) : kind === "json" && preview ? (
             <JsonViewer source={content} />
           ) : (kind === "webpage" || kind === "svg") && preview ? (

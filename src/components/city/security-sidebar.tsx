@@ -19,9 +19,9 @@ interface SecuritySidebarProps {
 const SEV_ORDER: Record<Severity, number> = { ERROR: 0, WARNING: 1, INFO: 2 }
 const SEV_LABEL: Record<Severity, string> = { ERROR: "HIGH", WARNING: "MED", INFO: "LOW" }
 const SEV_BG: Record<Severity, string> = {
-  ERROR: "bg-(--sev-high)",
-  WARNING: "bg-(--sev-med)",
-  INFO: "bg-(--sev-low)",
+  ERROR: "border-(--sev-high)/30 bg-(--sev-high)/15 text-(--sev-high)",
+  WARNING: "border-(--sev-med)/30 bg-(--sev-med)/15 text-(--sev-med)",
+  INFO: "border-(--sev-low)/30 bg-(--sev-low)/15 text-(--sev-low)",
 }
 
 function shortRule(ruleId: string): string {
@@ -52,7 +52,7 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
       >
         <span
           className={cn(
-            "flex h-9 w-12 shrink-0 items-center justify-center text-[11px] font-semibold text-primary-foreground",
+            "mt-0.5 flex h-5 w-11 shrink-0 items-center justify-center rounded-md border font-mono text-[10px] font-semibold",
             SEV_BG[finding.severity]
           )}
         >

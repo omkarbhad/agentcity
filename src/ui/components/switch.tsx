@@ -12,14 +12,14 @@ function Switch({
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "peer inline-flex h-[20px] w-[34px] shrink-0 cursor-pointer items-center rounded-full border border-(--border-light) bg-(--bg-deep) p-[2px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent)_50%,transparent)] disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:border-transparent data-[state=checked]:bg-(--accent)",
+        "peer inline-flex h-[20px] w-[36px] shrink-0 cursor-pointer items-center rounded-full bg-(--bg-on) p-[2px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--accent)_50%,transparent)] disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-(--accent)",
         className
       )}
       {...props}
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className="pointer-events-none block size-[14px] rounded-full bg-(--cream) shadow-xs transition-transform duration-150 data-[state=checked]:translate-x-[14px] data-[state=checked]:bg-white data-[state=unchecked]:translate-x-0"
+        className="pointer-events-none block size-[16px] rounded-full bg-white shadow-xs transition-transform duration-150 data-[state=checked]:translate-x-[16px] data-[state=unchecked]:translate-x-0"
       />
     </SwitchPrimitive.Root>
   )
