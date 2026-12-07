@@ -11,6 +11,8 @@ import {
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { SearchField } from "@/components/base/search-field/search-field"
 import { cn } from "@codecity/ui/lib/utils"
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
@@ -345,73 +347,59 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
         ? Object.entries(selectedVal as Record<string, JsonValue>).slice(0, 500)
         : []
 
-  const toolbarBtn =
-    "flex h-6.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg)">
       {/* Top toolbar: search, expand/collapse, format/minify, copy */}
       <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep)/40 px-2.5">
-        <div className="relative flex min-w-[100px] max-w-[210px] flex-1 items-center">
-          <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 size-3.5 text-(--dim)" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search keys or values…"
-            aria-label="Search JSON"
-            className="h-6.5 w-full rounded-[6px] border border-(--border-pixel) bg-(--bg) pr-6 pl-7 text-[12px] text-(--cream) placeholder:text-(--dim) focus:border-(--border-light) focus:outline-none"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              aria-label="Clear search"
-              className="absolute right-1.5 flex size-4 items-center justify-center text-(--muted) hover:text-(--cream)"
-            >
-              <AppIcon icon={XIcon} className="size-3" />
-            </button>
-          )}
-        </div>
+        <SearchField
+          aria-label="Search JSON"
+          placeholder="Search keys or values…"
+          size="small"
+          shape="pill"
+          value={query}
+          onChange={setQuery}
+          className="min-w-[100px] max-w-[210px] flex-1"
+          fieldClassName="!h-7 !text-[11.5px]"
+        />
 
-        <button type="button" onClick={expandOneLevel} className={toolbarBtn}>
+        <BuiButton variant="secondary" size="xs" onClick={expandOneLevel}>
           Expand
-        </button>
-        <button type="button" onClick={collapseAll} className={toolbarBtn}>
+        </BuiButton>
+        <BuiButton variant="secondary" size="xs" onClick={collapseAll}>
           Collapse
-        </button>
+        </BuiButton>
 
         <div className="min-w-0 flex-1" />
 
         {editable && onChange && (
           <>
-            <button
-              type="button"
+            <BuiButton
+              variant="secondary"
+              size="xs"
               onClick={() => onChange(JSON.stringify(rootData, null, 2))}
-              className={toolbarBtn}
               title="Pretty-print with 2 spaces"
             >
               Format
-            </button>
-            <button
-              type="button"
+            </BuiButton>
+            <BuiButton
+              variant="secondary"
+              size="xs"
               onClick={() => onChange(JSON.stringify(rootData))}
-              className={toolbarBtn}
               title="Compact to single line"
             >
               Minify
-            </button>
+            </BuiButton>
           </>
         )}
 
-        <button
-          type="button"
+        <BuiButton
+          variant="secondary"
+          size="xs"
           onClick={() => copy("all", JSON.stringify(rootData, null, 2))}
-          className={toolbarBtn}
         >
           <AppIcon icon={copiedKey === "all" ? CheckIcon : CopyIcon} className="size-3" />
           <span>{copiedKey === "all" ? "Copied" : "Copy JSON"}</span>
-        </button>
+        </BuiButton>
       </div>
 
       {/* Split body: Tree (left) + Name/Value Property Inspector (right) */}

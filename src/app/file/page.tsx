@@ -36,6 +36,10 @@ import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
 import { shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
+import {
   fileViewerHref,
   getOpenedFileTree,
   listOpenedDir,
@@ -451,14 +455,22 @@ function FileViewer() {
         </div>
 
         {hasPreview && content !== null && (
-          <div className="cc-seg" role="group" aria-label="File view mode">
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => setPreview(true)}>
+          <SegmentedControl
+            aria-label="File view mode"
+            variant="solid"
+            selectedKeys={new Set([preview ? "preview" : "source"])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "preview" || first === "source") setPreview(first === "preview")
+            }}
+          >
+            <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
-            </button>
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
+            </SegmentedControlItem>
+            <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Text" : "Source"}
-            </button>
-          </div>
+            </SegmentedControlItem>
+          </SegmentedControl>
         )}
         <ThemeToggle />
         <button

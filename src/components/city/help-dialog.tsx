@@ -1,6 +1,7 @@
 "use client"
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
+import { Kbd } from "@/components/base/kbd/kbd"
 
 // Legend swatches use theme colours (see src/lib/theme.ts).
 const LEGEND_ITEMS = [
@@ -56,7 +57,7 @@ export function HelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
               {SHORTCUTS.map(([key, desc]) => (
                 <div key={key} className="flex items-center gap-2">
-                  <kbd className="min-w-[46px] rounded-[6px] bg-(--bg-raised) px-1.5 py-0.5 text-center font-sans text-[11px] text-(--cream)">{key}</kbd>
+                  <Kbd className="min-w-[46px] justify-center text-[11px]">{key}</Kbd>
                   <span className="text-[12px] text-(--cream-dark)">{desc}</span>
                 </div>
               ))}

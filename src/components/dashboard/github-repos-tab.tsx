@@ -5,6 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { PlusIcon, CircleAlertIcon, ChevronDownIcon, BuildingIcon, CircleCheckIcon, ClockIcon, GithubIcon, LayoutGridIcon, ListIcon, LoaderCircleIcon, LockIcon, RefreshCwIcon, SearchIcon, UserIcon, GlobeIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Input } from "@codecity/ui/components/input"
+import { SearchField } from "@/components/base/search-field/search-field"
+import {
+  SegmentedControl as BuiSegmentedControl,
+  SegmentedControlItem as BuiSegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { Button } from "@codecity/ui/components/button"
 import { enqueueAnalysis, githubStatus, isTauri, listGithubRepos, type GitHubRepoSummary } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -204,56 +209,50 @@ export function GitHubReposTab() {
             onChange={setOwnerFilter}
           />
 
-          <div className="cc-seg">
+          <BuiSegmentedControl
+            aria-label="Sort repositories"
+            variant="solid"
+            selectedKeys={new Set([sort])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (typeof first === "string") setSort(first as SortMode)
+            }}
+          >
             {SORT_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setSort(opt.value)}
-                aria-pressed={sort === opt.value}
-                title={`Sort by ${opt.label === "A-Z" ? "name" : opt.label.toLowerCase()}`}
-                className="cc-seg-btn"
-              >
+              <BuiSegmentedControlItem key={opt.value} id={opt.value} className="h-7 gap-1 px-2 text-[12px]">
                 <AppIcon icon={opt.icon} className="size-3.5" />
                 {opt.label}
-              </button>
+              </BuiSegmentedControlItem>
             ))}
-          </div>
+          </BuiSegmentedControl>
 
-          <div className="relative sm:w-56">
-            <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted)" />
-            <Input
-              type="text"
-              placeholder="search repos, orgs..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search repositories"
-              className="pl-8"
-            />
-          </div>
+          <SearchField
+            aria-label="Search repositories"
+            placeholder="Search repos, orgs…"
+            size="small"
+            shape="pill"
+            value={search}
+            onChange={setSearch}
+            className="sm:w-56"
+            fieldClassName="!h-8 !text-[12.5px]"
+          />
 
-          <div className="cc-seg">
-            <button
-              type="button"
-              onClick={() => setView("grid")}
-              aria-pressed={view === "grid"}
-              aria-label="Grid view"
-              title="Grid view"
-              className="cc-seg-btn"
-            >
+          <BuiSegmentedControl
+            aria-label="Layout"
+            variant="solid"
+            selectedKeys={new Set([view])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "grid" || first === "list") setView(first)
+            }}
+          >
+            <BuiSegmentedControlItem id="grid" className="h-7 px-2.5" aria-label="Grid view">
               <AppIcon icon={LayoutGridIcon} className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setView("list")}
-              aria-pressed={view === "list"}
-              aria-label="List view"
-              title="List view"
-              className="cc-seg-btn"
-            >
+            </BuiSegmentedControlItem>
+            <BuiSegmentedControlItem id="list" className="h-7 px-2.5" aria-label="List view">
               <AppIcon icon={ListIcon} className="size-3.5" />
-            </button>
-          </div>
+            </BuiSegmentedControlItem>
+          </BuiSegmentedControl>
         </div>
       </div>
 
@@ -301,19 +300,21 @@ function SegmentedControl<TValue extends string>({
   onChange: (value: TValue) => void
 }) {
   return (
-    <div className="cc-seg">
+    <BuiSegmentedControl
+      aria-label="Visibility filter"
+      variant="solid"
+      selectedKeys={new Set([value])}
+      onSelectionChange={(keys) => {
+        const first = [...keys][0]
+        if (typeof first === "string") onChange(first as TValue)
+      }}
+    >
       {options.map((filter) => (
-        <button
-          key={filter.value}
-          type="button"
-          onClick={() => onChange(filter.value)}
-          aria-pressed={value === filter.value}
-          className="cc-seg-btn"
-        >
+        <BuiSegmentedControlItem key={filter.value} id={filter.value} className="h-7 px-2.5 text-[12px]">
           {filter.label}
-        </button>
+        </BuiSegmentedControlItem>
       ))}
-    </div>
+    </BuiSegmentedControl>
   )
 }
 

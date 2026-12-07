@@ -909,6 +909,251 @@ pub fn find_project_icon(root: &Path) -> Option<String> {
     None
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub is_repo: bool,
+    pub is_hidden: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseShortcut {
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseDirResult {
+    pub path: String,
+    pub home: String,
+    pub parent: Option<String>,
+    pub shortcuts: Vec<BrowseShortcut>,
+    pub entries: Vec<BrowseEntry>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderEstimate {
+    pub path: String,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub capped: bool,
+    pub is_large: bool,
+    pub reason: Option<String>,
+}
+
+fn canonical_home() -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or_else(|| "Could not locate home directory".to_string())?;
+    home.canonicalize()
+        .map_err(|e| format!("Could not resolve home directory: {e}"))
+}
+
+fn resolve_within_home(raw: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
+    let home = canonical_home()?;
+    let target = match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let ws = home.join("Workspace");
+            if ws.is_dir() {
+                ws
+            } else {
+                home.clone()
+            }
+        }
+    };
+    let canonical = target
+        .canonicalize()
+        .map_err(|e| format!("Could not open {}: {e}", target.display()))?;
+    if !canonical.starts_with(&home) {
+        return Err("Browsing outside your home directory is not allowed.".into());
+    }
+    Ok((home, canonical))
+}
+
+fn looks_like_repo(dir: &Path) -> bool {
+    const MARKERS: &[&str] = &[
+        ".git",
+        "package.json",
+        "Cargo.toml",
+        "pyproject.toml",
+        "go.mod",
+        "pom.xml",
+        "Makefile",
+    ];
+    MARKERS.iter().any(|m| dir.join(m).exists())
+}
+
+/// Browse a local directory inside `$HOME` for the Dashboard File Explorer.
+pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
+    let (home, target) = resolve_within_home(dir)?;
+    if !target.is_dir() {
+        return Err(format!("Not a folder: {}", target.display()));
+    }
+
+    let mut shortcuts = vec![BrowseShortcut {
+        label: "Home".into(),
+        path: home.to_string_lossy().to_string(),
+    }];
+    for (label, sub) in [
+        ("Workspace", "Workspace"),
+        ("Desktop", "Desktop"),
+        ("Documents", "Documents"),
+        ("Downloads", "Downloads"),
+    ] {
+        let candidate = home.join(sub);
+        if candidate.is_dir() {
+            shortcuts.push(BrowseShortcut {
+                label: label.into(),
+                path: candidate.to_string_lossy().to_string(),
+            });
+        }
+    }
+
+    let parent = if target != home {
+        target
+            .parent()
+            .filter(|p| p.starts_with(&home))
+            .map(|p| p.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    let mut entries = Vec::new();
+    let read = std::fs::read_dir(&target)
+        .map_err(|e| format!("Could not read {}: {e}", target.display()))?;
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let is_hidden = name.starts_with('.');
+        let path = entry.path();
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let is_dir = meta.is_dir();
+        let size = if is_dir { 0 } else { meta.len() };
+        let is_repo = is_dir && !is_hidden && looks_like_repo(&path);
+        entries.push(BrowseEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_dir,
+            size,
+            is_repo,
+            is_hidden,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+
+    Ok(BrowseDirResult {
+        path: target.to_string_lossy().to_string(),
+        home: home.to_string_lossy().to_string(),
+        parent,
+        shortcuts,
+        entries,
+    })
+}
+
+/// Fast bounded estimate of a folder's size before analyzing it as a 3D City.
+pub fn estimate_folder_size(dir: &str) -> Result<FolderEstimate, String> {
+    const MAX_FILES_CAP: u64 = 5_000;
+    const LARGE_FILE_THRESHOLD: u64 = 2_500;
+    const LARGE_BYTES_THRESHOLD: u64 = 100 * 1024 * 1024;
+    const TIME_BUDGET_MS: u128 = 250;
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        ".next",
+        ".turbo",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "vendor",
+        "Library",
+        ".Trash",
+    ];
+
+    let (home, target) = resolve_within_home(Some(dir))?;
+    if !target.is_dir() {
+        return Err(format!("Not a folder: {}", target.display()));
+    }
+
+    let is_home = target == home;
+    let started = std::time::Instant::now();
+    let mut queue = std::collections::VecDeque::from([target.clone()]);
+    let mut file_count: u64 = 0;
+    let mut total_bytes: u64 = 0;
+    let mut capped = false;
+
+    while let Some(cur) = queue.pop_front() {
+        if file_count >= MAX_FILES_CAP || started.elapsed().as_millis() >= TIME_BUDGET_MS {
+            capped = true;
+            break;
+        }
+        let Ok(read) = std::fs::read_dir(&cur) else { continue };
+        for entry in read.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else { continue };
+            if ft.is_dir() {
+                if !name_str.starts_with('.') && !SKIP_DIRS.contains(&name_str) {
+                    queue.push_back(entry.path());
+                }
+            } else if ft.is_file() {
+                file_count += 1;
+                if let Ok(meta) = entry.metadata() {
+                    total_bytes = total_bytes.saturating_add(meta.len());
+                }
+                if file_count >= MAX_FILES_CAP {
+                    capped = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let is_large = is_home || capped || file_count >= LARGE_FILE_THRESHOLD || total_bytes >= LARGE_BYTES_THRESHOLD;
+    let reason = if is_home {
+        Some("This is your entire Home folder. Analyzing it as a 3D city will scan many unrelated files and may take a long time.".into())
+    } else if capped || file_count >= LARGE_FILE_THRESHOLD {
+        Some(format!(
+            "This folder contains {}{} files ({:.1} MB). Building a 3D city this large may be slow and use extra memory.",
+            file_count,
+            if capped { "+" } else { "" },
+            total_bytes as f64 / (1024.0 * 1024.0)
+        ))
+    } else if total_bytes >= LARGE_BYTES_THRESHOLD {
+        Some(format!(
+            "This folder is {:.0} MB ({} files). Building a 3D city this large may take a while.",
+            total_bytes as f64 / (1024.0 * 1024.0),
+            file_count
+        ))
+    } else {
+        None
+    };
+
+    Ok(FolderEstimate {
+        path: target.to_string_lossy().to_string(),
+        file_count,
+        total_bytes,
+        capped,
+        is_large,
+        reason,
+    })
+}
+
 /// Whether this OS supports setting CodeCity as the default app for Markdown
 /// files, and whether it is already the default handler.
 #[derive(Debug, serde::Serialize)]

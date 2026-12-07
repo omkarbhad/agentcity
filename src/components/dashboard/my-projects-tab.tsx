@@ -4,11 +4,17 @@ import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { PlusIcon, CircleAlertIcon, TriangleAlertIcon, XIcon, Building2Icon, Trash2Icon, GithubIcon, LayoutGridIcon, ListIcon, LoaderCircleIcon, RefreshCwIcon, CircleStopIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Button } from "@codecity/ui/components/button"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { ProgressBar } from "@/components/base/progress/progress"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { MiniCityPreview } from "@/components/city/mini-city-preview"
 import type { CitySnapshot } from "@/lib/types/city"
 import { getProjectSnapshot, deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
+import { ProjectIcon } from "@/components/project-icon"
 import { fetchProjects, type Project } from "@/lib/projects"
 import { EmptyState } from "@/components/ui/empty-state"
 
@@ -189,6 +195,33 @@ function useSnapshot(projectId: string, enabled: boolean) {
   return { snapshot, loading }
 }
 
+function useNearViewport(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(false)
+
+  useEffect(() => {
+    if (!enabled || near) return
+    const el = ref.current
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: "200px 0px" }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [enabled, near])
+
+  return { ref, near }
+}
+
 function ProjectCard({
   project,
   isQueued,
@@ -208,9 +241,13 @@ function ProjectCard({
   queryClient: ReturnType<typeof useQueryClient>
   view: "grid" | "list"
 }) {
+  // Avoid streaming huge (>15k-file) snapshots over IPC just for a 270px grid thumbnail.
+  const isMegaCity = (project.fileCount ?? 0) > 15_000
+  const wantsPreview = project.status === "COMPLETED" && view === "grid" && !isMegaCity
+  const { ref: cardRef, near } = useNearViewport(wantsPreview)
   const { snapshot, loading: snapshotLoading } = useSnapshot(
     project.id,
-    project.status === "COMPLETED" && view === "grid"
+    wantsPreview && near
   )
   const isProcessing = project.status === "PROCESSING" || project.status === "PENDING"
   const isCompleted = project.status === "COMPLETED"
@@ -265,9 +302,12 @@ function ProjectCard({
     return (
       <div className={`group/row relative grid min-h-12 grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] items-center gap-3 border-b border-(--border-pixel) px-3.5 py-2 transition-colors last:border-b-0 hover:bg-(--bg-card) ${isQueued ? "opacity-70" : ""}`}>
         {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 rounded-[inherit]" />}
-        <div className="min-w-0 truncate text-[13.5px]">
-          <span className="text-(--muted)">{owner}/</span>
-          <span className="font-medium text-(--cream)">{repo}</span>
+        <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
+          <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-5 shrink-0" />
+          <div className="min-w-0 truncate">
+            <span className="text-(--muted)">{owner}/</span>
+            <span className="font-medium text-(--cream)">{repo}</span>
+          </div>
         </div>
         <span className={`text-[12px] ${isFailed ? "text-(--sev-high)" : isActive ? "text-primary" : "text-(--muted)"}`}>
           {isActive ? `${currentProgress}%` : statusWord ?? "Ready"}
@@ -288,7 +328,7 @@ function ProjectCard({
   // Grid card: the picture of the city, its name, one line of facts. A finished
   // city opens when the card is clicked; the other actions show on hover.
   return (
-    <div className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
+    <div ref={cardRef} className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
       {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 z-10 rounded-[16px]" />}
 
       <div
@@ -306,17 +346,31 @@ function ProjectCard({
           </div>
         )}
         {isCompleted && !snapshot && (
-          <div className="absolute inset-0 flex items-center justify-center text-[12px] text-(--muted)">
-            {snapshotLoading ? <AppIcon icon={LoaderCircleIcon} className="size-4 animate-spin" /> : "No preview"}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-4 text-center text-[12px] text-(--muted)">
+            {isMegaCity ? (
+              <>
+                <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-8 rounded-[8px]" />
+                <span className="font-medium text-(--cream-dark)">{formatNumber(project.fileCount ?? 0)} files</span>
+                <span className="text-[11px] text-(--muted)">Large city · preview skipped</span>
+              </>
+            ) : snapshotLoading ? (
+              <AppIcon icon={LoaderCircleIcon} className="size-4 animate-spin" />
+            ) : (
+              "No preview"
+            )}
           </div>
         )}
 
         {isActive && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8">
             <span className="text-[30px] font-semibold leading-none tabular-nums text-(--cream)">{currentProgress}%</span>
-            <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={currentProgress} className="h-1 w-full max-w-[180px] overflow-hidden rounded-full bg-(--bg-raised)">
-              <div className="h-full rounded-full bg-primary transition-[width] duration-700 ease-out" style={{ width: `${currentProgress}%` }} />
-            </div>
+            <ProgressBar
+              aria-label="Analysis progress"
+              value={currentProgress}
+              isIndeterminate={currentProgress <= 0}
+              size="sm"
+              className="w-full max-w-[180px]"
+            />
           </div>
         )}
         {isQueued && <div className="absolute inset-0 flex items-center justify-center text-[12px] text-(--muted)">Waiting for the city being built</div>}
@@ -342,12 +396,14 @@ function ProjectCard({
         </div>
       </div>
 
-      <div className="min-w-0 px-1">
-        <h3 className="truncate text-[14px] leading-tight tracking-[-0.01em]">
-          <span className="text-(--muted)">{owner}/</span>
-          <span className="font-medium text-(--cream)">{repo}</span>
-        </h3>
-        {/* One line of facts, spaced apart rather than punctuated */}
+      <div className="flex min-w-0 items-start gap-2.5 px-1">
+        <ProjectIcon name={repo} repoUrl={project.repoUrl} className="mt-0.5 size-6 shrink-0 rounded-[6px]" />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[14px] leading-tight tracking-[-0.01em]">
+            <span className="text-(--muted)">{owner}/</span>
+            <span className="font-medium text-(--cream)">{repo}</span>
+          </h3>
+          {/* One line of facts, spaced apart rather than punctuated */}
         <p className="mt-1 flex items-center gap-2.5 truncate text-[12px] tabular-nums text-(--muted)">
           {isCompleted && (
             <>
@@ -364,6 +420,7 @@ function ProjectCard({
           {!isCompleted && !isActive && statusWord && <span className={isFailed ? "text-(--sev-high)" : undefined}>{statusWord}</span>}
           <span className="shrink-0">{timeAgo(project.createdAt)}</span>
         </p>
+        </div>
       </div>
     </div>
   )
@@ -458,10 +515,10 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         title="Couldn't load your cities"
         description="The project list didn't load. Your cities are still saved; try again."
         action={
-          <Button onClick={() => refetch()} size="sm" variant="outline" className="h-9 gap-2 px-4 text-[12px] font-medium rounded-full">
+          <BuiButton variant="secondary" size="small" onClick={() => refetch()}>
             <AppIcon icon={RefreshCwIcon} className="size-3.5" />
             Try again
-          </Button>
+          </BuiButton>
         }
       />
     )
@@ -474,14 +531,14 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         title="No cities yet"
         description="Analyze a GitHub repo to generate an interactive 3D city from its codebase."
         action={
-          <Button
+          <BuiButton
+            variant="primary"
+            size="small"
             onClick={() => onCreateCity?.()}
-            size="sm"
-            className="h-9 gap-2 bg-primary px-4 text-[12px] font-medium leading-none text-primary-foreground active:translate-y-px rounded-full hover:brightness-105"
           >
             <AppIcon icon={PlusIcon} className="size-3.5" />
             New city
-          </Button>
+          </BuiButton>
         }
       />
     )
@@ -521,18 +578,26 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
           {totalLines > 0 && <span>{formatNumber(totalLines)} lines of code</span>}
           {processingProjects.length > 0 && <span className="text-primary">{processingProjects.length} building</span>}
         </p>
-        <div className="cc-seg" role="group" aria-label="Layout">
-          <button type="button" onClick={() => setView("grid")} className="cc-seg-btn h-7 px-2.5" title="Grid view" aria-label="Grid view" aria-pressed={view === "grid"}>
-            <AppIcon icon={LayoutGridIcon} active={view === "grid"} />
-          </button>
-          <button type="button" onClick={() => setView("list")} className="cc-seg-btn h-7 px-2.5" title="List view" aria-label="List view" aria-pressed={view === "list"}>
-            <AppIcon icon={ListIcon} active={view === "list"} />
-          </button>
-        </div>
-        <Button onClick={() => onCreateCity?.()} size="sm" className="h-8 gap-1.5 px-3.5 text-[13px]">
+        <SegmentedControl
+          aria-label="Layout"
+          variant="solid"
+          selectedKeys={new Set([view])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "grid" || first === "list") setView(first)
+          }}
+        >
+          <SegmentedControlItem id="grid" className="h-7 px-2.5" aria-label="Grid view">
+            <AppIcon icon={LayoutGridIcon} className="size-3.5" active={view === "grid"} />
+          </SegmentedControlItem>
+          <SegmentedControlItem id="list" className="h-7 px-2.5" aria-label="List view">
+            <AppIcon icon={ListIcon} className="size-3.5" active={view === "list"} />
+          </SegmentedControlItem>
+        </SegmentedControl>
+        <BuiButton variant="primary" size="small" onClick={() => onCreateCity?.()}>
           <AppIcon icon={PlusIcon} className="size-3.5" />
           New city
-        </Button>
+        </BuiButton>
       </div>
 
       {actionError && (

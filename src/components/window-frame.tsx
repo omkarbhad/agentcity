@@ -1,8 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react"
-import { usePathname, useRouter } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
+import { RiHome5Line } from "@remixicon/react"
+import { MoonIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
 import { cn } from "@codecity/ui/lib/utils"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -24,120 +26,22 @@ export function useReserveTrafficLights() {
   return reserve
 }
 
-// Lightweight client navigation stack so Back/Forward accurately reflect availability
-// across Next.js App Router transitions in the Tauri webview.
-const navStack: string[] = []
-let navIndex = -1
-let navPendingDelta = 0
-const navListeners = new Set<() => void>()
-
-function notifyNav() {
-  navListeners.forEach((fn) => fn())
-}
-
-function recordLocation(url: string) {
-  if (navPendingDelta !== 0) {
-    const target = navIndex + navPendingDelta
-    navPendingDelta = 0
-    if (target >= 0 && target < navStack.length) {
-      navIndex = target
-      navStack[navIndex] = url
-      notifyNav()
-      return
-    }
-  }
-  if (navIndex >= 0 && navStack[navIndex] === url) return
-  if (navIndex > 0 && navStack[navIndex - 1] === url) {
-    navIndex -= 1
-    notifyNav()
-    return
-  }
-  if (navIndex + 1 < navStack.length && navStack[navIndex + 1] === url) {
-    navIndex += 1
-    notifyNav()
-    return
-  }
-  navStack.splice(navIndex + 1)
-  navStack.push(url)
-  navIndex = navStack.length - 1
-  notifyNav()
-}
-
-/** Back and forward, for the start of a page card's top bar. */
+/** Home button for the start of a page card's top bar. */
 export function FrameNav({ children }: { children?: ReactNode }) {
-  const router = useRouter()
   const pathname = usePathname()
-  const [, bump] = useState(0)
-
-  useEffect(() => {
-    const listener = () => bump((n) => n + 1)
-    navListeners.add(listener)
-    const current = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : pathname
-    recordLocation(current)
-    const onPop = () => {
-      recordLocation(`${window.location.pathname}${window.location.search}`)
-    }
-    window.addEventListener("popstate", onPop)
-    return () => {
-      navListeners.delete(listener)
-      window.removeEventListener("popstate", onPop)
-    }
-  }, [pathname])
-
-  const canBack = navIndex > 0
-  const canForward = navIndex >= 0 && navIndex < navStack.length - 1
-
-  const goBack = useCallback(() => {
-    if (navIndex <= 0) return
-    navPendingDelta = -1
-    router.back()
-  }, [router])
-
-  const goForward = useCallback(() => {
-    if (navIndex < 0 || navIndex >= navStack.length - 1) return
-    navPendingDelta = 1
-    router.forward()
-  }, [router])
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
-        if (e.key === "[") {
-          e.preventDefault()
-          goBack()
-        } else if (e.key === "]") {
-          e.preventDefault()
-          goForward()
-        }
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [goBack, goForward])
-
+  const isHome = pathname === "/dashboard" || pathname === "/"
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       {children}
-      <button
-        type="button"
-        disabled={!canBack}
-        className={shellIconButton}
-        title="Back (⌘[)"
-        aria-label="Back"
-        onClick={goBack}
+      <Link
+        href="/dashboard"
+        className={cn(shellIconButton, isHome && "text-(--cream)")}
+        title="Home (My cities)"
+        aria-label="Home"
+        aria-current={isHome ? "page" : undefined}
       >
-        <AppIcon icon={ChevronLeftIcon} />
-      </button>
-      <button
-        type="button"
-        disabled={!canForward}
-        className={shellIconButton}
-        title="Forward (⌘])"
-        aria-label="Forward"
-        onClick={goForward}
-      >
-        <AppIcon icon={ChevronRightIcon} />
-      </button>
+        <RiHome5Line className="size-4" />
+      </Link>
     </div>
   )
 }

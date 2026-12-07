@@ -12,7 +12,7 @@ import {
   DialogDescription,
 } from "@codecity/ui/components/dialog"
 import { Input } from "@codecity/ui/components/input"
-import { Button } from "@codecity/ui/components/button"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 import { enqueueAnalysis, isTauri } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
@@ -162,14 +162,15 @@ export function NewAnalysisDialog({
                 />
                 </div>
                 {isTauri() && sourceMode === "local" && !submitting && (
-                  <Button
+                  <BuiButton
                     type="button"
                     variant="secondary"
+                    size="medium"
                     onClick={handleBrowseFolder}
                     className="h-10 shrink-0"
                   >
                     Browse
-                  </Button>
+                  </BuiButton>
                 )}
               </div>
 
@@ -214,29 +215,32 @@ export function NewAnalysisDialog({
             {/* Actions */}
             <div className="flex gap-2 pt-1">
               {!submitting && (
-                <Button
+                <BuiButton
                   type="button"
                   onClick={() => onOpenChange(false)}
                   variant="secondary"
-                  className="h-10 flex-1"
+                  size="medium"
+                  className="flex-1"
                 >
                   Cancel
-                </Button>
+                </BuiButton>
               )}
-              <Button
+              <BuiButton
                 type="submit"
+                variant="primary"
+                size="medium"
                 disabled={submitting}
-                className={`h-10 bg-primary text-[12px] font-semibold text-primary-foreground transition-colors active:translate-y-px rounded-full hover:brightness-105 ${submitting ? "w-full" : "flex-[2]"}`}
+                className={submitting ? "w-full" : "flex-[2]"}
               >
                 {submitting ? (
                   "Queueing…"
                 ) : (
-                  <span className="flex items-center justify-center gap-1.5">
+                  <>
                     {sourceMode === "local" ? <AppIcon icon={FolderOpenIcon} className="size-3.5" /> : <AppIcon icon={GitBranchIcon} className="size-3.5" />}
                     {sourceMode === "local" ? "Analyze folder" : "Start analysis"}
-                  </span>
+                  </>
                 )}
-              </Button>
+              </BuiButton>
             </div>
           </form>
         </div>

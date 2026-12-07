@@ -480,6 +480,39 @@ async fn dispatch_rpc(
                 .and_then(|root| files::find_project_icon(&root));
             to_value(icon)
         }
+        "files.browseDir" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct BrowseParams {
+                path: Option<String>,
+            }
+            let params: BrowseParams = parse_params(params)?;
+            to_value(files::browse_local_dir(params.path.as_deref()).map_err(invalid_params)?)
+        }
+        "files.estimateFolder" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct EstimateParams {
+                path: String,
+            }
+            let params: EstimateParams = parse_params(params)?;
+            to_value(files::estimate_folder_size(&params.path).map_err(invalid_params)?)
+        }
+        "files.openLocalFile" => {
+            let params: OpenedFileParams = parse_params(params)?;
+            let home = dirs::home_dir()
+                .and_then(|h| h.canonicalize().ok())
+                .ok_or_else(|| internal_error("Could not resolve home directory".into()))?;
+            let canonical = Path::new(&params.path)
+                .canonicalize()
+                .map_err(|e| invalid_params(format!("Could not open {}: {e}", params.path)))?;
+            if !canonical.starts_with(&home) || !canonical.is_file() {
+                return Err(invalid_params("File must be a regular file inside your home folder".into()));
+            }
+            let opened = app_handle.state::<files::OpenedFiles>();
+            opened.add(&canonical);
+            to_value(canonical.to_string_lossy().to_string())
+        }
         "projects.get" => {
             let params: IdParams = parse_params(params)?;
             to_value(state.db.get_project(&params.id).ok().flatten())

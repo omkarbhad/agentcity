@@ -33,6 +33,13 @@ import {
 } from "@/lib/tauri"
 import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
+import {
+  RiBuilding2Line,
+  RiFireLine,
+  RiFolderOpenLine,
+  RiGithubLine,
+  RiHistoryLine,
+} from "@remixicon/react"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
@@ -144,6 +151,7 @@ export function AppSidebar({
   }
   const isRepos = pathname.startsWith("/repos") || pathname.startsWith("/explore")
   const isDashboard = pathname.startsWith("/dashboard")
+  const isBrowse = pathname.startsWith("/browse")
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["projects"],
@@ -244,8 +252,20 @@ export function AppSidebar({
                 className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
               >
                 <Link href="/dashboard">
-                  <AppIcon icon={Building2Icon} className="size-[18px]" />
+                  <RiBuilding2Line className="size-[18px] shrink-0" />
                   My cities
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                isActive={isBrowse}
+                className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
+              >
+                <Link href="/browse">
+                  <RiFolderOpenLine className="size-[18px] shrink-0" />
+                  File explorer
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -256,7 +276,7 @@ export function AppSidebar({
                 className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
               >
                 <Link href="/repos">
-                  <AppIcon icon={GithubIcon} className="size-[18px]" />
+                  <RiGithubLine className="size-[18px] shrink-0" />
                   GitHub repos
                 </Link>
               </SidebarMenuButton>
@@ -271,7 +291,7 @@ export function AppSidebar({
         <SidebarGroup className="px-2 pb-2">
           <div className="flex items-center justify-between px-1 mb-1.5">
             <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted)]">
-              <AppIcon icon={ClockIcon} className="size-3.5 text-[var(--muted)]" />
+              <RiHistoryLine className="size-3.5 text-[var(--muted)]" />
               Recent
             </span>
             {activeCount > 0 && (
@@ -312,7 +332,7 @@ export function AppSidebar({
         {trendingRepos.length > 0 && (
           <SidebarGroup className="px-2 pb-2">
             <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] font-medium text-[var(--muted)]">
-              <AppIcon icon={StarIcon} className="size-3.5 text-[var(--sev-med)]" />
+              <RiFireLine className="size-3.5 text-primary" />
               Trending
             </div>
             <div className="space-y-0.5">
@@ -328,11 +348,11 @@ export function AppSidebar({
                     disabled={isQueueing}
                     aria-busy={isQueueing}
                     title={`Build a city from ${repo.full_name}`}
-                    className="group flex h-[30px] w-full items-center gap-1.5 rounded-[6px] px-2 text-left text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:opacity-60"
+                    className="group flex h-[30px] w-full items-center gap-2 rounded-[6px] px-2 text-left text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:opacity-60"
                   >
                     {isQueueing
-                      ? <AppIcon icon={LoaderCircleIcon} className="size-3.5 shrink-0 animate-spin text-primary" />
-                      : <AppIcon icon={GithubIcon} className="size-3.5 shrink-0 text-[var(--muted)] group-hover:text-primary" />}
+                      ? <AppIcon icon={LoaderCircleIcon} className="size-4 shrink-0 animate-spin text-primary" />
+                      : <ProjectIcon name={name} imageUrl={`https://github.com/${owner}.png?size=64`} className="size-4 shrink-0" />}
                     <span className="min-w-0 truncate">
                       <span className="text-[var(--muted)]">{owner}/</span>
                       <span className="text-[var(--cream-dark)] group-hover:text-[var(--cream)]">{name}</span>

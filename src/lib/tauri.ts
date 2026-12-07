@@ -397,6 +397,51 @@ export async function findProjectIcon(repoUrl: string): Promise<string | null> {
   )
 }
 
+export interface BrowseEntry {
+  name: string
+  path: string
+  isDir: boolean
+  size: number
+  isRepo: boolean
+  isHidden: boolean
+}
+
+export interface BrowseShortcut {
+  label: string
+  path: string
+}
+
+export interface BrowseDirResult {
+  path: string
+  home: string
+  parent: string | null
+  shortcuts: BrowseShortcut[]
+  entries: BrowseEntry[]
+}
+
+export interface FolderEstimate {
+  path: string
+  fileCount: number
+  totalBytes: number
+  capped: boolean
+  isLarge: boolean
+  reason: string | null
+}
+
+export async function browseLocalDir(path?: string): Promise<BrowseDirResult | null> {
+  return rpc<BrowseDirResult>("files.browseDir", { path: path ?? null }).catch(
+    emptyWhenBackendUnavailable(null)
+  )
+}
+
+export async function estimateFolderSize(path: string): Promise<FolderEstimate> {
+  return rpc<FolderEstimate>("files.estimateFolder", { path })
+}
+
+export async function openLocalFileInViewer(path: string): Promise<string | null> {
+  return rpc<string | null>("files.openLocalFile", { path })
+}
+
 // ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
 
 export interface OpenUiModelOption {

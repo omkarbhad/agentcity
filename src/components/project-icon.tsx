@@ -35,21 +35,25 @@ function getInitial(name: string): string {
 export function ProjectIcon({
   name,
   repoUrl,
+  imageUrl,
   className,
 }: {
   name: string
   /** Optional local path or GitHub repo URL used to auto-discover the repo's logo/favicon. */
   repoUrl?: string
+  /** Optional direct image URL (e.g. GitHub owner avatar for Trending repos). */
+  imageUrl?: string
   className?: string
 }) {
   const [imgFailed, setImgFailed] = useState(false)
-  const { data: iconUri } = useQuery({
+  const { data: discoveredUri } = useQuery({
     queryKey: ["project-icon", repoUrl ?? ""],
-    enabled: Boolean(repoUrl) && isTauri(),
+    enabled: Boolean(repoUrl) && !imageUrl && isTauri(),
     queryFn: () => findProjectIcon(repoUrl!),
     staleTime: Infinity,
     gcTime: 1000 * 60 * 30,
   })
+  const iconUri = imageUrl || discoveredUri
 
   if (iconUri && !imgFailed) {
     return (
