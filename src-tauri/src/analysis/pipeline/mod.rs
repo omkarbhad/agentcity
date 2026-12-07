@@ -57,10 +57,13 @@ pub fn repo_cache_dir(owner: &str, repo: &str) -> Result<PathBuf, String> {
     Ok(dir.join(repo))
 }
 
-/// One HTTP client policy: connect within 15s, finish within `total`, so a
-/// stalled request can't leave an analysis stuck.
+/// One HTTP client policy: connect within 15s, finish within `total`, HTTP/1.1
+/// for reliable macOS TLS/ALPN behaviour, so a stalled request can't leave an
+/// analysis or GitHub login stuck.
 pub fn http_client(total: std::time::Duration) -> reqwest::Client {
     reqwest::Client::builder()
+        .http1_only()
+        .user_agent("CodeCity-Desktop")
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(total)
         .build()

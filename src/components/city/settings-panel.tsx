@@ -1,7 +1,11 @@
 "use client"
 
-import { Switch } from "@codecity/ui/components/switch"
-import { APPEARANCES, FILE_ICON_THEMES, useSettings } from "@/lib/settings"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
+import { SwitchCard } from "@/components/base/switch/switch-card"
+import { APPEARANCES, FILE_ICON_THEMES, useSettings, type Appearance } from "@/lib/settings"
 import { FileIcon } from "./file-icons"
 import { DISTRICT_PALETTE as P } from "@/lib/theme"
 
@@ -31,16 +35,25 @@ export function SettingsPanel() {
   const setIndentGuides = useSettings((s) => s.setIndentGuides)
 
   return (
-    <div className="flex-1 overflow-y-auto px-3 py-2 scroll-thin">
+    <div className="flex-1 overflow-y-auto px-3 pt-2 pb-5 scroll-thin">
       <section className="mb-5">
         <SectionLabel>Appearance</SectionLabel>
-        <div className="cc-seg w-full" role="group" aria-label="Appearance">
+        <SegmentedControl
+          aria-label="Appearance"
+          variant="solid"
+          selectedKeys={new Set([appearance])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (typeof first === "string") setAppearance(first as Appearance)
+          }}
+          className="w-full"
+        >
           {APPEARANCES.map((a) => (
-            <button key={a.key} type="button" aria-pressed={appearance === a.key} onClick={() => setAppearance(a.key)} className="cc-seg-btn h-7 flex-1 justify-center">
+            <SegmentedControlItem key={a.key} id={a.key} className="flex-1 justify-center">
               {a.label}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
       </section>
 
       <section>
@@ -55,14 +68,14 @@ export function SettingsPanel() {
                 role="radio"
                 aria-checked={active}
                 onClick={() => setFileIconTheme(t.key)}
-                className={`flex flex-col gap-2 rounded-[10px] border px-2.5 py-2 text-left transition-[border-color,background-color,transform] duration-100 active:translate-y-px ${
+                className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2.5 text-left transition-[border-color,background-color,transform] duration-100 active:translate-y-px ${
                   active
-                    ? "border-[color-mix(in_srgb,var(--cream)_70%,transparent)] bg-(--bg-card)"
-                    : "border-transparent bg-(--bg-card)/50 hover:bg-(--bg-card)"
+                    ? "border-primary/60 bg-(--bg-card)"
+                    : "border-(--border-pixel) bg-(--bg-card)/45 hover:border-(--border-light) hover:bg-(--bg-card)"
                 }`}
               >
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className={`text-[12px] font-semibold text-(--cream)`}>
+                  <span className="text-[12.5px] font-semibold text-(--cream)">
                     {t.label}
                   </span>
                   <span className="truncate text-[11px] text-(--muted)">{t.description}</span>
@@ -80,16 +93,13 @@ export function SettingsPanel() {
 
       <section className="mt-5">
         <SectionLabel>File tree</SectionLabel>
-        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-(--border-pixel) px-3 py-2.5 transition-colors hover:border-(--border-light)">
-          <label htmlFor="cc-indent-guides" className="flex cursor-pointer flex-col">
-            <span className="text-[12.5px] font-medium text-(--cream)">Indent guides</span>
-            <span className="text-[11.5px] text-(--muted)">Lines that show nesting depth</span>
-          </label>
-          <Switch id="cc-indent-guides" checked={indentGuides} onCheckedChange={setIndentGuides} />
-        </div>
+        <SwitchCard
+          title="Indent guides"
+          description="Show vertical nesting lines in Explorer"
+          isSelected={indentGuides}
+          onChange={setIndentGuides}
+        />
       </section>
-
-      <p className="mt-5 text-[11px] leading-relaxed text-(--muted)">Saved on this device.</p>
     </div>
   )
 }

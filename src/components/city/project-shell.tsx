@@ -3,6 +3,8 @@
 import { useRef, useEffect, useMemo, useState, useCallback, type ReactNode } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
+import { useQuery } from "@tanstack/react-query"
 import { DropdownMenu } from "radix-ui"
 import {
   CheckIcon,
@@ -27,20 +29,27 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/c
 import { cn } from "@codecity/ui/lib/utils"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import type { SecurityScanResult } from "@/lib/tauri"
-import { startSecurityScan, isTauri } from "@/lib/tauri"
+import { startSecurityScan, isTauri, getProjects } from "@/lib/tauri"
+import { normalizeProjectRecord } from "@/lib/projects"
 import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
+import { useEditorStore } from "./use-editor-store"
 import { FileTree } from "./file-tree"
 import { SidePanel } from "./side-panel"
 import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
 import { SettingsPanel } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
-import { EditorPane, EditorTabStrip, FileDialogs, NewFileButton, useEditorBridge } from "./editor-pane"
+import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
+import { ProjectIcon } from "@/components/project-icon"
 import { LogoMark } from "@/components/logo"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { FrameNav, shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 
 // Lazy-load the OpenUI Assistant bundle only when opened so initial project load stays instant.
@@ -117,12 +126,9 @@ function ResizeHandle({
       role="separator"
       aria-orientation="vertical"
       aria-label={side === "left" ? "Resize explorer" : "Resize details panel"}
-      className={cn(
-        "group relative z-20 hidden w-[5px] shrink-0 cursor-col-resize items-stretch justify-center md:flex",
-        side === "left" ? "-ml-[3px] -mr-[2px]" : "-ml-[2px] -mr-[3px]"
-      )}
+      className="group relative z-20 hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex"
     >
-      <span className="w-[2px] rounded-full bg-transparent transition-colors group-hover:bg-primary/50 group-active:bg-primary" />
+      <span className="h-10 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-(--border-light) group-active:bg-primary" />
     </div>
   )
 }
@@ -190,7 +196,7 @@ function SecondaryPanel({
       <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} />
       <aside
         style={{ width }}
-        className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex"
+        className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex"
       >
         <SidePanel snapshot={snapshot} />
       </aside>
@@ -267,18 +273,26 @@ function CanvasToolbar() {
   const setViewDimension = useCityStore((s) => s.setViewDimension)
   const flat = { background: "transparent", padding: 0 }
 
-  // Concentric rounded-[10px] outer shell matching inner rounded-[6px] segments (no backdrop-blur over WebGL).
+  // Concentric curved floating pill toolbar with BoardUI sliding SegmentedControl.
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[10px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
-        <div className="cc-seg border-0" style={flat} role="group" aria-label="View">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
+        <SegmentedControl
+          aria-label="View"
+          variant="plain"
+          selectedKeys={new Set([viewDimension])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "3d" || first === "2d" || first === "network") setViewDimension(first)
+          }}
+        >
           {VIEWS.map(({ key, label, icon }) => (
-            <button key={key} onClick={() => setViewDimension(key)} aria-pressed={viewDimension === key} aria-label={`${label} view`} title={`${label} view`} className="cc-seg-btn">
-              <AppIcon icon={icon} active={viewDimension === key} />
+            <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12px]">
+              <AppIcon icon={icon} className="size-3.5" active={viewDimension === key} />
               <span className="hidden @[640px]:inline">{label}</span>
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
         <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
         <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
         <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
@@ -301,9 +315,12 @@ export function ProjectShell({
   children,
 }: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
+  const router = useRouter()
   const reserveLights = useReserveTrafficLights()
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
+  const [firstSearchMatch, setFirstSearchMatch] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(250)
@@ -313,7 +330,23 @@ export function ProjectShell({
   const [assistantWidth, setAssistantWidth] = useState(400)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const selectedFile = useCityStore((s) => s.selectedFile)
+  const selectFile = useCityStore((s) => s.selectFile)
   const setStoreSearch = useCityStore((s) => s.setSearch)
+  const activeTab = useEditorStore((s) => s.active)
+  const activateTab = useEditorStore((s) => s.activate)
+  const openTab = useEditorStore((s) => s.open)
+
+  const { data: recentProjects = [] } = useQuery({
+    queryKey: ["project-switcher-list"],
+    queryFn: async () => {
+      const raw = await getProjects()
+      return raw
+        .map((r) => normalizeProjectRecord(r as unknown as Record<string, unknown>))
+        .filter((p) => p.status === "COMPLETED")
+        .slice(0, 12)
+    },
+    staleTime: 30_000,
+  })
 
   // Security scan state
   const [securityOpen, setSecurityOpen] = useState(false)
@@ -373,14 +406,6 @@ export function ProjectShell({
     if (selectedFile) setSecurityOpen(false)
   }, [selectedFile])
 
-  const openSearch = useCallback(() => {
-    setSidebarOpen(true)
-    window.setTimeout(() => {
-      searchInputRef.current?.focus()
-      searchInputRef.current?.select()
-    }, 40)
-  }, [])
-
   const updateSearch = useCallback(
     (q: string) => {
       setSearchQuery(q)
@@ -388,6 +413,28 @@ export function ProjectShell({
     },
     [setStoreSearch]
   )
+
+  const openSearch = useCallback(() => {
+    setSidebarOpen(true)
+    setSearchOpen(true)
+    window.setTimeout(() => {
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    }, 40)
+  }, [])
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false)
+    updateSearch("")
+  }, [updateSearch])
+
+  const toggleSearch = useCallback(() => {
+    if (searchOpen && sidebarOpen) {
+      closeSearch()
+    } else {
+      openSearch()
+    }
+  }, [searchOpen, sidebarOpen, closeSearch, openSearch])
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -450,13 +497,6 @@ export function ProjectShell({
     return () => window.removeEventListener("resize", onResize)
   }, [sidebarOpen, primaryWidth, rightOpen, secondaryWidth])
 
-  const totalExplorerFiles = useMemo(() => {
-    if (explorerSnapshot.sourceTree && explorerSnapshot.sourceTree.length > 0) {
-      return explorerSnapshot.sourceTree.filter((e) => e.isFile).length
-    }
-    return explorerSnapshot.files.length
-  }, [explorerSnapshot])
-
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
       <FileDialogs />
@@ -474,11 +514,11 @@ export function ProjectShell({
         </DialogContent>
       </Dialog>
 
-      {/* Unified flat macOS-style top titlebar */}
+      {/* Sculpted macOS titlebar with top-right pill dock */}
       <header
         data-tauri-drag-region
-        className="flex h-10 shrink-0 items-center gap-1.5 border-b border-(--border-pixel) bg-(--bg-deep) pr-2.5"
-        style={{ paddingLeft: reserveLights ? 80 : 10 }}
+        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) pr-2.5"
+        style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
         <div className="flex shrink-0 items-center gap-0.5">
           <button
@@ -494,10 +534,14 @@ export function ProjectShell({
           <FrameNav />
           <button
             type="button"
-            className={shellIconButton}
-            title="Search files (/)"
-            aria-label="Search files"
-            onClick={openSearch}
+            className={cn(
+              shellIconButton,
+              "aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
+            )}
+            title={searchOpen ? "Close search (Esc)" : "Search files & symbols (/)"}
+            aria-label={searchOpen ? "Close search" : "Search files"}
+            aria-pressed={searchOpen}
+            onClick={toggleSearch}
           >
             <AppIcon icon={SearchIcon} />
           </button>
@@ -505,22 +549,79 @@ export function ProjectShell({
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
 
-        <Link
-          href="/dashboard"
-          title="All projects"
-          className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[12.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-        >
-          <LogoMark className="size-4 shrink-0" />
-          <span className="max-w-[140px] truncate">{projectName}</span>
-        </Link>
+        {/* Project switcher dropdown — never unexpectedly exits to main menu */}
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <button
+              type="button"
+              title="Switch project"
+              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
+            >
+              <ProjectIcon name={projectName} repoUrl={repoUrl} className="size-[18px]" />
+              <span className="max-w-[150px] truncate">{projectName}</span>
+              <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
+            </button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="start"
+              sideOffset={6}
+              className="z-50 min-w-[210px] max-w-[280px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+            >
+              {activeTab !== null && (
+                <>
+                  <DropdownMenu.Item
+                    onSelect={() => activateTab(null)}
+                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
+                  >
+                    <LogoMark className="size-4 rounded-[4px]" />
+                    <span>Show 3D City</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+                </>
+              )}
+              {recentProjects.length > 0 && (
+                <div className="max-h-[240px] overflow-y-auto scroll-thin">
+                  {recentProjects.map((p) => {
+                    const label = p.name.includes("/") ? p.name.split("/").pop() ?? p.name : p.name
+                    const isCurrent = p.id === projectId
+                    return (
+                      <DropdownMenu.Item
+                        key={p.id}
+                        onSelect={() => {
+                          if (!isCurrent) router.push(`/project?id=${encodeURIComponent(p.id)}`)
+                        }}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                      >
+                        <ProjectIcon name={label} repoUrl={p.repoUrl} className="size-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{label}</span>
+                        {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0 text-primary" />}
+                      </DropdownMenu.Item>
+                    )
+                  })}
+                </div>
+              )}
+              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+              <DropdownMenu.Item asChild>
+                <Link
+                  href="/dashboard"
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--muted) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                >
+                  <AppIcon icon={LayoutGridIcon} className="size-3.5" />
+                  <span>All cities</span>
+                </Link>
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
 
         {/* Pill tab strip directly inside the unified titlebar */}
         <div className="flex min-w-0 flex-1 items-center overflow-hidden">
           <EditorTabStrip embedded />
         </div>
 
-        {/* Right chrome actions */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        {/* Sculpted top-right pill dock */}
+        <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) px-1.5 py-0.5">
           {navbarActions}
           <button
             type="button"
@@ -530,7 +631,7 @@ export function ProjectShell({
             aria-label="CodeCity Assistant"
             className={cn(
               shellIconButton,
-              "w-auto gap-1.5 px-2 text-[12px] font-medium aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
+              "w-auto gap-1.5 rounded-full px-2.5 text-[12px] font-medium aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
             )}
           >
             <AppIcon icon={SparkleIcon} className="size-3.5" active={assistantOpen} />
@@ -543,7 +644,7 @@ export function ProjectShell({
               title={securityLoading ? "Security scan running" : "Security scan"}
               aria-label="Security scan"
               aria-pressed={securityOpen}
-              className={cn(shellIconButton, "relative aria-pressed:bg-(--bg-raised)")}
+              className={cn(shellIconButton, "relative rounded-full aria-pressed:bg-(--bg-raised)")}
             >
               <AppIcon icon={ShieldCheckIcon} />
               {securityLoading && (
@@ -553,97 +654,94 @@ export function ProjectShell({
           )}
           <button
             type="button"
-            className={shellIconButton}
+            className={cn(shellIconButton, "rounded-full")}
             title="Shortcuts (?)"
             aria-label="Shortcuts"
             onClick={() => setHelpOpen(true)}
           >
             <AppIcon icon={CircleHelpIcon} />
           </button>
-          <ThemeToggle />
+          <ThemeToggle className="rounded-full" />
         </div>
       </header>
 
-      {/* Clean 3-pane workspace: Explorer | Main Canvas/Editor | Right Panel */}
-      <div className="flex min-h-0 flex-1">
+      {/* Sculpted curved bento workspace: Stacked Left Capsules | Curved Stage | Curved Right Panel */}
+      <div className="flex min-h-0 flex-1 px-2 pb-2">
         {sidebarOpen && (
           <>
-            <aside
+            <div
               style={{ width: primaryWidth }}
-              className="flex shrink-0 flex-col overflow-hidden border-r border-(--border-pixel) bg-(--bg-deep)"
+              className="flex shrink-0 flex-col gap-2 overflow-hidden"
             >
-              {/* Compact Explorer header + search */}
-              <div className="flex h-9 shrink-0 items-center justify-between px-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-medium text-(--cream-dark)">Explorer</span>
-                  <span className="text-[11px] tabular-nums text-(--muted)">
-                    {totalExplorerFiles.toLocaleString()}
-                  </span>
-                </div>
-                <NewFileButton />
-              </div>
+              {/* Top left capsule: Clean file tree (search revealed only when toggled) */}
+              <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
+                {searchOpen && (
+                  <div className="shrink-0 border-b border-(--border-pixel) p-2">
+                    <div className="group relative">
+                      <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
+                      <input
+                        ref={searchInputRef}
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => updateSearch(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.stopPropagation()
+                            closeSearch()
+                          } else if (e.key === "Enter" && firstSearchMatch) {
+                            e.preventDefault()
+                            const idx = snapshot.files.findIndex((f) => f.path === firstSearchMatch)
+                            selectFile(firstSearchMatch, idx >= 0 ? idx : undefined)
+                            openTab(firstSearchMatch)
+                          }
+                        }}
+                        placeholder="Search files & symbols…"
+                        aria-label="Search files and symbols"
+                        className="h-8 w-full rounded-lg border border-(--border-light) bg-(--bg-card) pl-8 pr-7 text-[12px] text-(--cream) outline-none transition-colors placeholder:text-(--muted) focus:border-primary [&::-webkit-search-cancel-button]:hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={closeSearch}
+                        aria-label="Close search"
+                        title="Close search (Esc)"
+                        className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                      >
+                        <AppIcon icon={XIcon} className="size-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-              <div className="shrink-0 px-2.5 pb-2">
-                <div className="group relative">
-                  <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) transition-colors group-focus-within:text-(--cream)" />
-                  <input
-                    ref={searchInputRef}
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => updateSearch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape" && searchQuery) {
-                        e.stopPropagation()
-                        updateSearch("")
-                      }
-                    }}
-                    placeholder="Filter files…"
-                    aria-label="Filter files"
-                    className="h-7 w-full rounded-[8px] border border-(--border-pixel) bg-(--bg-card)/70 pl-7 pr-7 text-[12px] text-(--cream) outline-none transition-colors placeholder:text-(--muted) focus:border-(--border-light) focus:bg-(--bg-card) [&::-webkit-search-cancel-button]:hidden"
+                {/* File tree */}
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <FileTree
+                    snapshot={explorerSnapshot}
+                    selectionSnapshot={snapshot}
+                    repoUrl={repoUrl}
+                    filterQuery={searchOpen ? searchQuery : ""}
+                    onFirstMatchChange={setFirstSearchMatch}
                   />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => updateSearch("")}
-                      aria-label="Clear filter"
-                      className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-(--muted) hover:text-(--cream)"
-                    >
-                      <AppIcon icon={XIcon} className="size-3" />
-                    </button>
-                  ) : (
-                    <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10.5px] text-(--dim)">/</kbd>
-                  )}
                 </div>
-              </div>
+              </aside>
 
-              {/* Explorer file tree */}
-              <div className="flex min-h-0 flex-1 flex-col">
-                <FileTree
-                  snapshot={explorerSnapshot}
-                  selectionSnapshot={snapshot}
-                  repoUrl={repoUrl}
-                  filterQuery={searchQuery}
-                />
-              </div>
-
-              {/* Pinned bottom Settings trigger (inspired by Antigravity sidebar) */}
-              <div className="shrink-0 border-t border-(--border-pixel) px-2 py-1.5">
+              {/* Bottom left capsule: Settings */}
+              <div className="shrink-0 rounded-[16px] border border-(--border-pixel) bg-(--bg) p-1.5">
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
-                  className="flex h-8 w-full items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+                  className="flex h-8 w-full items-center gap-2 rounded-[10px] px-2.5 text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
                 >
                   <AppIcon icon={SettingsIcon} className="size-4 text-(--muted)" />
                   <span>Settings</span>
                 </button>
               </div>
-            </aside>
+            </div>
             <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} />
           </>
         )}
 
-        {/* Main canvas / editor area */}
-        <section className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden bg-(--bg)">
+        {/* Main curved canvas / editor stage */}
+        <section className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
           <div className="relative flex-1 overflow-hidden">
             <CanvasToolbar />
             {children}
@@ -667,11 +765,11 @@ export function ProjectShell({
           </div>
         </section>
 
-        {/* Right-hand panel slot: Assistant (docked), Security, or File Details */}
+        {/* Right-hand sculpted panel: Assistant (docked), Security, or File Details */}
         {showDockedAssistant ? (
           <>
             <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} />
-            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex">
+            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
@@ -687,7 +785,7 @@ export function ProjectShell({
         ) : (
           <>
             <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
-            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden border-l border-(--border-pixel) bg-(--bg-deep) md:flex">
+            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <SecuritySidebar
                 result={securityResult}
                 loading={securityLoading}

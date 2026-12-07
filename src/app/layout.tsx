@@ -3,8 +3,13 @@ import localFont from "next/font/local"
 import "@codecity/ui/styles/globals.css"
 import { Providers } from "./providers"
 
-// UI uses native system fonts (SF Pro Text / Segoe UI); DM Mono is self-hosted
-// as the monospace fallback so desktop builds stay 100% offline.
+// Inter (BoardUI type ramp) + DM Mono are self-hosted so desktop builds stay 100% offline.
+const inter = localFont({
+  src: [{ path: "./fonts/inter-latin-wght-normal.woff2", weight: "100 900", style: "normal" }],
+  variable: "--font-inter",
+  display: "swap",
+})
+
 const dmMono = localFont({
   src: [
     { path: "./fonts/dm-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
@@ -25,7 +30,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className={`dark ${dmMono.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`dark ${inter.variable} ${dmMono.variable}`}>
       <head>
         {/* Apply the saved colour scheme before first paint (no dark→light flash). */}
         <script

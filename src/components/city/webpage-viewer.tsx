@@ -3,6 +3,10 @@
 import { useMemo, useState } from "react"
 import { MoonIcon, RefreshCwIcon, SunIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { cn } from "@codecity/ui/lib/utils"
 
 type ViewportPreset = "full" | "tablet" | "mobile"
@@ -54,24 +58,21 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
     <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)">
       {/* Compact viewport & backdrop controls */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
-        <div className="flex items-center gap-1">
+        <SegmentedControl
+          aria-label="Preview viewport"
+          variant="solid"
+          selectedKeys={new Set([viewport])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "full" || first === "tablet" || first === "mobile") setViewport(first)
+          }}
+        >
           {VIEWPORTS.map((v) => (
-            <button
-              key={v.key}
-              type="button"
-              onClick={() => setViewport(v.key)}
-              aria-pressed={viewport === v.key}
-              className={cn(
-                "h-6 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors",
-                viewport === v.key
-                  ? "bg-(--bg-raised) text-(--cream)"
-                  : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
-              )}
-            >
+            <SegmentedControlItem key={v.key} id={v.key} className="h-6 px-2 text-[11.5px]">
               {v.label}
-            </button>
+            </SegmentedControlItem>
           ))}
-        </div>
+        </SegmentedControl>
 
         <div className="flex items-center gap-1.5">
           {hasRelativeAssets && (

@@ -1,10 +1,10 @@
 "use client"
 
 import { useMemo, useState, useEffect, useCallback, memo, useRef } from "react"
-import { ChevronDownIcon, ChevronRightIcon, FileSearchIcon, EyeIcon, EyeOffIcon } from "@/components/ui/icons"
+import { ChevronDownIcon, ChevronRightIcon, FileSearchIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { FileIcon } from "./file-icons"
-import { FileContextMenu } from "./editor-pane"
+import { FileContextMenu, FileRowActionsMenu } from "./editor-pane"
 import { useEditorStore } from "./use-editor-store"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
@@ -17,8 +17,10 @@ interface FileTreeProps {
   selectionSnapshot?: CitySnapshot
   /** Repository URL or local path used to lazily expand heavy directories on click. */
   repoUrl?: string
-  /** When set, only files whose path contains this text are listed (the Search panel). */
+  /** When set, only files matching path or symbol names are listed. */
   filterQuery?: string
+  /** Called with the first matching file path when searching (for Enter-to-open). */
+  onFirstMatchChange?: (path: string | null) => void
 }
 
 interface TreeNode {
@@ -37,15 +39,25 @@ function buildTree(
   filterQuery = "",
   lazyEntries: OpenedTreeEntry[] = []
 ): TreeNode {
-  const needle = filterQuery.trim().toLowerCase()
+  const tokens = filterQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const needle = tokens.join(" ")
   const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0 }
 
   const colorByDistrict = new Map(snapshot.districts.map((d) => [d.name, d.color]))
   const districtColorMap = new Map<string, string>()
+  const symbolIndex = new Map<string, string>()
   const parsedPaths = new Set(snapshot.files.map((file) => file.path))
   for (const file of snapshot.files) {
     const color = colorByDistrict.get(file.district)
     if (color) districtColorMap.set(file.path, color)
+    if (tokens.length > 0) {
+      const syms = [
+        ...file.functions.map((f) => f.name),
+        ...file.types.map((t) => t.name),
+        ...(file.classes ?? []).map((c) => c.name),
+      ]
+      if (syms.length > 0) symbolIndex.set(file.path, syms.join(" ").toLowerCase())
+    }
   }
   // Every node by its path, so each path segment is a map lookup, not a scan of siblings.
   const nodesByPath = new Map<string, TreeNode>()
@@ -67,8 +79,12 @@ function buildTree(
     if (entry.isFile && hiddenExtensions.has(getExtension(entry.path))) {
       continue
     }
-    if (needle && (!entry.isFile || !entry.path.toLowerCase().includes(needle))) {
-      continue
+    if (tokens.length > 0) {
+      if (!entry.isFile) continue
+      const haystack = `${entry.path.toLowerCase()} ${symbolIndex.get(entry.path) ?? ""}`
+      if (!tokens.every((tok) => haystack.includes(tok))) {
+        continue
+      }
     }
 
     const parts = entry.path.split("/").filter(Boolean)
@@ -257,18 +273,13 @@ const TreeNodeItem = memo(function TreeNodeItem({
           className={`mr-1.5 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePathVisibility(node.path)
-          }}
-          className={`ml-1 flex size-5 shrink-0 items-center justify-center text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${isPathHidden ? "opacity-100" : "opacity-0"}`}
-          title={isPathHidden ? "Show in city" : "Hide from city"}
-          aria-label={isPathHidden ? `Show ${node.name}` : `Hide ${node.name}`}
-        >
-          <AppIcon icon={isPathHidden ? EyeOffIcon : EyeIcon} className="size-3.5" />
-        </button>
+        <FileRowActionsMenu
+          path={node.path}
+          name={node.name}
+          isFile
+          isHidden={isPathHidden}
+          onToggleVisibility={() => togglePathVisibility(node.path)}
+        />
       </div>
       </FileContextMenu>
     )
@@ -318,18 +329,13 @@ const TreeNodeItem = memo(function TreeNodeItem({
             {node.fileCount}
           </span>
         )}
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation()
-            togglePathVisibility(node.path)
-          }}
-          className={`flex size-5 shrink-0 items-center justify-center text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 ${isPathHidden ? "opacity-100" : "opacity-0"}`}
-          title={isPathHidden ? "Show in city" : "Hide from city"}
-          aria-label={isPathHidden ? `Show ${node.name}` : `Hide ${node.name}`}
-        >
-          <AppIcon icon={isPathHidden ? EyeOffIcon : EyeIcon} className="size-3.5" />
-        </button>
+        <FileRowActionsMenu
+          path={node.path}
+          name={node.name}
+          isFile={false}
+          isHidden={isPathHidden}
+          onToggleVisibility={() => togglePathVisibility(node.path)}
+        />
       </div>
       </FileContextMenu>
       {isExpanded &&
@@ -348,7 +354,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 })
 
-export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filterQuery }: FileTreeProps) {
+export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filterQuery, onFirstMatchChange }: FileTreeProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
@@ -409,12 +415,30 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filt
     // back to the selection. Ancestors are expanded in the same commit, before this runs.
   }, [selectedFile])
 
-  // Auto-expand all when search is active
+  // Auto-expand all folders when searching, and report the first matching file for Enter-to-open
+  const activeQuery = (filterQuery ?? searchQuery).trim()
   useEffect(() => {
-    if (searchQuery) {
+    if (activeQuery) {
       setExpandedFolders(new Set(allFolderPaths))
     }
-  }, [searchQuery, allFolderPaths])
+  }, [activeQuery, allFolderPaths])
+
+  useEffect(() => {
+    if (!onFirstMatchChange) return
+    if (!activeQuery) {
+      onFirstMatchChange(null)
+      return
+    }
+    function findFirstFile(node: TreeNode): string | null {
+      for (const child of node.children) {
+        if (child.isFile) return child.path
+        const nested = findFirstFile(child)
+        if (nested) return nested
+      }
+      return null
+    }
+    onFirstMatchChange(findFirstFile(tree))
+  }, [activeQuery, tree, onFirstMatchChange])
 
   const emptyFolderPaths = useMemo(() => {
     const empty = new Set<string>()

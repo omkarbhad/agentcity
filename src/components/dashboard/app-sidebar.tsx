@@ -34,6 +34,8 @@ import {
 import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
+import { ProjectIcon } from "@/components/project-icon"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 import { SidebarFrameNav, ThemeToggle, TRAFFIC_LIGHTS_HEIGHT, useReserveTrafficLights } from "@/components/window-frame"
 
 export function AppSidebar({
@@ -89,21 +91,19 @@ export function AppSidebar({
     setOpen(true)
 
     try {
-      let device
+      // Fast path: reuse an existing authenticated `gh` CLI session if present.
       try {
-        device = await githubLoginStart()
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        if (!message.includes("Not Found")) throw error
-
         await githubImportCliSession()
         await queryClient.invalidateQueries({ queryKey: ["me"] })
         await queryClient.invalidateQueries({ queryKey: ["github-repos"] })
         setAuthCode(null)
         router.replace("/dashboard")
         return
+      } catch {
+        // Fall back to OAuth Device Flow when `gh` CLI isn't installed or logged in.
       }
 
+      const device = await githubLoginStart()
       setAuthCode(device.user_code)
       await open(device.verification_uri)
 
@@ -291,7 +291,7 @@ export function AppSidebar({
                     className="group h-[30px] rounded-[6px] text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)]"
                   >
                     <Link href={`/project?id=${encodeURIComponent(project.id)}`}>
-                      <AppIcon icon={Building2Icon} className="size-3.5 shrink-0 text-[var(--muted)] group-hover:text-[var(--cream)]" />
+                      <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-4 shrink-0" />
                       <span className="truncate">
                         {owner && <span className="text-[var(--muted)]">{owner}/</span>}
                         <span className="text-[var(--cream)]">{repo}</span>
@@ -379,16 +379,18 @@ export function AppSidebar({
             </IconButton>
           </div>
         ) : (
-          <div className="space-y-1.5 px-1 py-1">
-            <button
+          <div className="space-y-1.5 px-1.5 py-1.5">
+            <BuiButton
               type="button"
+              variant="secondary"
+              size="small"
               onClick={handleGithubLogin}
               disabled={isSigningIn}
-              className="flex h-8 w-full items-center justify-center gap-2 text-[12px] text-[var(--cream)] transition-colors disabled:opacity-60 active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+              className="w-full"
             >
               {isSigningIn ? <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin" /> : <AppIcon icon={GithubIcon} className="size-3.5" />}
-              {isSigningIn ? "Waiting for GitHub…" : "Connect GitHub"}
-            </button>
+              {isSigningIn ? "Connecting GitHub…" : "Connect GitHub"}
+            </BuiButton>
           </div>
         )}
       </SidebarFooter>

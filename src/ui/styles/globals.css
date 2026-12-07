@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@openuidev/react-ui/layered/styles/index.css";
+@import "./boardui-theme.css";
+@import "./boardui-typography.css";
 
 @custom-variant dark (&:is(.dark *));
 @source "../";
@@ -19,30 +21,30 @@
 /* Fonts (Instrument Sans + DM Mono) are loaded via next/font in app/layout.tsx */
 
 :root {
-  /* ── Type families ─────────────────────────────────────── */
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-reading: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  /* ── Type families (BoardUI Inter + DM Mono) ───────────── */
+  --font-display: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-reading: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono-stack: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* ── Backgrounds ───────────────────────────────────────── */
-  --bg:           #131316;   /* main canvas & editor */
-  --bg-raised:    #232329;   /* hover and active fills */
-  --bg-card:      #1a1a1f;   /* raised surfaces, inputs */
-  --bg-deep:      #0e0e10;   /* window chrome, sidebar */
-  --bg-on:        #2c2c34;   /* selected segment/tab */
+  /* ── Backgrounds (BoardUI dark neutral ramp) ───────────── */
+  --bg:           #171717;   /* neutral-900 — main canvas & floating cards */
+  --bg-raised:    #2e2e2e;   /* hover and active fills */
+  --bg-card:      #262626;   /* neutral-800 — raised surfaces, inputs */
+  --bg-deep:      #121212;   /* neutral-925 — window chrome, sidebar frame */
+  --bg-on:        #262626;   /* neutral-800 — selected segment/tab */
 
-  /* ── Borders (delicate hairlines) ──────────────────────── */
-  --border-pixel:        rgba(255, 255, 255, 0.075);
-  --border-light:        rgba(255, 255, 255, 0.13);
-  --border-strong:       #09090b;
+  /* ── Borders (BoardUI dark separator & button borders) ─── */
+  --border-pixel:        #262626;   /* neutral-800 */
+  --border-light:        #404040;   /* neutral-700 */
+  --border-strong:       #0a0a0a;   /* neutral-950 */
 
-  /* ── Text ramp (cool neutral, bright → dim) ────────────── */
-  --cream:        #ececf0;
-  --cream-dark:   #a6a6b2;
-  --warm:         #d2d2da;
-  --muted:        #787886;
-  --dim:          #52525e;
-  --very-dim:     #32323b;
+  /* ── Text ramp (BoardUI dark neutral text) ─────────────── */
+  --cream:        #fafafa;   /* neutral-50  — text-primary */
+  --cream-dark:   #a3a3a3;   /* neutral-400 */
+  --warm:         #e5e5e5;   /* neutral-200 */
+  --muted:        #737373;   /* neutral-500 — text-secondary */
+  --dim:          #525252;   /* neutral-600 — text-tertiary */
+  --very-dim:     #404040;   /* neutral-700 */
 
   --fg-1: var(--cream);
   --fg-2: var(--warm);
@@ -51,30 +53,30 @@
   --fg-5: var(--dim);
   --fg-6: var(--very-dim);
 
-  /* ── Brand / accent — crimson red ──────────────────────── */
-  --lime:         #ef4444;
-  --lime-dark:    #dc2626;
-  --lime-shadow:  #7f1d1d;
+  /* ── Brand / accent — CodeCity crimson red ─────────────── */
+  --lime:         #ef4444;   /* red-500 */
+  --lime-dark:    #dc2626;   /* red-600 */
+  --lime-shadow:  #7f1d1d;   /* red-900 */
 
   --accent:        var(--lime);
   --accent-shadow: var(--lime-shadow);
 
-  /* ── Modern gradients & Markdown reading tokens ────────── */
-  --btn-primary-bg:    linear-gradient(180deg, #f44949 0%, #dc2626 100%);
-  --btn-primary-hover: linear-gradient(180deg, #ff5b5b 0%, #e12d2d 100%);
+  /* ── BoardUI button gradients & Markdown reading tokens ── */
+  --btn-primary-bg:    var(--gradient-button-primary-default);
+  --btn-primary-hover: var(--gradient-button-primary-hover);
   --surface-wash:      none;
   --sidebar-wash:      none;
-  --md-prose:          #d8d8de;
-  --md-heading:        #f5f5f7;
-  --md-code-fg:        #c4b5fd;
-  --md-code-bg:        rgba(255, 255, 255, 0.065);
-  --md-link:           #79c0ff;
-  --md-quote-border:   rgba(121, 192, 255, 0.45);
+  --md-prose:          #d4d4d4;
+  --md-heading:        #fafafa;
+  --md-code-fg:        #60a5fa;
+  --md-code-bg:        rgba(96, 165, 250, 0.10);
+  --md-link:           #60a5fa;
+  --md-quote-border:   rgba(96, 165, 250, 0.45);
 
   /* ── Severity / status ─────────────────────────────────── */
-  --sev-high:     #ff3d8a;  --sev-high-shadow:    #7a005a;
-  --sev-med:      #ff8a3d;  --sev-med-shadow:     #7a3a00;
-  --sev-low:      #3dd4ff;  --sev-low-shadow:     #005a7a;
+  --sev-high:     #f43f5e;  --sev-high-shadow:    #881337;
+  --sev-med:      #f97316;  --sev-med-shadow:     #7c2d12;
+  --sev-low:      #3392ff;  --sev-low-shadow:     #1e3a8a;
   --sev-ok:       #22c55e;  --sev-ok-shadow:      #14532d;
 
   /* ── Soft shadows ──────────────────────────────────────── */
@@ -112,46 +114,52 @@
    automatically across the 77+ components in src/.
    ============================================================ */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-background: #131316;
-  --color-foreground: #d2d2da;
+  /* Re-tint BoardUI's accent ramp to CodeCity crimson red */
+  --color-accent-50:  var(--color-red-50);
+  --color-accent-100: var(--color-red-100);
+  --color-accent-200: var(--color-red-200);
+  --color-accent-300: var(--color-red-300);
+  --color-accent-400: var(--color-red-400);
+  --color-accent-500: var(--color-red-500);
+  --color-accent-600: var(--color-red-600);
+  --color-accent-700: var(--color-red-700);
+  --color-accent-800: var(--color-red-800);
+  --color-accent-900: var(--color-red-900);
+  --color-accent-950: var(--color-red-950);
 
-  --color-card: #1a1a1f;
-  --color-card-foreground: #ececf0;
+  --color-background: #171717;
+  --color-foreground: #fafafa;
 
-  --color-popover: #1a1a1f;
-  --color-popover-foreground: #ececf0;
+  --color-card: #262626;
+  --color-card-foreground: #fafafa;
+
+  --color-popover: #262626;
+  --color-popover-foreground: #fafafa;
 
   --color-primary: #ef4444;
   --color-primary-foreground: #ffffff;
 
-  --color-secondary: #232329;
-  --color-secondary-foreground: #ececf0;
+  --color-secondary: #262626;
+  --color-secondary-foreground: #fafafa;
 
-  --color-muted: #1a1a1f;
-  --color-muted-foreground: #787886;
+  --color-muted: #262626;
+  --color-muted-foreground: #737373;
 
-  --color-accent: #232329;
-  --color-accent-foreground: #ececf0;
+  --color-accent: #262626;
+  --color-accent-foreground: #fafafa;
 
-  --color-border: rgba(255, 255, 255, 0.075);
-  --color-input: rgba(255, 255, 255, 0.13);
+  --color-border: #262626;
+  --color-input: #404040;
   --color-ring: #ef4444;
 
-  --color-destructive: #ff3d8a;
+  --color-destructive: #f43f5e;
   --color-destructive-foreground: #ffffff;
 
   --color-success: #22c55e;
   --color-success-foreground: #052e16;
-
-  /* Soft block corners */
-  --radius-xs: 6px;
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 16px;
 
   /* ── District palette (3D city) — kept vibrant for clarity ── */
   --district-cyan: #00e5ff;
@@ -346,13 +354,13 @@
    Sidebar — pixel theme bridge
    ============================================================ */
 :root {
-  --sidebar: #0e0e10;
-  --sidebar-foreground: #ececf0;
+  --sidebar: #121212;
+  --sidebar-foreground: #fafafa;
   --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #232329;
-  --sidebar-accent-foreground: #ececf0;
-  --sidebar-border: rgba(255, 255, 255, 0.075);
+  --sidebar-accent: #262626;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #262626;
   --sidebar-ring: #ef4444;
 }
 
@@ -368,13 +376,13 @@
 }
 
 .dark {
-  --sidebar: #0e0e10;
-  --sidebar-foreground: #ececf0;
+  --sidebar: #121212;
+  --sidebar-foreground: #fafafa;
   --sidebar-primary: #ef4444;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #232329;
-  --sidebar-accent-foreground: #ececf0;
-  --sidebar-border: rgba(255, 255, 255, 0.075);
+  --sidebar-accent: #262626;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #262626;
   --sidebar-ring: #ef4444;
 }
 
@@ -393,75 +401,75 @@
 }
 
 /* ============================================================
-   Light mode — 's light workspace palette
+   Light mode — BoardUI exact light palette
    (set by ThemeApplier as <html data-theme="light">)
    ============================================================ */
 :root[data-theme="light"] {
-  --bg:           #ffffff;   /* main canvas & editor */
-  --bg-raised:    #eaecef;   /* hover and active fills */
-  --bg-card:      #f4f4f6;   /* subtle cards, inputs, pills */
-  --bg-deep:      #f8f8fa;   /* sidebar, titlebar */
-  --bg-on:        #ffffff;   /* selected segment/tab */
+  --bg:           #ffffff;   /* BoardUI background-full — main canvas & floating cards */
+  --bg-raised:    #ebebeb;   /* BoardUI neutral-200 — hover & active fills */
+  --bg-card:      #f7f7f7;   /* BoardUI neutral-100 — subtle cards, inputs, pills */
+  --bg-deep:      #f7f7f7;   /* BoardUI neutral-100 — window frame & sidebar */
+  --bg-on:        #ffffff;   /* BoardUI segmented-control-selected-background */
 
-  --border-pixel: rgba(15, 15, 20, 0.08);
-  --border-light: rgba(15, 15, 20, 0.14);
-  --border-strong:#f8f8fa;
+  --border-pixel: #ebebeb;   /* BoardUI neutral-200 — separator & button border */
+  --border-light: #d4d4d4;   /* BoardUI neutral-300 — hover border */
+  --border-strong:#f7f7f7;
 
-  --cream:        #111113;
-  --cream-dark:   #4a4a50;
-  --warm:         #2a2a2e;
-  --muted:        #6b6b72;
-  --dim:          #9a9aa2;
-  --very-dim:     #c6c6cc;
+  --cream:        #0a0a0a;   /* BoardUI neutral-950 — text-primary */
+  --cream-dark:   #525252;   /* BoardUI neutral-600 */
+  --warm:         #262626;   /* BoardUI neutral-800 */
+  --muted:        #737373;   /* BoardUI neutral-500 — text-secondary */
+  --dim:          #a3a3a3;   /* BoardUI neutral-400 — text-tertiary */
+  --very-dim:     #d4d4d4;   /* BoardUI neutral-300 */
 
-  /* Crimson primary darkened slightly on white for WCAG AA contrast. */
-  --lime:         #dc2626;
-  --lime-dark:    #b91c1c;
-  --lime-shadow:  #7f1d1d;
-  --btn-primary-bg:    linear-gradient(180deg, #ef4444 0%, #c81e1e 100%);
-  --btn-primary-hover: linear-gradient(180deg, #f44949 0%, #b91c1c 100%);
+  /* CodeCity crimson red accent on light surfaces */
+  --lime:         #dc2626;   /* red-600 */
+  --lime-dark:    #b91c1c;   /* red-700 */
+  --lime-shadow:  #7f1d1d;   /* red-900 */
+  --btn-primary-bg:    var(--gradient-button-primary-default);
+  --btn-primary-hover: var(--gradient-button-primary-hover);
   --surface-wash:      none;
   --sidebar-wash:      none;
-  --md-prose:          #24292f;
-  --md-heading:        #0d1117;
-  --md-code-fg:        #5b46e5;
-  --md-code-bg:        rgba(24, 24, 27, 0.055);
-  --md-link:           #0969da;
-  --md-quote-border:   rgba(9, 105, 218, 0.4);
-  --sev-high:     #d1245f;
-  --sev-med:      #c85a12;
-  --sev-low:      #0b84b8;
+  --md-prose:          #262626;
+  --md-heading:        #0a0a0a;
+  --md-code-fg:        #155dfc;
+  --md-code-bg:        rgba(21, 93, 252, 0.08);
+  --md-link:           #155dfc;
+  --md-quote-border:   rgba(21, 93, 252, 0.4);
+  --sev-high:     #e11d48;
+  --sev-med:      #ea580c;
+  --sev-low:      #155dfc;
   --sev-ok:       #16a34a;
 
-  --shadow-lg:    0 12px 36px rgba(16, 16, 24, 0.12), 0 2px 6px rgba(16, 16, 24, 0.06);
+  --shadow-lg:    0 12px 36px rgba(10, 10, 10, 0.10), 0 2px 6px rgba(10, 10, 10, 0.05);
   --ground-lit: none;
 
   --color-background: #ffffff;
-  --color-foreground: #2a2a2e;
-  --color-card: #ececee;
-  --color-card-foreground: #111113;
+  --color-foreground: #0a0a0a;
+  --color-card: #f7f7f7;
+  --color-card-foreground: #0a0a0a;
   --color-popover: #ffffff;
-  --color-popover-foreground: #111113;
+  --color-popover-foreground: #0a0a0a;
   --color-primary: #dc2626;
   --color-primary-foreground: #ffffff;
   --color-ring: #dc2626;
   --color-success: #16a34a;
   --color-success-foreground: #ffffff;
-  --color-secondary: #e4e4e7;
-  --color-secondary-foreground: #111113;
-  --color-muted: #ececee;
-  --color-muted-foreground: #6b6b72;
-  --color-accent: #e4e4e7;
-  --color-accent-foreground: #111113;
-  --color-border: #e5e5e7;
-  --color-input: #d6d6da;
-  --color-destructive: #d1245f;
+  --color-secondary: #ebebeb;
+  --color-secondary-foreground: #0a0a0a;
+  --color-muted: #f7f7f7;
+  --color-muted-foreground: #737373;
+  --color-accent: #ebebeb;
+  --color-accent-foreground: #0a0a0a;
+  --color-border: #ebebeb;
+  --color-input: #d4d4d4;
+  --color-destructive: #e11d48;
 
-  --sidebar: #f8f8fa;
-  --sidebar-foreground: #111113;
-  --sidebar-accent: #eaecef;
-  --sidebar-accent-foreground: #111113;
-  --sidebar-border: rgba(15, 15, 20, 0.08);
+  --sidebar: #f7f7f7;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-accent: #ebebeb;
+  --sidebar-accent-foreground: #0a0a0a;
+  --sidebar-border: #ebebeb;
 
   --syn-keyword:  #7c3aed;
   --syn-string:   #15803d;
@@ -486,10 +494,16 @@
   color: var(--lime-dark);
 }
 
-/* Selected building label: lime with near-white text is 3.8:1 in light mode, so use the dark lime there. */
+/* Selected building label: crisp high-contrast neutral pill so every colored file icon stays legible. */
+.cc-label-selected {
+  background-color: #fafafa !important;
+  color: #0a0a0a !important;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
 :root[data-theme="light"] .cc-label-selected {
-  background-color: var(--lime-dark);
-  color: #ffffff;
+  background-color: #0a0a0a !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 /* Fenced code blocks in Markdown never inherit inline-code pill styles. */

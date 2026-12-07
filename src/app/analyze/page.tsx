@@ -9,6 +9,8 @@ import { normalizeProjectRecord, type Project } from "@/lib/projects"
 import { PageLoader } from "@/components/ui/loader"
 import { LogoMark } from "@/components/logo"
 import { AppIcon } from "@/components/ui/app-icon"
+import { ProgressBar } from "@/components/base/progress/progress"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 
 const POLL_MS = 1000
 /** Consecutive backend errors tolerated before the page stops polling and shows an error. */
@@ -153,16 +155,12 @@ function AnalyzeContent() {
                 </p>
                 <span className="text-[20px] font-semibold leading-none tabular-nums text-primary">{percent}%</span>
               </div>
-              <div
-                role="progressbar"
+              <ProgressBar
                 aria-label="Analysis progress"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                className="h-2 w-full rounded-full bg-(--bg-raised)"
-              >
-                <div className="h-full bg-primary transition-[width] duration-500 ease-out" style={{ width: `${percent}%` }} />
-              </div>
+                value={percent}
+                isIndeterminate={percent <= 0}
+                size="md"
+              />
               {discovered > 0 && (
                 <p className="text-[12px] tabular-nums text-(--muted)">
                   {parsed.toLocaleString()} of {discovered.toLocaleString()} files parsed
@@ -198,20 +196,22 @@ function AnalyzeContent() {
             <div className="flex gap-2 border-t border-(--border-pixel) pt-4">
               <Link
                 href="/dashboard"
-                className="flex h-8 flex-1 items-center justify-center gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg) text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream) active:translate-y-px"
+                className="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg border border-border-button-default bg-background-primary-default text-body-medium text-text-primary button-press-motion hover:border-border-button-hover hover:bg-background-primary-hover"
               >
                 <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
                 Dashboard
               </Link>
-              <button
+              <BuiButton
                 type="button"
+                variant="danger"
+                size="small"
                 onClick={handleCancel}
                 disabled={cancelling || !project}
-                className="flex h-8 flex-1 items-center justify-center gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg) text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--sev-high)/40 hover:text-(--sev-high) disabled:opacity-50 active:translate-y-px"
+                className="flex-1 gap-1.5"
               >
                 <AppIcon icon={SquareIcon} className="size-3.5" />
                 {cancelling ? "Cancelling…" : "Cancel"}
-              </button>
+              </BuiButton>
             </div>
             <p className="text-[12px] text-(--muted)">It keeps running if you leave this page.</p>
           </div>

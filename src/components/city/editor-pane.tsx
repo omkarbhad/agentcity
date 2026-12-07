@@ -12,6 +12,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from "@codecity/ui/components/button"
 import { Input } from "@codecity/ui/components/input"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Breadcrumb, BreadcrumbItem } from "@/components/base/breadcrumb/breadcrumb"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
+import { LogoMark } from "@/components/logo"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
@@ -139,7 +146,7 @@ export function EditorTabStrip({ embedded = false }: { embedded?: boolean }) {
       )}
     >
       <button type="button" role="tab" aria-selected={active === null} onClick={() => activate(null)} className={cn(tabClass(active === null), "pr-2.5")}>
-        <AppIcon icon={Building2Icon} className="size-4" active={active === null} />
+        <LogoMark className="size-4 rounded-[4px]" />
         City
       </button>
       <span className="mx-1.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
@@ -283,22 +290,18 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
       {/* Breadcrumb bar: project > folder > file, then view mode, save state, and actions */}
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-(--border-pixel) bg-(--bg) pl-3.5 pr-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-[12px] text-(--muted)" title={tab.path}>
-          {projectName && (
-            <>
-              <span className="shrink-0 text-(--muted)">{projectName}</span>
-              <span className="shrink-0 text-(--dim)">›</span>
-            </>
-          )}
-          {folders.map((folder, idx) => (
-            <span key={`${folder}-${idx}`} className="flex min-w-0 shrink items-center gap-1.5">
-              <span className="truncate">{folder}</span>
-              <span className="shrink-0 text-(--dim)">›</span>
-            </span>
-          ))}
-          <FileIcon name={baseName(tab.path)} className="!size-3.5 shrink-0" />
-          <span className="shrink-0 font-medium text-(--cream)">{baseName(tab.path)}</span>
-        </span>
+        <div className="min-w-0 flex-1 overflow-hidden" title={tab.path}>
+          <Breadcrumb aria-label="File path">
+            {projectName && <BreadcrumbItem>{projectName}</BreadcrumbItem>}
+            {folders.map((folder, idx) => (
+              <BreadcrumbItem key={`${folder}-${idx}`}>{folder}</BreadcrumbItem>
+            ))}
+            <BreadcrumbItem current>
+              <FileIcon name={baseName(tab.path)} className="!size-3.5 shrink-0" />
+              <span className="truncate">{baseName(tab.path)}</span>
+            </BreadcrumbItem>
+          </Breadcrumb>
+        </div>
 
         {saveError && (
           <span className="flex max-w-[280px] items-center gap-1.5 truncate rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11.5px] text-(--sev-high)" title={saveError}>
@@ -314,9 +317,9 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         )}
         {/* Saved is a quiet note; only unsaved changes get a button */}
         {editable && (dirty || saving ? (
-          <Button size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
+          <BuiButton variant="primary" size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
             {saving ? "Saving…" : "Save"}
-          </Button>
+          </BuiButton>
         ) : (
           <span className="flex shrink-0 items-center gap-1 text-[12px] text-(--muted)">
             <AppIcon icon={CheckIcon} className="size-3.5" />
@@ -325,14 +328,27 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         ))}
 
         {hasPreview && (
-          <div className="cc-seg" role="group" aria-label="File view mode">
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
+          <SegmentedControl
+            aria-label="File view mode"
+            variant="solid"
+            selectedKeys={new Set([preview ? "preview" : "source"])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "preview") {
+                setPreview(true)
+                setView(null)
+              } else if (first === "source") {
+                setPreview(false)
+              }
+            }}
+          >
+            <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
-            </button>
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
+            </SegmentedControlItem>
+            <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
               {kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
-            </button>
-          </div>
+            </SegmentedControlItem>
+          </SegmentedControl>
         )}
 
         <DropdownMenu.Root>
@@ -591,5 +607,112 @@ export function NewFileButton() {
     >
       <AppIcon icon={PlusIcon} className="size-4" />
     </button>
+  )
+}
+
+function FileRowDropdownItems({
+  path,
+  isFile,
+  isHidden,
+  onToggleVisibility,
+}: {
+  path: string
+  isFile: boolean
+  isHidden: boolean
+  onToggleVisibility: () => void
+}) {
+  const { editable } = useFileCapabilities()
+  const requestDialog = useEditorStore((s) => s.requestDialog)
+  const open = useEditorStore((s) => s.open)
+  const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
+
+  return (
+    <>
+      {isFile && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => open(path)}>
+          Open
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
+        New file{folder ? " here" : ""}…
+      </DropdownMenu.Item>
+      {isFile && (
+        <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
+          Rename…
+        </DropdownMenu.Item>
+      )}
+      <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+      <DropdownMenu.Item className={menuItem} onSelect={onToggleVisibility}>
+        {isHidden ? "Show in city" : "Hide from city"}
+      </DropdownMenu.Item>
+      <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
+        Copy path
+      </DropdownMenu.Item>
+      {isFile && (
+        <>
+          <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+          <DropdownMenu.Item
+            className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")}
+            disabled={!editable}
+            onSelect={() => requestDialog({ kind: "delete", path })}
+          >
+            Move to Trash…
+          </DropdownMenu.Item>
+        </>
+      )}
+    </>
+  )
+}
+
+/** Three-dots row menu for files and folders in the sidebar tree. */
+export function FileRowActionsMenu({
+  path,
+  name,
+  isFile,
+  isHidden,
+  onToggleVisibility,
+}: {
+  path: string
+  name: string
+  isFile: boolean
+  isHidden: boolean
+  onToggleVisibility: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          title={`Actions for ${name}`}
+          aria-label={`Actions for ${name}`}
+          className={cn(
+            "ml-1 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100",
+            open || isHidden ? "opacity-100" : "opacity-0"
+          )}
+        >
+          <AppIcon icon={MoreIcon} className="size-3.5" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={4}
+          onClick={(e) => e.stopPropagation()}
+          className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+        >
+          {open && (
+            <FileRowDropdownItems
+              path={path}
+              isFile={isFile}
+              isHidden={isHidden}
+              onToggleVisibility={onToggleVisibility}
+            />
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   )
 }

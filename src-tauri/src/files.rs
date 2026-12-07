@@ -630,6 +630,285 @@ pub fn rename(root: &Path, from_path: &str, to_path: &str) -> Result<(), String>
         .map_err(|error| format!("Could not rename {from_path} to {to_path}: {error}"))
 }
 
+/// Maximum size for a discovered project icon / favicon (256 KiB).
+const MAX_PROJECT_ICON_BYTES: u64 = 256 * 1024;
+
+/// Tier 1 candidate icon/favicon paths in priority order (square app icons first).
+const PROJECT_ICON_CANDIDATES: &[&str] = &[
+    "src-tauri/icons/128x128.png",
+    "src-tauri/icons/icon.png",
+    "src/app/icon.png",
+    "src/app/icon.svg",
+    "app/icon.png",
+    "app/icon.svg",
+    "src/app/favicon.ico",
+    "app/favicon.ico",
+    "public/favicon.svg",
+    "public/favicon.png",
+    "public/apple-touch-icon.png",
+    "public/favicon.ico",
+    "public/logo.svg",
+    "public/logo.png",
+    "public/icon.svg",
+    "public/icon.png",
+    "public/brand/app-icon.png",
+    "public/brand/logo-mark.svg",
+    "assets/icon.png",
+    "assets/icon.svg",
+    "assets/logo.png",
+    "assets/logo.svg",
+    "static/favicon.svg",
+    "static/favicon.png",
+    "static/favicon.ico",
+    "docs/logo.png",
+    "docs/logo.svg",
+    "build/icon.png",
+    "resources/icon.png",
+    "logo.png",
+    "logo.svg",
+    "icon.png",
+    "icon.svg",
+    "favicon.svg",
+    "favicon.png",
+    "favicon.ico",
+];
+
+fn project_icon_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        "webp" => Some("image/webp"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        _ => None,
+    }
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn read_icon_data_uri(root: &Path, relative: &str) -> Option<String> {
+    let clean = relative
+        .trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    if clean.is_empty() || clean.starts_with("http://") || clean.starts_with("https://") || clean.starts_with("data:") {
+        return None;
+    }
+    let clean = clean.split(['?', '#']).next().unwrap_or(clean);
+    let canonical = resolve_readable_in_root(root, clean).ok()?;
+    let mime = project_icon_mime(&canonical)?;
+    let meta = std::fs::metadata(&canonical).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_PROJECT_ICON_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&canonical).ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_PROJECT_ICON_BYTES {
+        return None;
+    }
+    Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+fn extract_html_icon_hrefs(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(idx) = lower[pos..].find("<link") {
+        let start = pos + idx;
+        let Some(end_rel) = lower[start..].find('>') else { break };
+        let tag_lower = &lower[start..start + end_rel];
+        let tag_orig = &html[start..start + end_rel];
+        if tag_lower.contains("rel=\"icon\"")
+            || tag_lower.contains("rel='icon'")
+            || tag_lower.contains("shortcut icon")
+            || tag_lower.contains("apple-touch-icon")
+        {
+            if let Some(href_idx) = tag_lower.find("href=") {
+                let after = tag_orig[href_idx + 5..].trim_start();
+                let val = if let Some(rest) = after.strip_prefix('"') {
+                    rest.split('"').next()
+                } else if let Some(rest) = after.strip_prefix('\'') {
+                    rest.split('\'').next()
+                } else {
+                    after.split_whitespace().next()
+                };
+                if let Some(href) = val {
+                    if !href.is_empty() {
+                        out.push(href.to_string());
+                    }
+                }
+            }
+        }
+        pos = start + end_rel + 1;
+    }
+    out
+}
+
+/// Discover a project's own logo or favicon (Tier 1 well-known paths, then
+/// Tier 2 manifest.json / index.html / package.json) and return it as a safe
+/// `data:<mime>;base64,...` URI (<= 256 KiB), or `None` to fall back to the
+/// deterministic monogram badge.
+pub fn find_project_icon(root: &Path) -> Option<String> {
+    // Tier 1: well-known framework & app icon paths
+    for candidate in PROJECT_ICON_CANDIDATES {
+        if let Some(uri) = read_icon_data_uri(root, candidate) {
+            return Some(uri);
+        }
+    }
+
+    // Tier 2a: web app manifest icons[]
+    for manifest_rel in ["public/manifest.json", "public/site.webmanifest", "manifest.json", "site.webmanifest"] {
+        if let Ok(canonical) = resolve_readable_in_root(root, manifest_rel) {
+            if let Ok(raw) = read_text(&canonical) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(icons) = val.get("icons").and_then(|v| v.as_array()) {
+                        for icon in icons {
+                            if let Some(src) = icon.get("src").and_then(|v| v.as_str()) {
+                                for prefix in ["", "public/"] {
+                                    let rel = format!("{prefix}{}", src.trim_start_matches('/'));
+                                    if let Some(uri) = read_icon_data_uri(root, &rel) {
+                                        return Some(uri);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Tier 2b: HTML <link rel="icon" href="...">
+    for html_rel in ["index.html", "public/index.html", "src/index.html"] {
+        if let Ok(canonical) = resolve_readable_in_root(root, html_rel) {
+            if let Ok(raw) = read_text(&canonical) {
+                for href in extract_html_icon_hrefs(&raw) {
+                    for prefix in ["", "public/"] {
+                        let rel = format!("{prefix}{}", href.trim_start_matches('/'));
+                        if let Some(uri) = read_icon_data_uri(root, &rel) {
+                            return Some(uri);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Tier 2c: package.json "icon" field (VS Code extensions, Electron apps)
+    if let Ok(canonical) = resolve_readable_in_root(root, "package.json") {
+        if let Ok(raw) = read_text(&canonical) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(icon) = val.get("icon").and_then(|v| v.as_str()) {
+                    if let Some(uri) = read_icon_data_uri(root, icon) {
+                        return Some(uri);
+                    }
+                }
+            }
+        }
+    }
+
+    // Tier 3: shallow breadth-first scan for monorepos (e.g. apps/viewer/public/favicon.svg,
+    // app/src-tauri/icons/icon.png, docs/public/favicon.ico).
+    const SKIP_DIRS: &[&str] = &[
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        ".next",
+        ".turbo",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "vendor",
+        ".pytest_cache",
+        "coverage",
+    ];
+    let mut queue = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);
+    let mut best: Option<(u8, usize, String)> = None; // (priority, depth, relative_path)
+    let mut visited_dirs = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth > 4 || visited_dirs > 400 {
+            break;
+        }
+        visited_dirs += 1;
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else { continue };
+            let lower = name_str.to_ascii_lowercase();
+            let full = entry.path();
+            if ft.is_dir() {
+                if depth < 4 && !lower.starts_with('.') && !SKIP_DIRS.contains(&lower.as_str()) {
+                    queue.push_back((full, depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() || project_icon_mime(&full).is_none() {
+                continue;
+            }
+            // Skip template / wide banner / dark-only variants when better icons exist
+            if lower.contains("template") || lower.contains("banner") || lower.contains("wordmark") {
+                continue;
+            }
+            let prio = if matches!(
+                lower.as_str(),
+                "favicon.svg" | "favicon.png" | "icon.png" | "icon.svg" | "app-icon.png" | "app-icon.svg" | "128x128.png"
+            ) {
+                0
+            } else if matches!(lower.as_str(), "favicon.ico" | "apple-touch-icon.png" | "logo.svg" | "logo.png") {
+                1
+            } else if lower.contains("favicon") || lower.contains("logo") || lower.starts_with("icon_") || lower.starts_with("icon-") {
+                2
+            } else {
+                continue;
+            };
+            let Ok(rel) = full.strip_prefix(root) else { continue };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let is_better = match &best {
+                None => true,
+                Some((bp, bd, _)) => (prio, depth) < (*bp, *bd),
+            };
+            if is_better {
+                best = Some((prio, depth, rel_str));
+                if prio == 0 && depth <= 2 {
+                    break;
+                }
+            }
+        }
+        if matches!(best, Some((0, d, _)) if d <= 2) {
+            break;
+        }
+    }
+
+    if let Some((_, _, rel)) = best {
+        if let Some(uri) = read_icon_data_uri(root, &rel) {
+            return Some(uri);
+        }
+    }
+
+    None
+}
+
 /// Whether this OS supports setting CodeCity as the default app for Markdown
 /// files, and whether it is already the default handler.
 #[derive(Debug, serde::Serialize)]

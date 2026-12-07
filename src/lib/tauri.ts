@@ -391,6 +391,12 @@ export async function getSecurityScan(projectId: string): Promise<SecurityScanRe
   )
 }
 
+export async function findProjectIcon(repoUrl: string): Promise<string | null> {
+  return rpc<string | null>("files.findProjectIcon", { repoUrl }).catch(
+    emptyWhenBackendUnavailable(null)
+  )
+}
+
 // ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
 
 export interface OpenUiModelOption {

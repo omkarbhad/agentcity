@@ -473,6 +473,13 @@ async fn dispatch_rpc(
                 Err(reason) => json!({ "editable": false, "reason": reason }),
             })
         }
+        "files.findProjectIcon" => {
+            let params: RepoUrlParams = parse_params(params)?;
+            let icon = readable_project_root(&state.db, &params.repo_url)
+                .ok()
+                .and_then(|root| files::find_project_icon(&root));
+            to_value(icon)
+        }
         "projects.get" => {
             let params: IdParams = parse_params(params)?;
             to_value(state.db.get_project(&params.id).ok().flatten())

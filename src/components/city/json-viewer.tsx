@@ -346,13 +346,13 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
         : []
 
   const toolbarBtn =
-    "flex h-6.5 items-center gap-1 rounded-[6px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+    "flex h-6.5 shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg)">
       {/* Top toolbar: search, expand/collapse, format/minify, copy */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-        <div className="relative flex w-[220px] items-center">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep)/40 px-2.5">
+        <div className="relative flex min-w-[100px] max-w-[210px] flex-1 items-center">
           <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 size-3.5 text-(--dim)" />
           <input
             type="text"

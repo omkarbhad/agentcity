@@ -12,6 +12,13 @@ import {
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { cn } from "@codecity/ui/lib/utils"
+import { Counter } from "@/components/base/badges/counter"
+import { Button as BuiButton } from "@/components/base/buttons/button"
+import { SearchField } from "@/components/base/search-field/search-field"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { JsonViewer } from "./json-viewer"
 
 const PAGE_SIZE = 200
@@ -223,54 +230,45 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       {/* Toolbar */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep) px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="cc-seg" role="group" aria-label="JSONL layout">
-            <button
-              type="button"
-              aria-pressed={mode === "split"}
-              onClick={() => setMode("split")}
-              className="cc-seg-btn h-5 px-2 text-[11.5px]"
-            >
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep) px-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <SegmentedControl
+            aria-label="JSONL layout"
+            variant="solid"
+            selectedKeys={new Set([mode])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0]
+              if (first === "split" || first === "table") setMode(first)
+            }}
+          >
+            <SegmentedControlItem id="split" className="h-6 px-2 text-[11.5px]">
               Records
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "table"}
-              onClick={() => setMode("table")}
-              className="cc-seg-btn h-5 px-2 text-[11.5px]"
-            >
+            </SegmentedControlItem>
+            <SegmentedControlItem id="table" className="h-6 px-2 text-[11.5px]">
               Table
-            </button>
-          </div>
+            </SegmentedControlItem>
+          </SegmentedControl>
 
-          <div className="relative w-[190px] max-w-[35vw]">
-            <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-(--muted)" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter records…"
-              aria-label="Filter JSONL records"
-              className="h-6 w-full rounded-md border border-(--border-pixel) bg-(--bg-card) pl-6 pr-6 text-[11.5px] text-(--cream) outline-none placeholder:text-(--muted) focus:border-(--border-light) [&::-webkit-search-cancel-button]:hidden"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear filter"
-                className="absolute right-1 top-1/2 -translate-y-1/2 text-(--muted) hover:text-(--cream)"
-              >
-                <AppIcon icon={XIcon} className="size-3" />
-              </button>
-            )}
-          </div>
+          <SearchField
+            aria-label="Filter JSONL records"
+            placeholder="Filter…"
+            size="small"
+            shape="pill"
+            value={query}
+            onChange={setQuery}
+            className="min-w-[100px] max-w-[180px] flex-1"
+            fieldClassName="!h-7 !text-[11.5px]"
+          />
 
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--muted)">
+          <Counter
+            color="neutral"
+            className="shrink-0"
+            title={`${filtered.length.toLocaleString()} of ${parsed.records.length.toLocaleString()} records`}
+          >
             {filtered.length === parsed.records.length
-              ? `${parsed.records.length.toLocaleString()} records`
-              : `${filtered.length.toLocaleString()} / ${parsed.records.length.toLocaleString()}`}
-          </span>
+              ? parsed.records.length.toLocaleString()
+              : `${filtered.length.toLocaleString()}/${parsed.records.length.toLocaleString()}`}
+          </Counter>
 
           {parsed.errorCount > 0 && (
             <button
@@ -318,8 +316,10 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
 
           {activeRecord && (
-            <button
+            <BuiButton
               type="button"
+              variant="secondary"
+              size="xs"
               onClick={() =>
                 copyText(
                   "record",
@@ -328,24 +328,26 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                     : JSON.stringify(activeRecord.value, null, 2)
                 )
               }
-              className="inline-flex h-6 items-center gap-1 rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 text-[11px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
+              className="gap-1"
             >
               <AppIcon icon={copied === "record" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "record" && "text-(--sev-ok)")} />
               {copied === "record" ? "Copied" : "Copy record"}
-            </button>
+            </BuiButton>
           )}
 
-          <button
+          <BuiButton
             type="button"
+            variant="secondary"
+            size="xs"
             onClick={() => {
               const valid = filtered.filter((r) => !r.error).map((r) => r.value)
               copyText("array", JSON.stringify(valid, null, 2))
             }}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 text-[11px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
+            className="gap-1"
           >
             <AppIcon icon={copied === "array" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "array" && "text-(--sev-ok)")} />
             {copied === "array" ? "Copied" : "Copy as JSON[]"}
-          </button>
+          </BuiButton>
         </div>
       </div>
 
