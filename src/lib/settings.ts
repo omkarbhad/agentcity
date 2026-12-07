@@ -5,9 +5,10 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
 /** Icon set used by the file tree. */
-export type FileIconTheme = "vscode" | "material" | "minimal"
+export type FileIconTheme = "modern" | "material" | "vscode" | "minimal"
 
 export const FILE_ICON_THEMES: { key: FileIconTheme; label: string; description: string }[] = [
+  { key: "modern", label: "Modern", description: "Crisp duotone glyphs with calm semantic tints" },
   { key: "material", label: "Material", description: "Material Icon Theme, full colour" },
   { key: "vscode", label: "VS Code", description: "vscode-icons, full colour" },
   { key: "minimal", label: "Minimal", description: "Outline glyphs tinted by district" },
@@ -37,12 +38,22 @@ export const useSettings = create<SettingsState>()(
     (set) => ({
       appearance: "system",
       setAppearance: (appearance) => set({ appearance }),
-      fileIconTheme: "material",
+      fileIconTheme: "modern",
       indentGuides: true,
       setFileIconTheme: (fileIconTheme) => set({ fileIconTheme }),
       setIndentGuides: (indentGuides) => set({ indentGuides }),
     }),
-    { name: "codecity-settings", version: 1 }
+    {
+      name: "codecity-settings",
+      version: 3,
+      migrate: (persisted, version) => {
+        const state = (persisted as Partial<SettingsState> | null) ?? {}
+        if (version < 3) {
+          return { ...state, fileIconTheme: "modern" as FileIconTheme }
+        }
+        return state
+      },
+    }
   )
 )
 

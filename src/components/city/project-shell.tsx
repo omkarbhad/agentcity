@@ -128,11 +128,14 @@ const VIEWS = [
   { key: "network", label: "Network", icon: WaypointsIcon },
 ] as const
 
-const MIN_PANEL = 180
-const MAX_PANEL = 480
+const MIN_PANEL = 200
+const MAX_PANEL = 440
+const MIN_CANVAS = 360
 
-function clampPanel(width: number) {
-  return Math.min(MAX_PANEL, Math.max(MIN_PANEL, width))
+function clampPanel(width: number, otherPanelWidth = 0) {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+  const maxForViewport = Math.max(MIN_PANEL, vw - otherPanelWidth - MIN_CANVAS - 24)
+  return Math.min(MAX_PANEL, maxForViewport, Math.max(MIN_PANEL, width))
 }
 
 interface ProjectShellProps {
@@ -795,6 +798,7 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
         // Inside the code editor ⌘F is CodeMirror's own find.
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
         if (key === ",") { e.preventDefault(); handleViewChange("settings"); return }
+        if (key === "b") { e.preventDefault(); setActiveView((prev) => (prev ? null : "home")); return }
       }
       if (isTypingTarget(e)) return
       if (e.key === "/") {
@@ -817,6 +821,24 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
   }, [handleViewChange, openSearch])
 
   const showSecurityPanel = securityOpen && canScan
+  const rightOpen = showSecurityPanel || Boolean(selectedFile)
+  const clampPrimary = useCallback(
+    (w: number) => setPrimaryWidth(clampPanel(w, rightOpen ? secondaryWidth : 0)),
+    [rightOpen, secondaryWidth]
+  )
+  const clampSecondary = useCallback(
+    (w: number) => setSecondaryWidth(clampPanel(w, activeView ? primaryWidth : 92)),
+    [activeView, primaryWidth]
+  )
+
+  useEffect(() => {
+    const onResize = () => {
+      setPrimaryWidth((w) => clampPanel(w, rightOpen ? secondaryWidth : 0))
+      setSecondaryWidth((w) => clampPanel(w, activeView ? primaryWidth : 92))
+    }
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [activeView, primaryWidth, rightOpen, secondaryWidth])
   const agentMode = useCityStore((s) => s.agentMode)
   const workingAgents = useAgentActivity().sessions.filter((session) => session.active).length
   const fileTypeCount = useMemo(() => new Set(explorerSnapshot.files.map((f) => getExtension(f.path))).size, [explorerSnapshot.files])
@@ -857,7 +879,7 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
             <SidebarColumn chrome={chrome} items={activities} activeView={activeView} onSelect={setActiveView} width={primaryWidth}>
               <PrimaryPanelContent view={activeView} onBack={() => setActiveView("home")} searchFocusKey={searchFocusKey} snapshot={snapshot} explorerSnapshot={explorerSnapshot} repoUrl={repoUrl} />
             </SidebarColumn>
-            <ResizeHandle side="left" width={primaryWidth} onWidthChange={setPrimaryWidth} />
+            <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} />
           </>
         ) : (
           <ActivityBar chrome={chrome} items={activities} activeView={activeView} onViewChange={handleViewChange} />
@@ -866,7 +888,6 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
         {/* The page card */}
         <section
           className="relative my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) max-md:ml-2"
-          style={{ backgroundImage: "var(--ground-lit)" }}
         >
 
           <div className="flex min-h-0 flex-1">
@@ -883,11 +904,11 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
 
             {/* File details; the security report takes this slot while open */}
             {!showSecurityPanel && (
-              <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={setSecondaryWidth} />
+              <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />
             )}
             {showSecurityPanel && (
               <>
-                <ResizeHandle side="right" width={secondaryWidth} onWidthChange={setSecondaryWidth} />
+                <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
                 <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden md:flex">
                   <SecuritySidebar result={securityResult} loading={securityLoading} error={securityError} onRetry={canScan ? runSecurityScan : undefined} onClose={handleSecurityClose} />
                 </div>

@@ -1,5 +1,6 @@
 "use client"
 
+import { Switch } from "@codecity/ui/components/switch"
 import { APPEARANCES, FILE_ICON_THEMES, useSettings } from "@/lib/settings"
 import { FileIcon } from "./file-icons"
 import { DISTRICT_PALETTE as P } from "@/lib/theme"
@@ -79,18 +80,13 @@ export function SettingsPanel() {
 
       <section className="mt-5">
         <SectionLabel>File tree</SectionLabel>
-        <label className="flex cursor-pointer items-center justify-between gap-3 border border-(--border-pixel) px-2.5 py-2 transition-colors hover:border-(--border-light) rounded-md">
-          <span className="flex flex-col">
-            <span className="text-[12px] text-(--cream)">Indent guides</span>
-            <span className="text-[11px] text-(--muted)">Lines that show nesting depth</span>
-          </span>
-          <input
-            type="checkbox"
-            checked={indentGuides}
-            onChange={(e) => setIndentGuides(e.target.checked)}
-            className="size-4 shrink-0 cursor-pointer accent-(--lime)"
-          />
-        </label>
+        <div className="flex items-center justify-between gap-3 rounded-[10px] border border-(--border-pixel) px-3 py-2.5 transition-colors hover:border-(--border-light)">
+          <label htmlFor="cc-indent-guides" className="flex cursor-pointer flex-col">
+            <span className="text-[12.5px] font-medium text-(--cream)">Indent guides</span>
+            <span className="text-[11.5px] text-(--muted)">Lines that show nesting depth</span>
+          </label>
+          <Switch id="cc-indent-guides" checked={indentGuides} onCheckedChange={setIndentGuides} />
+        </div>
       </section>
 
       <p className="mt-5 text-[11px] leading-relaxed text-(--muted)">Saved on this device.</p>

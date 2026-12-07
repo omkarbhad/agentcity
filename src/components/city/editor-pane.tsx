@@ -126,7 +126,7 @@ export function EditorTabStrip() {
     )
 
   return (
-    <div role="tablist" aria-label="Open files" className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-(--border-pixel) px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div data-tauri-drag-region role="tablist" aria-label="Open files" className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-(--border-pixel) px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <button type="button" role="tab" aria-selected={active === null} onClick={() => activate(null)} className={cn(tabClass(active === null), "pr-2.5")}>
         <AppIcon icon={Building2Icon} className="size-4" active={active === null} />
         City
@@ -353,7 +353,12 @@ function FileEditor({ tab }: { tab: EditorTab }) {
       </div>
 
       {/* Body */}
-      <div className="relative min-h-0 flex-1 overflow-auto scroll-thin">
+      <div
+        className={cn(
+          "relative min-h-0 flex-1 scroll-thin",
+          preview && (kind === "markdown" || kind === "mdx") ? "overflow-auto" : "overflow-hidden"
+        )}
+      >
         {tab.loading && <p className="p-6 text-[13px] text-(--muted)">Loading {baseName(tab.path)}…</p>}
         {tab.error && (
           <div className="m-6 flex max-w-lg items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-4 py-3 text-[13px] text-(--sev-high)">

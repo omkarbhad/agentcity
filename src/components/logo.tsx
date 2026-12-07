@@ -5,14 +5,14 @@
  */
 export const LogoMark = ({ className = "" }: { className?: string }) => (
   <svg viewBox="0 0 16 16" shapeRendering="crispEdges" role="img" aria-label="CodeCity" className={`shrink-0 ${className}`}>
-    <rect width="16" height="16" fill="#c8f03a" />
-  <g fill="#86a51c">
+    <rect width="16" height="16" fill="#ef4444" />
+  <g fill="#991b1b">
     <rect x="1" y="5" width="3" height="11" />
     <rect x="8" y="3" width="3" height="13" />
     <rect x="9" y="2" width="2" height="1" />
     <rect x="13" y="6" width="3" height="10" />
   </g>
-  <g fill="#12130a">
+  <g fill="#140a0a">
     <rect x="0" y="10" width="3" height="6" />
     <rect x="3" y="7" width="3" height="9" />
     <rect x="4" y="5" width="1" height="2" />
@@ -20,7 +20,7 @@ export const LogoMark = ({ className = "" }: { className?: string }) => (
     <rect x="10" y="9" width="6" height="7" />
     <rect x="12" y="8" width="3" height="1" />
   </g>
-  <g fill="#c8f03a">
+  <g fill="#fca5a5">
     <rect x="1" y="12" width="1" height="1" />
     <rect x="1" y="14" width="1" height="1" />
     <rect x="4" y="9" width="1" height="1" />

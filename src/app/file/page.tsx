@@ -33,7 +33,7 @@ import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
-import { shellIconButton, useReserveTrafficLights } from "@/components/window-frame"
+import { shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 import {
   fileViewerHref,
   getOpenedFileTree,
@@ -275,6 +275,18 @@ function FileViewer() {
     }
   }, [name])
 
+  // ⌘B / Ctrl+B toggles the Explorer sidebar (matches Dashboard and Project views).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault()
+        setSidebarOpen((open) => !open)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
   const extensions = useMemo(() => [viewerTheme, editorSyntax, EditorView.lineWrapping, ...language], [language])
 
   const { root: rootNode, matchCount } = useMemo(
@@ -447,6 +459,7 @@ function FileViewer() {
             </button>
           </div>
         )}
+        <ThemeToggle />
         <button
           type="button"
           className={shellIconButton}
@@ -579,12 +592,12 @@ function FileViewer() {
             stat ? (
               <MediaViewer kind={kind} name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
             ) : (
-              <PageLoader text="Opening media..." />
+              <PageLoader fullScreen={false} text="Opening media..." />
             )
           ) : isBinaryFallback && stat ? (
             <MediaViewer kind="binary" name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
           ) : content === null ? (
-            <PageLoader text="Opening file..." />
+            <PageLoader fullScreen={false} text="Opening file..." />
           ) : (kind === "markdown" || kind === "mdx") && preview ? (
             <MarkdownPreview source={content} mdx={kind === "mdx"} />
           ) : kind === "mermaid" && preview ? (

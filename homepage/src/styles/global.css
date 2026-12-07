@@ -2,12 +2,11 @@
    One typeface (Instrument Sans, with DM Mono only for code and data), named
    text styles, spacing tokens, neutral grounds and soft 6/10/16 radii.
 
-   Colour: a near-triadic scheme on a neutral charcoal ground.
-     primary   lime #c8e64a  (hue 72)   actions, focus, the brand
-     secondary sky  #38bdf8  (hue 198)  links in data, secondary highlights
-     accent    pink #f472b6  (hue 329)  rare emphasis only
-   Contrast on --bg (#0a0a0a): text-1 17.8, text-2 7.9, text-3 5.7, lime 14.0,
-   sky 9.2, pink 7.5; dark text on lime 13.3. All pass WCAG AA (most AAA). */
+   Colour: a crimson-led scheme on a neutral charcoal ground.
+     primary   crimson #ef4444  (hue 0)    actions, focus, the brand
+     secondary amber   #f97316  (hue 25)   warm ember companion
+     accent    rose    #fb7185  (hue 350)  soft highlights
+   Contrast on --bg (#0a0a0a) and white text on crimson pass WCAG AA. */
 
 :root {
   /* Surfaces: the app's neutral greys */
@@ -23,22 +22,21 @@
   --text-2: #a3a3a3;
   --text-3: #8a8a8a;
 
-  /* Brand */
-  --lime: #c8e64a;
-  --lime-soft: rgba(200, 230, 74, 0.12);
-  --on-lime: #121212;
-  --sky: #38bdf8;
-  --pink: #f472b6;
+  /* Brand (token name `--lime` kept for compatibility across templates) */
+  --lime: #ef4444;
+  --lime-soft: rgba(239, 68, 68, 0.14);
+  --on-lime: #ffffff;
+  --sky: #f97316;
+  --pink: #fb7185;
   --amber: #fbbf24;
 
-  /* Gradients: one brand ramp, lime -> mint -> sky (analogous path between the
-     primary and secondary hues; never through violet) */
-  --grad-brand: linear-gradient(120deg, #dcf56a 0%, #c8e64a 60%, #a9c832 100%);
-  --grad-button: linear-gradient(180deg, #d9f070 0%, #c8e64a 55%, #b3d23a 100%);
+  /* Gradients: crimson -> rose -> ember ramp */
+  --grad-brand: linear-gradient(120deg, #ff7878 0%, #ef4444 55%, #dc2626 100%);
+  --grad-button: linear-gradient(180deg, #f44949 0%, #ef4444 50%, #dc2626 100%);
   --grad-border: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.06));
-  --grad-border-hot: linear-gradient(160deg, rgba(200, 230, 74, 0.55), rgba(200, 230, 74, 0.16) 60%, rgba(255, 255, 255, 0.06));
-  --glow-lime: rgba(200, 230, 74, 0.14);
-  --glow-sky: rgba(200, 230, 74, 0.06);
+  --grad-border-hot: linear-gradient(160deg, rgba(239, 68, 68, 0.55), rgba(239, 68, 68, 0.16) 60%, rgba(255, 255, 255, 0.06));
+  --glow-lime: rgba(239, 68, 68, 0.16);
+  --glow-sky: rgba(249, 115, 22, 0.08);
 
   /* Radii (match the app) */
   --r-sm: 6px;
@@ -84,7 +82,7 @@ html {
 body { margin: 0; }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
-::selection { background: rgba(200, 230, 74, 0.35); }
+::selection { background: rgba(239, 68, 68, 0.35); }
 
 /* ── Text styles (Tailwind scale) ───────────────────────────── */
 .heading-1 { font-size: 60px; line-height: 60px; font-weight: 600; }
@@ -195,9 +193,9 @@ p { margin: 0; text-wrap: pretty; }
 .button--primary {
   background: var(--grad-button);
   color: var(--on-lime);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 8px 24px -8px rgba(200, 230, 74, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 24px -8px rgba(239, 68, 68, 0.55);
 }
-.button--primary:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 12px 32px -8px rgba(200, 230, 74, 0.7); }
+.button--primary:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 12px 32px -8px rgba(239, 68, 68, 0.72); }
 .button--primary:active { transform: translateY(1px) scale(0.98); }
 .button--secondary { background: var(--surface-2); color: var(--text-1); border-color: var(--surface-4); }
 .button--secondary:hover { background: var(--surface-3); }
@@ -239,7 +237,7 @@ p { margin: 0; text-wrap: pretty; }
 .card:hover {
   transform: translateY(-2px);
   background: linear-gradient(180deg, var(--surface-1), #111111) padding-box, var(--grad-border-hot) border-box;
-  box-shadow: 0 18px 40px -24px rgba(200, 230, 74, 0.35);
+  box-shadow: 0 18px 40px -24px rgba(239, 68, 68, 0.35);
 }
 
 .frame {
@@ -247,7 +245,7 @@ p { margin: 0; text-wrap: pretty; }
   border-radius: var(--r-lg);
   background: linear-gradient(var(--surface-1), var(--surface-1)) padding-box, var(--grad-border-hot) border-box;
   overflow: hidden;
-  box-shadow: 0 40px 120px -40px rgba(200, 230, 74, 0.18), 0 24px 60px -24px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 40px 120px -40px rgba(239, 68, 68, 0.22), 0 24px 60px -24px rgba(0, 0, 0, 0.8);
 }
 
 /* ── Tagline reveal ─────────────────────────────────────────── */
@@ -284,13 +282,13 @@ html:not(.js) .tagline-word { color: var(--text-1); }
           mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent);
 }
 
-/* mist: four eased radial washes in two neighbouring hues */
+/* mist: four eased radial washes in crimson, rose, and warm ember */
 .g-mist::before {
   background:
-    radial-gradient(54% 70% at 4% 6%, rgba(200, 230, 74, 0.13), transparent),
-    radial-gradient(46% 62% at 98% 16%, rgba(111, 220, 154, 0.11), transparent),
-    radial-gradient(64% 64% at 66% 116%, rgba(56, 189, 248, 0.10), transparent),
-    radial-gradient(34% 46% at 22% 104%, rgba(200, 230, 74, 0.07), transparent);
+    radial-gradient(54% 70% at 4% 6%, rgba(239, 68, 68, 0.15), transparent),
+    radial-gradient(46% 62% at 98% 16%, rgba(244, 63, 94, 0.11), transparent),
+    radial-gradient(64% 64% at 66% 116%, rgba(249, 115, 22, 0.10), transparent),
+    radial-gradient(34% 46% at 22% 104%, rgba(239, 68, 68, 0.08), transparent);
 }
 
 /* field: the generated gradient, cropped oversize, under a scrim that keeps the words calm */
@@ -316,12 +314,12 @@ html:not(.js) .tagline-word { color: var(--text-1); }
     linear-gradient(to bottom, var(--bg), transparent 18%, transparent 82%, var(--bg));
 }
 
-/* arcs: rings rising from below with a lime and sky light at their source */
+/* arcs: rings rising from below with a crimson and ember light at their source */
 .g-arcs::before {
   background:
-    radial-gradient(56% 56% at 50% 100%, rgba(200, 230, 74, 0.2), transparent),
-    radial-gradient(30% 40% at 76% 100%, rgba(56, 189, 248, 0.2), transparent),
-    radial-gradient(26% 36% at 24% 100%, rgba(111, 220, 154, 0.14), transparent),
+    radial-gradient(56% 56% at 50% 100%, rgba(239, 68, 68, 0.22), transparent),
+    radial-gradient(30% 40% at 76% 100%, rgba(249, 115, 22, 0.18), transparent),
+    radial-gradient(26% 36% at 24% 100%, rgba(244, 63, 94, 0.14), transparent),
     repeating-radial-gradient(circle at 50% 140%, transparent 0 79px, rgba(243, 243, 243, 0.07) 79px 80px);
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);
           mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);

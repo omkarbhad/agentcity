@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import type { CitySnapshot } from "@/lib/types/city"
+import { Switch } from "@codecity/ui/components/switch"
 import { useCityStore } from "./use-city-store"
 import { AGENTS, idleLabel, useAgentActivity } from "./use-agent-activity"
 import { FileIcon } from "./file-icons"
@@ -58,13 +59,13 @@ export function AgentsPanel({ snapshot }: { snapshot: CitySnapshot }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <label className="mx-2.5 mb-2 flex shrink-0 cursor-pointer items-center justify-between gap-3 rounded-[10px] bg-(--bg-card) px-3 py-2.5">
-        <span className="flex min-w-0 flex-col">
+      <div className="mx-2.5 mb-2 flex shrink-0 items-center justify-between gap-3 rounded-[10px] bg-(--bg-card) px-3 py-2.5">
+        <label htmlFor="cc-agent-mode" className="flex min-w-0 cursor-pointer flex-col">
           <span className="text-[13px] font-medium text-(--cream)">Agent mode</span>
           <span className="text-[11.5px] leading-snug text-(--muted)">Show Claude and Codex at work in this project</span>
-        </span>
-        <input type="checkbox" checked={agentMode} onChange={(e) => setAgentMode(e.target.checked)} className="size-4 shrink-0 cursor-pointer accent-(--lime)" />
-      </label>
+        </label>
+        <Switch id="cc-agent-mode" checked={agentMode} onCheckedChange={setAgentMode} />
+      </div>
 
       {!agentMode ? (
         <p className="px-3.5 text-[12.5px] leading-relaxed text-(--muted)">

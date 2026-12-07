@@ -19,7 +19,7 @@ export function EmptyState({
       <div className="flex flex-col items-center px-6 py-10 text-center">
         <div
           aria-hidden="true"
-          className={`mb-4 flex size-12 items-center justify-center border bg-(--bg-raised) [&_svg]:size-6 ${
+          className={`mb-4 flex size-12 items-center justify-center rounded-[12px] border bg-(--bg-raised) [&_svg]:size-6 ${
             tone === "danger" ? "border-(--sev-high) text-(--sev-high)" : "border-(--border-light) text-primary"
           }`}
         >

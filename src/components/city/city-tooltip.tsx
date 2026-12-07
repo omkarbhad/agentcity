@@ -48,14 +48,14 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
   const offsetX = mousePos.x > window.innerWidth - 280 ? -240 : 16
   const offsetY = mousePos.y > window.innerHeight - 140 ? -120 : 16
 
-  const cplxClass = file.complexity <= 10 ? "text-(--lime)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
+  const cplxClass = file.complexity <= 10 ? "text-(--sev-ok)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
   const fileName = file.path.split("/").pop() ?? file.path
   const ext = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".")) : ""
 
   return (
     <div
       ref={tooltipRef}
-      className="pointer-events-none fixed z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) animate-fade-in"
+      className="pointer-events-none fixed z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) cc-fade-fast"
       style={{
         left: mousePos.x + offsetX,
         top: mousePos.y + offsetY,
@@ -82,7 +82,7 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
         <div className="grid grid-cols-4 gap-1">
           {[
             { v: file.lines, l: "Lines", c: "text-(--cream)" },
-            { v: file.functions.length, l: "Fns", c: "text-(--lime)" },
+            { v: file.functions.length, l: "Fns", c: "text-(--cream)" },
             { v: file.complexity, l: "Cplx", c: cplxClass },
             { v: file.imports.length, l: "Deps", c: "text-(--sev-low)" },
           ].map((s, i) => (
@@ -101,18 +101,18 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
         {(file.isReactComponent || file.hasUnusedExports || file.types.length > 0) && (
           <div className="mt-2.5 flex gap-1 border-t border-(--border-pixel) pt-2.5">
             {file.isReactComponent && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-low)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-low) rounded-full">
-                REACT
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-low)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-low)">
+                React
               </span>
             )}
             {file.hasUnusedExports && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-high) rounded-full">
-                UNUSED
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-high)">
+                Unused
               </span>
             )}
             {file.types.length > 0 && (
-              <span className="bg-[color-mix(in_srgb,var(--sev-med)_14%,transparent)] px-2 py-0.5 text-[11px] text-(--sev-med) rounded-full">
-                {file.types.length} TYPES
+              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-med)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-med)">
+                {file.types.length} types
               </span>
             )}
           </div>

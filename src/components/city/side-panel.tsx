@@ -79,9 +79,9 @@ export function SidePanel({ snapshot }: SidePanelProps) {
 
   const fileName = file.path.split("/").pop() ?? file.path
   const folder = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ""
-  const cplxTone = file.complexity <= 10 ? "lime" : file.complexity <= 25 ? "med" : "high"
-  const cplxColorClass = cplxTone === "lime" ? "text-(--lime)" : cplxTone === "med" ? "text-(--sev-med)" : "text-(--sev-high)"
-  const cplxLabel = cplxTone === "lime" ? "Low" : cplxTone === "med" ? "Medium" : "High"
+  const cplxTone = file.complexity <= 10 ? "ok" : file.complexity <= 25 ? "med" : "high"
+  const cplxColorClass = cplxTone === "ok" ? "text-(--sev-ok)" : cplxTone === "med" ? "text-(--sev-med)" : "text-(--sev-high)"
+  const cplxLabel = cplxTone === "ok" ? "Low" : cplxTone === "med" ? "Medium" : "High"
   const githubUrl = repoUrl ? getGitHubFileUrl(repoUrl, file.path) : null
   const packages = file.externalImports ?? []
   // The list being looked at; a different file starts again from its overview
@@ -200,7 +200,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
               Open file
             </button>
             <button onClick={handleCopyPath} aria-label="Copy file path" title={copied ? "Copied" : "Copy path"} className={`${iconButton} !size-8 bg-(--bg-card)`}>
-              <AppIcon icon={copied ? CheckIcon : CopyIcon} className={`size-4 ${copied ? "text-(--lime)" : ""}`} />
+              <AppIcon icon={copied ? CheckIcon : CopyIcon} className={`size-4 ${copied ? "text-(--sev-ok)" : ""}`} />
             </button>
             {githubUrl && (
               <a href={githubUrl} target="_blank" rel="noopener noreferrer" title="Open on GitHub" aria-label="Open file on GitHub" className={`${iconButton} !size-8 bg-(--bg-card)`}>

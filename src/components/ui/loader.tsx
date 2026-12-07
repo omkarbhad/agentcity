@@ -51,9 +51,14 @@ export function Loader({ size = "md", text, className }: LoaderProps) {
   )
 }
 
-export function PageLoader({ text = "Loading..." }: { text?: string }) {
+export function PageLoader({ text = "Loading...", fullScreen = true }: { text?: string; fullScreen?: boolean }) {
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-background">
+    <div
+      className={cn(
+        "flex items-center justify-center bg-background",
+        fullScreen ? "h-screen w-screen" : "h-full w-full"
+      )}
+    >
       <Loader size="lg" text={text} />
     </div>
   )

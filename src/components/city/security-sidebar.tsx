@@ -95,9 +95,9 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
               type="button"
               onClick={handleCopy}
               aria-label="Copy finding"
-              className="flex shrink-0 items-center gap-1 px-1.5 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+              className="flex shrink-0 items-center gap-1 rounded-[6px] bg-(--bg-card) px-2 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) active:translate-y-px"
             >
-              <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--lime)")} />
+              <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--sev-ok)")} />
               {copied ? "Copied" : "Copy"}
             </button>
           </div>
@@ -122,14 +122,14 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
   const isCancelled = scan?.status === "CANCELLED"
   const totalFindings = findings.length
 
-  const statusLabel = isRunning ? "LIVE" : isFailed ? "FAIL" : isCancelled ? "STOP" : scan?.status === "COMPLETED" ? "DONE" : "IDLE"
+  const statusLabel = isRunning ? "Scanning" : isFailed ? "Failed" : isCancelled ? "Stopped" : scan?.status === "COMPLETED" ? "Done" : "Idle"
   const statusDotClass = isRunning
-    ? "bg-(--lime) animate-pulse"
+    ? "bg-(--sev-ok) animate-pulse"
     : isFailed
       ? "bg-(--sev-high)"
       : isCancelled
         ? "bg-(--muted)"
-        : "bg-(--lime)"
+        : "bg-(--sev-ok)"
 
   function handleCopyAll() {
     if (findings.length === 0) return
@@ -149,19 +149,19 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
   return (
     <div className="flex h-full flex-col overflow-hidden bg-transparent">
       {/* Header */}
-      <div className="flex h-11 shrink-0 items-center border-b border-(--border-pixel) bg-(--bg) px-3">
+      <div className="flex h-10 shrink-0 items-center border-b border-(--border-pixel) bg-(--bg) px-3">
         <div className="flex w-full items-center gap-3">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12px] font-semibold text-(--cream)">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-[12.5px] font-semibold text-(--cream)">
             <AppIcon icon={ShieldCheckIcon} className="size-3.5 shrink-0 text-primary" />
             Security scan
-            <span className="rounded-full bg-(--bg-raised) px-1.5 py-px text-[10.5px] font-medium text-(--cream-dark)" title="Still being worked on: findings can be incomplete">Beta</span>
+            <span className="rounded-[5px] bg-(--bg-raised) px-1.5 py-px text-[10.5px] font-medium text-(--cream-dark)" title="Still being worked on: findings can be incomplete">Beta</span>
           </span>
 
           {/* Status + actions */}
           <div className="flex shrink-0 items-center gap-2">
             {isRunning && <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />}
-            <span className="flex items-center gap-1.5 text-[11px] text-(--cream-dark)">
-              <span className={cn("size-1.5", statusDotClass)} />
+            <span className="flex items-center gap-1.5 text-[11.5px] text-(--cream-dark)">
+              <span className={cn("size-1.5 rounded-full", statusDotClass)} />
               {statusLabel}
             </span>
             {totalFindings > 0 && (
@@ -169,9 +169,9 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
                 onClick={handleCopyAll}
                 aria-label="Copy all findings"
                 title="Copy all findings"
-                className="flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+                className="flex items-center gap-1 rounded-[6px] bg-(--bg-card) px-2 py-0.5 text-[11px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) active:translate-y-px"
               >
-                <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--lime)")} />
+                <AppIcon icon={copied ? CheckIcon : CopyIcon} className={cn("size-3.5", copied && "text-(--sev-ok)")} />
                 {copied ? "Copied" : "Copy all"}
               </button>
             )}
@@ -179,7 +179,7 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
               onClick={onClose}
               aria-label="Close security panel"
               title="Close"
-              className="flex size-6 items-center justify-center border border-transparent text-(--muted) transition-colors hover:border-(--border-pixel) hover:bg-(--bg-raised) hover:text-(--cream)"
+              className="flex size-6 items-center justify-center rounded-[6px] border border-transparent text-(--muted) transition-colors hover:border-(--border-pixel) hover:bg-(--bg-raised) hover:text-(--cream)"
             >
               <AppIcon icon={XIcon} className="size-3.5" />
             </button>
@@ -192,8 +192,8 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
         {isRunning && !result && (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
             <AppIcon icon={LoaderCircleIcon} className="size-5 animate-spin text-primary" />
-            <p className="text-[12px] text-(--cream-dark)">Scanning…</p>
-            <p className="text-[11px] text-(--muted)">{`> opengrep --lang auto --json`}</p>
+            <p className="text-[12.5px] font-medium text-(--cream)">Scanning repository…</p>
+            <p className="text-[11.5px] text-(--muted)">Running static analysis with opengrep</p>
           </div>
         )}
 
@@ -237,11 +237,11 @@ export function SecuritySidebar({ result, loading, error, onRetry, onClose }: Se
 
         {scan?.status === "COMPLETED" && totalFindings === 0 && (
           <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-            <div className="flex size-12 items-center justify-center border border-(--bg) bg-(--lime) text-primary-foreground rounded-md">
+            <div className="flex size-12 items-center justify-center rounded-[12px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,transparent)] bg-[color-mix(in_srgb,var(--sev-ok)_14%,transparent)] text-(--sev-ok)">
               <AppIcon icon={CheckIcon} className="size-6" />
             </div>
-            <p className="text-[12px] font-semibold text-(--lime)">No issues</p>
-            <p className="text-[11px] text-(--muted)">Scan complete, nothing found</p>
+            <p className="text-[13px] font-semibold text-(--sev-ok)">No issues found</p>
+            <p className="text-[11.5px] text-(--muted)">Scan complete, nothing found</p>
           </div>
         )}
 

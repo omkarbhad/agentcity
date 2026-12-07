@@ -1,19 +1,15 @@
 import type { Metadata } from "next"
-import { DM_Mono, Instrument_Sans } from "next/font/google"
+import localFont from "next/font/local"
 import "@codecity/ui/styles/globals.css"
 import { Providers } from "./providers"
 
-// Same type as : Instrument Sans for the interface, DM Mono for code.
-const instrumentSans = Instrument_Sans({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-ui",
-  display: "swap",
-})
-
-const dmMono = DM_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
+// UI uses native system fonts (SF Pro Text / Segoe UI); DM Mono is self-hosted
+// as the monospace fallback so desktop builds stay 100% offline.
+const dmMono = localFont({
+  src: [
+    { path: "./fonts/dm-mono-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/dm-mono-latin-500-normal.woff2", weight: "500", style: "normal" },
+  ],
   variable: "--font-mono",
   display: "swap",
 })
@@ -29,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className={`dark ${instrumentSans.variable} ${dmMono.variable}`}>
+    <html lang="en" suppressHydrationWarning className={`dark ${dmMono.variable}`}>
       <head>
         {/* Apply the saved colour scheme before first paint (no dark→light flash). */}
         <script

@@ -359,9 +359,9 @@ export function AppSidebar({
         {activeUser?.name ? (
           <div className="flex items-center gap-2 px-2 py-1.5">
             {activeUser.image ? (
-              <img src={activeUser.image} alt="" className="size-6 shrink-0 border border-[var(--border-pixel)]" />
+              <img src={activeUser.image} alt="" className="size-6 shrink-0 rounded-full border border-(--border-pixel)" />
             ) : (
-              <div className="flex size-6 shrink-0 items-center justify-center border border-[var(--border-pixel)] bg-[var(--bg-raised)] rounded-md">
+              <div className="flex size-6 shrink-0 items-center justify-center rounded-full border border-(--border-pixel) bg-(--bg-raised)">
                 <AppIcon icon={UserIcon} className="size-3.5 text-[var(--muted)]" />
               </div>
             )}

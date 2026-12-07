@@ -1,6 +1,32 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import {
+  BracketsCurly,
+  Code,
+  Database,
+  File,
+  FileCode,
+  FileCss,
+  FileHtml,
+  FileJs,
+  FilePy,
+  FileRs,
+  FileText,
+  FileTs,
+  Folder,
+  FolderOpen,
+  GearSix,
+  GitBranch,
+  Graph,
+  Image as ImageIcon,
+  LockSimple,
+  MusicNotes,
+  Package,
+  TerminalWindow,
+  VideoCamera,
+  type Icon as PhosphorIcon,
+} from "@phosphor-icons/react"
 import { FileIcon as LucideFile, FolderIcon, FolderOpenIcon } from "@/components/ui/icons"
 import {
   getIconForFile as vsFile,
@@ -47,7 +73,7 @@ const LANGUAGE_IDS: Record<string, string> = {
   zsh: "shellscript", fish: "shellscript", ps1: "powershell", json: "json",
   jsonc: "jsonc", yml: "yaml", yaml: "yaml", toml: "toml", xml: "xml",
   html: "html", htm: "html", css: "css", scss: "scss", sass: "sass", less: "less",
-  md: "markdown", mdx: "mdx", sql: "sql", graphql: "graphql", gql: "graphql",
+  md: "markdown", mdx: "mdx", mmd: "mermaid", mermaid: "mermaid", sql: "sql", graphql: "graphql", gql: "graphql",
   vue: "vue", svelte: "svelte", astro: "astro", tf: "terraform", hcl: "hcl",
   proto: "proto", dockerfile: "dockerfile", makefile: "makefile", ini: "ini",
   diff: "diff", tex: "latex", vb: "vb", fs: "fsharp", clj: "clojure", ml: "ocaml",
@@ -98,6 +124,136 @@ function useMaterialManifest(enabled: boolean) {
   return m
 }
 
+// ── Modern duotone icon pack (Phosphor) ─────────────────────────────────────
+
+function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { icon: PhosphorIcon; color: string } {
+  const name = rawName.toLowerCase()
+
+  if (folder) {
+    const folderColor =
+      name === "src" || name === "app" || name === "crates" || name === "src-tauri"
+        ? "#60a5fa"
+        : name === "docs"
+          ? "#79c0ff"
+          : name === "public" || name === "assets"
+            ? "#34d399"
+            : name.startsWith(".")
+              ? "#71717a"
+              : "#94a3b8"
+    return { icon: expanded ? FolderOpen : Folder, color: folderColor }
+  }
+
+  if (name === "package.json" || name === "cargo.toml" || name === "build.zig.zon") {
+    return { icon: Package, color: "#fbbf24" }
+  }
+  if (name.endsWith(".lock") || name.endsWith("-lock.yaml") || name === "package-lock.json") {
+    return { icon: LockSimple, color: "#71717a" }
+  }
+  if (name.startsWith(".git")) {
+    return { icon: GitBranch, color: "#f97316" }
+  }
+  if (name.startsWith(".env") || name === "dockerfile" || name.includes("config")) {
+    return { icon: GearSix, color: "#94a3b8" }
+  }
+
+  const ext = name.includes(".") ? name.split(".").pop() ?? "" : ""
+  switch (ext) {
+    case "md":
+    case "markdown":
+    case "mdx":
+    case "txt":
+      return { icon: FileText, color: "#79c0ff" }
+    case "mmd":
+    case "mermaid":
+    case "puml":
+      return { icon: Graph, color: "#c4b5fd" }
+    case "ts":
+    case "tsx":
+    case "mts":
+    case "cts":
+      return { icon: FileTs, color: "#60a5fa" }
+    case "js":
+    case "jsx":
+    case "mjs":
+    case "cjs":
+      return { icon: FileJs, color: "#fbbf24" }
+    case "rs":
+      return { icon: FileRs, color: "#fb923c" }
+    case "py":
+      return { icon: FilePy, color: "#4ade80" }
+    case "css":
+    case "scss":
+    case "sass":
+    case "less":
+      return { icon: FileCss, color: "#a78bfa" }
+    case "html":
+    case "htm":
+    case "astro":
+    case "vue":
+    case "svelte":
+      return { icon: FileHtml, color: "#fb7185" }
+    case "json":
+    case "jsonc":
+    case "yaml":
+    case "yml":
+    case "toml":
+    case "xml":
+      return { icon: BracketsCurly, color: "#e5c07b" }
+    case "sh":
+    case "bash":
+    case "zsh":
+    case "fish":
+    case "ps1":
+      return { icon: TerminalWindow, color: "#4ade80" }
+    case "sql":
+    case "db":
+    case "sqlite":
+      return { icon: Database, color: "#38bdf8" }
+    case "mp4":
+    case "webm":
+    case "mov":
+    case "m4v":
+    case "ogv":
+      return { icon: VideoCamera, color: "#f472b6" }
+    case "mp3":
+    case "wav":
+    case "ogg":
+    case "m4a":
+    case "flac":
+    case "aac":
+    case "opus":
+      return { icon: MusicNotes, color: "#38bdf8" }
+    case "png":
+    case "jpg":
+    case "jpeg":
+    case "webp":
+    case "gif":
+    case "svg":
+    case "ico":
+    case "icns":
+      return { icon: ImageIcon, color: "#34d399" }
+    case "go":
+    case "java":
+    case "kt":
+    case "swift":
+    case "c":
+    case "h":
+    case "cpp":
+    case "hpp":
+    case "zig":
+    case "rb":
+    case "php":
+    case "lua":
+      return { icon: FileCode, color: "#93c5fd" }
+    case "graphql":
+    case "gql":
+    case "proto":
+      return { icon: Code, color: "#f472b6" }
+    default:
+      return { icon: File, color: "#8f8f96" }
+  }
+}
+
 // ── Component ───────────────────────────────────────────────────────────────
 
 export function FileIcon({
@@ -121,6 +277,15 @@ export function FileIcon({
   const theme = themeOverride ?? userTheme
   const material = useMaterialManifest(theme === "material")
   const box = `size-4 shrink-0 ${className}`
+
+  if (theme === "modern") {
+    const { icon: Icon, color: tint } = pickModernIcon(name, folder, expanded)
+    return (
+      <span className={`flex items-center justify-center ${box}`} style={{ color: tint }}>
+        <Icon size={15} weight="duotone" aria-hidden="true" />
+      </span>
+    )
+  }
 
   if (theme === "minimal") {
     return (

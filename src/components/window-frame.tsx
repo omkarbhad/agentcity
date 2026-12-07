@@ -59,7 +59,7 @@ export function WindowFrame({ children }: { children: ReactNode }) {
   const reserveLights = useReserveTrafficLights()
   return (
     <SidebarProvider
-      className="min-h-svh bg-(--bg-deep)"
+      className="h-svh overflow-hidden bg-(--bg-deep)"
       style={{ "--sidebar-width-icon": reserveLights ? "76px" : "48px" } as CSSProperties}
     >
       {children}
