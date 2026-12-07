@@ -1,7 +1,11 @@
+use once_cell::sync::Lazy;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::process::Command;
+
+/// One client for all login calls: connection reuse, and no request can hang forever.
+static CLIENT: Lazy<Client> =
+    Lazy::new(|| super::pipeline::http_client(std::time::Duration::from_secs(30)));
 
 const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
@@ -62,8 +66,7 @@ fn github_error_from_body(context: &str, status: reqwest::StatusCode, body: &str
 
 /// Step 1: Request a device code from GitHub
 pub async fn request_device_code() -> Result<DeviceCodeResponse, String> {
-    let client = Client::new();
-    let resp = client
+    let resp = CLIENT
         .post(GITHUB_DEVICE_CODE_URL)
         .header("Accept", "application/json")
         .header("User-Agent", "CodeCity-Desktop")
@@ -99,8 +102,7 @@ pub async fn request_device_code() -> Result<DeviceCodeResponse, String> {
 
 /// Step 2: Poll GitHub for the access token (user must authorize in browser first)
 pub async fn poll_for_token(device_code: &str) -> Result<TokenResponse, String> {
-    let client = Client::new();
-    let resp = client
+    let resp = CLIENT
         .post(GITHUB_TOKEN_URL)
         .header("Accept", "application/json")
         .header("User-Agent", "CodeCity-Desktop")
@@ -140,8 +142,7 @@ pub async fn poll_for_token(device_code: &str) -> Result<TokenResponse, String> 
 
 /// Step 3: Get the authenticated GitHub user info
 pub async fn get_github_user(token: &str) -> Result<GitHubUser, String> {
-    let client = Client::new();
-    let resp = client
+    let resp = CLIENT
         .get(GITHUB_API_USER_URL)
         .header("Authorization", format!("Bearer {}", token))
         .header("User-Agent", "CodeCity-Desktop")
@@ -162,7 +163,7 @@ pub async fn get_github_user(token: &str) -> Result<GitHubUser, String> {
 }
 
 pub async fn get_github_cli_token() -> Result<String, String> {
-    let output = Command::new("gh")
+    let output = super::pipeline::process::command("gh")
         .args(["auth", "token"])
         .output()
         .await

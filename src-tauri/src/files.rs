@@ -1,15 +1,82 @@
 //! File editing for local projects: write, create, delete (to the OS Trash) and
-//! rename, always confined to the project's folder.
+//! rename, always confined to the project's folder. Also the list of single
+//! files the user opened with CodeCity from the OS.
 //!
 //! Errors are plain strings because the UI shows them to the user as-is.
 
+use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::analysis;
 
 pub const MAX_WRITE_BYTES: usize = 5 * 1024 * 1024;
+/// The viewer reads whole files into memory; refuse anything bigger.
+pub const MAX_READ_BYTES: u64 = 10 * 1024 * 1024;
+
+/// A text file, refused when it is not a regular file or is over `MAX_READ_BYTES`.
+pub fn read_text(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Not a file: {}", path.display()));
+    }
+    if meta.len() > MAX_READ_BYTES {
+        return Err(format!(
+            "File is too large to open ({:.1} MB; the limit is 10 MB).",
+            meta.len() as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    std::fs::read_to_string(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))
+}
+
+/// Files the user opened with CodeCity from the OS: Finder "Open With" or a file
+/// association, the command line, a second launch, or the native file dialog.
+/// Only these can be read outside an analysed project. The frontend can read and
+/// list them but never add one, so a compromised page can't widen the set.
+#[derive(Default)]
+pub struct OpenedFiles(Mutex<Opened>);
+
+#[derive(Default)]
+struct Opened {
+    allowed: HashSet<PathBuf>,
+    /// Opened but not yet shown; the frontend takes these when it is ready.
+    pending: Vec<String>,
+}
+
+impl OpenedFiles {
+    /// Record a file the OS handed us. Returns false for anything that isn't a file.
+    pub fn add(&self, path: &Path) -> bool {
+        let Ok(path) = path.canonicalize() else { return false };
+        if !path.is_file() {
+            return false;
+        }
+        let Ok(mut opened) = self.0.lock() else { return false };
+        opened.pending.push(path.to_string_lossy().into_owned());
+        opened.allowed.insert(path);
+        true
+    }
+
+    pub fn take_pending(&self) -> Vec<String> {
+        self.0.lock().map(|mut opened| std::mem::take(&mut opened.pending)).unwrap_or_default()
+    }
+
+    pub fn read(&self, path: &str) -> Result<String, String> {
+        let canonical = Path::new(path)
+            .canonicalize()
+            .map_err(|error| format!("Failed to open {path}: {error}"))?;
+        let allowed = self
+            .0
+            .lock()
+            .map(|opened| opened.allowed.contains(&canonical))
+            .unwrap_or(false);
+        if !allowed {
+            return Err(format!("This file was not opened with CodeCity: {path}"));
+        }
+        read_text(&canonical)
+    }
+}
 
 pub const GITHUB_READ_ONLY: &str =
     "This project is a GitHub download; files are read-only. Analyze a local folder to edit.";
@@ -257,6 +324,21 @@ mod tests {
         // An in-root link is fine.
         std::os::unix::fs::symlink(root.join("src/a.ts"), root.join("alias.ts")).unwrap();
         assert!(resolve_in_root(&root, "alias.ts").is_ok());
+    }
+
+    #[test]
+    fn only_files_opened_from_the_os_can_be_read() {
+        let (guard, root) = temp_root();
+        let opened = OpenedFiles::default();
+        let secret = guard.0.join("outside/secret");
+        assert!(opened.read(&secret.to_string_lossy()).is_err());
+        assert!(!opened.add(&root)); // folders are ignored
+        assert!(opened.add(&root.join("src/a.ts")));
+        let pending = opened.take_pending();
+        assert_eq!(pending.len(), 1);
+        assert!(opened.take_pending().is_empty());
+        assert_eq!(opened.read(&pending[0]).unwrap(), "a");
+        assert!(opened.read(&secret.to_string_lossy()).is_err());
     }
 
     #[test]

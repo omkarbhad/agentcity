@@ -31,6 +31,8 @@ interface EditorState {
   tabs: EditorTab[]
   /** Path of the tab in front, or null for the City tab. */
   active: string | null
+  /** Unsaved tabs of other projects, kept until that project is opened again. */
+  stashed: Record<string, EditorTab[]>
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
   activate: (path: string | null) => void
@@ -61,9 +63,11 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       patch(path, { loading: false, error: "No source available for this project." })
       return
     }
+    // A reply for a project that is no longer open must not fill a same-named tab of the new one.
+    const current = () => get().repoUrl === repoUrl
     getSourceFile(repoUrl, path)
-      .then((text) => patch(path, { content: text, saved: text, loading: false, error: null }))
-      .catch((e) => patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))
+      .then((text) => current() && patch(path, { content: text, saved: text, loading: false, error: null }))
+      .catch((e) => current() && patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))
   }
 
   return {
@@ -72,8 +76,18 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     filesChanged: null,
     tabs: [],
     active: null,
+    stashed: {},
+    // Switching projects can't be stopped here, and window.confirm does nothing in
+    // the macOS webview, so unsaved tabs are put aside and come back with their project.
     setRepoUrl: (repoUrl) => {
-      if (repoUrl !== get().repoUrl) set({ repoUrl, tabs: [], active: null })
+      const s = get()
+      if (repoUrl === s.repoUrl) return
+      const stashed = { ...s.stashed }
+      const dirty = s.tabs.filter(isDirty)
+      if (s.repoUrl && dirty.length > 0) stashed[s.repoUrl] = dirty
+      const restored = stashed[repoUrl] ?? []
+      delete stashed[repoUrl]
+      set({ repoUrl, tabs: restored, active: null, stashed })
     },
     open: (path, revealFunction = null) => {
       const existing = get().tabs.find((t) => t.path === path)
@@ -126,9 +140,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
     rename: async (from, to) => {
       await renameFile(get().repoUrl, from, to)
+      // A tab already open on the target path is replaced, so paths (tab keys) stay unique.
       set((s) => ({
-        active: s.active === from ? to : s.active,
-        tabs: s.tabs.map((t) => (t.path === from ? { ...t, path: to } : t)),
+        active: s.active === from || s.active === to ? to : s.active,
+        tabs: s.tabs.filter((t) => t.path !== to).map((t) => (t.path === from ? { ...t, path: to } : t)),
       }))
     },
     reset: () => set({ tabs: [], active: null }),

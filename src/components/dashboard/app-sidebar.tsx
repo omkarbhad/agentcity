@@ -46,11 +46,19 @@ export function AppSidebar({
   const router = useRouter()
   const queryClient = useQueryClient()
   const reserveLights = useReserveTrafficLights()
-  const { state, isMobile } = useSidebar()
+  const { state, isMobile, setOpen } = useSidebar()
   const collapsed = state === "collapsed" && !isMobile
   const [isSigningIn, setIsSigningIn] = React.useState(false)
   const [authCode, setAuthCode] = React.useState<string | null>(null)
   const [authError, setAuthError] = React.useState<string | null>(null)
+  // Set on unmount so a pending device-flow poll loop stops instead of running for up to 15 minutes.
+  const unmountedRef = React.useRef(false)
+  React.useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+    }
+  }, [])
 
   const { data: githubUser = null } = useQuery({
     queryKey: ["me"],
@@ -77,6 +85,8 @@ export function AppSidebar({
   async function handleGithubLogin() {
     setIsSigningIn(true)
     setAuthError(null)
+    // The device code and any error show in the expanded footer only.
+    setOpen(true)
 
     try {
       let device
@@ -103,7 +113,9 @@ export function AppSidebar({
 
       while (Date.now() < expiresAt) {
         await new Promise((resolve) => setTimeout(resolve, intervalMs))
+        if (unmountedRef.current) return
         const token = await githubLoginPoll(device.device_code)
+        if (unmountedRef.current) return
 
         if (token.connected) {
           await queryClient.invalidateQueries({ queryKey: ["me"] })
@@ -124,9 +136,10 @@ export function AppSidebar({
 
       throw new Error("GitHub sign-in expired. Please try again.")
     } catch (err) {
+      if (unmountedRef.current) return
       setAuthError(err instanceof Error ? err.message : "GitHub sign-in failed")
     } finally {
-      setIsSigningIn(false)
+      if (!unmountedRef.current) setIsSigningIn(false)
     }
   }
   const isRepos = pathname.startsWith("/repos") || pathname.startsWith("/explore")
@@ -155,6 +168,7 @@ export function AppSidebar({
       router.push(`/analyze?id=${encodeURIComponent(result.projectId)}`)
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Could not queue trending repo")
+      setOpen(true)
     } finally {
       setQueueingTrendingId(null)
     }

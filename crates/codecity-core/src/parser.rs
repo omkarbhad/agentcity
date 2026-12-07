@@ -449,31 +449,31 @@ fn language_table() -> Vec<(FileType, Language)> {
 }
 
 pub struct AnalysisParser {
-    /// Parser instance per file type. Populated once at construction from
-    /// [`language_table`]; missing entries mean the type has no grammar
-    /// (text-only formats like Markdown, binary blobs, etc.) and produces
-    /// an empty `ParsedFile`.
-    parsers: HashMap<FileType, Parser>,
+    /// Parser instance per file type, created on first use from
+    /// [`language_table`] so a batch only pays for the grammars it meets.
+    /// `None` caches "no grammar" (text-only formats like Markdown, binary
+    /// blobs, or an ABI mismatch); those produce an empty `ParsedFile`.
+    parsers: HashMap<FileType, Option<Parser>>,
 }
 
 impl AnalysisParser {
     pub fn new() -> Self {
-        let mut parsers = HashMap::with_capacity(language_table().len());
-        for (file_type, language) in language_table() {
-            let mut parser = Parser::new();
-            // `set_language` only fails when the grammar's ABI version is
-            // incompatible with the runtime — a build-time issue, not a
-            // user-input one. Silently skip; the type just produces an
-            // empty `ParsedFile` (same behavior as the previous code).
-            if parser.set_language(&language).is_ok() {
-                parsers.insert(file_type, parser);
-            }
-        }
-        Self { parsers }
+        Self { parsers: HashMap::new() }
     }
 
     fn get_parser_for_type(&mut self, file_type: &FileType) -> Option<&mut Parser> {
-        self.parsers.get_mut(file_type)
+        self.parsers
+            .entry(file_type.clone())
+            .or_insert_with(|| {
+                let (_, language) = language_table().into_iter().find(|(t, _)| t == file_type)?;
+                let mut parser = Parser::new();
+                // `set_language` only fails when the grammar's ABI version is
+                // incompatible with the runtime — a build-time issue, not a
+                // user-input one. The type just produces an empty `ParsedFile`.
+                parser.set_language(&language).ok()?;
+                Some(parser)
+            })
+            .as_mut()
     }
 
     pub fn parse_file(&mut self, path: &str, content: &str) -> ParsedFile {
@@ -527,6 +527,7 @@ impl AnalysisParser {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn analyze_tree(
         &self,
         path: &str,
@@ -568,7 +569,18 @@ impl AnalysisParser {
         // Resolution to specific symbols happens in the network analysis pass.
         let calls = self.extract_calls(root, content, &file_type);
 
-        let frontend_frameworks = self.detect_frontend_frameworks(path, content, &external_imports);
+        // Only JS/TS import specifiers name npm packages; `imports` keeps the
+        // full specifier (`@remix-run/react`), unlike the first-segment
+        // `external_imports` (`@remix-run`).
+        let js_imports: &[String] = match file_type {
+            FileType::TypeScript
+            | FileType::JavaScript
+            | FileType::Vue
+            | FileType::Svelte
+            | FileType::Astro => &imports,
+            _ => &[],
+        };
+        let frontend_frameworks = self.detect_frontend_frameworks(path, content, js_imports);
 
         ParsedFile {
             path: path.to_string(),
@@ -592,6 +604,7 @@ impl AnalysisParser {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_tree(
         &self,
         node: &Node,
@@ -1330,15 +1343,18 @@ impl AnalysisParser {
         content[start..end].to_string()
     }
 
+    /// Frameworks evidenced by this file: its name (config files), its
+    /// extension, `package.json` dependencies, and JS/TS import specifiers.
+    /// File bodies are never substring-searched — that matched `next` in
+    /// Rust's `.next()` and framework names in prose.
     fn detect_frontend_frameworks(
         &self,
         path: &str,
         content: &str,
-        external_imports: &[String],
+        js_imports: &[String],
     ) -> Vec<String> {
         let mut detected = HashSet::<&'static str>::new();
         let lower_path = path.to_lowercase();
-        let lower_content = content.to_lowercase();
         let file_name = Path::new(path)
             .file_name()
             .and_then(|name| name.to_str())
@@ -1400,31 +1416,15 @@ impl AnalysisParser {
             }
         }
 
-        for import in external_imports {
-            Self::detect_framework_from_package(import, &mut detected);
-        }
-
-        for package in [
-            "@vitejs/",
-            "next",
-            "vite",
-            "@remix-run/",
-            "react-router",
-            "react",
-            "vue",
-            "nuxt",
-            "svelte",
-            "@sveltejs/kit",
-            "@angular/",
-            "astro",
-            "solid-js",
-            "solid-start",
-            "@solidjs/start",
-            "@builder.io/qwik",
-        ] {
-            if lower_content.contains(package) {
-                Self::detect_framework_from_package(package, &mut detected);
+        for import in js_imports {
+            if import.starts_with('.') || import.starts_with('/') {
+                continue;
             }
+            // Package name of a specifier: `@scope/name/sub` → `@scope/name`,
+            // `next/link` → `next`.
+            let segments = if import.starts_with('@') { 2 } else { 1 };
+            let package: String = import.splitn(segments + 1, '/').take(segments).collect::<Vec<_>>().join("/");
+            Self::detect_framework_from_package(&package, &mut detected);
         }
 
         [
@@ -1598,10 +1598,10 @@ mod parser_registry_tests {
     /// empty `ParsedFile`s in production.
     #[test]
     fn every_table_entry_produces_a_parser() {
-        let p = AnalysisParser::new();
+        let mut p = AnalysisParser::new();
         for (file_type, _) in language_table() {
             assert!(
-                p.parsers.contains_key(&file_type),
+                p.get_parser_for_type(&file_type).is_some(),
                 "language_table entry for {file_type:?} failed to register a parser \
                  — likely a tree-sitter ABI mismatch"
             );
@@ -1694,8 +1694,29 @@ mod parser_registry_tests {
     /// previously hand-listed. If someone adds a `FileType` that needs a
     /// grammar but forgets to add a row to `language_table`, this fails.
     #[test]
+    fn frontend_frameworks_come_from_imports_and_manifests_only() {
+        let mut p = AnalysisParser::new();
+        let rust = p.parse_file(
+            "src/lib.rs",
+            "// works with react and vue\nfn f(it: &mut std::slice::Iter<u8>) { it.next(); }\n",
+        );
+        assert!(rust.frontend_frameworks.is_empty(), "{:?}", rust.frontend_frameworks);
+        let md = p.parse_file("README.md", "Built with Next.js, React and Svelte.\n");
+        assert!(md.frontend_frameworks.is_empty(), "{:?}", md.frontend_frameworks);
+
+        let ts = p.parse_file(
+            "app/routes/index.ts",
+            "import { json } from '@remix-run/node';\nimport Link from 'next/link';\nimport x from './local';\n",
+        );
+        assert_eq!(ts.frontend_frameworks, vec!["React", "Next.js", "Remix"]);
+
+        let pkg = p.parse_file("package.json", r#"{"dependencies":{"@sveltejs/kit":"2"}}"#);
+        assert_eq!(pkg.frontend_frameworks, vec!["Svelte", "SvelteKit"]);
+    }
+
+    #[test]
     fn registry_covers_known_grammar_types() {
-        let p = AnalysisParser::new();
+        let mut p = AnalysisParser::new();
         for ft in [
             FileType::TypeScript,
             FileType::JavaScript,
@@ -1708,7 +1729,7 @@ mod parser_registry_tests {
             FileType::CSharp,
         ] {
             assert!(
-                p.parsers.contains_key(&ft),
+                p.get_parser_for_type(&ft).is_some(),
                 "missing grammar registration for {ft:?}"
             );
         }
@@ -2517,14 +2538,14 @@ fn extract_zon_dependencies(
     // Walk the tree looking for assignment_expression where LHS is `.dependencies`.
     let mut stack = vec![*root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "assignment_expression" {
-            if assignment_lhs_field_name(&node, src) == Some("dependencies") {
-                if let Some(rhs) = assignment_rhs_struct(&node) {
-                    extract_each_dep(&rhs, src, anchor_dir, out);
-                }
-                // Don't recurse further into this branch
-                continue;
+        if node.kind() == "assignment_expression"
+            && assignment_lhs_field_name(&node, src) == Some("dependencies")
+        {
+            if let Some(rhs) = assignment_rhs_struct(&node) {
+                extract_each_dep(&rhs, src, anchor_dir, out);
             }
+            // Don't recurse further into this branch
+            continue;
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -2648,12 +2669,8 @@ fn assignment_rhs_string(node: &Node, src: &str) -> Option<String> {
 
 fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.kind() == kind {
-            return Some(child);
-        }
-    }
-    None
+    let found = node.children(&mut cursor).find(|&child| child.kind() == kind);
+    found
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -2665,7 +2682,6 @@ fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
 // to extract a bare identifier.
 // ────────────────────────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn walk_calls_generic(
     node: &Node,

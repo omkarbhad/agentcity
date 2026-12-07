@@ -17,7 +17,9 @@ export function getLang(path: string): string {
 export function findFunctionLine(code: string, functionName: string, lang: string): number | null {
   const lines = code.split("\n")
 
-  // Language-specific patterns
+  // Language-specific patterns, most specific first: every line is tried
+  // against a pattern before the next one, so a definition wins over an
+  // earlier call site that only matches the looser `name(` pattern.
   const patterns: RegExp[] = []
 
   if (["typescript", "javascript"].includes(lang)) {
@@ -25,8 +27,9 @@ export function findFunctionLine(code: string, functionName: string, lang: strin
       new RegExp(`\\bfunction\\s+${escapeRegex(functionName)}\\b`),
       new RegExp(`\\b${escapeRegex(functionName)}\\s*[:=]\\s*(?:async\\s+)?(?:function|\\()`),
       new RegExp(`\\b(?:const|let|var)\\s+${escapeRegex(functionName)}\\s*=`),
+      // Method definitions (`name(args) {`) and, failing that, any call.
+      new RegExp(`^\\s*(?:(?:public|private|protected|static|async|get|set)\\s+)*${escapeRegex(functionName)}\\s*\\(.*\\)\\s*(?::[^=]*)?\\{\\s*$`),
       new RegExp(`\\b${escapeRegex(functionName)}\\s*\\(`),
-      new RegExp(`\\bexport\\s+(?:default\\s+)?(?:async\\s+)?function\\s+${escapeRegex(functionName)}\\b`),
     )
   } else if (lang === "python") {
     patterns.push(new RegExp(`^\\s*(?:async\\s+)?def\\s+${escapeRegex(functionName)}\\b`))
@@ -38,8 +41,8 @@ export function findFunctionLine(code: string, functionName: string, lang: strin
     patterns.push(new RegExp(`\\b${escapeRegex(functionName)}\\s*\\(`))
   }
 
-  for (let i = 0; i < lines.length; i++) {
-    for (const pat of patterns) {
+  for (const pat of patterns) {
+    for (let i = 0; i < lines.length; i++) {
       if (pat.test(lines[i])) return i
     }
   }

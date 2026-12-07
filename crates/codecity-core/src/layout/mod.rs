@@ -1107,7 +1107,8 @@ fn pack_rects(sizes: &[(f32, f32)], gap: f32) -> Vec<(f32, f32)> {
         .sum();
     let widest = sizes.iter().fold(0.0_f32, |m, size| m.max(size.0 * 2.0));
 
-    let mut best: Option<(f32, Vec<(f32, f32)>, f32, f32)> = None;
+    type PackedCandidate = (f32, Vec<(f32, f32)>, f32, f32);
+    let mut best: Option<PackedCandidate> = None;
     for step in 0..=24 {
         let row_width = (total_area.sqrt() * (0.7 + 0.05 * step as f32)).max(widest);
         let (corners, width, depth) = pack_rows(sizes, &order, gap, row_width);

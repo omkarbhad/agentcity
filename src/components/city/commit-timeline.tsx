@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { TriangleAlertIcon, ChevronDownIcon, XIcon, CopyIcon, GitCommitHorizontalIcon, LoaderCircleIcon, SearchIcon, CheckIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { FileIcon } from "./file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -46,18 +46,18 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
   const [copiedSha, setCopiedSha] = useState<string | null>(null)
   const setHighlightedFiles = useCityStore((s) => s.setHighlightedFiles)
+  // Bumped when the repo changes or the panel unmounts; replies from an older
+  // generation are dropped, so they can't append commits or set highlights.
+  const generation = useRef(0)
+  const expandedRef = useRef(expanded)
+  expandedRef.current = expanded
 
   // Don't leave commit highlights behind when the panel closes.
   useEffect(() => () => setHighlightedFiles([]), [setHighlightedFiles])
 
-  const fetchPage = useCallback(async (pageNum: number, append: boolean) => {
-    const newCommits = await getCommits(repoUrl, pageNum)
-    if (newCommits.length < 30) setHasMore(false)
-    setCommits((prev) => append ? [...prev, ...newCommits] : newCommits)
-  }, [repoUrl])
-
   useEffect(() => {
     let cancelled = false
+    generation.current++
     async function init() {
       setLoading(true)
       setError(null)
@@ -75,7 +75,10 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
       }
     }
     init()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      generation.current++
+    }
   }, [repoUrl, setHighlightedFiles, attempt])
 
   const filteredCommits = useMemo(() => {
@@ -89,17 +92,22 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
   }, [commits, query])
 
   async function loadMore() {
+    if (loadingMore) return
+    const gen = generation.current
     const nextPage = page + 1
     setLoadingMore(true)
     setLoadMoreError(null)
     try {
-      await fetchPage(nextPage, true)
+      const newCommits = await getCommits(repoUrl, nextPage)
+      if (gen !== generation.current) return
+      if (newCommits.length < 30) setHasMore(false)
+      setCommits((prev) => [...prev, ...newCommits])
       setPage(nextPage)
     } catch (err) {
       // Keep the commits already loaded; show the failure next to the button.
-      setLoadMoreError(err instanceof Error ? err.message : "Could not load more commits")
+      if (gen === generation.current) setLoadMoreError(err instanceof Error ? err.message : "Could not load more commits")
     } finally {
-      setLoadingMore(false)
+      if (gen === generation.current) setLoadingMore(false)
     }
   }
 
@@ -120,6 +128,7 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
   }
 
   async function loadCommitFiles(commit: Commit) {
+    const gen = generation.current
     setLoadingFiles(commit.sha)
     setFilesError((prev) => {
       const { [commit.sha]: _, ...rest } = prev
@@ -127,12 +136,14 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
     })
     try {
       const files = await getCommitFiles(repoUrl, commit.sha)
+      if (gen !== generation.current) return
       setCommits((prev) => prev.map((c) => c.sha === commit.sha ? { ...c, files } : c))
-      setHighlightedFiles(files)
+      // Only light up the files if this commit is still the open one.
+      if (expandedRef.current === commit.sha) setHighlightedFiles(files)
     } catch (err) {
-      setFilesError((prev) => ({ ...prev, [commit.sha]: err instanceof Error ? err.message : "Could not load changed files" }))
+      if (gen === generation.current) setFilesError((prev) => ({ ...prev, [commit.sha]: err instanceof Error ? err.message : "Could not load changed files" }))
     } finally {
-      setLoadingFiles(null)
+      if (gen === generation.current) setLoadingFiles((current) => (current === commit.sha ? null : current))
     }
   }
 

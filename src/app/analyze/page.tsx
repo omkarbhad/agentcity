@@ -48,6 +48,9 @@ function AnalyzeContent() {
   const [cancelling, setCancelling] = useState(false)
 
   useEffect(() => {
+    setProject(null)
+    setError(null)
+    setCancelling(false)
     if (!id) {
       setError("No project id was given.")
       return

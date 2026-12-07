@@ -1,11 +1,10 @@
-//! Security-scan implementation. Wraps the bundled opengrep binary
-//! (`tokio::process::Command`), parses its JSON output via
-//! `security_types`, and persists findings through `Database`. Cancellation
-//! is cooperative: a single check happens *before* the binary is spawned.
-//! Once opengrep is running it always runs to completion; a cancelled scan
-//! discards its output and marks the row `CANCELLED`.
+//! Security-scan implementation. Wraps the bundled opengrep binary, parses
+//! its JSON output via `security_types`, and persists findings through
+//! `Database`. A cancelled scan kills opengrep (polled every 250 ms) and marks
+//! the row `CANCELLED`.
 
 use std::path::Path;
+use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use super::super::db::{Database, NewFinding};
@@ -14,6 +13,10 @@ use super::security_types::{OpengrepRun, RawFinding};
 
 /// Upper bound on one opengrep run, so a stuck scan cannot stay "running" forever.
 const SCAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// Largest JSON report we accept; past this the scan fails instead of eating memory.
+const MAX_STDOUT_BYTES: u64 = 256 * 1024 * 1024;
+/// Only the start of stderr is kept for error messages; the rest is drained.
+const MAX_STDERR_BYTES: u64 = 64 * 1024;
 
 /// Normalize an opengrep severity string into one of `ERROR | WARNING | INFO`.
 /// Unknown / missing severities default to `INFO` so we never drop a finding.
@@ -25,15 +28,70 @@ fn normalize_severity(raw: Option<&str>) -> &'static str {
     }
 }
 
+/// Run opengrep to completion with capped stdout/stderr. Returns (stdout, stderr).
+/// Dropping the future kills opengrep (`kill_on_drop`).
+async fn run_opengrep(opengrep_bin: &Path, project_root: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let mut child = super::process::command(opengrep_bin)
+        .args(["scan", "--config", "auto", "--json", "--"])
+        .arg(project_root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Failed to spawn opengrep: {}", e))?;
+
+    let mut stdout_pipe = child.stdout.take().ok_or("opengrep stdout unavailable")?;
+    let mut stderr_pipe = child.stderr.take().ok_or("opengrep stderr unavailable")?;
+
+    let read_stdout = async {
+        let mut out = Vec::new();
+        (&mut stdout_pipe)
+            .take(MAX_STDOUT_BYTES + 1)
+            .read_to_end(&mut out)
+            .await
+            .map_err(|e| format!("Failed to read opengrep output: {}", e))?;
+        if out.len() as u64 > MAX_STDOUT_BYTES {
+            return Err(format!(
+                "opengrep output exceeded {} MB",
+                MAX_STDOUT_BYTES / (1024 * 1024)
+            ));
+        }
+        Ok(out)
+    };
+    let read_stderr = async {
+        let mut err = Vec::new();
+        let _ = (&mut stderr_pipe)
+            .take(MAX_STDERR_BYTES)
+            .read_to_end(&mut err)
+            .await;
+        // Keep draining so opengrep never blocks on a full stderr pipe.
+        let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await;
+        err
+    };
+    // try_join stops at the first stdout error; returning drops `child` and kills it.
+    let (stdout, stderr) = tokio::try_join!(read_stdout, async { Ok::<_, String>(read_stderr.await) })?;
+    child
+        .wait()
+        .await
+        .map_err(|e| format!("Failed to wait for opengrep: {}", e))?;
+    Ok((stdout, stderr))
+}
+
+async fn wait_for_cancel(scan_id: &str) {
+    while !is_cancelled(scan_id) {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
 /// Run opengrep against `project_root` and persist results for `scan_id`.
 ///
 /// Status transitions:
 ///   RUNNING → COMPLETED (findings saved)
-///   RUNNING → CANCELLED  (cancelled before spawn)
-///   RUNNING → FAILED     (binary error or parse failure)
+///   RUNNING → CANCELLED  (cancelled before or during the run)
+///   RUNNING → FAILED     (binary error, timeout or parse failure)
 ///
-/// The scan row must already exist in the database with status RUNNING before
-/// this is called — the RPC layer inserts it.
+/// The scan row must already exist in the database before this is called.
 pub async fn run_security_scan(
     db: &Database,
     scan_id: &str,
@@ -57,18 +115,15 @@ pub async fn run_security_scan(
     // Shown as live in the UI while opengrep runs.
     let _ = db.update_security_scan_status(scan_id, "RUNNING", None, None);
 
-    // kill_on_drop: if the timeout fires, dropping the future kills opengrep.
-    let child = tokio::process::Command::new(opengrep_bin)
-        .args([
-            "scan",
-            "--config",
-            "auto",
-            "--json",
-            project_root.to_str().unwrap_or("."),
-        ])
-        .kill_on_drop(true)
-        .output();
-    let output = match tokio::time::timeout(SCAN_TIMEOUT, child).await {
+    let run = tokio::time::timeout(SCAN_TIMEOUT, run_opengrep(opengrep_bin, project_root));
+    let output = tokio::select! {
+        result = run => result,
+        _ = wait_for_cancel(scan_id) => {
+            let _ = db.update_security_scan_status(scan_id, "CANCELLED", None, None);
+            return;
+        }
+    };
+    let output = match output {
         Ok(result) => result,
         Err(_) => {
             let msg = format!("Security scan timed out after {} minutes", SCAN_TIMEOUT.as_secs() / 60);
@@ -78,10 +133,9 @@ pub async fn run_security_scan(
         }
     };
 
-    let output = match output {
+    let (stdout, stderr) = match output {
         Ok(o) => o,
-        Err(e) => {
-            let msg = format!("Failed to spawn opengrep: {}", e);
+        Err(msg) => {
             log::error!("{}", msg);
             let _ = db.update_security_scan_status(scan_id, "FAILED", None, Some(&msg));
             return;
@@ -95,9 +149,9 @@ pub async fn run_security_scan(
 
     // opengrep exits non-zero when findings are present — that is expected.
     // Only treat it as an error when stdout is empty (no JSON produced).
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout);
     if stdout.trim().is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = String::from_utf8_lossy(&stderr);
         let msg = format!("opengrep produced no output: {}", stderr.trim());
         log::error!("{}", msg);
         let _ = db.update_security_scan_status(scan_id, "FAILED", None, Some(&msg));

@@ -79,7 +79,8 @@ const MAX_LAMPS = 4000
 /** Soft white street lamps along the streets around each district block. */
 export function StreetLights({ districts }: { districts: DistrictData[] }) {
   const look = useSceneLook()
-  const positions = useMemo(() => {
+  // A fresh geometry per layout (disposed below): swapping just the attribute would leave the old GPU buffer behind
+  const geometry = useMemo(() => {
     const points: number[] = []
     for (const { bounds } of districts) {
       if (points.length / 3 >= MAX_LAMPS) break
@@ -102,8 +103,11 @@ export function StreetLights({ districts }: { districts: DistrictData[] }) {
         }
       }
     }
-    return new Float32Array(points)
+    const g = new THREE.BufferGeometry()
+    g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
+    return g
   }, [districts])
+  useEffect(() => () => geometry.dispose(), [geometry])
 
   const glow = useMemo(() => {
     const size = 64
@@ -122,13 +126,10 @@ export function StreetLights({ districts }: { districts: DistrictData[] }) {
   }, [])
   useEffect(() => () => glow.dispose(), [glow])
 
-  if (positions.length === 0 || look.streetLights === 0) return null
+  if (geometry.getAttribute("position").count === 0 || look.streetLights === 0) return null
 
   return (
-    <points frustumCulled={false}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[positions, 3]} />
-      </bufferGeometry>
+    <points frustumCulled={false} geometry={geometry}>
       <pointsMaterial
         map={glow}
         color="#dfe6f5"

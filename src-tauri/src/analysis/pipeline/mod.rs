@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::db::Database;
 use super::github;
@@ -13,7 +14,8 @@ use codecity_core::layout::{CitySnapshot, SourceTreeEntry};
 use codecity_core::parser;
 
 pub mod cancellation;
-use cancellation::{clear as clear_cancelled, is_cancelled, mark as mark_cancelled};
+use cancellation::{is_cancelled, mark as mark_cancelled, track, Tracked};
+pub(crate) mod process;
 
 mod security;
 pub use security::run_security_scan;
@@ -139,13 +141,16 @@ fn collect_source_files(dir: &Path) -> Vec<PathBuf> {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            // file_type() does not follow symlinks; skipping them avoids
+            // cycles and reading files outside the project.
+            let Ok(file_type) = entry.file_type() else { continue };
+            if file_type.is_dir() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     if !should_skip_dir(name) && !name.starts_with('.') {
                         result.extend(collect_source_files(&path));
                     }
                 }
-            } else if path.is_file() {
+            } else if file_type.is_file() {
                 let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                 if (is_supported_extension(ext) || is_supported_filename(file_name))
@@ -168,11 +173,9 @@ fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
+                let Ok(file_type) = child.file_type() else { continue };
 
-                if path.is_dir() {
-                    if should_skip_dir(name) {
-                        continue;
-                    }
+                if file_type.is_dir() {
                     if path
                         .strip_prefix(base_dir)
                         .is_ok_and(|relative| !relative.as_os_str().is_empty())
@@ -183,8 +186,11 @@ fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
                             parsed: false,
                         });
                     }
-                    visit(base_dir, &path, entries);
-                } else if path.is_file() {
+                    // Heavy build/vendor folders stay visible in Explorer and expand lazily on click.
+                    if !should_skip_dir(name) {
+                        visit(base_dir, &path, entries);
+                    }
+                } else if file_type.is_file() {
                     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                     let parsed = (is_supported_extension(ext) || is_supported_filename(name))
                         && !should_skip_file(&path);
@@ -287,20 +293,34 @@ fn safe_archive_path(name: &str) -> Option<PathBuf> {
     }
 }
 
-fn extract_zip_archive(bytes: &[u8], destination: &Path) -> Result<(), String> {
-    let cursor = Cursor::new(bytes);
-    let mut archive = zip::ZipArchive::new(cursor)
+/// Caps on a downloaded repo archive, so a huge or malicious zip (zip bomb,
+/// lying size headers) can't exhaust memory or disk.
+const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 200_000;
+/// Entries past this are truncated: they are far over `MAX_FILE_BYTES`, so
+/// analysis never reads them anyway; they only need to exist in the tree.
+const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A sibling path `<name>.<suffix>-<nanos>`. Unlike `with_extension`, keeps
+/// dotted repo names (`next.js`) intact instead of replacing their last part.
+fn sibling_temp_path(path: &Path, suffix: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{suffix}-{nanos}"));
+    path.with_file_name(name)
+}
+
+fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(reader)
         .map_err(|e| format!("Failed to read downloaded archive: {}", e))?;
 
     // Extract next to the destination, then swap it in, so readers never see a
     // half-written repo and a failed extraction leaves the old cache intact.
-    let staging = destination.with_extension(format!(
-        "extract-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
+    let staging = sibling_temp_path(destination, "extract");
     let result = extract_into(&mut archive, &staging).and_then(|()| {
         if destination.exists() {
             std::fs::remove_dir_all(destination).map_err(|e| {
@@ -316,7 +336,18 @@ fn extract_zip_archive(bytes: &[u8], destination: &Path) -> Result<(), String> {
     result
 }
 
-fn extract_into(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, destination: &Path) -> Result<(), String> {
+fn extract_into<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    destination: &Path,
+) -> Result<(), String> {
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "Repository archive has too many files ({}, limit {})",
+            archive.len(),
+            MAX_ARCHIVE_ENTRIES
+        ));
+    }
+
     std::fs::create_dir_all(destination).map_err(|e| {
         format!(
             "Failed to create repo cache {}: {}",
@@ -325,8 +356,9 @@ fn extract_into(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, destination: &Path
         )
     })?;
 
+    let mut total: u64 = 0;
     for index in 0..archive.len() {
-        let mut file = archive
+        let file = archive
             .by_index(index)
             .map_err(|e| format!("Failed to read archive entry: {}", e))?;
 
@@ -346,14 +378,34 @@ fn extract_into(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, destination: &Path
                 .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
         }
 
-        let mut contents = Vec::with_capacity(file.size() as usize);
-        file.read_to_end(&mut contents)
-            .map_err(|e| format!("Failed to extract {}: {}", file.name(), e))?;
-        std::fs::write(&output_path, contents)
+        let name = file.name().to_string();
+        let mut out = std::fs::File::create(&output_path)
             .map_err(|e| format!("Failed to write {}: {}", output_path.display(), e))?;
+        // Stream to disk with a hard cap; the header's size is untrusted.
+        let written = std::io::copy(&mut file.take(MAX_ENTRY_BYTES), &mut out)
+            .map_err(|e| format!("Failed to extract {}: {}", name, e))?;
+        total += written;
+        if total > MAX_EXTRACTED_BYTES {
+            return Err(format!(
+                "Repository archive expands past {} GB",
+                MAX_EXTRACTED_BYTES / (1024 * 1024 * 1024)
+            ));
+        }
     }
 
     Ok(())
+}
+
+/// One lock per cached repo, so two analyses of the same repo don't replace
+/// `repos/<owner>/<repo>` while the other is downloading or reading it.
+fn repo_lock(owner: &str, repo: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: once_cell::sync::Lazy<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        once_cell::sync::Lazy::new(Default::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    locks
+        .entry(format!("{owner}/{repo}").to_ascii_lowercase())
+        .or_default()
+        .clone()
 }
 
 async fn download_repo_archive(
@@ -380,7 +432,7 @@ async fn download_repo_archive(
         request = request.bearer_auth(token);
     }
 
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|e| format!("Failed to download repo archive: {}", e))?;
@@ -408,13 +460,87 @@ async fn download_repo_archive(
         ));
     }
 
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed to read repo archive: {}", e))?;
+    // Stream to a temp file next to the cache instead of holding it in RAM.
+    let zip_path = sibling_temp_path(&archive_dir, "download.zip");
+    let result = async {
+        let mut file = std::fs::File::create(&zip_path)
+            .map_err(|e| format!("Failed to create {}: {}", zip_path.display(), e))?;
+        let mut size: u64 = 0;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("Failed to read repo archive: {}", e))?
+        {
+            size += chunk.len() as u64;
+            if size > MAX_ARCHIVE_BYTES {
+                return Err(format!(
+                    "Repository archive is larger than {} MB",
+                    MAX_ARCHIVE_BYTES / (1024 * 1024)
+                ));
+            }
+            file.write_all(&chunk)
+                .map_err(|e| format!("Failed to save repo archive: {}", e))?;
+        }
+        drop(file);
 
-    extract_zip_archive(&bytes, &archive_dir)?;
+        let zip_path = zip_path.clone();
+        let archive_dir = archive_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(&zip_path)
+                .map_err(|e| format!("Failed to open repo archive: {}", e))?;
+            extract_zip_archive(std::io::BufReader::new(file), &archive_dir)
+        })
+        .await
+        .map_err(|e| format!("Archive extraction panicked: {}", e))?
+    }
+    .await;
+    let _ = std::fs::remove_file(&zip_path);
+    result?;
     Ok(archive_dir)
+}
+
+/// Standard base64 (with padding), for the git Basic auth header.
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// A git command authenticated with `token` through the environment
+/// (`GIT_CONFIG_*` → `http.extraHeader`), so the token never appears in argv
+/// (visible in `ps`) or in `.git/config`.
+fn git_command(token: Option<&str>) -> tokio::process::Command {
+    let mut cmd = process::command("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    if let Some(token) = token {
+        let basic = base64_encode(format!("x-access-token:{token}").as_bytes());
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.https://github.com/.extraHeader")
+            .env("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {basic}"));
+    }
+    cmd
+}
+
+/// Git's stderr with any trace of the token removed, safe to show or store.
+fn redact_token(text: &str, token: Option<&str>) -> String {
+    match token {
+        Some(token) if !token.is_empty() => {
+            let basic = base64_encode(format!("x-access-token:{token}").as_bytes());
+            text.replace(token, "***").replace(&basic, "***")
+        }
+        _ => text.to_string(),
+    }
 }
 
 /// Clone a GitHub repo to local cache, or use existing clone
@@ -435,7 +561,7 @@ async fn clone_repo(repo_url: &str, github_token: Option<&str>) -> Result<PathBu
             "Repo already cloned, pulling latest: {}",
             clone_dir.display()
         );
-        let output = tokio::process::Command::new("git")
+        let output = git_command(github_token)
             .args(["pull", "--ff-only"])
             .current_dir(&clone_dir)
             .output()
@@ -449,46 +575,25 @@ async fn clone_repo(repo_url: &str, github_token: Option<&str>) -> Result<PathBu
         return Ok(clone_dir);
     }
 
-    // Clone the repo
-    let mut clone_url = if let Some(token) = github_token {
-        format!(
-            "https://x-access-token:{}@github.com/{}/{}.git",
-            token, owner, repo
-        )
-    } else {
-        format!("https://github.com/{}/{}.git", owner, repo)
-    };
-
+    let clone_url = format!("https://github.com/{}/{}.git", owner, repo);
     log::info!("Cloning repo: {}", repo_url);
 
-    let output = run_fast_git_clone(&clone_url, &clone_dir).await?;
+    let output = run_fast_git_clone(&clone_url, &clone_dir, github_token).await?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // Try without token in URL (might be a public repo and token auth failed)
-        if github_token.is_some() {
-            clone_url = format!("https://github.com/{}/{}.git", owner, repo);
-            let retry = run_fast_git_clone(&clone_url, &clone_dir).await?;
-
-            if !retry.status.success() {
-                return Err(format_git_clone_error(
-                    &owner,
-                    &repo,
-                    &String::from_utf8_lossy(&retry.stderr),
-                ));
+        // Retry without the token (it may be stale while the repo is public).
+        let stderr = if github_token.is_some() {
+            let _ = std::fs::remove_dir_all(&clone_dir);
+            let retry = run_fast_git_clone(&clone_url, &clone_dir, None).await?;
+            if retry.status.success() {
+                return Ok(clone_dir);
             }
+            retry.stderr
         } else {
-            return Err(format_git_clone_error(&owner, &repo, &stderr));
-        }
-    }
-
-    // The clone URL carried the token; don't leave it in .git/config.
-    if github_token.is_some() {
-        let _ = tokio::process::Command::new("git")
-            .args(["remote", "set-url", "origin", &format!("https://github.com/{}/{}.git", owner, repo)])
-            .current_dir(&clone_dir)
-            .output()
-            .await;
+            output.stderr
+        };
+        let stderr = redact_token(&String::from_utf8_lossy(&stderr), github_token);
+        return Err(format_git_clone_error(&owner, &repo, &stderr));
     }
 
     Ok(clone_dir)
@@ -497,18 +602,19 @@ async fn clone_repo(repo_url: &str, github_token: Option<&str>) -> Result<PathBu
 async fn run_fast_git_clone(
     clone_url: &str,
     clone_dir: &Path,
+    github_token: Option<&str>,
 ) -> Result<std::process::Output, String> {
-    tokio::process::Command::new("git")
+    git_command(github_token)
         .args([
             "clone",
             "--depth",
             "1",
             "--single-branch",
             "--no-tags",
+            "--",
             clone_url,
         ])
         .arg(clone_dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .await
         .map_err(|e| format!("Failed to run git clone: {}", e))
@@ -703,6 +809,7 @@ pub fn enqueue_analyze(
     report_progress(db, &project.id, 1.0, "queued", "Queued", 0, 0);
 
     let project_id = project.id.clone();
+    let tracked = track(&project_id);
     tokio::spawn(async move {
         let worker_db = match Database::new() {
             Ok(db) => db,
@@ -712,7 +819,8 @@ pub fn enqueue_analyze(
             }
         };
 
-        run_queued_analysis(&worker_db, project, source, github_token.as_deref()).await;
+        run_queued_analysis(&worker_db, project, source, github_token.as_deref(), tracked, None)
+            .await;
     });
 
     AnalyzeResult {
@@ -766,6 +874,19 @@ pub fn enqueue_refresh(
         };
     };
 
+    // A refresh of this repo is already running: follow it instead of
+    // starting a second one.
+    if let Ok(Some(dup)) = db.find_duplicate(&existing.repo_url, &existing.user_id) {
+        if dup.id != existing.id && matches!(dup.status.as_str(), "PENDING" | "PROCESSING") {
+            return AnalyzeResult {
+                success: true,
+                project_id: Some(dup.id),
+                snapshot: None,
+                error: None,
+            };
+        }
+    }
+
     let project = match db.create_project(
         &existing.name,
         &existing.repo_url,
@@ -787,6 +908,8 @@ pub fn enqueue_refresh(
     report_progress(db, &project.id, 1.0, "queued", "Queued refresh", 0, 0);
 
     let project_id = project.id.clone();
+    let tracked = track(&project_id);
+    let superseded = existing.id;
     tokio::spawn(async move {
         let worker_db = match Database::new() {
             Ok(db) => db,
@@ -796,7 +919,15 @@ pub fn enqueue_refresh(
             }
         };
 
-        run_queued_analysis(&worker_db, project, source, github_token.as_deref()).await;
+        run_queued_analysis(
+            &worker_db,
+            project,
+            source,
+            github_token.as_deref(),
+            tracked,
+            Some(superseded),
+        )
+        .await;
     });
 
     AnalyzeResult {
@@ -839,32 +970,62 @@ fn opengrep_binary_path() -> Result<std::path::PathBuf, String> {
     ))
 }
 
+/// The folder a project's code lives in: the local directory it was analysed
+/// from, or the cached download of its GitHub repo. Derived from the stored
+/// project, never from the caller, so a scan can't be pointed anywhere else.
+fn project_root_dir(db: &Database, project_id: &str) -> Result<PathBuf, String> {
+    let project = db
+        .get_project(project_id)?
+        .ok_or_else(|| "Project not found".to_string())?;
+    let local = PathBuf::from(expand_input_path(&project.repo_url));
+    if local.is_dir() {
+        return Ok(local);
+    }
+    if is_github_url(&project.repo_url) {
+        let (owner, repo) =
+            github::parse_github_url(&project.repo_url).map_err(|e| e.to_string())?;
+        let cached = repo_cache_dir(&owner, &repo)?;
+        if cached.is_dir() {
+            return Ok(cached);
+        }
+    }
+    Err(format!(
+        "The code for {} is not available locally. Re-analyze the project first.",
+        project.name
+    ))
+}
+
 /// Kick off a background security scan for `project_id`.
 ///
-/// - Deletes any prior scans for the project (replace-on-rescan).
-/// - Inserts a new scan row with status RUNNING.
-/// - Spawns a Tokio task that calls `run_security_scan`.
+/// - Cancels a scan still running for the project and deletes prior scans
+///   (replace-on-rescan).
+/// - Inserts a new scan row and spawns a Tokio task that runs opengrep.
 ///
 /// Returns the new `scan_id` on success.
 pub fn enqueue_security_scan(
     db: &Database,
     project_id: &str,
-    project_root: &str,
     _app_handle: tauri::AppHandle,
 ) -> Result<String, String> {
     let opengrep_bin = opengrep_binary_path()?;
+    let project_root = project_root_dir(db, project_id)?;
 
-    // Replace-on-rescan: remove old results first.
+    // Replace-on-rescan: stop the running scan (no-op if finished), then
+    // remove old results.
+    if let Ok(Some(previous)) = db.get_latest_security_scan(project_id) {
+        mark_cancelled(&previous.id);
+    }
     db.delete_security_scans_for_project(project_id)?;
 
     let scan_id = uuid::Uuid::new_v4().to_string();
     db.insert_security_scan(&scan_id, project_id, "auto")?;
 
+    let tracked = track(&scan_id);
     let scan_id_clone = scan_id.clone();
     let project_id_owned = project_id.to_string();
-    let project_root_buf = PathBuf::from(project_root);
 
     tokio::spawn(async move {
+        let _tracked = tracked;
         let worker_db = match Database::new() {
             Ok(db) => db,
             Err(e) => {
@@ -876,21 +1037,19 @@ pub fn enqueue_security_scan(
             &worker_db,
             &scan_id_clone,
             &project_id_owned,
-            &project_root_buf,
+            &project_root,
             &opengrep_bin,
         )
         .await;
-        cancellation::clear(&scan_id_clone);
     });
 
     Ok(scan_id)
 }
 
-/// Cancel an in-flight security scan by marking its id in the cancellation
-/// registry. The scanner checks before spawning; if it has already started,
-/// the CANCELLED status is applied after the run finishes.
+/// Cancel an in-flight security scan; the scanner kills opengrep and marks
+/// the scan CANCELLED. A no-op for scans that already finished.
 pub fn cancel_security_scan(scan_id: &str) {
-    cancellation::mark(scan_id);
+    mark_cancelled(scan_id);
 }
 
 enum QueuedSource {
@@ -908,11 +1067,16 @@ fn expand_input_path(input: &str) -> String {
     }
 }
 
+/// Run a queued job. `_tracked` keeps it cancellable until this returns.
+/// `supersedes` is the project a refresh replaces; it is deleted once the
+/// refreshed snapshot is saved.
 async fn run_queued_analysis(
     db: &Database,
     project: super::db::ProjectRecord,
     source: QueuedSource,
     github_token: Option<&str>,
+    _tracked: Tracked,
+    supersedes: Option<String>,
 ) {
     if is_cancelled(&project.id) {
         return;
@@ -923,17 +1087,22 @@ async fn run_queued_analysis(
         return;
     }
 
-    match source {
+    let result = match source {
         QueuedSource::GitHub(repo_url) => {
-            run_github_analysis(db, &project, &repo_url, github_token).await;
+            run_github_analysis(db, &project, &repo_url, github_token).await
         }
         QueuedSource::Local(path) => {
             report_progress(db, &project.id, 12.0, "scan", "Scanning local folder", 0, 0);
-            parse_and_save(db, &project, Path::new(&path)).await;
+            parse_and_save(db, &project, Path::new(&path)).await
         }
     };
 
-    clear_cancelled(&project.id);
+    if let (true, Some(old_id)) = (result.success, supersedes) {
+        let _ = db.delete_security_scans_for_project(&old_id);
+        if let Err(error) = db.delete_project(&old_id) {
+            log::warn!("Failed to delete superseded project {}: {}", old_id, error);
+        }
+    }
 }
 
 fn normalize_visibility(visibility: Option<&str>) -> &str {
@@ -992,6 +1161,7 @@ async fn analyze_github(
         }
     };
 
+    let _tracked = track(&project.id);
     run_github_analysis(db, &project, repo_url, github_token).await
 }
 
@@ -1002,12 +1172,7 @@ async fn run_github_analysis(
     github_token: Option<&str>,
 ) -> AnalyzeResult {
     if is_cancelled(&project.id) {
-        return AnalyzeResult {
-            success: false,
-            project_id: Some(project.id.clone()),
-            snapshot: None,
-            error: Some("Analysis cancelled".to_string()),
-        };
+        return cancelled_result(&project.id);
     }
 
     report_progress(
@@ -1019,6 +1184,15 @@ async fn run_github_analysis(
         0,
         0,
     );
+    let (owner, repo) = match github::parse_github_url(repo_url) {
+        Ok(parts) => parts,
+        Err(e) => return fail_project(db, &project.id, e.to_string(), 0, 0),
+    };
+    // Hold the repo's cache lock from download until its files are read, so a
+    // concurrent analysis of the same repo can't swap the folder underneath.
+    let lock = repo_lock(&owner, &repo);
+    let _cache_guard = lock.lock().await;
+
     // Download the repo locally first so analysis runs against the filesystem.
     let repo_dir = match download_or_clone_repo(repo_url, github_token).await {
         Ok(dir) => dir,
@@ -1028,12 +1202,7 @@ async fn run_github_analysis(
     };
 
     if is_cancelled(&project.id) {
-        return AnalyzeResult {
-            success: false,
-            project_id: Some(project.id.clone()),
-            snapshot: None,
-            error: Some("Analysis cancelled".to_string()),
-        };
+        return cancelled_result(&project.id);
     }
 
     report_progress(
@@ -1047,7 +1216,12 @@ async fn run_github_analysis(
     );
 
     // Parse from the downloaded directory
-    parse_and_save(db, &project, &repo_dir).await
+    let inputs = match read_dir_inputs(db, project, &repo_dir).await {
+        Ok(inputs) => inputs,
+        Err(result) => return *result,
+    };
+    drop(_cache_guard);
+    save_parsed(db, project, inputs).await
 }
 
 /// Analyze a local directory directly — no cloning needed
@@ -1091,24 +1265,32 @@ async fn analyze_from_dir(
         }
     };
 
+    let _tracked = track(&project.id);
     report_progress(db, &project.id, 12.0, "scan", "Scanning local folder", 0, 0);
 
     parse_and_save(db, &project, dir).await
 }
 
-/// Shared: read files from dir, parse, compute layout, save to DB
-async fn parse_and_save(
+fn cancelled_result(project_id: &str) -> AnalyzeResult {
+    AnalyzeResult {
+        success: false,
+        project_id: Some(project_id.to_string()),
+        snapshot: None,
+        error: Some("Analysis cancelled".to_string()),
+    }
+}
+
+/// Source files `(relative path, content)` and the full tree of a folder.
+type DirInputs = (Vec<(String, String)>, Vec<SourceTreeEntry>);
+
+/// Walk and read `dir` on a blocking thread.
+async fn read_dir_inputs(
     db: &Database,
     project: &super::db::ProjectRecord,
     dir: &Path,
-) -> AnalyzeResult {
+) -> Result<DirInputs, Box<AnalyzeResult>> {
     if is_cancelled(&project.id) {
-        return AnalyzeResult {
-            success: false,
-            project_id: Some(project.id.clone()),
-            snapshot: None,
-            error: Some("Analysis cancelled".to_string()),
-        };
+        return Err(Box::new(cancelled_result(&project.id)));
     }
 
     report_progress(
@@ -1121,8 +1303,29 @@ async fn parse_and_save(
         0,
     );
 
-    let files = read_local_files(dir);
-    let source_tree = collect_source_tree_entries(dir);
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || (read_local_files(&dir), collect_source_tree_entries(&dir)))
+        .await
+        .map_err(|e| Box::new(fail_project(db, &project.id, format!("Reading files failed: {e}"), 0, 0)))
+}
+
+/// Shared: read files from dir, parse, compute layout, save to DB
+async fn parse_and_save(
+    db: &Database,
+    project: &super::db::ProjectRecord,
+    dir: &Path,
+) -> AnalyzeResult {
+    match read_dir_inputs(db, project, dir).await {
+        Ok(inputs) => save_parsed(db, project, inputs).await,
+        Err(result) => *result,
+    }
+}
+
+async fn save_parsed(
+    db: &Database,
+    project: &super::db::ProjectRecord,
+    (files, source_tree): DirInputs,
+) -> AnalyzeResult {
     let files_discovered = files.len() as i64;
 
     if files.is_empty() {
@@ -1162,12 +1365,7 @@ async fn parse_and_save(
 
     for (index, (folder, batch)) in folder_batches.into_iter().enumerate() {
         if is_cancelled(&project.id) {
-            return AnalyzeResult {
-                success: false,
-                project_id: Some(project.id.clone()),
-                snapshot: None,
-                error: Some("Analysis cancelled".to_string()),
-            };
+            return cancelled_result(&project.id);
         }
 
         report_progress(
@@ -1180,7 +1378,19 @@ async fn parse_and_save(
             files_parsed,
         );
 
-        let mut folder_parsed = parser::parse_file_batch(&batch);
+        let mut folder_parsed =
+            match tokio::task::spawn_blocking(move || parser::parse_file_batch(&batch)).await {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    return fail_project(
+                        db,
+                        &project.id,
+                        format!("Parsing {folder} failed: {e}"),
+                        files_discovered,
+                        files_parsed,
+                    )
+                }
+            };
         files_parsed += folder_parsed.len() as i64;
         parsed.append(&mut folder_parsed);
     }
@@ -1196,12 +1406,7 @@ async fn parse_and_save(
     );
 
     if is_cancelled(&project.id) {
-        return AnalyzeResult {
-            success: false,
-            project_id: Some(project.id.clone()),
-            snapshot: None,
-            error: Some("Analysis cancelled".to_string()),
-        };
+        return cancelled_result(&project.id);
     }
 
     let aliases = parser::TsConfigAliases::from_tsconfigs(&tsconfigs);
@@ -1220,7 +1425,23 @@ async fn parse_and_save(
             zon_files.len()
         );
     }
-    parser::resolve_internal_imports_full(&mut parsed, &aliases, &zig_deps);
+    let parsed = match tokio::task::spawn_blocking(move || {
+        parser::resolve_internal_imports_full(&mut parsed, &aliases, &zig_deps);
+        parsed
+    })
+    .await
+    {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return fail_project(
+                db,
+                &project.id,
+                format!("Resolving imports failed: {e}"),
+                files_discovered,
+                files_parsed,
+            )
+        }
+    };
     let files_parsed = parsed.len() as i64;
 
     report_progress(
@@ -1254,20 +1475,30 @@ async fn parse_and_save(
     );
 
     if is_cancelled(&project.id) {
-        return AnalyzeResult {
-            success: false,
-            project_id: Some(project.id.clone()),
-            snapshot: None,
-            error: Some("Analysis cancelled".to_string()),
-        };
+        return cancelled_result(&project.id);
     }
 
-    let snapshot = codecity_core::layout::create_snapshot_with_mode_and_source_tree(
-        parsed,
-        vec![],
-        codecity_core::layout::LayoutMode::Folder,
-        source_tree,
-    );
+    let snapshot = match tokio::task::spawn_blocking(move || {
+        codecity_core::layout::create_snapshot_with_mode_and_source_tree(
+            parsed,
+            vec![],
+            codecity_core::layout::LayoutMode::Folder,
+            source_tree,
+        )
+    })
+    .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            return fail_project(
+                db,
+                &project.id,
+                format!("Creating the city layout failed: {e}"),
+                files_discovered,
+                files_parsed,
+            )
+        }
+    };
 
     report_progress(
         db,
@@ -1320,5 +1551,92 @@ async fn parse_and_save(
         project_id: Some(project.id.clone()),
         snapshot: Some(snapshot),
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = sibling_temp_path(&std::env::temp_dir().join(name), "test");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn staging_path_keeps_dotted_repo_name() {
+        let path = sibling_temp_path(Path::new("/cache/vercel/next.js"), "extract");
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("next.js.extract-"), "{name}");
+        assert_eq!(path.parent(), Some(Path::new("/cache/vercel")));
+    }
+
+    #[test]
+    fn base64_matches_known_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"x-access-token:abc"), "eC1hY2Nlc3MtdG9rZW46YWJj");
+    }
+
+    #[test]
+    fn token_is_redacted_from_git_output() {
+        let stderr = "fatal: could not read from https://x-access-token:ghp_secret@github.com/a/b";
+        let redacted = redact_token(stderr, Some("ghp_secret"));
+        assert!(!redacted.contains("ghp_secret"));
+        assert_eq!(redact_token("plain", None), "plain");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walks_skip_symlink_cycles() {
+        let dir = temp_dir("codecity-symlink-cycle");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("src/loop")).unwrap();
+        std::os::unix::fs::symlink(dir.join("src/main.rs"), dir.join("link.rs")).unwrap();
+
+        let files = collect_source_files(&dir);
+        assert_eq!(files, vec![dir.join("src/main.rs")]);
+        let tree = collect_source_tree_entries(&dir);
+        assert!(tree.iter().all(|e| !e.path.contains("loop") && e.path != "link.rs"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extraction_truncates_huge_entries_and_skips_unsafe_paths() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .large_file(true);
+            zip.start_file("repo-abc/small.txt", opts).unwrap();
+            zip.write_all(b"hello").unwrap();
+            zip.start_file("repo-abc/../escape.txt", opts).unwrap();
+            zip.write_all(b"nope").unwrap();
+            zip.start_file("repo-abc/big.bin", opts).unwrap();
+            let chunk = vec![0u8; 1024 * 1024];
+            for _ in 0..(MAX_ENTRY_BYTES / chunk.len() as u64 + 1) {
+                zip.write_all(&chunk).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buf.set_position(0);
+
+        let root = temp_dir("codecity-zip");
+        let dest = root.join("next.js");
+        extract_zip_archive(buf, &dest).unwrap();
+
+        assert_eq!(std::fs::read_to_string(dest.join("small.txt")).unwrap(), "hello");
+        assert_eq!(std::fs::metadata(dest.join("big.bin")).unwrap().len(), MAX_ENTRY_BYTES);
+        assert!(!root.join("escape.txt").exists());
+        // Only the swapped-in repo remains; no staging leftovers.
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

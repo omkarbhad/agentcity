@@ -7,8 +7,41 @@ on:
   workflow_dispatch:
 
 jobs:
+  # One job creates the draft release, every build uploads into it, and a final job
+  # publishes it once all platforms are in. Parallel builds no longer race to create
+  # the release or publish a latest.json that lacks a platform.
+  create-release:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.create.outputs.release-id }}
+      tag: ${{ steps.create.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "CodeCity $tag" --notes "CodeCity desktop release for macOS and Windows.
+
+          Download the .dmg for macOS (one file for Apple silicon and Intel) or the setup .exe for Windows. The other small files are what the app uses to update itself."
+          fi
+          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
+          if [ -z "$id" ]; then
+            echo "::error::Could not find release id for tag $tag"
+            exit 1
+          fi
+          echo "release-id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   release:
     name: Build ${{ matrix.label }}
+    needs: create-release
     permissions:
       contents: write
       # Build provenance: lets anyone check a download was built from this repository.
@@ -98,6 +131,39 @@ jobs:
       - name: Typecheck
         run: pnpm type-check
 
+      # Developer ID signing and notarization for macOS. Without these secrets the app is
+      # ad-hoc signed: Gatekeeper blocks the first launch and each update gets a new
+      # signature, so macOS asks for Keychain access again. The step only exports the
+      # variables when the secrets exist, because tauri treats an empty value as set.
+      - name: Apple signing environment
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            apple_cert="$(printf '%s' "$APPLE_CERTIFICATE" | tr -d '\r\n')"
+            {
+              echo "APPLE_CERTIFICATE=$apple_cert"
+              echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::APPLE_CERTIFICATE is not set; the macOS build is ad-hoc signed."
+          fi
+          if [ -n "$APPLE_ID" ]; then
+            {
+              echo "APPLE_ID=$APPLE_ID"
+              echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+              echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Build and publish Tauri release
         id: tauri
         uses: tauri-apps/tauri-action@v0.6.2
@@ -106,13 +172,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: CodeCity v__VERSION__
-          releaseBody: |
-            CodeCity desktop release for macOS and Windows.
-
-            Download the .dmg for macOS (one file for Apple silicon and Intel) or the setup .exe for Windows. The other small files are what the app uses to update itself.
-          releaseDraft: false
+          releaseId: ${{ needs.create-release.outputs.release-id }}
           prerelease: false
           args: ${{ matrix.args }}
           releaseAssetNamePattern: CodeCity-[version]-[platform]-[arch][setup].[ext]
@@ -135,3 +195,14 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: ${{ steps.artifacts.outputs.paths }}
+
+  publish:
+    name: Publish release
+    needs: [create-release, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ needs.create-release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false

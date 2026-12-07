@@ -24,6 +24,8 @@ import { getCityBounds } from "@/lib/visualization/city-bounds"
 interface CitySceneProps {
   snapshot: CitySnapshot
   onBuildingLoadProgress?: (progress: BuildingLoadProgress | null) => void
+  /** Stop rendering (frameloop "never") while the city is hidden, e.g. behind an editor tab. */
+  paused?: boolean
 }
 
 /** Invisible ground plane to catch clicks on empty space and deselect.
@@ -95,8 +97,23 @@ function CameraFarPlane({ far }: { far: number }) {
   return null
 }
 
+/** Remount the Canvas when the browser drops the WebGL context (onCreated's return value is ignored by fiber, so this lives in an effect). */
+function ContextLossHandler({ onLost }: { onLost: () => void }) {
+  const gl = useThree((s) => s.gl)
+  useEffect(() => {
+    const canvas = gl.domElement
+    const handleContextLost = (e: Event) => {
+      e.preventDefault()
+      onLost()
+    }
+    canvas.addEventListener("webglcontextlost", handleContextLost)
+    return () => canvas.removeEventListener("webglcontextlost", handleContextLost)
+  }, [gl, onLost])
+  return null
+}
+
 /** Canvas-only scene — zustand store is global, no provider needed. */
-export function CitySceneCanvas({ snapshot, onBuildingLoadProgress }: CitySceneProps) {
+export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
   const look = useSceneLook()
   // Read here, outside the canvas: react-query's context does not reach inside it
   const agentMode = useCityStore((s) => s.agentMode)
@@ -107,12 +124,15 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress }: CitySceneP
   // Resolution follows the measured frame rate: full (up to 2x) while smooth, 1x when it struggles
   const [dpr, setDpr] = useState<number | [number, number]>([1, 2])
   const containerRef = useRef<HTMLDivElement>(null)
+  const handleContextLost = useCallback(() => setCanvasKey((k) => k + 1), [])
   const cityBounds = useMemo(() => getCityBounds(snapshot.files), [snapshot.files])
   const isProgressivelyLoading = !!buildingLoadProgress && !buildingLoadProgress.complete
-  const loadedDistricts = useMemo(() => {
-    if (!buildingLoadProgress || buildingLoadProgress.complete) return null
-    return new Set(buildingLoadProgress.loadedGroundDistricts)
-  }, [buildingLoadProgress])
+  // While districts stream in, only outline the ones whose buildings are all placed
+  const groundDistricts = useMemo(() => {
+    if (!buildingLoadProgress || buildingLoadProgress.complete) return snapshot.districts
+    const loaded = new Set(buildingLoadProgress.loadedGroundDistricts)
+    return snapshot.districts.filter((district) => loaded.has(district.name))
+  }, [buildingLoadProgress, snapshot.districts])
 
   const handleBuildingLoadProgress = useCallback(
     (progress: BuildingLoadProgress | null) => {
@@ -153,34 +173,16 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress }: CitySceneP
         // Neutral keeps saturated district colours saturated; ACES washed lit walls out to pastel
         toneMapping: THREE.NeutralToneMapping,
         toneMappingExposure: 1.0,
-        powerPreference: "high-performance",
       }}
+      // Continuous while visible: beacons, selection ring, pipe particles and damping all animate every frame
+      frameloop={paused ? "never" : "always"}
       shadows="percentage"
       dpr={dpr}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
       style={{ width: "100%", height: "100%" }}
       eventSource={containerRef as React.RefObject<HTMLElement>}
-      onCreated={({ gl, invalidate }) => {
-        const canvas = gl.domElement
-
-        const handleContextLost = (e: Event) => {
-          e.preventDefault()
-          // Remount Canvas on next tick so R3F rebuilds the scene with a fresh context
-          setCanvasKey((k) => k + 1)
-        }
-        const handleVisibility = () => {
-          if (document.visibilityState === "visible") invalidate()
-        }
-
-        canvas.addEventListener("webglcontextlost", handleContextLost)
-        document.addEventListener("visibilitychange", handleVisibility)
-
-        return () => {
-          canvas.removeEventListener("webglcontextlost", handleContextLost)
-          document.removeEventListener("visibilitychange", handleVisibility)
-        }
-      }}
     >
+      <ContextLossHandler onLost={handleContextLost} />
       <color attach="background" args={[look.fog]} />
       <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 2])} flipflops={3} onFallback={() => setDpr(1)} />
       <Suspense fallback={null}>
@@ -189,11 +191,7 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress }: CitySceneP
         <SceneEnvironment intensity={look.envIntensity} />
         <ClickCatcher />
 
-        {snapshot.districts
-          .filter((district) => !loadedDistricts || loadedDistricts.has(district.name))
-          .map((d) => (
-            <DistrictGround key={d.name} district={d} />
-          ))}
+        <DistrictGround districts={groundDistricts} />
 
         <InstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
         {showSecondaryDetails && (

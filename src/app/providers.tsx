@@ -4,6 +4,7 @@ import "@/lib/suppress-three-warnings"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useState } from "react"
 import { ThemeApplier } from "@/lib/settings"
+import { OpenedFilesListener } from "@/lib/opened-files"
 
 export function Providers({
   children,
@@ -26,6 +27,7 @@ export function Providers({
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeApplier />
+      <OpenedFilesListener />
       {children}
     </QueryClientProvider>
   )

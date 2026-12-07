@@ -31,14 +31,15 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
   const needle = filterQuery.trim().toLowerCase()
   const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0 }
 
+  const colorByDistrict = new Map(snapshot.districts.map((d) => [d.name, d.color]))
   const districtColorMap = new Map<string, string>()
   const parsedPaths = new Set(snapshot.files.map((file) => file.path))
   for (const file of snapshot.files) {
-    const district = snapshot.districts.find((d) => d.name === file.district)
-    if (district) {
-      districtColorMap.set(file.path, district.color)
-    }
+    const color = colorByDistrict.get(file.district)
+    if (color) districtColorMap.set(file.path, color)
   }
+  // Every node by its path, so each path segment is a map lookup, not a scan of siblings.
+  const nodesByPath = new Map<string, TreeNode>()
 
   const entries =
     snapshot.sourceTree && snapshot.sourceTree.length > 0
@@ -55,14 +56,15 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
 
     const parts = entry.path.split("/").filter(Boolean)
     let current = root
+    let currentPath = ""
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]
       const isLast = i === parts.length - 1
-      const currentPath = parts.slice(0, i + 1).join("/")
+      currentPath = currentPath ? `${currentPath}/${part}` : part
       const isFile = isLast ? entry.isFile : false
 
-      let child = current.children.find((c) => c.name === part)
+      let child = nodesByPath.get(currentPath)
       if (!child) {
         child = {
           name: part,
@@ -74,6 +76,7 @@ function buildTree(snapshot: CitySnapshot, hiddenExtensions: Set<string>, filter
           fileCount: 0,
         }
         current.children.push(child)
+        nodesByPath.set(currentPath, child)
       } else if (isLast) {
         child.isFile = isFile
         child.parsed = isFile ? parsedPaths.has(currentPath) || entry.parsed : child.parsed
@@ -166,14 +169,13 @@ const TreeNodeItem = memo(function TreeNodeItem({
   searchQuery: string
   selectableFiles: Map<string, number>
 }) {
-  const selectedFile = useCityStore((s) => s.selectedFile)
+  // Boolean selectors: a selection or visibility change re-renders only the rows it affects.
+  const isSelected = useCityStore((s) => s.selectedFile === node.path)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
-  const hiddenPaths = useCityStore((s) => s.hiddenPaths)
+  const isPathHidden = useCityStore((s) => isStorePathHidden(node.path, s.hiddenPaths))
   const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
-  const isSelected = selectedFile === node.path
   const isExpanded = expandedFolders.has(node.path)
-  const isPathHidden = isStorePathHidden(node.path, hiddenPaths)
   const isHidden = isPathHidden
   const isUnparsed = !node.parsed
   const selectableIndex = node.isFile ? selectableFiles.get(node.path) : undefined
@@ -377,7 +379,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, filterQuery }
     }, 40)
 
     return () => window.clearTimeout(timeoutId)
-  }, [expandedFolders, selectedFile])
+    // Not keyed on expandedFolders: opening or closing a folder must not scroll
+    // back to the selection. Ancestors are expanded in the same commit, before this runs.
+  }, [selectedFile])
 
   // Auto-expand all when search is active
   useEffect(() => {

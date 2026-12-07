@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import CodeMirror, { EditorView, type Extension, type ReactCodeMirrorRef } from "@uiw/react-codemirror"
+import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
 import { languages } from "@codemirror/language-data"
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
@@ -130,19 +130,26 @@ export function EditorTabStrip() {
         const on = active === tab.path
         const dirty = isDirty(tab)
         return (
+          // The close button sits beside the role="tab" element, not inside it
+          // (no interactive control nested in a tab).
           <div
             key={tab.path}
-            role="tab"
-            aria-selected={on}
-            tabIndex={0}
+            role="presentation"
             title={tab.path}
             onClick={() => activate(tab.path)}
             onAuxClick={(e) => e.button === 1 && requestClose(tab.path)}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && activate(tab.path)}
             className={cn(tabClass(on), "cursor-pointer")}
           >
-            <FileIcon name={baseName(tab.path)} className="!size-3.5" />
-            <span className="max-w-[160px] truncate">{baseName(tab.path)}</span>
+            <span
+              role="tab"
+              aria-selected={on}
+              tabIndex={0}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && activate(tab.path)}
+              className="flex min-w-0 items-center gap-1.5 outline-none focus-visible:underline"
+            >
+              <FileIcon name={baseName(tab.path)} className="!size-3.5" />
+              <span className="max-w-[160px] truncate">{baseName(tab.path)}</span>
+            </span>
             <button
               type="button"
               aria-label={`Close ${baseName(tab.path)}`}
@@ -186,18 +193,22 @@ function FileEditor({ tab }: { tab: EditorTab }) {
   const clearReveal = useEditorStore((s) => s.clearReveal)
   const { editable, reason } = useFileCapabilities()
   const language = useLanguage(tab.path)
-  const cm = useRef<ReactCodeMirrorRef>(null)
   const lang = getLang(tab.path)
   const isMarkdown = lang === "markdown" || lang === "mdx"
   const [preview, setPreview] = useState(isMarkdown)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  // The live CodeMirror view; null while the Markdown preview shows instead.
+  const [view, setView] = useState<EditorView | null>(null)
   const dirty = isDirty(tab)
 
   const extensions = useMemo(() => [editorTheme, syntax, EditorView.lineWrapping, ...language], [language])
 
   const doSave = useCallback(async () => {
-    if (!editable || !dirty) return
+    // One write at a time, so an older save can't land after a newer one.
+    if (!editable || !dirty || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setSaveError(null)
     try {
@@ -205,6 +216,7 @@ function FileEditor({ tab }: { tab: EditorTab }) {
     } catch (e) {
       setSaveError(errorText(e))
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }, [editable, dirty, save, tab.path])
@@ -221,18 +233,26 @@ function FileEditor({ tab }: { tab: EditorTab }) {
     return () => window.removeEventListener("keydown", onKey)
   }, [doSave])
 
-  // "View source" on a function: jump to its definition once loaded.
+  // "View source" on a function: jump to its definition once loaded. A Markdown
+  // tab in preview switches to the source first; the jump waits for the editor.
   useEffect(() => {
     if (tab.loading || !tab.revealFunction) return
     const line = findFunctionLine(tab.content, tab.revealFunction, lang)
-    const view = cm.current?.view
-    if (line !== null && view && line < view.state.doc.lines) {
+    if (line === null) {
+      clearReveal(tab.path)
+      return
+    }
+    if (preview && isMarkdown) {
+      setPreview(false)
+      return
+    }
+    if (!view) return
+    if (line < view.state.doc.lines) {
       const pos = view.state.doc.line(line + 1).from
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) })
-      setPreview(false)
     }
     clearReveal(tab.path)
-  }, [tab.loading, tab.revealFunction, tab.content, tab.path, lang, clearReveal])
+  }, [tab.loading, tab.revealFunction, tab.content, tab.path, lang, clearReveal, preview, isMarkdown, view])
 
   const githubUrl = getGitHubFileUrl(repoUrl, tab.path, null)
   const menuItem =
@@ -275,7 +295,7 @@ function FileEditor({ tab }: { tab: EditorTab }) {
 
         {isMarkdown && (
           <div className="cc-seg" role="group" aria-label="Markdown view">
-            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => setPreview(true)}>
+            <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
               Preview
             </button>
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
@@ -336,7 +356,7 @@ function FileEditor({ tab }: { tab: EditorTab }) {
           <MarkdownPreview source={tab.content} mdx={lang === "mdx"} />
         ) : (
           <CodeMirror
-            ref={cm}
+            onCreateEditor={setView}
             value={tab.content}
             height="100%"
             className="h-full"
@@ -374,6 +394,8 @@ export function FileDialogs() {
   if (!dialog) return null
   const dismiss = () => requestDialog(null)
   const run = async (action: () => Promise<void>, changesTree: boolean) => {
+    // Enter in the path field submits even while the button is disabled.
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
@@ -418,7 +440,7 @@ export function FileDialogs() {
           <DialogFooter className="gap-2">
             {dialog.kind === "unsaved" ? (
               <>
-                <Button type="button" variant="ghost" onClick={() => { close(dialog.path); dismiss() }}>Don&apos;t save</Button>
+                <Button type="button" variant="ghost" disabled={busy} onClick={() => { close(dialog.path); dismiss() }}>Don&apos;t save</Button>
                 <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
                 <Button type="submit" disabled={busy}>Save</Button>
               </>
@@ -445,41 +467,50 @@ const menuItem =
 
 /** Wraps a file-tree row with Open / New file / Rename / Move to Trash / Copy path. */
 export function FileContextMenu({ path, isFile, children }: { path: string; isFile: boolean; children: React.ReactNode }) {
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className="z-[200] min-w-[200px] rounded-[10px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg)">
+          <FileMenuItems path={path} isFile={isFile} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
+}
+
+// Mounted only while a menu is open, so tree rows don't each hold store and query subscriptions.
+function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
   const { editable } = useFileCapabilities()
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
 
   return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[200] min-w-[200px] rounded-[10px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg)">
-          {isFile && (
-            <ContextMenu.Item className={menuItem} onSelect={() => open(path)}>
-              Open
-            </ContextMenu.Item>
-          )}
-          <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
-            New file{folder ? " here" : ""}…
+    <>
+      {isFile && (
+        <ContextMenu.Item className={menuItem} onSelect={() => open(path)}>
+          Open
+        </ContextMenu.Item>
+      )}
+      <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
+        New file{folder ? " here" : ""}…
+      </ContextMenu.Item>
+      {isFile && (
+        <>
+          <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
+            Rename…
           </ContextMenu.Item>
-          {isFile && (
-            <>
-              <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
-                Rename…
-              </ContextMenu.Item>
-              <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} disabled={!editable} onSelect={() => requestDialog({ kind: "delete", path })}>
-                Move to Trash…
-              </ContextMenu.Item>
-            </>
-          )}
-          <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-          <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
-            Copy path
+          <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} disabled={!editable} onSelect={() => requestDialog({ kind: "delete", path })}>
+            Move to Trash…
           </ContextMenu.Item>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
+        </>
+      )}
+      <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+      <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
+        Copy path
+      </ContextMenu.Item>
+    </>
   )
 }
 

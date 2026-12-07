@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from "react"
 import * as THREE from "three"
+import { useThree } from "@react-three/fiber"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
@@ -30,6 +31,7 @@ interface GroundProps {
  */
 export function Ground({ snapshot, cityBounds, farPlane }: GroundProps) {
   const look = useSceneLook()
+  const invalidate = useThree((s) => s.invalidate)
   const { center, fadeStart, fadeEnd, cell } = useMemo(() => {
     const bounds = cityBounds ?? (snapshot ? getCityBounds(snapshot.files) : null)
     const spread = Math.max(bounds?.spread ?? 100, 100)
@@ -90,7 +92,8 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uFade.x, uFade.y, 
     const u = material.userData.ground
     u.uCenter.value.set(center[0], center[1])
     u.uFade.value.set(fadeStart, fadeEnd)
-  }, [material, look.ground, look.groundLine, center, fadeStart, fadeEnd, cell])
+    invalidate() // uniforms change outside React props, so on-demand canvases need the nudge
+  }, [material, look.ground, look.groundLine, center, fadeStart, fadeEnd, cell, invalidate])
 
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center[0], 0, center[1]]} receiveShadow material={material}>

@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react"
 import { useFrame, useThree } from "@react-three/fiber"
 import { Html } from "@react-three/drei"
-import { Vector3 } from "three"
+import { Matrix4, Vector3 } from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
@@ -57,6 +57,8 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
   const indicesRef = useRef<number[]>([])
   const [, setVersion] = useState(0)
   const frame = useRef(0)
+  // What the last placement was computed for; while none of it changes, the placement still holds
+  const last = useRef({ view: new Matrix4(), projection: new Matrix4(), width: 0, height: 0, visible: null as boolean[] | null, selectedIndex: null as number | null, hoveredIndex: null as number | null })
 
   const fileNames = useMemo(() => snapshot.files.map((f) => f.path.split("/").pop() ?? f.path), [snapshot.files])
   const labels = useMemo(() => fileNames.map(shorten), [fileNames])
@@ -73,6 +75,7 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
 
   useFrame(() => {
     if (!showBuildingLabels) {
+      last.current.visible = null // recompute as soon as labels come back
       if (indicesRef.current.length) {
         indicesRef.current = []
         setVersion((v) => v + 1)
@@ -80,6 +83,24 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
       return
     }
     if (frame.current++ % RECOMPUTE_EVERY !== 0) return
+
+    const prev = last.current
+    if (
+      prev.visible === visible &&
+      prev.selectedIndex === selectedIndex &&
+      prev.hoveredIndex === hoveredIndex &&
+      prev.width === size.width &&
+      prev.height === size.height &&
+      prev.view.equals(camera.matrixWorld) &&
+      prev.projection.equals(camera.projectionMatrix)
+    ) return
+    prev.visible = visible
+    prev.selectedIndex = selectedIndex
+    prev.hoveredIndex = hoveredIndex
+    prev.width = size.width
+    prev.height = size.height
+    prev.view.copy(camera.matrixWorld)
+    prev.projection.copy(camera.projectionMatrix)
 
     // Rank every on-screen building: taller and nearer first.
     const scored: { index: number; score: number; x: number; y: number }[] = []

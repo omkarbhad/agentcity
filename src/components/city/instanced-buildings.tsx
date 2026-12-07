@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useMemo, useEffect, useCallback, useLayoutEffect, useState } from "react"
-import { useFrame, type ThreeEvent } from "@react-three/fiber"
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore, isPathHidden } from "./use-city-store"
@@ -16,6 +16,8 @@ import { UNKNOWN_COLOR } from "@/lib/theme"
 interface InstancedBuildingsProps {
   snapshot: CitySnapshot
   onLoadProgress?: (progress: BuildingLoadProgress | null) => void
+  /** Thumbnail mode: everything at once, no grow-in, no pointer/keyboard handling, ignores the project's selection and filters. */
+  staticPreview?: boolean
 }
 
 export interface BuildingLoadProgress {
@@ -40,6 +42,7 @@ const CHUNK_LOAD_DELAY_MS = 45
 const MOVEMENT_IDLE_MS = 220
 const MOVING_CHUNK_DELAY_MS = 650
 const snapshotLoadProgress = new Map<string, number>()
+const NO_PATHS = new Set<string>()
 
 /** Width of the top roof: towers tall enough for a setback have a narrower crown (see building-material.ts). */
 const SPIRE_COUNT = 5
@@ -91,7 +94,8 @@ function getSnapshotLoadKey(snapshot: CitySnapshot): string {
   return `${snapshot.files.length}:${snapshot.stats.totalLines}:${firstPath}:${lastPath}`
 }
 
-export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildingsProps) {
+export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = false }: InstancedBuildingsProps) {
+  const invalidate = useThree((s) => s.invalidate)
   const meshRef = useRef<THREE.InstancedMesh>(null)
   const platformRef = useRef<THREE.InstancedMesh>(null)
   const antennaCylRef = useRef<THREE.InstancedMesh>(null)
@@ -109,7 +113,7 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
   const lastChunkLoadedAtRef = useRef(0)
 
   const count = snapshot.files.length
-  const shouldLoadProgressively = count > PROGRESSIVE_THRESHOLD
+  const shouldLoadProgressively = !staticPreview && count > PROGRESSIVE_THRESHOLD
   const loadKey = useMemo(() => getSnapshotLoadKey(snapshot), [snapshot])
   const folderChunks = useMemo(() => buildFolderChunks(snapshot.files), [snapshot.files])
   const firstChunkCount = shouldLoadProgressively ? Math.min(2, folderChunks.length) : folderChunks.length
@@ -165,7 +169,8 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
   useEffect(() => {
     const glow = buildingMaterial.userData.windowGlow as { value: number } | undefined
     if (glow) glow.value = look.windowGlow
-  }, [buildingMaterial, look.windowGlow])
+    invalidate()
+  }, [buildingMaterial, look.windowGlow, invalidate])
   const buildingDepthMaterial = useMemo(() => createBuildingDepthMaterial(), [])
   useEffect(() => () => buildingDepthMaterial.dispose(), [buildingDepthMaterial])
   const buildingGeometry = useMemo(() => createBuildingGeometry(count), [count])
@@ -179,15 +184,16 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
   const growComplete = useRef(false)
   const GROW_DURATION = Math.min(3.0, 1.2 + count * 0.003)
   const GROW_STAGGER = Math.min(1.0, 0.3 + count * 0.002)
-  const enableGrowAnimation = count <= PROGRESSIVE_THRESHOLD
+  const enableGrowAnimation = !staticPreview && count <= PROGRESSIVE_THRESHOLD
 
-  const selectedFile = useCityStore((s) => s.selectedFile)
-  const selectedIndex = useCityStore((s) => s.selectedIndex)
-  const hoveredIndex = useCityStore((s) => s.hoveredIndex)
+  // A thumbnail shows the plain city: the open project's selection and filters are not its own
+  const selectedFile = useCityStore((s) => (staticPreview ? null : s.selectedFile))
+  const selectedIndex = useCityStore((s) => (staticPreview ? null : s.selectedIndex))
+  const hoveredIndex = useCityStore((s) => (staticPreview ? null : s.hoveredIndex))
   const visualizationMode = useCityStore((s) => s.visualizationMode)
-  const searchQuery = useCityStore((s) => s.searchQuery)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
-  const hiddenPaths = useCityStore((s) => s.hiddenPaths)
+  const searchQuery = useCityStore((s) => (staticPreview ? "" : s.searchQuery))
+  const hiddenExtensions = useCityStore((s) => (staticPreview ? NO_PATHS : s.hiddenExtensions))
+  const hiddenPaths = useCityStore((s) => (staticPreview ? NO_PATHS : s.hiddenPaths))
   const selectFile = useCityStore((s) => s.selectFile)
   const hoverFile = useCityStore((s) => s.hoverFile)
 
@@ -400,6 +406,7 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
 
   // Escape / Tab keyboard
   useEffect(() => {
+    if (staticPreview) return
     function handleKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isTypingTarget(e)) return
       const target = e.target as HTMLElement | null
@@ -437,16 +444,14 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [selectedFile, selectFile, snapshot.files, visibleMask])
+  }, [selectedFile, selectFile, snapshot.files, visibleMask, staticPreview])
 
-  // Update instance matrices and colors
+  // Place every instance. Selection does not move anything, so it stays out of here (colours are below).
   useLayoutEffect(() => {
     if (!meshRef.current) return
 
     const dummy = new THREE.Object3D()
-    const _color = new THREE.Color()
     meshRef.current.count = loadedFileIndices.length
-    const litAttr = buildingGeometry.getAttribute("aLit") as THREE.InstancedBufferAttribute
 
     for (let instanceIndex = 0; instanceIndex < loadedFileIndices.length; instanceIndex++) {
       const i = loadedFileIndices[instanceIndex]
@@ -463,18 +468,9 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
 
       dummy.updateMatrix()
       meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-
-      const buildingColor = getBuildingBaseColor(file)
-      const isDimmed = !!(relatedFiles && !relatedFiles.has(file.path))
-      getBuildingColor(file, visualizationMode, buildingColor, isDimmed, _color)
-      meshRef.current.setColorAt(instanceIndex, _color)
-      // Window lights: off for unrelated buildings, brighter for the selection
-      litAttr.setX(instanceIndex, isDimmed ? DIMMED_LIGHT : file.path === selectedFile ? SELECTED_LIGHT : 1)
     }
-    litAttr.needsUpdate = true
 
     meshRef.current.instanceMatrix.needsUpdate = true
-    if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true
     matrixVersion.current++
     // InstancedMesh raycasting caches a bounding sphere; refresh it so later-loaded districts stay clickable
     meshRef.current.computeBoundingSphere()
@@ -485,7 +481,6 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
         const i = decorationData.platforms[pi]
         const file = snapshot.files[i]
         const dim = getDimensions(file)
-        const buildingColor = getBuildingBaseColor(file)
 
         if ((loadedIndices && !loadedIndices.has(i)) || (visibleMask && !visibleMask[i])) {
           dummy.position.set(0, -1000, 0)
@@ -497,13 +492,8 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
 
         dummy.updateMatrix()
         platformRef.current.setMatrixAt(pi, dummy.matrix)
-        // Podium follows the active color mode, a shade darker than the tower
-        getBuildingColor(file, visualizationMode, buildingColor, !!(relatedFiles && !relatedFiles.has(file.path)), _color)
-        _color.multiplyScalar(0.5)
-        platformRef.current.setColorAt(pi, _color)
       }
       platformRef.current.instanceMatrix.needsUpdate = true
-      if (platformRef.current.instanceColor) platformRef.current.instanceColor.needsUpdate = true
     }
 
     const isHidden = (i: number) => (loadedIndices && !loadedIndices.has(i)) || (visibleMask && !visibleMask[i])
@@ -535,8 +525,6 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
         dummy.scale.set(roof * 0.5 * Math.SQRT2 * 0.92, spireH, roof * 0.5 * Math.SQRT2 * 0.92)
         dummy.updateMatrix()
         spireRef.current.setMatrixAt(si, dummy.matrix)
-        getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), !!(relatedFiles && !relatedFiles.has(file.path)), _color)
-        spireRef.current.setColorAt(si, _color)
 
         dummy.position.set(file.position.x, dim.height + spireH + needleH / 2 - 0.1, file.position.z)
         dummy.rotation.set(0, 0, 0)
@@ -545,7 +533,6 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
         needleRef.current.setMatrixAt(si, dummy.matrix)
       }
       spireRef.current.instanceMatrix.needsUpdate = true
-      if (spireRef.current.instanceColor) spireRef.current.instanceColor.needsUpdate = true
       needleRef.current.instanceMatrix.needsUpdate = true
     }
 
@@ -626,7 +613,49 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
       }
       roofUnitRef.current.instanceMatrix.needsUpdate = true
     }
-  }, [spires, snapshot.files, districtColorMap, getBuildingBaseColor, getDimensions, visualizationMode, visibleMask, decorationData, relatedFiles, loadedIndices, loadedFileIndices, buildingGeometry, selectedFile])
+    invalidate()
+  }, [spires, snapshot.files, getDimensions, visibleMask, decorationData, loadedIndices, loadedFileIndices, buildingGeometry, invalidate])
+
+  // Colours and window lights: the colour mode, and dimming around the selection
+  useLayoutEffect(() => {
+    if (!meshRef.current) return
+
+    const _color = new THREE.Color()
+    const litAttr = buildingGeometry.getAttribute("aLit") as THREE.InstancedBufferAttribute
+    const isDimmed = (path: string) => !!(relatedFiles && !relatedFiles.has(path))
+
+    for (let instanceIndex = 0; instanceIndex < loadedFileIndices.length; instanceIndex++) {
+      const file = snapshot.files[loadedFileIndices[instanceIndex]]
+      const dimmed = isDimmed(file.path)
+      getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), dimmed, _color)
+      meshRef.current.setColorAt(instanceIndex, _color)
+      // Window lights: off for unrelated buildings, brighter for the selection
+      litAttr.setX(instanceIndex, dimmed ? DIMMED_LIGHT : file.path === selectedFile ? SELECTED_LIGHT : 1)
+    }
+    litAttr.needsUpdate = true
+    if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true
+
+    // Podium follows the active color mode, a shade darker than the tower
+    if (platformRef.current) {
+      for (let pi = 0; pi < decorationData.platforms.length; pi++) {
+        const file = snapshot.files[decorationData.platforms[pi]]
+        getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), isDimmed(file.path), _color)
+        _color.multiplyScalar(0.5)
+        platformRef.current.setColorAt(pi, _color)
+      }
+      if (platformRef.current.instanceColor) platformRef.current.instanceColor.needsUpdate = true
+    }
+
+    if (spireRef.current) {
+      for (let si = 0; si < spires.length; si++) {
+        const file = snapshot.files[spires[si]]
+        getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), isDimmed(file.path), _color)
+        spireRef.current.setColorAt(si, _color)
+      }
+      if (spireRef.current.instanceColor) spireRef.current.instanceColor.needsUpdate = true
+    }
+    invalidate()
+  }, [spires, snapshot.files, getBuildingBaseColor, visualizationMode, decorationData, relatedFiles, loadedFileIndices, buildingGeometry, selectedFile, invalidate])
 
   // Track previous selected/hovered indices for smooth scale reset
   const prevSelectedIndex = useRef<number | null>(null)
@@ -744,7 +773,8 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
           scale = 1.06
         }
 
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
+        // Grow from the ground: centre at half the scaled height, so the base stays at y=0
+        dummy.position.set(file.position.x, (dim.height * scale) / 2, file.position.z)
         dummy.scale.set(dim.width * scale, dim.height * scale, dim.depth * scale)
         dummy.updateMatrix()
         const instanceIndex = fileIndexToInstanceIndex.get(i)
@@ -830,10 +860,10 @@ export function InstancedBuildings({ snapshot, onLoadProgress }: InstancedBuildi
         customDepthMaterial={buildingDepthMaterial}
         castShadow
         receiveShadow
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerMove={handlePointerMove}
-        onPointerOut={handlePointerOut}
+        onPointerDown={staticPreview ? undefined : handlePointerDown}
+        onPointerUp={staticPreview ? undefined : handlePointerUp}
+        onPointerMove={staticPreview ? undefined : handlePointerMove}
+        onPointerOut={staticPreview ? undefined : handlePointerOut}
         frustumCulled={false}
       />
 

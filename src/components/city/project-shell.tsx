@@ -758,10 +758,18 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
     setSecurityOpen(false)
   }, [])
 
-  // Cleanup poll on unmount
+  // A different project (or a refresh that saved a new one) starts with no scan state;
+  // the cleanup also stops the poll on unmount.
   useEffect(() => {
-    return () => { stopPollRef.current?.() }
-  }, [])
+    setSecurityResult(null)
+    setSecurityLoading(false)
+    setSecurityError(null)
+    setSecurityOpen(false)
+    return () => {
+      stopPollRef.current?.()
+      stopPollRef.current = null
+    }
+  }, [projectId])
 
   const handleViewChange = useCallback((view: PrimaryView) => {
     setActiveView((prev) => (prev === view ? null : view))
@@ -784,7 +792,8 @@ export function ProjectShell({ snapshot, explorerSnapshot = snapshot, projectNam
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
         if (key === "e") { e.preventDefault(); handleViewChange("explorer"); return }
-        if (key === "f") { e.preventDefault(); openSearch(); return }
+        // Inside the code editor ⌘F is CodeMirror's own find.
+        if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
         if (key === ",") { e.preventDefault(); handleViewChange("settings"); return }
       }
       if (isTypingTarget(e)) return

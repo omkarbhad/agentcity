@@ -66,8 +66,17 @@ export function UpdateButton() {
     }
   }
 
+  async function handleRelaunch() {
+    try {
+      await relaunchApp()
+    } catch (err) {
+      setState("error")
+      setMessage(shortError(err instanceof Error ? err.message : "Restart failed"))
+    }
+  }
+
   const disabled = state === "checking" || state === "downloading"
-  const action = state === "available" ? handleInstall : state === "installed" ? relaunchApp : handleCheck
+  const action = state === "available" ? handleInstall : state === "installed" ? handleRelaunch : handleCheck
   const icon = state === "checking" || state === "downloading"
     ? LoaderCircleIcon
     : state === "available"

@@ -210,7 +210,7 @@ function ProjectCard({
 }) {
   const { snapshot, loading: snapshotLoading } = useSnapshot(
     project.id,
-    project.status === "COMPLETED"
+    project.status === "COMPLETED" && view === "grid"
   )
   const isProcessing = project.status === "PROCESSING" || project.status === "PENDING"
   const isCompleted = project.status === "COMPLETED"

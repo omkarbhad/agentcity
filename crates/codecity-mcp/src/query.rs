@@ -121,11 +121,11 @@ pub fn overview(snap: &CitySnapshot) -> Overview {
 
 pub fn explain(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     name: &str,
     max_neighbors: usize,
 ) -> Result<Explanation, Resolution> {
-    let idx = NetworkIndex::build(snap);
-    let node_idx = idx.resolve_unique(name)?;
+    let node_idx = idx.resolve_unique(&snap.network.nodes, name)?;
     let node = &snap.network.nodes[node_idx];
 
     let callers: Vec<NodeRef> = idx
@@ -153,7 +153,7 @@ pub fn explain(
         })
         .map(|(_, n)| n)
         .collect();
-    siblings.sort_by(|a, b| (b.in_degree + b.out_degree).cmp(&(a.in_degree + a.out_degree)));
+    siblings.sort_by_key(|n| std::cmp::Reverse(n.in_degree + n.out_degree));
     let community_siblings: Vec<NodeRef> = siblings
         .into_iter()
         .take(max_neighbors)
@@ -165,13 +165,13 @@ pub fn explain(
     // overlay the file-pair rollup so the agent sees the architectural
     // truth (e.g. CanvasController.kt has 1799 file-level callers).
     let (callers, callees) = if matches!(node.kind, NetworkNodeKind::File) {
-        file_pair_neighbors(snap, &node.file_path, max_neighbors)
+        file_pair_neighbors(snap, idx, &node.file_path, max_neighbors)
     } else {
         (callers, callees)
     };
 
     Ok(Explanation {
-        node: node_ref_with_file_rollup(snap, node),
+        node: node_ref_with_file_rollup(idx, node),
         callers,
         callees,
         community_siblings,
@@ -183,10 +183,10 @@ pub fn explain(
 /// important neighbors first.
 fn file_pair_neighbors(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     file_path: &str,
     limit: usize,
 ) -> (Vec<NodeRef>, Vec<NodeRef>) {
-    use std::collections::HashSet;
     let mut callers: HashSet<&str> = HashSet::new();
     let mut callees: HashSet<&str> = HashSet::new();
     for e in &snap.network.file_edges {
@@ -198,55 +198,39 @@ fn file_pair_neighbors(
     }
     // Resolve each path to its NetworkNode (the file node) so the agent
     // gets the same NodeRef shape it gets for symbol callers.
-    let id_to_idx: std::collections::HashMap<&str, usize> = snap
-        .network
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| matches!(n.kind, NetworkNodeKind::File))
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
     let resolve_many = |paths: HashSet<&str>| -> Vec<NodeRef> {
         let mut nodes: Vec<&NetworkNode> = paths
             .iter()
-            .filter_map(|p| id_to_idx.get(p).map(|&i| &snap.network.nodes[i]))
+            .filter_map(|p| idx.by_id.get(*p).map(|&i| &snap.network.nodes[i]))
+            .filter(|n| matches!(n.kind, NetworkNodeKind::File))
             .collect();
-        nodes.sort_by(|a, b| {
-            // Use the file-rollup degree for ordering since that's what the
-            // user sees in the response.
-            let ad = file_total_degree(snap, &a.file_path);
-            let bd = file_total_degree(snap, &b.file_path);
-            bd.cmp(&ad)
+        // Use the file-rollup degree for ordering since that's what the
+        // user sees in the response; tie-break on id so output is stable.
+        nodes.sort_by_cached_key(|n| {
+            let (i, o) = idx.file_degree(&n.file_path);
+            (std::cmp::Reverse(i + o), n.id.clone())
         });
         nodes
             .into_iter()
             .take(limit)
-            .map(|n| node_ref_with_file_rollup(snap, n))
+            .map(|n| node_ref_with_file_rollup(idx, n))
             .collect()
     };
     (resolve_many(callers), resolve_many(callees))
 }
 
-fn file_total_degree(snap: &CitySnapshot, path: &str) -> u32 {
-    snap.files
-        .iter()
-        .find(|f| f.path == path)
-        .map(|f| f.in_degree + f.out_degree)
-        .unwrap_or(0)
-}
-
 pub fn find_callers(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     name: &str,
     limit: usize,
 ) -> Result<Vec<NodeRef>, Resolution> {
-    let idx = NetworkIndex::build(snap);
-    let node_idx = idx.resolve_unique(name)?;
+    let node_idx = idx.resolve_unique(&snap.network.nodes, name)?;
     let node = &snap.network.nodes[node_idx];
     if matches!(node.kind, NetworkNodeKind::File) {
         // File targets: pull from the file-pair rollup so we don't tell the
         // agent "no callers" for a hub like CanvasController.kt.
-        let (callers, _) = file_pair_neighbors(snap, &node.file_path, limit);
+        let (callers, _) = file_pair_neighbors(snap, idx, &node.file_path, limit);
         return Ok(callers);
     }
     Ok(idx
@@ -259,14 +243,14 @@ pub fn find_callers(
 
 pub fn find_callees(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     name: &str,
     limit: usize,
 ) -> Result<Vec<NodeRef>, Resolution> {
-    let idx = NetworkIndex::build(snap);
-    let node_idx = idx.resolve_unique(name)?;
+    let node_idx = idx.resolve_unique(&snap.network.nodes, name)?;
     let node = &snap.network.nodes[node_idx];
     if matches!(node.kind, NetworkNodeKind::File) {
-        let (_, callees) = file_pair_neighbors(snap, &node.file_path, limit);
+        let (_, callees) = file_pair_neighbors(snap, idx, &node.file_path, limit);
         return Ok(callees);
     }
     Ok(idx
@@ -287,14 +271,14 @@ pub fn find_callees(
 /// directions; useful for "are these in the same neighborhood?" questions.
 pub fn find_path(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     from: &str,
     to: &str,
     directed: bool,
 ) -> Option<PathResult> {
     const MAX_HOPS: usize = 10;
-    let idx = NetworkIndex::build(snap);
-    let src = idx.resolve_unique(from).ok()?;
-    let dst = idx.resolve_unique(to).ok()?;
+    let src = idx.resolve_unique(&snap.network.nodes, from).ok()?;
+    let dst = idx.resolve_unique(&snap.network.nodes, to).ok()?;
     if src == dst {
         return Some(PathResult {
             from: snap.network.nodes[src].id.clone(),
@@ -402,12 +386,12 @@ fn node_ref(n: &NetworkNode) -> NodeRef {
 /// has Contains edges to its own symbols) when the architecturally meaningful
 /// answer is the file-pair count — 1799 in openclaw's case. Symbol nodes are
 /// unaffected; their NetworkNode degree is already correct.
-fn node_ref_with_file_rollup(snap: &CitySnapshot, n: &NetworkNode) -> NodeRef {
+fn node_ref_with_file_rollup(idx: &NetworkIndex, n: &NetworkNode) -> NodeRef {
     let mut r = node_ref(n);
     if matches!(n.kind, NetworkNodeKind::File) {
-        if let Some(file) = snap.files.iter().find(|f| f.path == n.file_path) {
-            r.in_degree = file.in_degree;
-            r.out_degree = file.out_degree;
+        if let Some(&(i, o)) = idx.file_degrees.get(&n.file_path) {
+            r.in_degree = i;
+            r.out_degree = o;
         }
     }
     r
@@ -423,18 +407,19 @@ fn kind_str(k: NetworkNodeKind) -> String {
     .to_string()
 }
 
-/// Pre-built indices over the snapshot's network. Built once per query —
-/// O(N+E) — because the snapshot is immutable for the server's lifetime
-/// but query latency on a 6k-node graph is sub-ms either way. Building per
-/// query keeps the data-flow simple; if we ever see this in a profile,
-/// memoize on the snapshot pointer.
-struct NetworkIndex<'a> {
-    nodes: &'a [NetworkNode],
+/// Pre-built indices over the snapshot's network. The snapshot is immutable
+/// for the server's lifetime, so the server builds this once at startup and
+/// passes it to every query.
+pub struct NetworkIndex {
     /// Lookup tables — we accept multiple shapes of "name" because the
     /// agent shouldn't have to know our internal id format.
-    by_id: HashMap<&'a str, usize>,
+    by_id: HashMap<String, usize>,
     by_label_lower: HashMap<String, Vec<usize>>,
-    by_path: HashMap<&'a str, usize>,
+    by_path: HashMap<String, usize>,
+    /// Total degree (in + out) per network node, for neighbor ordering.
+    degree: Vec<u32>,
+    /// File-level rolled-up `(in_degree, out_degree)` keyed by file path.
+    file_degrees: HashMap<String, (u32, u32)>,
     out_adj: Vec<Vec<(usize, NetworkEdgeKind)>>,
     in_adj: Vec<Vec<(usize, NetworkEdgeKind)>>,
     /// Edge index used by undirected/connectivity queries. Each entry is
@@ -443,14 +428,14 @@ struct NetworkIndex<'a> {
     undirected_adj: Vec<Vec<(usize, NetworkEdgeKind)>>,
 }
 
-impl<'a> NetworkIndex<'a> {
-    fn build(snap: &'a CitySnapshot) -> Self {
+impl NetworkIndex {
+    pub fn build(snap: &CitySnapshot) -> Self {
         let nodes = snap.network.nodes.as_slice();
-        let mut by_id: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
+        let mut by_id: HashMap<String, usize> = HashMap::with_capacity(nodes.len());
         let mut by_label_lower: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut by_path: HashMap<&str, usize> = HashMap::new();
+        let mut by_path: HashMap<String, usize> = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
-            by_id.insert(n.id.as_str(), i);
+            by_id.insert(n.id.clone(), i);
             by_label_lower
                 .entry(n.label.trim_end_matches("()").trim_start_matches('.').to_lowercase())
                 .or_default()
@@ -458,10 +443,16 @@ impl<'a> NetworkIndex<'a> {
             // First-write-wins for path → favors the file node over its
             // member symbols when both share a path key.
             if matches!(n.kind, NetworkNodeKind::File) {
-                by_path.insert(n.file_path.as_str(), i);
+                by_path.insert(n.file_path.clone(), i);
             } else {
-                by_path.entry(n.file_path.as_str()).or_insert(i);
+                by_path.entry(n.file_path.clone()).or_insert(i);
             }
+        }
+        let degree = nodes.iter().map(|n| n.in_degree + n.out_degree).collect();
+        let mut file_degrees = HashMap::with_capacity(snap.files.len());
+        for f in &snap.files {
+            // First match wins, same as the linear `find` this replaced.
+            file_degrees.entry(f.path.clone()).or_insert((f.in_degree, f.out_degree));
         }
 
         let mut out_adj = vec![Vec::<(usize, NetworkEdgeKind)>::new(); nodes.len()];
@@ -491,14 +482,19 @@ impl<'a> NetworkIndex<'a> {
         }
 
         Self {
-            nodes,
             by_id,
             by_label_lower,
             by_path,
+            degree,
+            file_degrees,
             out_adj,
             in_adj,
             undirected_adj,
         }
+    }
+
+    fn file_degree(&self, path: &str) -> (u32, u32) {
+        self.file_degrees.get(path).copied().unwrap_or((0, 0))
     }
 
     /// Resolve a "name" to a single node, or report why we couldn't.
@@ -507,7 +503,7 @@ impl<'a> NetworkIndex<'a> {
     /// name with multiple matches becomes `Resolution::Ambiguous(candidates)`
     /// rather than a silent failure — the agent can use the candidate list
     /// to pick a more specific id and retry, instead of guessing.
-    fn resolve_unique(&self, name: &str) -> Result<usize, Resolution> {
+    fn resolve_unique(&self, nodes: &[NetworkNode], name: &str) -> Result<usize, Resolution> {
         if let Some(&i) = self.by_id.get(name) {
             return Ok(i);
         }
@@ -527,7 +523,7 @@ impl<'a> NetworkIndex<'a> {
                 let candidates: Vec<NodeRef> = matches
                     .iter()
                     .take(MAX_CANDIDATES)
-                    .map(|&i| node_ref(&self.nodes[i]))
+                    .map(|&i| node_ref(&nodes[i]))
                     .collect();
                 Err(Resolution::Ambiguous(candidates))
             }
@@ -536,24 +532,21 @@ impl<'a> NetworkIndex<'a> {
     }
 
     fn outgoing(&self, idx: usize) -> Vec<usize> {
-        let mut v: Vec<usize> = self.out_adj[idx].iter().map(|(n, _)| *n).collect();
-        v.sort_by(|&a, &b| {
-            let ad = self.nodes[a].in_degree + self.nodes[a].out_degree;
-            let bd = self.nodes[b].in_degree + self.nodes[b].out_degree;
-            bd.cmp(&ad)
-        });
-        v.dedup();
-        v
+        self.by_degree(&self.out_adj[idx])
     }
 
     fn incoming(&self, idx: usize) -> Vec<usize> {
-        let mut v: Vec<usize> = self.in_adj[idx].iter().map(|(n, _)| *n).collect();
-        v.sort_by(|&a, &b| {
-            let ad = self.nodes[a].in_degree + self.nodes[a].out_degree;
-            let bd = self.nodes[b].in_degree + self.nodes[b].out_degree;
-            bd.cmp(&ad)
-        });
+        self.by_degree(&self.in_adj[idx])
+    }
+
+    /// Distinct neighbors, heaviest total degree first. Dedup happens on the
+    /// index-sorted list: after a degree sort, duplicates of one node can be
+    /// separated by other nodes of equal degree.
+    fn by_degree(&self, adj: &[(usize, NetworkEdgeKind)]) -> Vec<usize> {
+        let mut v: Vec<usize> = adj.iter().map(|(n, _)| *n).collect();
+        v.sort_unstable();
         v.dedup();
+        v.sort_by_key(|&n| std::cmp::Reverse(self.degree[n]));
         v
     }
 
@@ -594,12 +587,12 @@ pub struct SourceResult {
 ///   `Resolution::Ambiguous` so the agent can pick
 pub fn get_source(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     source_root: Option<&Path>,
     name: &str,
 ) -> Result<SourceResult, SourceError> {
     let source_root = source_root.ok_or(SourceError::NoSourceRoot)?;
-    let idx = NetworkIndex::build(snap);
-    let node_idx = idx.resolve_unique(name).map_err(SourceError::Resolution)?;
+    let node_idx = idx.resolve_unique(&snap.network.nodes, name).map_err(SourceError::Resolution)?;
     let node = &snap.network.nodes[node_idx];
 
     let file = snap
@@ -608,15 +601,7 @@ pub fn get_source(
         .find(|f| f.path == node.file_path)
         .ok_or(SourceError::FileMetadataMissing)?;
 
-    let abs_path = source_root.join(&file.path);
-    let content = std::fs::read_to_string(&abs_path).map_err(|e| {
-        SourceError::Io(format!(
-            "failed to read {}: {} (set --source-root if your snapshot was \
-             generated against a different repo)",
-            abs_path.display(),
-            e
-        ))
-    })?;
+    let content = read_source_file(source_root, &file.path)?;
 
     // Resolve line span. File nodes get the whole file; symbol nodes try to
     // find a matching declaration with start/end line populated.
@@ -649,6 +634,46 @@ pub enum SourceError {
     FileMetadataMissing,
     Io(String),
     Resolution(Resolution),
+}
+
+/// Largest file `get_source` will read into memory.
+const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Read `rel_path` under `root`, refusing anything that could escape it.
+/// The snapshot (and so `rel_path`) may come from an untrusted file, so we
+/// reject absolute paths and `..`, then canonicalize both sides to catch
+/// symlinks pointing outside the root.
+fn read_source_file(root: &Path, rel_path: &str) -> Result<String, SourceError> {
+    use std::path::Component;
+    let rel = Path::new(rel_path);
+    if !rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return Err(SourceError::Io(format!(
+            "refusing to read {rel_path}: path must be relative to the source root"
+        )));
+    }
+    let io_err = |p: &Path, e: std::io::Error| {
+        SourceError::Io(format!(
+            "failed to read {}: {} (set --source-root if your snapshot was \
+             generated against a different repo)",
+            p.display(),
+            e
+        ))
+    };
+    let root = root.canonicalize().map_err(|e| io_err(root, e))?;
+    let joined = root.join(rel);
+    let abs_path = joined.canonicalize().map_err(|e| io_err(&joined, e))?;
+    if !abs_path.starts_with(&root) {
+        return Err(SourceError::Io(format!(
+            "refusing to read {rel_path}: it resolves outside the source root"
+        )));
+    }
+    let size = std::fs::metadata(&abs_path).map_err(|e| io_err(&abs_path, e))?.len();
+    if size > MAX_SOURCE_BYTES {
+        return Err(SourceError::Io(format!(
+            "refusing to read {rel_path}: {size} bytes exceeds the {MAX_SOURCE_BYTES}-byte limit"
+        )));
+    }
+    std::fs::read_to_string(&abs_path).map_err(|e| io_err(&abs_path, e))
 }
 
 fn find_symbol_span(
@@ -697,6 +722,7 @@ pub struct CommunityEdge {
 /// `community` field, then call `community X` for the same id back.
 pub fn community(
     snap: &CitySnapshot,
+    idx: &NetworkIndex,
     member_or_id: &str,
     max_members: usize,
     max_external_edges: usize,
@@ -704,8 +730,7 @@ pub fn community(
     let community_id: i32 = if let Ok(parsed) = member_or_id.parse::<i32>() {
         parsed
     } else {
-        let idx = NetworkIndex::build(snap);
-        let node_idx = idx.resolve_unique(member_or_id)?;
+        let node_idx = idx.resolve_unique(&snap.network.nodes, member_or_id)?;
         snap.network.nodes[node_idx].community
     };
     if community_id < 0 {
@@ -743,23 +768,15 @@ pub fn community(
         .collect();
 
     let in_community: HashSet<usize> = members_in_community.iter().copied().collect();
-    let id_to_idx: HashMap<&str, usize> = snap
-        .network
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (n.id.as_str(), i))
-        .collect();
-
     let mut external_edges: Vec<CommunityEdge> = Vec::new();
     for edge in &snap.network.edges {
         if matches!(edge.kind, NetworkEdgeKind::Contains) {
             continue;
         }
-        let Some(&s) = id_to_idx.get(edge.source.as_str()) else {
+        let Some(&s) = idx.by_id.get(edge.source.as_str()) else {
             continue;
         };
-        let Some(&t) = id_to_idx.get(edge.target.as_str()) else {
+        let Some(&t) = idx.by_id.get(edge.target.as_str()) else {
             continue;
         };
         let s_in = in_community.contains(&s);
@@ -1033,5 +1050,59 @@ mod tokenize_tests {
     fn empty_returns_empty() {
         assert!(tokenize_query("").is_empty());
         assert!(tokenize_query("___").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod read_source_tests {
+    use super::{read_source_file, SourceError, MAX_SOURCE_BYTES};
+    use std::fs;
+
+    #[test]
+    fn rejects_escapes_and_oversized_files() {
+        let base = std::env::temp_dir().join(format!("codecity-src-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("repo");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
+        fs::write(base.join("secret.txt"), "secret").unwrap();
+        fs::write(root.join("big.rs"), "x".repeat(MAX_SOURCE_BYTES as usize + 1)).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("secret.txt"), root.join("link.txt")).unwrap();
+
+        assert_eq!(read_source_file(&root, "src/a.rs").ok().as_deref(), Some("fn a() {}"));
+        for bad in ["../secret.txt", "src/../../secret.txt", "big.rs"] {
+            assert!(matches!(read_source_file(&root, bad), Err(SourceError::Io(_))), "{bad}");
+        }
+        let abs = base.join("secret.txt").to_string_lossy().to_string();
+        assert!(read_source_file(&root, &abs).is_err());
+        #[cfg(unix)]
+        assert!(read_source_file(&root, "link.txt").is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod network_index_tests {
+    use super::NetworkIndex;
+    use codecity_core::layout::NetworkEdgeKind;
+    use std::collections::HashMap;
+
+    #[test]
+    fn neighbors_are_deduped_even_when_equal_degrees_interleave() {
+        let idx = NetworkIndex {
+            by_id: HashMap::new(),
+            by_label_lower: HashMap::new(),
+            by_path: HashMap::new(),
+            degree: vec![0, 5, 5, 9],
+            file_degrees: HashMap::new(),
+            out_adj: Vec::new(),
+            in_adj: Vec::new(),
+            undirected_adj: Vec::new(),
+        };
+        let k = NetworkEdgeKind::Calls;
+        // Node 1 appears twice with node 2 (same degree) between them.
+        let adj = [(1, k), (2, k), (1, k), (3, k)];
+        assert_eq!(idx.by_degree(&adj), vec![3, 1, 2]);
     }
 }

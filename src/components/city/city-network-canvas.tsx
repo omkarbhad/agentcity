@@ -38,6 +38,8 @@ interface EdgeRecord {
   color: { color: string; opacity: number }
   arrows?: string
   width?: number
+  /** Rest colour; `color` is overwritten while a selection or trace is painted. */
+  baseColor: string
 }
 
 /** Stabilization status emitted to the parent so it can render the same
@@ -107,12 +109,19 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     }
     cb({ percent: progress, active: true })
   }, [phase, progress])
+  // Unmounting mid-stabilization (view switch, error) must not leave the strip up
+  useEffect(() => () => onStabilizationProgressRef.current?.(null), [])
+
+  // The landmark tags are drawn from a long-lived vis-network callback, so it reads the current palette here
+  const paletteRef = useRef(palette)
+  paletteRef.current = palette
 
   const selectedFile = useCityStore((s) => s.selectedFile)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const selectFile = useCityStore((s) => s.selectFile)
   const hoverFile = useCityStore((s) => s.hoverFile)
+  const searchQuery = useCityStore((s) => s.searchQuery)
 
   const selectFileRef = useRef(selectFile)
   const hoverFileRef = useRef(hoverFile)
@@ -264,11 +273,13 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       const id = `${e.source}->${e.target}`
       if (seenEdge.has(id)) continue
       seenEdge.add(id)
+      const edgeColor = nodeColor.get(e.source) ?? UNKNOWN_COLOR
       edges.push({
         id,
         from: e.source,
         to: e.target,
-        color: { color: nodeColor.get(e.source) ?? UNKNOWN_COLOR, opacity: 0.5 },
+        color: { color: edgeColor, opacity: 0.5 },
+        baseColor: edgeColor,
         arrows: "to",
         width: 0.8,
       })
@@ -347,6 +358,25 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     for (let i = 0; i < snapshot.files.length; i++) m.set(snapshot.files[i].path, i)
     return m
   }, [snapshot.files])
+
+  // Files the search matches, by the 3D buildings' rule (path, function or type
+  // name). Non-matches are dimmed rather than removed: removing them would
+  // rebuild the graph and rerun the physics layout on every keystroke.
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.toLowerCase()
+    if (!q) return null
+    const matches = new Set<string>()
+    for (const f of snapshot.files) {
+      if (
+        f.path.toLowerCase().includes(q) ||
+        f.functions.some((fn) => fn.name.toLowerCase().includes(q)) ||
+        f.types.some((t) => t.name.toLowerCase().includes(q))
+      ) {
+        matches.add(f.path)
+      }
+    }
+    return matches
+  }, [searchQuery, snapshot.files])
 
   // Mount the network when we have data + container.
   //
@@ -433,6 +463,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     // Name tags for the landmark files, at a constant size on screen. Once the
     // view is zoomed in far enough for the built-in labels to read, those take over.
     network.on("afterDrawing", (ctx: CanvasRenderingContext2D) => {
+      const palette = paletteRef.current
       const scale = network.getScale()
       if (scale > 0.85 || dataset.landmarks.length === 0) return
       const positions = network.getPositions(dataset.landmarks.map((l) => l.id))
@@ -493,6 +524,16 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     }
   }, [dataset, pathIndex])
 
+  // Theme switch: recolour labels in place. Node and edge fills are repainted by
+  // the paint effect below; neither touches positions or restarts the layout.
+  useEffect(() => {
+    const network = networkRef.current
+    const nodes = nodesDsRef.current
+    if (!network || !nodes) return
+    network.setOptions({ nodes: { font: { strokeColor: palette.bgDeep } } })
+    nodes.update(nodes.map((n) => ({ id: n.id, font: { ...n.font, color: palette.cream } })))
+  }, [palette])
+
   // Trace set: BFS from selected entry point through the visible adjacency.
   // Cheap (just runtime traversal — no algorithms here, no computation per render).
   const traceSet = useMemo(() => {
@@ -552,27 +593,31 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         if (inTrace) {
           edgeUpdates.push({ id: e.id, color: { color: ACCENT, opacity: 0.85 }, width: 1.4 })
         } else {
-          edgeUpdates.push({ id: e.id, color: { color: e.color.color, opacity: 0.04 }, width: 0.3 })
+          edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
         }
       })
       edges.update(edgeUpdates)
       return
     }
 
-    // No selection: paint everything at rest state.
+    // No selection: paint everything at rest state, with search non-matches dimmed.
     if (!selectedFile) {
+      const idToPath = dataset.nodeIdToPath
+      const matches = (id: string) => !searchMatches || searchMatches.has(idToPath.get(id) ?? id)
       const nodeRestore: Partial<NodeRecord>[] = []
       nodes.forEach((n) => {
+        const c = matches(n.id) ? n.baseColor : `${n.baseColor}26`
         nodeRestore.push({
           id: n.id,
-          color: { background: n.baseColor, border: n.baseColor, highlight: { background: palette.cream, border: n.baseColor } },
+          color: { background: c, border: c, highlight: { background: palette.cream, border: n.baseColor } },
         })
       })
       nodes.update(nodeRestore)
 
       const edgeRestore: Partial<EdgeRecord>[] = []
       edges.forEach((e) => {
-        edgeRestore.push({ id: e.id, color: { color: e.color.color, opacity: 0.5 }, width: 0.8 })
+        const lit = matches(e.from) && matches(e.to)
+        edgeRestore.push({ id: e.id, color: { color: e.baseColor, opacity: lit ? 0.5 : 0.04 }, width: lit ? 0.8 : 0.3 })
       })
       edges.update(edgeRestore)
       return
@@ -634,11 +679,11 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       } else if (incoming.has(e.id)) {
         edgeUpdates.push({ id: e.id, color: { color: INCOMING_COLOR, opacity: 0.95 }, width: 1.6 })
       } else {
-        edgeUpdates.push({ id: e.id, color: { color: e.color.color, opacity: 0.04 }, width: 0.3 })
+        edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
       }
     })
     edges.update(edgeUpdates)
-  }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath])
+  }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath, searchMatches, palette, ACCENT])
 
   // Real clusters only: groups of one or two files are not worth a row
   const clusters = useMemo(() => dataset.communitySummaries.filter((c) => c.size >= MIN_COLOURED_COMMUNITY), [dataset.communitySummaries])

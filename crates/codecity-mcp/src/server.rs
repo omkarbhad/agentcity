@@ -18,11 +18,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::loader::SnapshotSource;
-use crate::query::{AmbiguousResponse, RecentChangesError, Resolution, SourceError};
+use crate::query::{AmbiguousResponse, NetworkIndex, RecentChangesError, Resolution, SourceError};
 
 #[derive(Clone)]
 pub struct CodecityMcp {
     snapshot: Arc<CitySnapshot>,
+    /// Lookup tables over `snapshot`, built once since the snapshot never changes.
+    index: Arc<NetworkIndex>,
     source_label: String,
     /// Filesystem root for `get_source` reads. `None` when launched with
     /// `--snapshot path.json` and no `--source-root` override — the source
@@ -113,6 +115,7 @@ impl CodecityMcp {
         };
         let source_root = source.source_root().map(|p| p.to_path_buf());
         Self {
+            index: Arc::new(NetworkIndex::build(&snapshot)),
             snapshot: Arc::new(snapshot),
             source_label,
             source_root,
@@ -162,7 +165,7 @@ impl CodecityMcp {
         Parameters(args): Parameters<NameArg>,
     ) -> Result<CallToolResult, McpError> {
         let max = args.max_neighbors.unwrap_or(25);
-        resolve_to_result(crate::query::explain(&self.snapshot, &args.name, max), &args.name)
+        resolve_to_result(crate::query::explain(&self.snapshot, &self.index, &args.name, max), &args.name)
     }
 
     #[tool(
@@ -175,7 +178,7 @@ impl CodecityMcp {
     ) -> Result<CallToolResult, McpError> {
         let limit = args.max_neighbors.unwrap_or(25);
         resolve_to_result(
-            crate::query::find_callers(&self.snapshot, &args.name, limit),
+            crate::query::find_callers(&self.snapshot, &self.index, &args.name, limit),
             &args.name,
         )
     }
@@ -190,7 +193,7 @@ impl CodecityMcp {
     ) -> Result<CallToolResult, McpError> {
         let limit = args.max_neighbors.unwrap_or(25);
         resolve_to_result(
-            crate::query::find_callees(&self.snapshot, &args.name, limit),
+            crate::query::find_callees(&self.snapshot, &self.index, &args.name, limit),
             &args.name,
         )
     }
@@ -205,7 +208,7 @@ impl CodecityMcp {
         Parameters(args): Parameters<PathArg>,
     ) -> Result<CallToolResult, McpError> {
         let directed = args.directed.unwrap_or(true);
-        match crate::query::find_path(&self.snapshot, &args.from, &args.to, directed) {
+        match crate::query::find_path(&self.snapshot, &self.index, &args.from, &args.to, directed) {
             Some(result) => json_result(&result),
             None => Ok(CallToolResult::success(vec![ContentBlock::text(format!(
                 "no {} path found between {} and {} within 10 hops",
@@ -227,6 +230,7 @@ impl CodecityMcp {
     ) -> Result<CallToolResult, McpError> {
         match crate::query::get_source(
             &self.snapshot,
+            &self.index,
             self.source_root.as_deref(),
             &args.name,
         ) {
@@ -252,7 +256,7 @@ impl CodecityMcp {
         let max_members = args.max_members.unwrap_or(25);
         let max_edges = args.max_external_edges.unwrap_or(50);
         resolve_to_result(
-            crate::query::community(&self.snapshot, &args.member_or_id, max_members, max_edges),
+            crate::query::community(&self.snapshot, &self.index, &args.member_or_id, max_members, max_edges),
             &args.member_or_id,
         )
     }
@@ -296,8 +300,8 @@ impl CodecityMcp {
 
 #[tool_handler]
 impl ServerHandler for CodecityMcp {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
         // Identify ourselves as `codecity-mcp` rather than rmcp's default

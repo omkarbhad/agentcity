@@ -16,13 +16,14 @@ export function SceneEnvironment({ intensity }: { intensity: number }) {
   useEffect(() => {
     const pmrem = new THREE.PMREMGenerator(gl)
     const room = new RoomEnvironment()
-    const env = pmrem.fromScene(room, 0.04).texture
-    scene.environment = env
+    // Keep the render target itself: disposing only its texture leaves the framebuffer alive
+    const target = pmrem.fromScene(room, 0.04)
+    room.dispose()
+    pmrem.dispose()
+    scene.environment = target.texture
     return () => {
       scene.environment = null
-      env.dispose()
-      room.dispose()
-      pmrem.dispose()
+      target.dispose()
     }
   }, [gl, scene])
 

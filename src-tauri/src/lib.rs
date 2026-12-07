@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager, State};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use codecity_core::{
     create_snapshot, parse_files, recompute_snapshot, AnalysisParser, CitySnapshot, LayoutMode,
@@ -105,6 +105,12 @@ struct FileRenameParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct OpenedFileParams {
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RepoUrlParams {
     repo_url: String,
 }
@@ -155,8 +161,9 @@ struct AnalyzeCodeParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SecurityScanParams {
+    // The scan root is derived from the stored project; any `projectRoot`
+    // the client still sends is ignored.
     project_id: String,
-    project_root: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -306,6 +313,28 @@ async fn dispatch_rpc(
                 .map_err(|error| internal_error(error.to_string()))?;
             to_value(activity)
         }
+        // Single files opened from the OS (see `files::OpenedFiles`)
+        "files.takeOpened" => to_value(app_handle.state::<files::OpenedFiles>().take_pending()),
+        "files.readOpened" => {
+            let params: OpenedFileParams = parse_params(params)?;
+            let opened = app_handle.state::<files::OpenedFiles>();
+            to_value(opened.read(&params.path).map_err(invalid_params)?)
+        }
+        "files.openDialog" => {
+            use tauri_plugin_dialog::DialogExt;
+            let handle = app_handle.clone();
+            // The dialog blocks until the user picks; keep it off the async workers
+            let picked = tokio::task::spawn_blocking(move || handle.dialog().file().blocking_pick_file())
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            match picked.and_then(|file| file.into_path().ok()) {
+                Some(path) => {
+                    open_files(app_handle, [path]);
+                    Ok(json!(true))
+                }
+                None => Ok(json!(false)),
+            }
+        }
         "files.capabilities" => {
             let params: RepoUrlParams = parse_params(params)?;
             Ok(match files::local_project_root(&state.db, &params.repo_url) {
@@ -451,7 +480,6 @@ async fn dispatch_rpc(
             let scan_id = analysis::enqueue_security_scan(
                 &state.db,
                 &params.project_id,
-                &params.project_root,
                 app_handle.clone(),
             )
             .map_err(internal_error)?;
@@ -502,25 +530,37 @@ fn cached_repo_dir(repo_url: &str) -> Option<PathBuf> {
     analysis::pipeline::repo_cache_dir(&owner, &repo).ok()
 }
 
-fn local_git_dir(repo_url: &str) -> Option<PathBuf> {
-    let expanded = expand_local_path(repo_url);
-    let local_path = PathBuf::from(expanded);
-    if local_path.join(".git").is_dir() {
-        return Some(local_path);
+/// The git checkout to read history from: an analysed local project or our own
+/// download of a GitHub repository. Never an arbitrary folder, because a
+/// repository's config can make git run programs.
+fn local_git_dir(db: &analysis::Database, repo_url: &str) -> Option<PathBuf> {
+    if let Ok(root) = files::local_project_root(db, repo_url) {
+        return root.join(".git").exists().then_some(root);
     }
+    cached_repo_dir(repo_url).filter(|path| path.join(".git").exists())
+}
 
-    cached_repo_dir(repo_url).filter(|path| path.join(".git").is_dir())
+/// `git` with repository settings that could run programs switched off.
+fn git_command(repo_dir: &Path) -> tokio::process::Command {
+    let mut command = analysis::pipeline::process::command("git");
+    command.current_dir(repo_dir).args([
+        "-c",
+        "core.quotepath=off",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]);
+    command
 }
 
 async fn get_local_commits(
     repo_dir: PathBuf,
     page: usize,
 ) -> Result<Vec<analysis::CommitSummary>, JsonRpcError> {
-    let skip = page.saturating_sub(1) * 30;
-    let output = tokio::process::Command::new("git")
+    let skip = page.saturating_sub(1).saturating_mul(30);
+    let output = git_command(&repo_dir)
         .args([
-            "-c",
-            "core.quotepath=off",
             "log",
             "--date=iso-strict",
             "--pretty=format:%H%x1f%an%x1f%aI%x1f%s",
@@ -530,7 +570,6 @@ async fn get_local_commits(
             "--skip",
             &skip.to_string(),
         ])
-        .current_dir(&repo_dir)
         .output()
         .await
         .map_err(|error| internal_error(format!("Failed to run git log: {error}")))?;
@@ -578,9 +617,8 @@ async fn get_local_commit_files(repo_dir: PathBuf, sha: &str) -> Result<Vec<Stri
     if !is_commit_sha(sha) {
         return Err(invalid_params(format!("Invalid commit id: {sha}")));
     }
-    let output = tokio::process::Command::new("git")
-        .args(["-c", "core.quotepath=off", "show", "--pretty=format:", "--name-only", "--end-of-options", sha])
-        .current_dir(&repo_dir)
+    let output = git_command(&repo_dir)
+        .args(["show", "--no-ext-diff", "--no-textconv", "--pretty=format:", "--name-only", "--end-of-options", sha])
         .output()
         .await
         .map_err(|error| internal_error(format!("Failed to run git show: {error}")))?;
@@ -605,7 +643,7 @@ async fn get_commits_impl(
     repo_url: &str,
     page: usize,
 ) -> Result<Vec<analysis::CommitSummary>, JsonRpcError> {
-    if let Some(repo_dir) = local_git_dir(repo_url) {
+    if let Some(repo_dir) = local_git_dir(db, repo_url) {
         return get_local_commits(repo_dir, page).await;
     }
 
@@ -625,7 +663,7 @@ async fn get_commit_files_impl(
     if !is_commit_sha(sha) {
         return Err(invalid_params(format!("Invalid commit id: {sha}")));
     }
-    if let Some(repo_dir) = local_git_dir(repo_url) {
+    if let Some(repo_dir) = local_git_dir(db, repo_url) {
         return get_local_commit_files(repo_dir, sha).await;
     }
 
@@ -635,22 +673,6 @@ async fn get_commit_files_impl(
     analysis::fetch_commit_files(&owner, &repo, sha, token.as_deref())
         .await
         .map_err(|error| internal_error(error.to_string()))
-}
-
-/// `root.join(relative)`, resolved through symlinks, refusing anything that ends up
-/// outside `root` (a `docs/x.md -> ~/.ssh/id_rsa` link, for example).
-fn contained_path(root: &std::path::Path, relative: &str) -> Result<PathBuf, JsonRpcError> {
-    let root = root
-        .canonicalize()
-        .map_err(|error| internal_error(format!("Failed to open {}: {error}", root.display())))?;
-    let full = root
-        .join(relative)
-        .canonicalize()
-        .map_err(|error| internal_error(format!("Failed to read {relative}: {error}")))?;
-    if !full.starts_with(&root) {
-        return Err(invalid_params(format!("Source path escapes the project: {relative}")));
-    }
-    Ok(full)
 }
 
 /// A git object id: hex only, so it can never be read as a `git` option.
@@ -663,56 +685,26 @@ async fn get_source_file_impl(
     repo_url: &str,
     file_path: &str,
 ) -> Result<String, JsonRpcError> {
-    let requested_path = std::path::Path::new(file_path);
-    if requested_path.is_absolute() || file_path.split('/').any(|part| part == "..") {
-        return Err(invalid_params(format!("Invalid source path: {file_path}")));
-    }
-
-    let expanded = if repo_url.starts_with('~') {
-        dirs::home_dir()
-            .map(|home| repo_url.replacen('~', &home.to_string_lossy(), 1))
-            .unwrap_or_else(|| repo_url.to_string())
-    } else {
-        repo_url.to_string()
-    };
-
-    let local_path = std::path::PathBuf::from(&expanded);
-    if local_path.is_dir() {
+    if PathBuf::from(expand_local_path(repo_url)).is_dir() {
         // Only folders the user has analysed may be read, so the viewer can't be
         // pointed at arbitrary directories (~/.ssh and the like).
-        let known = db
-            .get_projects_by_user("local")
-            .unwrap_or_default()
-            .iter()
-            .any(|project| project.repo_url == repo_url);
-        if !known {
-            return Err(invalid_params(format!("Not an analysed project: {repo_url}")));
-        }
-        let full_path = contained_path(&local_path, file_path)?;
-        return std::fs::read_to_string(&full_path).map_err(|error| {
-            internal_error(format!("Failed to read {}: {error}", full_path.display()))
-        });
+        let root = files::local_project_root(db, repo_url).map_err(invalid_params)?;
+        let full_path = files::resolve_in_root(&root, file_path).map_err(invalid_params)?;
+        return files::read_text(&full_path).map_err(internal_error);
     }
 
     let (owner, repo) =
         analysis::parse_github_url(repo_url).map_err(|error| invalid_params(error.to_string()))?;
 
-    if let Ok(cached_repo) = analysis::pipeline::repo_cache_dir(&owner, &repo) {
-
-        if cached_repo.is_dir() {
-            let cached_file = contained_path(&cached_repo, file_path)?;
-
-            if cached_file.is_file() {
-                return std::fs::read_to_string(&cached_file).map_err(|error| {
-                    internal_error(format!("Failed to read {}: {error}", cached_file.display()))
-                });
-            }
-
-            return Err(internal_error(format!(
-                "Source file is missing from the downloaded checkout: {}. The folder or file may have been moved or deleted; refresh the city to reparse the latest files.",
-                file_path
-            )));
+    if let Some(cached_repo) = cached_repo_dir(repo_url).and_then(|dir| dir.canonicalize().ok()) {
+        let cached_file = files::resolve_in_root(&cached_repo, file_path).map_err(invalid_params)?;
+        if cached_file.is_file() {
+            return files::read_text(&cached_file).map_err(internal_error);
         }
+        return Err(internal_error(format!(
+            "Source file is missing from the downloaded checkout: {}. The folder or file may have been moved or deleted; refresh the city to reparse the latest files.",
+            file_path
+        )));
     }
 
     let token = db.github_token();
@@ -761,31 +753,86 @@ fn rpc_error(id: Value, code: i64, message: String) -> JsonRpcResponse {
     }
 }
 
+/// Files passed on a command line (a file association on Windows and Linux, or
+/// `codecity file.md`), relative to `cwd`. The first argument is the program.
+fn paths_from_args(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
+    args.into_iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(|arg| cwd.join(arg))
+        .collect()
+}
+
+/// Allow the files to be read, tell the frontend, and bring the window forward.
+fn open_files(app: &AppHandle, paths: impl IntoIterator<Item = PathBuf>) {
+    let opened = app.state::<files::OpenedFiles>();
+    let mut any = false;
+    for path in paths {
+        any |= opened.add(&path);
+    }
+    if any {
+        let _ = app.emit("opened-files", ());
+        show_main_window(app);
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let db = analysis::Database::new().expect("Failed to initialize database");
-    match db.reap_interrupted_jobs() {
-        Ok(0) => {}
-        Ok(n) => log::warn!("Marked {n} interrupted analyses as failed"),
-        Err(error) => log::warn!("Could not reap interrupted jobs: {error}"),
-    }
-
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        // First, so a second launch hands its files to this one and exits before
+        // anything else starts (it would otherwise mark our running jobs failed).
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = paths_from_args(args, Path::new(&cwd));
+            if paths.is_empty() {
+                show_main_window(app);
+            } else {
+                open_files(app, paths);
+            }
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(files::OpenedFiles::default())
         .setup(|app| {
+            let db = analysis::Database::new()?;
+            match db.reap_interrupted_jobs() {
+                Ok(0) => {}
+                Ok(n) => log::warn!("Marked {n} interrupted analyses as failed"),
+                Err(error) => log::warn!("Could not reap interrupted jobs: {error}"),
+            }
             let handle = app.handle().clone();
-            app.manage(AppState { db, app_handle: handle });
+            app.manage(AppState { db, app_handle: handle.clone() });
+            if let Ok(cwd) = std::env::current_dir() {
+                open_files(&handle, paths_from_args(std::env::args(), &cwd));
+            }
             #[cfg(debug_assertions)]
-            {
-                let window = app.get_webview_window("main").unwrap();
+            if let Some(window) = app.get_webview_window("main") {
                 window.open_devtools();
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![rpc])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app, _event| {
+        #[cfg(target_os = "macos")]
+        match _event {
+            // Finder "Open With", a file association or a drop on the Dock icon
+            tauri::RunEvent::Opened { urls } => {
+                open_files(_app, urls.into_iter().filter_map(|url| url.to_file_path().ok()));
+            }
+            tauri::RunEvent::Reopen { has_visible_windows: false, .. } => show_main_window(_app),
+            _ => {}
+        }
+    });
 }

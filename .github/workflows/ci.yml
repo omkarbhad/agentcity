@@ -22,6 +22,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm type-check
+      # The desktop app ships the static export, so a broken `next build` must fail CI.
+      - run: pnpm build
       - run: pnpm --dir homepage install --frozen-lockfile
       - run: pnpm build:homepage
 
@@ -32,5 +34,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # The desktop crate (codecity) needs WebKitGTK; the release workflow builds it on every platform.
+      # The desktop crate (codecity) needs WebKitGTK on Linux; it is tested in the job below.
       - run: cargo test --workspace --exclude codecity
+
+  desktop:
+    name: Desktop app crate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # tauri-build refuses to compile without the opengrep sidecar for the host triple.
+      # Tests never run it, so an empty placeholder is enough.
+      - name: Placeholder opengrep sidecar
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          touch "src-tauri/binaries/opengrep-$triple"
+          chmod +x "src-tauri/binaries/opengrep-$triple"
+      # tauri::generate_context! embeds the static export, so the folder must exist.
+      - run: mkdir -p out
+      - run: cargo test -p codecity

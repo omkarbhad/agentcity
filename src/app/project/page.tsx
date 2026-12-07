@@ -1,6 +1,7 @@
 "use client"
 
 import { Suspense, useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { shellIconButton } from "@/components/window-frame"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ProjectVisualization } from "@/components/city/project-visualization"
@@ -27,6 +28,7 @@ export default function ProjectPage() {
 function ProjectContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
+  const queryClient = useQueryClient()
   const id = searchParams.get("id") ?? ""
 
   const [snapshot, setSnapshot] = useState<CitySnapshot | null>(null)
@@ -40,14 +42,31 @@ function ProjectContent() {
     message: "",
   })
   const refreshPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // Id whose snapshot a finished refresh already put on screen; the load effect skips it.
+  const loadedIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     return () => {
-      if (refreshPollRef.current) clearInterval(refreshPollRef.current)
+      if (refreshPollRef.current) {
+        clearInterval(refreshPollRef.current)
+        refreshPollRef.current = null
+      }
     }
   }, [])
 
   useEffect(() => {
+    if (id && id === loadedIdRef.current) return
+    loadedIdRef.current = null
+    let cancelled = false
+    if (refreshPollRef.current) clearInterval(refreshPollRef.current)
+    refreshPollRef.current = null
+    setLoading(true)
+    setError(null)
+    setSnapshot(null)
+    setProjectName("")
+    setRepoUrl("")
+    setRefreshState({ status: "idle", progress: 0, message: "" })
+
     async function load() {
       try {
         if (!id) {
@@ -55,6 +74,7 @@ function ProjectContent() {
           return
         }
         const projectData = await getProject(id)
+        if (cancelled) return
         if (!projectData) {
           setError("Project not found. It may have been deleted. Try analyzing it again.")
           return
@@ -73,29 +93,40 @@ function ProjectContent() {
         }
 
         const data = await getProjectSnapshot(id)
+        if (cancelled) return
         if (!data) {
           setError("Snapshot not found. Try re-analyzing the repository.")
           return
         }
+        loadedIdRef.current = id
         setSnapshot(data as unknown as CitySnapshot)
       } catch {
-        setError("Failed to load project. Try again later.")
+        if (!cancelled) setError("Failed to load project. Try again later.")
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
     load()
+    return () => {
+      cancelled = true
+      if (refreshPollRef.current) clearInterval(refreshPollRef.current)
+      refreshPollRef.current = null
+    }
   }, [id, router])
 
-  async function loadCompletedProject(project: ProjectRecord) {
+  async function loadCompletedProject(project: ProjectRecord, isCurrent: () => boolean) {
     const data = await getProjectSnapshot(project.id)
+    if (!isCurrent()) return
     if (!data) {
       throw new Error("Refresh finished but no snapshot was saved.")
     }
 
+    loadedIdRef.current = project.id
     setProjectName(project.name)
     setRepoUrl(project.repo_url)
     setSnapshot(data as unknown as CitySnapshot)
+    queryClient.setQueryData(["project-snapshot", project.id], data)
+    void queryClient.invalidateQueries({ queryKey: ["projects"] })
     // A re-analyze started from the error card must leave the error screen once it succeeds.
     setError(null)
     setRefreshState({ status: "idle", progress: 100, message: "" })
@@ -105,9 +136,12 @@ function ProjectContent() {
   function startRefreshPolling(projectId: string) {
     if (refreshPollRef.current) clearInterval(refreshPollRef.current)
 
-    refreshPollRef.current = setInterval(async () => {
+    // A tick that resolves after the poll was cleared (page left, other project opened) must do nothing.
+    const handle = setInterval(async () => {
+      const isCurrent = () => refreshPollRef.current === handle
       try {
         const project = await getProject(projectId)
+        if (!isCurrent()) return
         if (!project) {
           throw new Error("Refresh project disappeared.")
         }
@@ -119,9 +153,10 @@ function ProjectContent() {
         })
 
         if (project.status === "COMPLETED") {
-          if (refreshPollRef.current) clearInterval(refreshPollRef.current)
-          refreshPollRef.current = null
-          await loadCompletedProject(project)
+          clearInterval(handle)
+          // Keep the ref on this handle while the snapshot loads so a later id change still cancels it.
+          await loadCompletedProject(project, isCurrent)
+          if (isCurrent()) refreshPollRef.current = null
           return
         }
 
@@ -135,7 +170,8 @@ function ProjectContent() {
           })
         }
       } catch (err) {
-        if (refreshPollRef.current) clearInterval(refreshPollRef.current)
+        if (!isCurrent()) return
+        clearInterval(handle)
         refreshPollRef.current = null
         setRefreshState({
           status: "failed",
@@ -144,6 +180,7 @@ function ProjectContent() {
         })
       }
     }, 1200)
+    refreshPollRef.current = handle
   }
 
   async function handleReanalyze() {

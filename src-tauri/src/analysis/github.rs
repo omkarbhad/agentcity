@@ -49,9 +49,9 @@ pub fn parse_github_url(url: &str) -> Result<(String, String), GitHubError> {
         let owner = caps[1].to_string();
         let repo = caps[2].to_string();
         if reserved_routes.contains(&owner.as_str()) {
-            return Err(GitHubError::InvalidUrl(format!(
-                "That GitHub link is not a repository. Use a repo URL like https://github.com/owner/repo."
-            )));
+            return Err(GitHubError::InvalidUrl(
+                "That GitHub link is not a repository. Use a repo URL like https://github.com/owner/repo.".to_string(),
+            ));
         }
         return Ok((owner, repo));
     }
@@ -63,9 +63,9 @@ pub fn parse_github_url(url: &str) -> Result<(String, String), GitHubError> {
         let owner = caps[1].to_string();
         let repo = caps[2].to_string();
         if reserved_routes.contains(&owner.as_str()) {
-            return Err(GitHubError::InvalidUrl(format!(
-                "That GitHub path is not a repository. Use owner/repo, for example vercel/next.js."
-            )));
+            return Err(GitHubError::InvalidUrl(
+                "That GitHub path is not a repository. Use owner/repo, for example vercel/next.js.".to_string(),
+            ));
         }
         return Ok((owner, repo));
     }

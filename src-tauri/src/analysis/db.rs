@@ -91,10 +91,25 @@ fn github_keychain_entry() -> Option<keyring::Entry> {
     keyring::Entry::new("com.codecity.desktop", "github").ok()
 }
 
+/// Connection settings that SQLite does not persist in the file.
+/// `foreign_keys` makes the schema's `ON DELETE CASCADE` clauses take effect.
+fn configure(conn: &Connection) -> SqlResult<()> {
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+}
+
+fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, &json).map_err(|e| e.to_string())?;
+    encoder.finish().map_err(|e| e.to_string())
+}
+
 impl Database {
     pub fn new() -> Result<Self, String> {
         let db_path = Self::db_path()?;
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
+        configure(&conn).map_err(|e| e.to_string())?;
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -105,20 +120,22 @@ impl Database {
     /// Jobs still marked as running when the app starts were interrupted (a crash
     /// or quit mid-analysis); mark them failed so they can be retried.
     pub fn reap_interrupted_jobs(&self) -> Result<usize, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let projects = conn
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let projects = tx
             .execute(
                 "UPDATE projects SET status = 'FAILED', error = 'Interrupted: CodeCity was closed during analysis. Try again.' \
                  WHERE status IN ('PENDING', 'PROCESSING')",
                 [],
             )
             .map_err(|e| e.to_string())?;
-        conn.execute(
+        tx.execute(
             "UPDATE security_scans SET status = 'FAILED', error = 'Interrupted: CodeCity was closed during the scan.' \
              WHERE status IN ('PENDING', 'RUNNING')",
             [],
         )
         .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(projects)
     }
 
@@ -135,7 +152,7 @@ impl Database {
             .conn
             .lock()
             .map_err(|_| "DB lock poisoned".to_string())
-            .map_err(|e| rusqlite::Error::InvalidParameterName(e))?;
+            .map_err(rusqlite::Error::InvalidParameterName)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY,
@@ -238,6 +255,14 @@ impl Database {
             "projects",
             "files_parsed",
             "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        // Rows left behind by deletes made before foreign keys were enforced.
+        conn.execute_batch(
+            "DELETE FROM security_findings WHERE scan_id NOT IN (SELECT id FROM security_scans)
+                OR project_id NOT IN (SELECT id FROM projects);
+             DELETE FROM security_scans WHERE project_id NOT IN (SELECT id FROM projects);
+             DELETE FROM snapshots WHERE project_id NOT IN (SELECT id FROM projects);
+             DELETE FROM parsed_files WHERE project_id NOT IN (SELECT id FROM projects);",
         )?;
         Ok(())
     }
@@ -380,15 +405,10 @@ impl Database {
         Ok(())
     }
 
+    /// Removes the project and everything stored for it (snapshots, parsed files,
+    /// security scans and findings, through `ON DELETE CASCADE`).
     pub fn delete_project(&self, id: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM snapshots WHERE project_id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM parsed_files WHERE project_id = ?1",
-            params![id],
-        )
-        .map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM projects WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -414,7 +434,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
             "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
-             FROM projects WHERE status = 'COMPLETED'
+             FROM projects WHERE status = 'COMPLETED' AND visibility = 'PUBLIC'
              ORDER BY updated_at DESC LIMIT 50"
         ).map_err(|e| e.to_string())?;
 
@@ -449,55 +469,43 @@ impl Database {
     }
 
     pub fn save_snapshot(&self, project_id: &str, snapshot: &CitySnapshot) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-
-        // Delete old snapshots
-        conn.execute(
+        // Serialize and compress before taking the lock: it can take a while on big repos.
+        let compressed = gzip_json(snapshot)?;
+        self.replace_blob(
             "DELETE FROM snapshots WHERE project_id = ?1",
-            params![project_id],
-        )
-        .map_err(|e| e.to_string())?;
-
-        // Compress the JSON
-        let json = serde_json::to_string(snapshot).map_err(|e| e.to_string())?;
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        std::io::Write::write_all(&mut encoder, json.as_bytes()).map_err(|e| e.to_string())?;
-        let compressed = encoder.finish().map_err(|e| e.to_string())?;
-
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().to_rfc3339();
-
-        conn.execute(
             "INSERT INTO snapshots (id, project_id, name, data_compressed, created_at) VALUES (?1, ?2, 'default', ?3, ?4)",
-            params![id, project_id, compressed, now],
-        ).map_err(|e| e.to_string())?;
-
-        Ok(())
+            project_id,
+            compressed,
+        )
     }
 
     pub fn save_parsed_files(&self, project_id: &str, files: &[ParsedFile]) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-
-        conn.execute(
+        let compressed = gzip_json(files)?;
+        self.replace_blob(
             "DELETE FROM parsed_files WHERE project_id = ?1",
-            params![project_id],
+            "INSERT INTO parsed_files (id, project_id, data_compressed, created_at) VALUES (?1, ?2, ?3, ?4)",
+            project_id,
+            compressed,
         )
-        .map_err(|e| e.to_string())?;
+    }
 
-        let json = serde_json::to_string(files).map_err(|e| e.to_string())?;
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        std::io::Write::write_all(&mut encoder, json.as_bytes()).map_err(|e| e.to_string())?;
-        let compressed = encoder.finish().map_err(|e| e.to_string())?;
-
+    /// Swap a project's stored blob in one transaction, so a failed insert keeps the old one.
+    fn replace_blob(
+        &self,
+        delete_sql: &str,
+        insert_sql: &str,
+        project_id: &str,
+        compressed: Vec<u8>,
+    ) -> Result<(), String> {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
-
-        conn.execute(
-            "INSERT INTO parsed_files (id, project_id, data_compressed, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![id, project_id, compressed, now],
-        ).map_err(|e| e.to_string())?;
-
-        Ok(())
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(delete_sql, params![project_id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(insert_sql, params![id, project_id, compressed, now])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
     }
 
     pub fn get_parsed_files(&self, project_id: &str) -> Result<Option<Vec<ParsedFile>>, String> {
@@ -765,6 +773,7 @@ impl Database {
         Ok(rows)
     }
 
+    /// Findings go with their scans through `ON DELETE CASCADE`.
     pub fn delete_security_scans_for_project(&self, project_id: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -778,6 +787,7 @@ impl Database {
     #[cfg(test)]
     pub fn new_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        configure(&conn).map_err(|e| e.to_string())?;
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -916,5 +926,30 @@ mod security_db_tests {
             .get_security_findings_for_scan("scan1")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn delete_project_cascades_to_everything_stored_for_it() {
+        let db = Database::new_in_memory().unwrap();
+        let proj = seed_project(&db);
+        db.save_parsed_files(&proj.id, &[]).unwrap();
+        db.save_parsed_files(&proj.id, &[]).unwrap();
+        db.insert_security_scan("scan1", &proj.id, "auto").unwrap();
+        db.delete_project(&proj.id).unwrap();
+        assert!(db.get_parsed_files(&proj.id).unwrap().is_none());
+        assert!(db.get_latest_security_scan(&proj.id).unwrap().is_none());
+        // Foreign keys are enforced: nothing can be stored for a missing project.
+        assert!(db.save_parsed_files("missing", &[]).is_err());
+    }
+
+    #[test]
+    fn only_public_projects_are_listed_as_public() {
+        let db = Database::new_in_memory().unwrap();
+        seed_project(&db);
+        db.create_project("q", "local:/q", "PUBLIC", "COMPLETED", "local")
+            .unwrap();
+        let public = db.get_all_public_projects().unwrap();
+        assert_eq!(public.len(), 1);
+        assert_eq!(public[0].name, "q");
     }
 }

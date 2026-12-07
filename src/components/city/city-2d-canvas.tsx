@@ -17,7 +17,7 @@ import {
 import * as THREE from "three"
 import "@xyflow/react/dist/style.css"
 
-import type { CitySnapshot } from "@/lib/types/city"
+import type { CitySnapshot, FileData } from "@/lib/types/city"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { getBuildingColor } from "@/lib/visualization/color-utils"
@@ -81,6 +81,16 @@ const DistrictNode = memo(function DistrictNode({ data }: NodeProps<Node<Distric
 
 const nodeTypes = { file: FileNode, district: DistrictNode }
 
+/** Same rule as the 3D buildings' search: a file matches by path, function or type name. */
+function matchesSearch(file: FileData, q: string): boolean {
+  if (!q) return true
+  return (
+    file.path.toLowerCase().includes(q) ||
+    file.functions.some((fn) => fn.name.toLowerCase().includes(q)) ||
+    file.types.some((t) => t.name.toLowerCase().includes(q))
+  )
+}
+
 interface Props {
   snapshot: CitySnapshot
 }
@@ -91,6 +101,8 @@ export function City2DCanvas({ snapshot }: Props) {
   const visualizationMode = useCityStore((s) => s.visualizationMode)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
+  const searchQuery = useCityStore((s) => s.searchQuery)
+  const search = searchQuery.toLowerCase()
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
   const hoverFile = useCityStore((s) => s.hoverFile)
@@ -147,6 +159,7 @@ export function City2DCanvas({ snapshot }: Props) {
       const file = snapshot.files[i]
       if (isPathHidden(file.path, hiddenPaths)) continue
       if (hiddenExtensions.has(getExtension(file.path))) continue
+      if (!matchesSearch(file, search)) continue
 
       const sf = file.subFolder ?? "_root"
       const baseColor =
@@ -284,6 +297,7 @@ export function City2DCanvas({ snapshot }: Props) {
     snapshot.districts,
     hiddenPaths,
     hiddenExtensions,
+    search,
     districtColorMap,
     subDistrictColorMap,
     visualizationMode,
@@ -343,7 +357,15 @@ export function City2DCanvas({ snapshot }: Props) {
       const f = snapshot.files[i]
       if (isPathHidden(f.path, hiddenPaths)) return false
       if (hiddenExtensions.has(getExtension(f.path))) return false
-      return true
+      return matchesSearch(f, search)
+    }
+    // A file that imports itself, or a path listed twice, would give React Flow
+    // two edges with one id.
+    const seen = new Set<string>()
+    const add = (edge: Edge) => {
+      if (edge.source === edge.target || seen.has(edge.id)) return
+      seen.add(edge.id)
+      result.push(edge)
     }
 
     // Same as the 3D dependency pipes: pink = outgoing, cyan = incoming.
@@ -352,7 +374,7 @@ export function City2DCanvas({ snapshot }: Props) {
 
     for (const target of file.imports) {
       if (!visible(target)) continue
-      result.push({
+      add({
         id: `e:${file.path}->${target}`,
         source: file.path,
         target,
@@ -368,7 +390,7 @@ export function City2DCanvas({ snapshot }: Props) {
     }
     for (const source of file.importedBy) {
       if (!visible(source)) continue
-      result.push({
+      add({
         id: `e:${source}->${file.path}`,
         source,
         target: file.path,
@@ -383,13 +405,12 @@ export function City2DCanvas({ snapshot }: Props) {
       })
     }
     return result
-  }, [selectedFile, pathIndex, snapshot.files, hiddenPaths, hiddenExtensions])
+  }, [selectedFile, pathIndex, snapshot.files, hiddenPaths, hiddenExtensions, search])
 
   // Inline style targeting the selected node by data-path. Cheap: only updates on selection change.
   const selectionStyle = useMemo(() => {
     if (!selectedFile) return ""
-    const escaped = selectedFile.replace(/["\\]/g, (m) => `\\${m}`)
-    return `.city2d-node[data-path="${escaped}"] {
+    return `.city2d-node[data-path="${CSS.escape(selectedFile)}"] {
       opacity: 1 !important;
       outline: 2px solid var(--lime) !important;
       box-shadow: var(--shadow-accent) !important;

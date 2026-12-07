@@ -216,6 +216,17 @@ pub fn is_probably_binary(bytes: &[u8]) -> bool {
     bytes.contains(&0)
 }
 
+/// Files bigger than this are not read by `walk_corpus` (model weights,
+/// databases, generated bundles), so one huge file can't exhaust memory.
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// True if the analyzer recognises this path by extension or exact filename.
+pub fn is_supported_path(path: &Path) -> bool {
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    is_supported_extension(ext) || is_supported_filename(file_name)
+}
+
 // ── Shared corpus walker ───────────────────────────────────────────────────
 //
 // Every consumer (CLI, MCP `--repo` mode, desktop pipeline) needs the same
@@ -331,10 +342,14 @@ pub fn walk_corpus(root: &Path, opts: WalkOptions) -> Vec<WalkedFile> {
             Err(_) => continue,
         };
         let path = entry.path();
-        if !path.is_file() {
+        if !path.is_file() || !is_supported_path(path) {
             continue;
         }
         if opts.apply_skip_files && should_skip_file(path) {
+            continue;
+        }
+        // Check size before reading so a multi-GB file is never loaded.
+        if fs::metadata(path).map_or(true, |m| m.len() > MAX_FILE_BYTES) {
             continue;
         }
         let bytes = match fs::read(path) {
@@ -430,5 +445,20 @@ mod tests {
     fn binary_detection_via_nul() {
         assert!(is_probably_binary(b"\x00binary"));
         assert!(!is_probably_binary(b"plain text"));
+    }
+
+    #[test]
+    fn walk_corpus_skips_unsupported_and_oversized_files() {
+        let dir = std::env::temp_dir().join(format!("codecity-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
+        fs::write(dir.join("notes.unknownext"), "hello").unwrap();
+        fs::write(dir.join("big.ts"), "x".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
+
+        let opts = WalkOptions { respect_gitignore: false, ..WalkOptions::default() };
+        let files: Vec<String> = walk_corpus(&dir, opts).into_iter().map(|f| f.rel_path).collect();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(files, vec!["main.rs".to_string()]);
     }
 }

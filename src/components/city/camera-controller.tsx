@@ -118,10 +118,12 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     endTarget: new THREE.Vector3(),
   })
 
-  const hasInitialized = useRef(false)
+  /** The snapshot the camera was last fitted to; a new layout or project gets a fresh overview. */
+  const fittedSnapshot = useRef<CitySnapshot | null>(null)
 
   // WASD / arrow key movement state
   const keysPressed = useRef(new Set<string>())
+  /** World units per 60 Hz frame at ground level; scaled by elapsed time so every display pans at the same speed. */
   const PAN_SPEED = 0.8
 
   // PERF: Reusable vectors for per-frame panning — avoids heap allocation every frame
@@ -147,16 +149,27 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   const sizeRef = useRef(size)
   sizeRef.current = size
 
-  // Auto-fit camera on initial load
+  // Fit the whole city on first load (a jump), and fly to the new overview when the layout or project changes
   useEffect(() => {
-    if (hasInitialized.current || !currentBounds.hasFiles) return
-    hasInitialized.current = true
+    if (fittedSnapshot.current === snapshot || !currentBounds.hasFiles) return
+    const first = fittedSnapshot.current === null
+    fittedSnapshot.current = snapshot
 
     const view = getOverview(cityBox, camera, sizeRef.current)
-    camera.position.copy(view.position)
-    camera.lookAt(view.target)
-    getControlsTarget().copy(view.target)
-  }, [camera, currentBounds, cityBox, getControlsTarget])
+    if (first) {
+      camera.position.copy(view.position)
+      camera.lookAt(view.target)
+      getControlsTarget().copy(view.target)
+      return
+    }
+    const fly = flyState.current
+    fly.active = true
+    fly.t = 0
+    fly.startPos.copy(camera.position)
+    fly.endPos.copy(view.position)
+    fly.startTarget.copy(getControlsTarget())
+    fly.endTarget.copy(view.target)
+  }, [camera, currentBounds, cityBox, getControlsTarget, snapshot])
 
   // Fly-to when a building is selected
   useEffect(() => {
@@ -275,7 +288,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
 
       const move = _move.current
       move.set(0, 0, 0)
-      const speedScale = PAN_SPEED * (camera.position.y * 0.05 + 0.5)
+      const speedScale = PAN_SPEED * Math.min(delta, 0.1) * 60 * (camera.position.y * 0.05 + 0.5)
 
       if (keysPressed.current.has("w") || keysPressed.current.has("arrowup")) {
         move.addScaledVector(forward, speedScale)

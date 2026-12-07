@@ -19,41 +19,49 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo | null> {
   const update = await check()
   if (!update) return null
 
-  return {
-    currentVersion: update.currentVersion,
-    version: update.version,
-    date: update.date,
-    body: update.body,
+  try {
+    return {
+      currentVersion: update.currentVersion,
+      version: update.version,
+      date: update.date,
+      body: update.body,
+    }
+  } finally {
+    await update.close().catch(() => {})
   }
 }
 
 export async function installAppUpdate(options: InstallUpdateOptions = {}): Promise<void> {
-  if (!isTauri()) return
+  if (!isTauri()) throw new Error("Updates are only available in the desktop app")
 
   const update = await check()
-  if (!update) return
+  if (!update) throw new Error("No update available")
 
   let downloaded = 0
   let contentLength = 0
 
-  await update.downloadAndInstall((event: DownloadEvent) => {
-    if (event.event === "Started") {
-      downloaded = 0
-      contentLength = event.data.contentLength ?? 0
-      options.onProgress?.(contentLength > 0 ? 1 : 0)
-      return
-    }
-
-    if (event.event === "Progress") {
-      downloaded += event.data.chunkLength
-      if (contentLength > 0) {
-        options.onProgress?.(Math.min(99, Math.round((downloaded / contentLength) * 100)))
+  try {
+    await update.downloadAndInstall((event: DownloadEvent) => {
+      if (event.event === "Started") {
+        downloaded = 0
+        contentLength = event.data.contentLength ?? 0
+        options.onProgress?.(contentLength > 0 ? 1 : 0)
+        return
       }
-      return
-    }
 
-    options.onProgress?.(100)
-  })
+      if (event.event === "Progress") {
+        downloaded += event.data.chunkLength
+        if (contentLength > 0) {
+          options.onProgress?.(Math.min(99, Math.round((downloaded / contentLength) * 100)))
+        }
+        return
+      }
+
+      options.onProgress?.(100)
+    })
+  } finally {
+    await update.close().catch(() => {})
+  }
 }
 
 export async function relaunchApp(): Promise<void> {

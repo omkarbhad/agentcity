@@ -1,7 +1,7 @@
 "use client"
 
 import { useRef, useMemo, useEffect } from "react"
-import { useFrame } from "@react-three/fiber"
+import { useFrame, useThree } from "@react-three/fiber"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
@@ -21,6 +21,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
   const selectedFile = useCityStore((s) => s.selectedFile)
   const spotRef = useRef<THREE.PointLight>(null)
   const look = useSceneLook()
+  const invalidate = useThree((s) => s.invalidate)
 
   const fileData = useMemo(() => {
     if (!selectedFile || !snapshot) return null
@@ -51,7 +52,8 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
     key.target.updateMatrixWorld()
     // three only builds the shadow projection once; refresh it whenever the frame changes
     key.shadow.camera.updateProjectionMatrix()
-  }, [center, lightDistance, shadowSize])
+    invalidate()
+  }, [center, lightDistance, shadowSize, invalidate])
 
   useFrame(({ clock }) => {
     if (!spotRef.current) return

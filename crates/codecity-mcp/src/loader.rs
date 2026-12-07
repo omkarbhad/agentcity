@@ -14,7 +14,7 @@
 
 use anyhow::{Context, Result};
 use codecity_core::{
-    create_snapshot, parse_files, resolve_internal_imports_full, CitySnapshot, TsConfigAliases,
+    create_snapshot, parse_file_batch, resolve_internal_imports_full, CitySnapshot, TsConfigAliases,
     ZigDeps,
 };
 use std::fs;
@@ -123,7 +123,7 @@ fn analyze_repo_inner(repo_dir: &Path, respect_gitignore: bool) -> Result<CitySn
     let aliases = TsConfigAliases::from_tsconfigs(&tsconfigs);
     let zig_deps = ZigDeps::from_zon_and_build_files(&zon_files, &build_files);
 
-    let mut parsed = parse_files(&files, None);
+    let mut parsed = parse_file_batch(&files);
     resolve_internal_imports_full(&mut parsed, &aliases, &zig_deps);
     Ok(create_snapshot(parsed, vec![]))
 }
@@ -240,4 +240,32 @@ fn try_save_cached(
     fs::rename(&tmp, &final_path)?;
     log::info!("snapshot cached at {}", final_path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analyze_repo_inner;
+    use std::fs;
+
+    /// tsconfig `paths` aliases must survive into the snapshot: parsing with a
+    /// resolver pass that has no aliases would push `@/b` to external imports
+    /// before the alias-aware pass ever saw it.
+    #[test]
+    fn repo_analysis_resolves_tsconfig_aliases() {
+        let dir = std::env::temp_dir().join(format!("codecity-mcp-alias-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("tsconfig.json"),
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("src/a.ts"), "import { b } from '@/b';\nexport const a = b;\n").unwrap();
+        fs::write(dir.join("src/b.ts"), "export const b = 1;\n").unwrap();
+
+        let snap = analyze_repo_inner(&dir, false).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let a = snap.files.iter().find(|f| f.path == "src/a.ts").unwrap();
+        assert_eq!(a.imports, vec!["src/b.ts".to_string()]);
+    }
 }

@@ -9,6 +9,7 @@ import { isTypingTarget } from "@/lib/keyboard"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { ProjectShell } from "./project-shell"
+import { useEditorStore } from "./use-editor-store"
 import { Loader } from "@/components/ui/loader"
 import type { BuildingLoadProgress } from "./instanced-buildings"
 import { LoadStrip } from "./load-strip"
@@ -111,6 +112,8 @@ function BuildingLoadStrip({ progress, leaving }: { progress: BuildingLoadProgre
 }
 
 function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, projectId, projectRoot, repoUrl, navbarActions, onFilesChanged }: Props) {
+  // An open editor tab covers the city, so stop rendering it until the tab closes.
+  const editorInFront = useEditorStore((s) => s.active !== null)
   const [currentSnapshot, setCurrentSnapshot] = useState(originalSnapshot)
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [isBuildingLoadLeaving, setIsBuildingLoadLeaving] = useState(false)
@@ -126,13 +129,16 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevLayoutRef = useRef<LayoutMode>(layoutMode)
   const transitionStartRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const transitionEndRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Bumped by every recompute and project change; a result for an older id is dropped.
+  const recomputeIdRef = useRef(0)
   const [isTransitioning, setIsTransitioning] = useState(false)
   const loadHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Update original ref if prop changes
   useEffect(() => {
     resetProjectState()
+    recomputeIdRef.current++
+    setIsTransitioning(false)
     originalRef.current = originalSnapshot
     setCurrentSnapshot(originalSnapshot)
     setBuildingLoadProgress(null)
@@ -146,20 +152,21 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   }, [repoUrl, setRepoUrl])
 
   const recompute = useCallback(async (mode: LayoutMode) => {
-    if (originalRef.current.files.length === 0) return
-
-    if (mode === "folder") {
-      setCurrentSnapshot(originalRef.current)
-      return
+    const id = ++recomputeIdRef.current
+    try {
+      if (originalRef.current.files.length === 0) return
+      if (mode === "folder") {
+        setCurrentSnapshot(originalRef.current)
+        return
+      }
+      const newSnapshot = await recomputeSnapshot(originalRef.current, [], [], mode)
+      if (id === recomputeIdRef.current) setCurrentSnapshot(newSnapshot)
+    } catch (err) {
+      // Keep the current layout; the overlay still clears below
+      console.error("Layout recompute failed:", err)
+    } finally {
+      if (id === recomputeIdRef.current) setIsTransitioning(false)
     }
-
-    const newSnapshot = await recomputeSnapshot(
-      originalRef.current,
-      [],
-      [],
-      mode
-    )
-    setCurrentSnapshot(newSnapshot)
   }, [])
 
   // Immediate re-layout on layout mode change with transition
@@ -171,19 +178,14 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         debounceRef.current = null
       }
       if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
-      if (transitionEndRef.current) clearTimeout(transitionEndRef.current)
       setIsTransitioning(true)
 
-      // Small delay for visual feedback
-      transitionStartRef.current = setTimeout(() => {
-        void recompute(layoutMode)
-        transitionEndRef.current = setTimeout(() => setIsTransitioning(false), 300)
-      }, 50)
+      // Small delay for visual feedback; recompute clears the overlay when it finishes
+      transitionStartRef.current = setTimeout(() => void recompute(layoutMode), 50)
     }
 
     return () => {
       if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
-      if (transitionEndRef.current) clearTimeout(transitionEndRef.current)
     }
   }, [layoutMode, recompute])
 
@@ -192,6 +194,16 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
   const viewDimension = useCityStore((s) => s.viewDimension)
+
+  // A view switch drops the old view's load strip. Done during render, not in an
+  // effect, so it runs before the new view's mount effects report their progress.
+  const [stripView, setStripView] = useState(viewDimension)
+  if (stripView !== viewDimension) {
+    setStripView(viewDimension)
+    setBuildingLoadProgress(null)
+    setIsBuildingLoadLeaving(false)
+    setNetworkProgress(null)
+  }
 
   useEffect(() => {
     if (!selectedFile) return
@@ -293,7 +305,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         <div className={`absolute inset-0 transition-opacity duration-300 ${isTransitioning ? "opacity-60" : "opacity-100"}`} aria-hidden="true">
           <SceneErrorBoundary key={viewDimension}>
             {viewDimension === "3d" && (
-              <CitySceneCanvas snapshot={currentSnapshot} onBuildingLoadProgress={handleBuildingLoadProgress} />
+              <CitySceneCanvas snapshot={currentSnapshot} paused={editorInFront} onBuildingLoadProgress={handleBuildingLoadProgress} />
             )}
             {viewDimension === "2d" && <City2DCanvas snapshot={currentSnapshot} />}
             {viewDimension === "network" && (

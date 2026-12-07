@@ -26,7 +26,7 @@ interface MiniCityPreviewProps {
  * thumbnail is a small picture of the city you get when you open it.
  */
 function MiniCameraFit({ snapshot, cityBounds }: { snapshot: CitySnapshot; cityBounds: CityBounds }) {
-  const { camera, size } = useThree()
+  const { camera, size, invalidate } = useThree()
   const box = useMemo(() => {
     const maxHeight = snapshot.files.reduce((max, file) => Math.max(max, getBuildingHeight(file)), 0)
     return getCityBox(snapshot, cityBounds, maxHeight)
@@ -37,7 +37,8 @@ function MiniCameraFit({ snapshot, cityBounds }: { snapshot: CitySnapshot; cityB
     camera.position.copy(view.position)
     camera.lookAt(view.target)
     camera.updateProjectionMatrix()
-  }, [camera, box, size])
+    invalidate()
+  }, [camera, box, size, invalidate])
 
   return null
 }
@@ -69,6 +70,7 @@ function MiniCityPreviewInner({ snapshot, className }: MiniCityPreviewProps) {
             powerPreference: "low-power",
           }}
           shadows={false} // no shadows for thumbnails — big perf win
+          frameloop="demand" // a still picture: draw only when something changes
           camera={{ position: [30, 20, 30], fov: 50, near: 0.5, far: 5000 }}
           style={{ width: "100%", height: "100%" }}
           dpr={[1, 1.5]} // capped for thumbnails; a prop, since fiber re-applies dpr over setPixelRatio
@@ -79,11 +81,9 @@ function MiniCityPreviewInner({ snapshot, className }: MiniCityPreviewProps) {
             {/* The city's own lights and ground (shadows stay off for thumbnails) */}
             <Lighting snapshot={snapshot} cityBounds={cityBounds} />
             <Ground snapshot={snapshot} cityBounds={cityBounds} farPlane={5000} />
-            {snapshot.districts.map((d) => (
-              <DistrictGround key={d.name} district={d} />
-            ))}
-            <InstancedBuildings snapshot={snapshot} />
-            </Suspense>
+            <DistrictGround districts={snapshot.districts} />
+            <InstancedBuildings snapshot={snapshot} staticPreview />
+          </Suspense>
         </Canvas>
       )}
     </div>

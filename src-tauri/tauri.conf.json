@@ -33,9 +33,9 @@
         "default-src": "'self' ipc: http://ipc.localhost",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' asset: http://asset.localhost data: blob: https:",
+        "img-src": "'self' data: blob: https:",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost https://api.github.com",
+        "connect-src": "'self' ipc: http://ipc.localhost",
         "worker-src": "'self' blob:",
         "frame-src": "'none'",
         "object-src": "'none'",
@@ -61,11 +61,58 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown",
+          "mdx"
+        ],
+        "name": "Markdown Document",
+        "description": "Markdown document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "ts",
+          "tsx",
+          "js",
+          "jsx",
+          "mjs",
+          "cjs",
+          "py",
+          "rs",
+          "go",
+          "java",
+          "kt",
+          "swift",
+          "c",
+          "h",
+          "cpp",
+          "hpp",
+          "cc",
+          "cs",
+          "rb",
+          "php",
+          "lua",
+          "zig"
+        ],
+        "name": "Source Code",
+        "description": "Source code file",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": true
+    }
   },
   "plugins": {
     "shell": {
-      "open": true
+      "open": "https://github\\.com/.*"
     },
     "updater": {
       "endpoints": [

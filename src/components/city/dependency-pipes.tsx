@@ -159,6 +159,7 @@ export const DependencyPipes = memo(function DependencyPipes({ snapshot }: Depen
   const coreMeshRef = useRef<THREE.Mesh>(null)
   const glowMeshRef = useRef<THREE.Mesh>(null)
   const particlesRef = useRef<THREE.Points>(null)
+  const pointScratch = useMemo(() => new THREE.Vector3(), [])
   const prevGeomRef = useRef<{ core: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }>({ core: null, glow: null })
 
   const fileMap = useMemo(() => {
@@ -318,7 +319,7 @@ export const DependencyPipes = memo(function DependencyPipes({ snapshot }: Depen
       for (let p = 0; p < PARTICLES_PER_PIPE; p++) {
         const param = ((t / TRAVERSE_SPEED) + particleData.offsets[idx]) % 1
         try {
-          const point = curve.getPointAt(param)
+          const point = curve.getPointAt(param, pointScratch)
           posAttr.setXYZ(idx, point.x, point.y, point.z)
         } catch {
           posAttr.setXYZ(idx, 0, -1000, 0)
@@ -346,8 +347,9 @@ export const DependencyPipes = memo(function DependencyPipes({ snapshot }: Depen
       </mesh>
 
       {/* Flow particles as single Points */}
+      {/* Keyed by the selection: a fresh geometry (bounds, GPU buffers) per pipe set, the old one disposed on unmount */}
       {particleData && (
-        <points ref={particlesRef}>
+        <points ref={particlesRef} key={selectedFile ?? ""} frustumCulled={false}>
           <bufferGeometry>
             <bufferAttribute
               attach="attributes-position"
