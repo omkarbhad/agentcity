@@ -33,11 +33,12 @@
         "default-src": "'self' ipc: http://ipc.localhost",
         "script-src": "'self' 'wasm-unsafe-eval'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: https:",
+        "img-src": "'self' codecity-media: http://codecity-media.localhost data: blob: https:",
+        "media-src": "'self' codecity-media: http://codecity-media.localhost blob: data:",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost",
         "worker-src": "'self' blob:",
-        "frame-src": "'none'",
+        "frame-src": "blob: data: 'self'",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'none'"
@@ -71,6 +72,42 @@
         ],
         "name": "Markdown Document",
         "description": "Markdown document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "mmd",
+          "mermaid"
+        ],
+        "name": "Mermaid Diagram",
+        "description": "Mermaid diagram",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "json",
+          "jsonc",
+          "html",
+          "htm",
+          "svg",
+          "mp4",
+          "webm",
+          "mov",
+          "mp3",
+          "wav",
+          "ogg",
+          "m4a",
+          "flac",
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "gif"
+        ],
+        "name": "Data, Web & Media",
+        "description": "JSON, webpage, or media file",
         "role": "Viewer",
         "rank": "Alternate"
       },
@@ -112,7 +149,7 @@
   },
   "plugins": {
     "shell": {
-      "open": "https://github\\.com/.*"
+      "open": "^https://github\\.com/.*"
     },
     "updater": {
       "endpoints": [

@@ -2,7 +2,8 @@
 
 import { create } from "zustand"
 import { createFile, deleteFile, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
-import { cleanErrorMessage } from "./editor-utils"
+import { statProjectFile, type FileStat } from "@/lib/opened-files"
+import { cleanErrorMessage, getFileKind, isMediaKind } from "./editor-utils"
 
 export interface EditorTab {
   path: string
@@ -10,6 +11,8 @@ export interface EditorTab {
   content: string
   /** Last loaded or saved content; `content !== saved` means unsaved changes. */
   saved: string
+  /** Metadata for media/binary files (avoids UTF-8 text reads). */
+  stat?: FileStat | null
   loading: boolean
   error: string | null
   /** Function to scroll to once loaded (from "view source" on a function). */
@@ -65,9 +68,30 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     }
     // A reply for a project that is no longer open must not fill a same-named tab of the new one.
     const current = () => get().repoUrl === repoUrl
+    const kind = getFileKind(path)
+
+    // Media & image files skip UTF-8 reads and stream over codecity-media:// instead.
+    if (isMediaKind(kind)) {
+      statProjectFile(repoUrl, path)
+        .then((stat) => current() && patch(path, { stat, loading: false, error: null }))
+        .catch((e) => current() && patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))
+      return
+    }
+
     getSourceFile(repoUrl, path)
-      .then((text) => current() && patch(path, { content: text, saved: text, loading: false, error: null }))
-      .catch((e) => current() && patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))
+      .then((text) => current() && patch(path, { content: text, saved: text, stat: null, loading: false, error: null }))
+      .catch((e) => {
+        if (!current()) return
+        const msg = cleanErrorMessage(e instanceof Error ? e.message : String(e))
+        // Unknown binary files that fail UTF-8 decoding fall back cleanly to a metadata card.
+        if (/utf-?8/i.test(msg)) {
+          statProjectFile(repoUrl, path)
+            .then((stat) => current() && patch(path, { stat: { ...stat, isBinary: true }, loading: false, error: null }))
+            .catch(() => current() && patch(path, { loading: false, error: msg }))
+          return
+        }
+        patch(path, { loading: false, error: msg })
+      })
   }
 
   return {
@@ -139,7 +163,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       get().close(path)
     },
     rename: async (from, to) => {
-      await renameFile(get().repoUrl, from, to)
+      if (from === to) return
+      const repoUrl = get().repoUrl
+      await renameFile(repoUrl, from, to)
+      if (get().repoUrl !== repoUrl) return
       // A tab already open on the target path is replaced, so paths (tab keys) stay unique.
       set((s) => ({
         active: s.active === from || s.active === to ? to : s.active,

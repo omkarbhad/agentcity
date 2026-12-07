@@ -111,6 +111,27 @@ struct OpenedFileParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ListDirParams {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    repo_url: Option<String>,
+    dir_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StatFileParams {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    repo_url: Option<String>,
+    #[serde(default)]
+    file_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RepoUrlParams {
     repo_url: String,
 }
@@ -320,6 +341,52 @@ async fn dispatch_rpc(
             let opened = app_handle.state::<files::OpenedFiles>();
             to_value(opened.read(&params.path).map_err(invalid_params)?)
         }
+        "files.openedTree" => {
+            let params: OpenedFileParams = parse_params(params)?;
+            let opened = app_handle.state::<files::OpenedFiles>();
+            to_value(opened.tree(&params.path).map_err(invalid_params)?)
+        }
+        "files.listDir" => {
+            let params: ListDirParams = parse_params(params)?;
+            let root = if let Some(repo_url) = params.repo_url.as_deref() {
+                readable_project_root(&state.db, repo_url)?
+            } else if let Some(path) = params.path.as_deref() {
+                let opened = app_handle.state::<files::OpenedFiles>();
+                let canonical = Path::new(path)
+                    .canonicalize()
+                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
+                if !opened.is_allowed(&canonical) {
+                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                }
+                opened
+                    .root_for(&canonical)
+                    .ok_or_else(|| invalid_params(format!("Cannot determine root for {path}")))?
+            } else {
+                return Err(invalid_params("Either repoUrl or path is required".into()));
+            };
+            to_value(files::list_dir_entries(&root, &params.dir_path).map_err(invalid_params)?)
+        }
+        "files.stat" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = if let (Some(repo_url), Some(file_path)) =
+                (params.repo_url.as_deref(), params.file_path.as_deref())
+            {
+                let root = readable_project_root(&state.db, repo_url)?;
+                files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
+            } else if let Some(path) = params.path.as_deref() {
+                let opened = app_handle.state::<files::OpenedFiles>();
+                let canonical = Path::new(path)
+                    .canonicalize()
+                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
+                if !opened.is_allowed(&canonical) {
+                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                }
+                canonical
+            } else {
+                return Err(invalid_params("Provide path or (repoUrl, filePath)".into()));
+            };
+            to_value(files::stat_file(&canonical).map_err(internal_error)?)
+        }
         "files.openDialog" => {
             use tauri_plugin_dialog::DialogExt;
             let handle = app_handle.clone();
@@ -334,6 +401,15 @@ async fn dispatch_rpc(
                 }
                 None => Ok(json!(false)),
             }
+        }
+        "files.markdownDefaultStatus" => {
+            let bundle_id = app_handle.config().identifier.as_str();
+            to_value(files::markdown_default_status(bundle_id))
+        }
+        "files.setDefaultMarkdownApp" => {
+            let bundle_id = app_handle.config().identifier.as_str();
+            files::set_default_markdown_app(bundle_id).map_err(internal_error)?;
+            Ok(json!(true))
         }
         "files.capabilities" => {
             let params: RepoUrlParams = parse_params(params)?;
@@ -680,6 +756,177 @@ fn is_commit_sha(sha: &str) -> bool {
     (4..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// Canonical folder for reading files in either an analysed local project or
+/// a cached GitHub checkout.
+fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<PathBuf, JsonRpcError> {
+    if PathBuf::from(expand_local_path(repo_url)).is_dir() {
+        return files::local_project_root(db, repo_url).map_err(invalid_params);
+    }
+    if let Some(cached) = cached_repo_dir(repo_url).and_then(|dir| dir.canonicalize().ok()) {
+        return Ok(cached);
+    }
+    Err(invalid_params(format!("Project files are not available locally: {repo_url}")))
+}
+
+fn is_path_in_known_project(db: &analysis::Database, canonical: &Path) -> bool {
+    for project in db.get_projects_by_user("local").unwrap_or_default() {
+        let local = PathBuf::from(expand_local_path(&project.repo_url));
+        if let Ok(root) = local.canonicalize() {
+            if canonical.starts_with(&root) {
+                return true;
+            }
+        }
+        if let Some(cached) = cached_repo_dir(&project.repo_url).and_then(|d| d.canonicalize().ok()) {
+            if canonical.starts_with(&cached) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn percent_decode_path(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if total == 0 {
+        return None;
+    }
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total - 1
+    } else {
+        end_s.parse::<u64>().ok()?.min(total - 1)
+    };
+    (start <= end).then_some((start, end))
+}
+
+fn handle_media_request(
+    app: &AppHandle,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let bad = |status: u16, msg: &str| {
+        tauri::http::Response::builder()
+            .status(status)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .body(msg.as_bytes().to_vec())
+            .unwrap()
+    };
+
+    let raw_path = percent_decode_path(request.uri().path());
+    // On Windows, URI paths arrive as "/C:/path/..."; strip the leading slash.
+    #[cfg(windows)]
+    let raw_path = raw_path.strip_prefix('/').unwrap_or(&raw_path).to_string();
+
+    let Ok(canonical) = Path::new(&raw_path).canonicalize() else {
+        return bad(404, "File not found");
+    };
+    if !canonical.is_file() {
+        return bad(404, "Not a file");
+    }
+
+    let opened_ok = app
+        .try_state::<files::OpenedFiles>()
+        .is_some_and(|opened| opened.is_allowed(&canonical));
+    let project_ok = !opened_ok
+        && app
+            .try_state::<AppState>()
+            .is_some_and(|state| is_path_in_known_project(&state.db, &canonical));
+
+    if !opened_ok && !project_ok {
+        return bad(403, "Forbidden");
+    }
+
+    let Ok(mut file) = std::fs::File::open(&canonical) else {
+        return bad(404, "Could not open file");
+    };
+    let Ok(meta) = file.metadata() else {
+        return bad(500, "Could not read metadata");
+    };
+    let total = meta.len();
+    let mime = files::mime_for_path(&canonical);
+
+    if let Some(range_hdr) = request
+        .headers()
+        .get("range")
+        .and_then(|v| v.to_str().ok())
+    {
+        let Some((start, end)) = parse_byte_range(range_hdr, total) else {
+            return tauri::http::Response::builder()
+                .status(416)
+                .header("Content-Range", format!("bytes */{total}"))
+                .body(Vec::new())
+                .unwrap();
+        };
+        // Cap a single chunk at 4 MiB so large videos stream smoothly without huge allocations.
+        const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+        let end = end.min(start.saturating_add(MAX_CHUNK - 1)).min(total - 1);
+        let len = (end - start + 1) as usize;
+        let mut buf = vec![0u8; len];
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut buf).is_err() {
+            return bad(500, "Failed to read media range");
+        }
+        return tauri::http::Response::builder()
+            .status(206)
+            .header("Content-Type", mime)
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+            .header("Content-Length", len.to_string())
+            .body(buf)
+            .unwrap();
+    }
+
+    // Full response (for images, small audio, or non-Range clients).
+    const MAX_FULL: u64 = 64 * 1024 * 1024;
+    if total > MAX_FULL {
+        return bad(413, "File requires byte-range streaming");
+    }
+    let mut buf = Vec::with_capacity(total as usize);
+    if file.read_to_end(&mut buf).is_err() {
+        return bad(500, "Failed to read file");
+    }
+    tauri::http::Response::builder()
+        .status(200)
+        .header("Content-Type", mime)
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Length", total.to_string())
+        .body(buf)
+        .unwrap()
+}
+
 async fn get_source_file_impl(
     db: &analysis::Database,
     repo_url: &str,
@@ -801,6 +1048,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .register_uri_scheme_protocol("codecity-media", |ctx, request| {
+            handle_media_request(ctx.app_handle(), request)
+        })
         .manage(files::OpenedFiles::default())
         .setup(|app| {
             let db = analysis::Database::new()?;

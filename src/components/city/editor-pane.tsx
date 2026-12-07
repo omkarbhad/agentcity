@@ -15,8 +15,12 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
+import { JsonViewer } from "./json-viewer"
 import { MarkdownPreview } from "./markdown-preview"
-import { cleanErrorMessage, findFunctionLine, getGitHubFileUrl, getLang } from "./editor-utils"
+import { MediaViewer } from "./media-viewer"
+import { MermaidDiagram } from "./mermaid-diagram"
+import { WebpageViewer } from "./webpage-viewer"
+import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind } from "./editor-utils"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
 
@@ -43,7 +47,7 @@ const editorTheme = EditorView.theme({
   ".cm-tooltip": { backgroundColor: "var(--bg-card)", border: "1px solid var(--border-pixel)", borderRadius: "10px" },
 })
 
-const syntax = syntaxHighlighting(
+export const editorSyntax = syntaxHighlighting(
   HighlightStyle.define([
     { tag: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword], color: "var(--syn-keyword)" },
     { tag: [t.string, t.special(t.string), t.regexp], color: "var(--syn-string)" },
@@ -57,6 +61,8 @@ const syntax = syntaxHighlighting(
     { tag: [t.punctuation, t.operator], color: "var(--muted)" },
   ])
 )
+
+const syntax = editorSyntax
 
 function useLanguage(path: string): Extension[] {
   const [ext, setExt] = useState<Extension[]>([])
@@ -194,8 +200,11 @@ function FileEditor({ tab }: { tab: EditorTab }) {
   const { editable, reason } = useFileCapabilities()
   const language = useLanguage(tab.path)
   const lang = getLang(tab.path)
-  const isMarkdown = lang === "markdown" || lang === "mdx"
-  const [preview, setPreview] = useState(isMarkdown)
+  const kind = getFileKind(tab.path)
+  const isMedia = isMediaKind(kind)
+  const isBinaryFallback = !isMedia && Boolean(tab.stat?.isBinary)
+  const hasPreview = !isMedia && !isBinaryFallback && hasPreviewMode(kind)
+  const [preview, setPreview] = useState(hasPreview)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -242,7 +251,7 @@ function FileEditor({ tab }: { tab: EditorTab }) {
       clearReveal(tab.path)
       return
     }
-    if (preview && isMarkdown) {
+    if (preview && hasPreview) {
       setPreview(false)
       return
     }
@@ -252,7 +261,7 @@ function FileEditor({ tab }: { tab: EditorTab }) {
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) })
     }
     clearReveal(tab.path)
-  }, [tab.loading, tab.revealFunction, tab.content, tab.path, lang, clearReveal, preview, isMarkdown, view])
+  }, [tab.loading, tab.revealFunction, tab.content, tab.path, lang, clearReveal, preview, hasPreview, view])
 
   const githubUrl = getGitHubFileUrl(repoUrl, tab.path, null)
   const menuItem =
@@ -262,22 +271,22 @@ function FileEditor({ tab }: { tab: EditorTab }) {
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
       {/* Toolbar: where the file is, then how it is shown, its save state, and one menu for the rest */}
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-(--border-pixel) pl-4 pr-2">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] text-(--muted)" title={tab.path}>
+      <div className="flex h-10 shrink-0 items-center gap-2.5 border-b border-(--border-pixel) bg-[color-mix(in_srgb,var(--bg-deep)_45%,var(--bg))] pl-4 pr-2.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] text-(--muted)" title={tab.path}>
           {folders.length > 0 && <span className="min-w-0 shrink truncate">{folders.join(" / ")}</span>}
           {folders.length > 0 && <span className="shrink-0 text-(--dim)">/</span>}
           <span className="shrink-0 font-medium text-(--cream)">{baseName(tab.path)}</span>
         </span>
 
         {saveError && (
-          <span className="flex max-w-[280px] items-center gap-1.5 truncate rounded-full bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2.5 py-0.5 text-[12px] text-(--sev-high)" title={saveError}>
+          <span className="flex max-w-[280px] items-center gap-1.5 truncate rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11.5px] text-(--sev-high)" title={saveError}>
             <AppIcon icon={TriangleAlertIcon} className="size-3.5 shrink-0" />
             {saveError}
           </span>
         )}
         {!editable && (
-          <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-(--muted)" title={reason ?? "Read-only"}>
-            <AppIcon icon={LockIcon} className="size-3.5" />
+          <span className="flex shrink-0 items-center gap-1 rounded-[6px] border border-(--border-pixel) bg-(--bg-card) px-2 py-0.5 text-[11px] text-(--muted)" title={reason ?? "Read-only"}>
+            <AppIcon icon={LockIcon} className="size-3" />
             Read-only
           </span>
         )}
@@ -293,13 +302,13 @@ function FileEditor({ tab }: { tab: EditorTab }) {
           </span>
         ))}
 
-        {isMarkdown && (
-          <div className="cc-seg" role="group" aria-label="Markdown view">
+        {hasPreview && (
+          <div className="cc-seg" role="group" aria-label="File view mode">
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={preview} onClick={() => { setPreview(true); setView(null) }}>
-              Preview
+              {kind === "json" ? "Viewer" : "Preview"}
             </button>
             <button type="button" className="cc-seg-btn h-6 px-2.5 text-[12.5px]" aria-pressed={!preview} onClick={() => setPreview(false)}>
-              {editable ? "Edit" : "Source"}
+              {kind === "json" ? "Text" : editable ? "Edit" : "Source"}
             </button>
           </div>
         )}
@@ -352,8 +361,30 @@ function FileEditor({ tab }: { tab: EditorTab }) {
             {tab.error}
           </div>
         )}
-        {!tab.loading && !tab.error && (preview && isMarkdown ? (
-          <MarkdownPreview source={tab.content} mdx={lang === "mdx"} />
+        {!tab.loading && !tab.error && (isMedia && tab.stat ? (
+          <MediaViewer
+            kind={kind}
+            name={baseName(tab.path)}
+            absolutePath={tab.stat.absolutePath}
+            size={tab.stat.size}
+            mime={tab.stat.mime}
+          />
+        ) : isBinaryFallback && tab.stat ? (
+          <MediaViewer
+            kind="binary"
+            name={baseName(tab.path)}
+            absolutePath={tab.stat.absolutePath}
+            size={tab.stat.size}
+            mime={tab.stat.mime}
+          />
+        ) : preview && (kind === "markdown" || kind === "mdx") ? (
+          <MarkdownPreview source={tab.content} mdx={kind === "mdx"} />
+        ) : preview && kind === "mermaid" ? (
+          <MermaidDiagram code={tab.content} variant="standalone" />
+        ) : preview && kind === "json" ? (
+          <JsonViewer source={tab.content} editable={editable} onChange={(val) => edit(tab.path, val)} />
+        ) : preview && (kind === "webpage" || kind === "svg") ? (
+          <WebpageViewer source={tab.content} isSvg={kind === "svg"} />
         ) : (
           <CodeMirror
             onCreateEditor={setView}

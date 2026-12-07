@@ -666,6 +666,7 @@ dependencies = [
  "dirs 6.0.0",
  "env_logger",
  "flate2",
+ "ignore",
  "keyring",
  "log",
  "once_cell",

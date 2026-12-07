@@ -1,0 +1,110 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { MoonIcon, RefreshCwIcon, SunIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
+import { cn } from "@codecity/ui/lib/utils"
+
+type ViewportPreset = "full" | "tablet" | "mobile"
+
+const VIEWPORTS: { key: ViewportPreset; label: string; width: string }[] = [
+  { key: "full", label: "Full", width: "100%" },
+  { key: "tablet", label: "768px", width: "768px" },
+  { key: "mobile", label: "390px", width: "390px" },
+]
+
+interface WebpageViewerProps {
+  source: string
+  /** True for `.svg` files so we wrap them in a clean centered HTML document. */
+  isSvg?: boolean
+}
+
+/**
+ * Sandboxed HTML / SVG webpage preview.
+ * Strictly omits `allow-same-origin` on the iframe sandbox so untrusted repo
+ * HTML can never access Tauri IPC, cookies, or app storage.
+ */
+export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
+  const [viewport, setViewport] = useState<ViewportPreset>("full")
+  const [lightBackdrop, setLightBackdrop] = useState(!isSvg)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const srcDoc = useMemo(() => {
+    if (!isSvg) return source
+    return `<!doctype html><html><head><meta charset="utf-8"/><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center;background:transparent;}svg{max-width:95vw;max-height:95vh;height:auto;}</style></head><body>${source}</body></html>`
+  }, [source, isSvg])
+
+  const hasRelativeAssets = useMemo(
+    () => !isSvg && /\b(?:src|href)\s*=\s*["'](?!https?:|data:|#|mailto:)[^"']+["']/i.test(source),
+    [source, isSvg]
+  )
+
+  const currentWidth = VIEWPORTS.find((v) => v.key === viewport)?.width ?? "100%"
+
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)">
+      {/* Compact viewport & backdrop controls */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
+        <div className="flex items-center gap-1">
+          {VIEWPORTS.map((v) => (
+            <button
+              key={v.key}
+              type="button"
+              onClick={() => setViewport(v.key)}
+              aria-pressed={viewport === v.key}
+              className={cn(
+                "h-6 rounded-[6px] px-2 text-[11.5px] font-medium transition-colors",
+                viewport === v.key
+                  ? "bg-(--bg-raised) text-(--cream)"
+                  : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
+              )}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {hasRelativeAssets && (
+            <span className="hidden text-[11px] text-(--muted) sm:inline" title="Sandboxed preview isolates local relative files for security">
+              Sandboxed preview
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setLightBackdrop((b) => !b)}
+            title={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
+            aria-label={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
+            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+          >
+            <AppIcon icon={lightBackdrop ? SunIcon : MoonIcon} className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            title="Reload preview"
+            aria-label="Reload preview"
+            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+          >
+            <AppIcon icon={RefreshCwIcon} className="size-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Sandboxed iframe stage */}
+      <div className="flex min-h-0 flex-1 justify-center overflow-auto p-3">
+        <iframe
+          key={reloadKey}
+          title="Webpage preview"
+          sandbox="allow-scripts"
+          srcDoc={srcDoc}
+          style={{ width: currentWidth }}
+          className={cn(
+            "h-full rounded-[8px] border border-(--border-pixel) transition-[width] duration-150",
+            lightBackdrop ? "bg-white" : "bg-[#121212]"
+          )}
+        />
+      </div>
+    </div>
+  )
+}

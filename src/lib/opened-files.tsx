@@ -25,8 +25,54 @@ export const takeOpenedFiles = () => call<string[]>("files.takeOpened")
 /** Contents of a file the user opened with CodeCity. */
 export const readOpenedFile = (path: string) => call<string>("files.readOpened", { path })
 
+export interface OpenedTreeEntry {
+  path: string
+  isFile: boolean
+  lazy?: boolean
+}
+
+export interface OpenedFileTree {
+  root: string
+  rootName: string
+  activeRelative: string
+  entries: OpenedTreeEntry[]
+  truncated: boolean
+}
+
+export interface FileStat {
+  size: number
+  mime: string
+  isBinary: boolean
+  absolutePath: string
+}
+
+/** Full directory tree around a file opened with CodeCity. */
+export const getOpenedFileTree = (path: string) => call<OpenedFileTree>("files.openedTree", { path })
+
+/** List immediate children of a lazy directory inside an opened folder. */
+export const listOpenedDir = (path: string, dirPath: string) =>
+  call<OpenedTreeEntry[]>("files.listDir", { path, dirPath })
+
+/** List immediate children of a lazy directory inside an analysed project. */
+export const listProjectDir = (repoUrl: string, dirPath: string) =>
+  call<OpenedTreeEntry[]>("files.listDir", { repoUrl, dirPath })
+
+/** Metadata (size, MIME, binary flag, canonical path) for an opened file. */
+export const statOpenedFile = (path: string) => call<FileStat>("files.stat", { path })
+
+/** Metadata (size, MIME, binary flag, canonical path) for a project file. */
+export const statProjectFile = (repoUrl: string, filePath: string) =>
+  call<FileStat>("files.stat", { repoUrl, filePath })
+
 /** Show the native file picker; resolves true once a file was picked (and announced as opened). */
 export const pickFileToOpen = () => call<boolean>("files.openDialog")
+
+/** Whether the OS supports setting CodeCity as the default Markdown app, and if it already is. */
+export const getMarkdownDefaultStatus = () =>
+  call<{ supported: boolean; isDefault: boolean }>("files.markdownDefaultStatus")
+
+/** Register CodeCity as the OS default handler for Markdown (.md / .markdown) files. */
+export const setDefaultMarkdownApp = () => call<boolean>("files.setDefaultMarkdownApp")
 
 export const fileViewerHref = (path: string) => `/file?path=${encodeURIComponent(path)}`
 

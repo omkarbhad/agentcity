@@ -41,8 +41,209 @@ pub struct OpenedFiles(Mutex<Opened>);
 #[derive(Default)]
 struct Opened {
     allowed: HashSet<PathBuf>,
+    /// Root folders of files opened from the OS, so the Explorer sidebar can
+    /// browse sibling/project files without opening the whole filesystem.
+    allowed_roots: HashSet<PathBuf>,
     /// Opened but not yet shown; the frontend takes these when it is ready.
     pending: Vec<String>,
+}
+
+/// Find the natural workspace root for an opened file: the nearest enclosing
+/// `.git` directory (stopping before the user's home or filesystem root), or
+/// the file's own parent folder when it isn't in a git repo.
+fn opened_file_root(canonical_file: &Path) -> Option<PathBuf> {
+    let parent = canonical_file.parent()?;
+    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+
+    let mut cur = Some(parent);
+    while let Some(dir) = cur {
+        if dir.parent().is_none() {
+            break;
+        }
+        if home.as_deref() == Some(dir) {
+            break;
+        }
+        if dir.join(".git").exists() {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    Some(parent.to_path_buf())
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedTreeEntry {
+    pub path: String,
+    pub is_file: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lazy: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileStat {
+    pub size: u64,
+    pub mime: String,
+    pub is_binary: bool,
+    pub absolute_path: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedFileTree {
+    pub root: String,
+    pub root_name: String,
+    pub active_relative: String,
+    pub entries: Vec<OpenedTreeEntry>,
+    pub truncated: bool,
+}
+
+const MAX_OPENED_TREE_ENTRIES: usize = 25_000;
+
+/// MIME type inferred from file extension for media streaming and file stats.
+pub fn mime_for_path(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "ogv" => "video/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" | "opus" => "audio/ogg",
+        "m4a" | "aac" => "audio/mp4",
+        "flac" => "audio/flac",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
+        "json" | "jsonc" | "webmanifest" => "application/json; charset=utf-8",
+        "pdf" => "application/pdf",
+        "wasm" => "application/wasm",
+        "zip" => "application/zip",
+        "md" | "markdown" | "mdx" => "text/markdown; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Inspect a file's size, MIME type, and whether its leading bytes look binary.
+pub fn stat_file(canonical: &Path) -> Result<FileStat, String> {
+    let meta = std::fs::metadata(canonical)
+        .map_err(|error| format!("Failed to stat {}: {error}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Not a file: {}", canonical.display()));
+    }
+    let mime = mime_for_path(canonical).to_string();
+    let is_binary = if mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || (mime.starts_with("image/") && mime != "image/svg+xml")
+        || mime == "application/pdf"
+        || mime == "application/wasm"
+        || mime == "application/zip"
+    {
+        true
+    } else {
+        let mut buf = [0u8; 4096];
+        let n = std::fs::File::open(canonical)
+            .and_then(|mut f| std::io::Read::read(&mut f, &mut buf))
+            .unwrap_or(0);
+        buf[..n].contains(&0)
+    };
+    Ok(FileStat {
+        size: meta.len(),
+        mime,
+        is_binary,
+        absolute_path: canonical.to_string_lossy().into_owned(),
+    })
+}
+
+/// Resolve a relative directory or file inside `root` for read-only browsing
+/// (still rejects `..`, absolute paths, and symlink escapes outside `root`).
+pub fn resolve_readable_in_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let trimmed = relative.trim();
+    if trimmed.is_empty() || trimmed == "." {
+        return Ok(root.to_path_buf());
+    }
+    if trimmed.contains('\0') || trimmed.contains('\\') {
+        return Err(format!("Invalid path: {relative}"));
+    }
+    let mut joined = root.to_path_buf();
+    for component in Path::new(trimmed).components() {
+        match component {
+            Component::Normal(name) => joined.push(name),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(format!("Path may not contain '..': {relative}"))
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Path must be relative: {relative}"))
+            }
+        }
+    }
+    let canonical = joined
+        .canonicalize()
+        .map_err(|error| format!("Cannot resolve {relative}: {error}"))?;
+    if !canonical.starts_with(root) {
+        return Err(format!("Path leaves the project folder: {relative}"));
+    }
+    Ok(canonical)
+}
+
+/// List immediate children of `relative_dir` inside `root` (for lazy-expanding
+/// heavy folders like `node_modules`, `.git`, `target`, or `.next`).
+pub fn list_dir_entries(root: &Path, relative_dir: &str) -> Result<Vec<OpenedTreeEntry>, String> {
+    let target = resolve_readable_in_root(root, relative_dir)?;
+    if !target.is_dir() {
+        return Err(format!("Not a directory: {relative_dir}"));
+    }
+    let prefix = relative_dir.trim().trim_matches('/');
+    let mut entries = Vec::new();
+    let rd = std::fs::read_dir(&target)
+        .map_err(|error| format!("Failed to read directory {relative_dir}: {error}"))?;
+    for child in rd.flatten() {
+        let Ok(ft) = child.file_type() else { continue };
+        let is_file = ft.is_file();
+        let is_dir = ft.is_dir();
+        if !is_file && !is_dir {
+            continue;
+        }
+        let name = child.file_name().to_string_lossy().into_owned();
+        let path = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        entries.push(OpenedTreeEntry {
+            path,
+            is_file,
+            lazy: is_dir,
+        });
+        if entries.len() >= 2_000 {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| a.is_file.cmp(&b.is_file).then_with(|| a.path.cmp(&b.path)));
+    Ok(entries)
+}
+
+fn is_heavy_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git") || codecity_core::discovery::should_skip_dir(name)
+}
+
+fn path_is_inside_allowed_root(canonical: &Path, roots: &HashSet<PathBuf>) -> bool {
+    roots.iter().any(|root| canonical.starts_with(root))
 }
 
 impl OpenedFiles {
@@ -52,9 +253,13 @@ impl OpenedFiles {
         if !path.is_file() {
             return false;
         }
+        let root = opened_file_root(&path);
         let Ok(mut opened) = self.0.lock() else { return false };
         opened.pending.push(path.to_string_lossy().into_owned());
         opened.allowed.insert(path);
+        if let Some(root) = root {
+            opened.allowed_roots.insert(root);
+        }
         true
     }
 
@@ -62,19 +267,123 @@ impl OpenedFiles {
         self.0.lock().map(|mut opened| std::mem::take(&mut opened.pending)).unwrap_or_default()
     }
 
+    pub fn is_allowed(&self, canonical: &Path) -> bool {
+        self.0
+            .lock()
+            .map(|opened| {
+                opened.allowed.contains(canonical)
+                    || path_is_inside_allowed_root(canonical, &opened.allowed_roots)
+            })
+            .unwrap_or(false)
+    }
+
+    pub fn root_for(&self, canonical: &Path) -> Option<PathBuf> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|opened| {
+                opened
+                    .allowed_roots
+                    .iter()
+                    .filter(|r| canonical.starts_with(r))
+                    .max_by_key(|r| r.as_os_str().len())
+                    .cloned()
+            })
+            .or_else(|| opened_file_root(canonical))
+    }
+
     pub fn read(&self, path: &str) -> Result<String, String> {
         let canonical = Path::new(path)
             .canonicalize()
             .map_err(|error| format!("Failed to open {path}: {error}"))?;
-        let allowed = self
-            .0
-            .lock()
-            .map(|opened| opened.allowed.contains(&canonical))
-            .unwrap_or(false);
-        if !allowed {
+        if !self.is_allowed(&canonical) {
             return Err(format!("This file was not opened with CodeCity: {path}"));
         }
         read_text(&canonical)
+    }
+
+    /// Build the directory tree around an opened file for the Explorer sidebar.
+    /// Zero files are skipped: gitignored files are included, and heavy build/vendor
+    /// directories are emitted as `lazy: true` so they can be expanded on click.
+    pub fn tree(&self, path: &str) -> Result<OpenedFileTree, String> {
+        let canonical = Path::new(path)
+            .canonicalize()
+            .map_err(|error| format!("Failed to open {path}: {error}"))?;
+        if !self.is_allowed(&canonical) {
+            return Err(format!("This file was not opened with CodeCity: {path}"));
+        }
+        let root = self
+            .root_for(&canonical)
+            .ok_or_else(|| format!("Cannot determine folder for {path}"))?;
+
+        let active_relative = canonical
+            .strip_prefix(&root)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+
+        let root_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.to_string_lossy().into_owned());
+
+        let mut entries = Vec::new();
+        let mut truncated = false;
+
+        fn walk_dir(
+            root: &Path,
+            dir: &Path,
+            entries: &mut Vec<OpenedTreeEntry>,
+            truncated: &mut bool,
+        ) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            let mut children: Vec<_> = rd.flatten().collect();
+            children.sort_by_key(|e| e.file_name());
+            for child in children {
+                if entries.len() >= MAX_OPENED_TREE_ENTRIES {
+                    *truncated = true;
+                    return;
+                }
+                let Ok(ft) = child.file_type() else { continue };
+                let is_file = ft.is_file();
+                let is_dir = ft.is_dir();
+                if !is_file && !is_dir {
+                    continue;
+                }
+                let child_path = child.path();
+                let Ok(rel) = child_path.strip_prefix(root) else { continue };
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if rel_str.is_empty() {
+                    continue;
+                }
+                let name = child.file_name().to_string_lossy().into_owned();
+                if is_dir && is_heavy_dir(&name) {
+                    entries.push(OpenedTreeEntry {
+                        path: rel_str,
+                        is_file: false,
+                        lazy: true,
+                    });
+                    continue;
+                }
+                entries.push(OpenedTreeEntry {
+                    path: rel_str,
+                    is_file,
+                    lazy: false,
+                });
+                if is_dir {
+                    walk_dir(root, &child_path, entries, truncated);
+                }
+            }
+        }
+
+        walk_dir(&root, &root, &mut entries, &mut truncated);
+
+        Ok(OpenedFileTree {
+            root: root.to_string_lossy().into_owned(),
+            root_name,
+            active_relative,
+            entries,
+            truncated,
+        })
     }
 }
 
@@ -256,6 +565,170 @@ pub fn rename(root: &Path, from_path: &str, to_path: &str) -> Result<(), String>
     }
     std::fs::rename(&from, &to)
         .map_err(|error| format!("Could not rename {from_path} to {to_path}: {error}"))
+}
+
+/// Whether this OS supports setting CodeCity as the default app for Markdown
+/// files, and whether it is already the default handler.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultAppStatus {
+    pub supported: bool,
+    pub is_default: bool,
+}
+
+#[cfg(target_os = "macos")]
+mod macos_defaults {
+    use std::ffi::{c_char, c_void, CStr, CString};
+
+    type CFStringRef = *const c_void;
+    type CFAllocatorRef = *const c_void;
+    type LSRolesMask = u32;
+    type OSStatus = i32;
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_LS_ROLES_VIEWER: LSRolesMask = 0x0000_0002;
+    const K_LS_ROLES_ALL: LSRolesMask = 0xFFFF_FFFF;
+
+    // Primary macOS UTIs associated with `.md` / `.markdown` files.
+    const PRIMARY_MARKDOWN_UTI: &str = "net.daringfireball.markdown";
+    const MARKDOWN_UTIS: &[&str] = &[PRIMARY_MARKDOWN_UTI, "public.markdown"];
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFStringCreateWithCString(
+            alloc: CFAllocatorRef,
+            c_str: *const c_char,
+            encoding: u32,
+        ) -> CFStringRef;
+        fn CFStringGetCString(
+            the_string: CFStringRef,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "CoreServices", kind = "framework")]
+    extern "C" {
+        fn LSCopyDefaultRoleHandlerForContentType(
+            in_content_type: CFStringRef,
+            in_role: LSRolesMask,
+        ) -> CFStringRef;
+        fn LSSetDefaultRoleHandlerForContentType(
+            in_content_type: CFStringRef,
+            in_role: LSRolesMask,
+            in_handler_bundle_id: CFStringRef,
+        ) -> OSStatus;
+    }
+
+    struct CfString(CFStringRef);
+    impl CfString {
+        fn new(text: &str) -> Option<Self> {
+            let cstr = CString::new(text).ok()?;
+            let ptr = unsafe {
+                CFStringCreateWithCString(std::ptr::null(), cstr.as_ptr(), K_CF_STRING_ENCODING_UTF8)
+            };
+            (!ptr.is_null()).then_some(Self(ptr))
+        }
+    }
+    impl Drop for CfString {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { CFRelease(self.0) };
+            }
+        }
+    }
+
+    fn cf_to_string(ptr: CFStringRef) -> Option<String> {
+        if ptr.is_null() {
+            return None;
+        }
+        let mut buf = vec![0u8; 512];
+        let ok = unsafe {
+            CFStringGetCString(
+                ptr,
+                buf.as_mut_ptr() as *mut c_char,
+                buf.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let cstr = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char) };
+        cstr.to_str().ok().map(str::to_string)
+    }
+
+    pub fn is_default(bundle_id: &str) -> bool {
+        let Some(uti) = CfString::new(PRIMARY_MARKDOWN_UTI) else {
+            return false;
+        };
+        for role in [K_LS_ROLES_VIEWER, K_LS_ROLES_ALL] {
+            let handler = unsafe { LSCopyDefaultRoleHandlerForContentType(uti.0, role) };
+            if !handler.is_null() {
+                let name = cf_to_string(handler);
+                unsafe { CFRelease(handler) };
+                if let Some(name) = name {
+                    return name.eq_ignore_ascii_case(bundle_id);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn set_default(bundle_id: &str) -> Result<(), String> {
+        let bundle = CfString::new(bundle_id)
+            .ok_or_else(|| "Could not encode bundle identifier.".to_string())?;
+        let mut primary_status = 0;
+        for (i, uti_name) in MARKDOWN_UTIS.iter().enumerate() {
+            let Some(uti) = CfString::new(uti_name) else {
+                continue;
+            };
+            let status =
+                unsafe { LSSetDefaultRoleHandlerForContentType(uti.0, K_LS_ROLES_ALL, bundle.0) };
+            if i == 0 {
+                primary_status = status;
+            }
+        }
+        if primary_status == 0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "macOS refused to change the default Markdown app (OSStatus {primary_status})."
+            ))
+        }
+    }
+}
+
+pub fn markdown_default_status(bundle_id: &str) -> DefaultAppStatus {
+    #[cfg(target_os = "macos")]
+    {
+        DefaultAppStatus {
+            supported: true,
+            is_default: macos_defaults::is_default(bundle_id),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bundle_id;
+        DefaultAppStatus {
+            supported: false,
+            is_default: false,
+        }
+    }
+}
+
+pub fn set_default_markdown_app(bundle_id: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_defaults::set_default(bundle_id)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bundle_id;
+        Err("Setting the default Markdown app from inside CodeCity is currently supported on macOS.".to_string())
+    }
 }
 
 #[cfg(test)]

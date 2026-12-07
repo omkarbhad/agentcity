@@ -40,6 +40,7 @@ export {
   Lock as LockIcon,
   MagnifyingGlass as SearchIcon,
   MapTrifold as LayersIcon,
+  Minus as MinusIcon,
   Moon as MoonIcon,
   Package as PackageIcon,
   Palette as PaletteIcon,
