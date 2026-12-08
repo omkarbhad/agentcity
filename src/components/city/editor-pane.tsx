@@ -21,14 +21,18 @@ import {
 import { LogoMark } from "@/components/logo"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
+import { ArchiveViewer } from "./archive-viewer"
 import { FileIcon } from "./file-icons"
 import { JsonViewer } from "./json-viewer"
 import { JsonlViewer } from "./jsonl-viewer"
 import { MarkdownPreview } from "./markdown-preview"
 import { MediaViewer } from "./media-viewer"
 import { MermaidDiagram } from "./mermaid-diagram"
+import { SpeakButton } from "./speak-button"
+import { SqliteViewer } from "./sqlite-viewer"
+import { TableViewer } from "./table-viewer"
 import { WebpageViewer } from "./webpage-viewer"
-import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind } from "./editor-utils"
+import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
 
@@ -220,8 +224,9 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const lang = getLang(tab.path)
   const kind = getFileKind(tab.path)
   const isMedia = isMediaKind(kind)
-  const isBinaryFallback = !isMedia && Boolean(tab.stat?.isBinary)
-  const hasPreview = !isMedia && !isBinaryFallback && hasPreviewMode(kind)
+  const isStructured = isStructuredBinaryKind(kind)
+  const isBinaryFallback = !isMedia && !isStructured && Boolean(tab.stat?.isBinary)
+  const hasPreview = !isMedia && !isStructured && !isBinaryFallback && hasPreviewMode(kind)
   const [preview, setPreview] = useState(hasPreview)
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
@@ -327,6 +332,10 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           </span>
         ))}
 
+        {!tab.loading && !tab.error && !isMedia && !isStructured && !isBinaryFallback && tab.content.trim().length > 0 && (
+          <SpeakButton text={tab.content} fileKey={tab.path} />
+        )}
+
         {hasPreview && (
           <SegmentedControl
             aria-label="File view mode"
@@ -343,10 +352,10 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
             }}
           >
             <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-              {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
+              {kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </SegmentedControlItem>
             <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-              {kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
+              {kind === "table" || kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
             </SegmentedControlItem>
           </SegmentedControl>
         )}
@@ -404,7 +413,11 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
             {tab.error}
           </div>
         )}
-        {!tab.loading && !tab.error && (isMedia && tab.stat ? (
+        {!tab.loading && !tab.error && (kind === "sqlite" ? (
+          <SqliteViewer repoUrl={repoUrl} filePath={tab.path} />
+        ) : kind === "archive" ? (
+          <ArchiveViewer repoUrl={repoUrl} filePath={tab.path} />
+        ) : isMedia && tab.stat ? (
           <MediaViewer
             kind={kind}
             name={baseName(tab.path)}
@@ -420,6 +433,8 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
             size={tab.stat.size}
             mime={tab.stat.mime}
           />
+        ) : preview && kind === "table" ? (
+          <TableViewer source={tab.content} fileName={baseName(tab.path)} />
         ) : preview && (kind === "markdown" || kind === "mdx") ? (
           <MarkdownPreview source={tab.content} mdx={kind === "mdx"} />
         ) : preview && kind === "mermaid" ? (

@@ -513,6 +513,71 @@ async fn dispatch_rpc(
             opened.add(&canonical);
             to_value(canonical.to_string_lossy().to_string())
         }
+        "files.inspectSqlite" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct InspectSqliteParams {
+                repo_url: Option<String>,
+                file_path: Option<String>,
+                path: Option<String>,
+                table: Option<String>,
+                limit: Option<usize>,
+                offset: Option<usize>,
+            }
+            let params: InspectSqliteParams = parse_params(params)?;
+            let canonical = if let (Some(repo_url), Some(file_path)) =
+                (params.repo_url.as_deref(), params.file_path.as_deref())
+            {
+                let root = readable_project_root(&state.db, repo_url)?;
+                files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
+            } else if let Some(path) = params.path.as_deref() {
+                let opened = app_handle.state::<files::OpenedFiles>();
+                let canonical = Path::new(path)
+                    .canonicalize()
+                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
+                if !opened.is_allowed(&canonical) {
+                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                }
+                canonical
+            } else {
+                return Err(invalid_params("Provide path or (repoUrl, filePath)".into()));
+            };
+            let table = params.table;
+            let limit = params.limit.unwrap_or(100);
+            let offset = params.offset.unwrap_or(0);
+            let res = tokio::task::spawn_blocking(move || {
+                files::inspect_sqlite(&canonical, table.as_deref(), limit, offset)
+            })
+            .await
+            .map_err(|e| internal_error(e.to_string()))?
+            .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.inspectArchive" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = if let (Some(repo_url), Some(file_path)) =
+                (params.repo_url.as_deref(), params.file_path.as_deref())
+            {
+                let root = readable_project_root(&state.db, repo_url)?;
+                files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
+            } else if let Some(path) = params.path.as_deref() {
+                let opened = app_handle.state::<files::OpenedFiles>();
+                let canonical = Path::new(path)
+                    .canonicalize()
+                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
+                if !opened.is_allowed(&canonical) {
+                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                }
+                canonical
+            } else {
+                return Err(invalid_params("Provide path or (repoUrl, filePath)".into()));
+            };
+            let res = tokio::task::spawn_blocking(move || files::inspect_archive(&canonical))
+                .await
+                .map_err(|e| internal_error(e.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(res)
+        }
         "projects.get" => {
             let params: IdParams = parse_params(params)?;
             to_value(state.db.get_project(&params.id).ok().flatten())

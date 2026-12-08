@@ -1,6 +1,10 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { cn } from "@codecity/ui/lib/utils"
+import { LogoMark } from "@/components/logo"
+import { Spinner } from "@/components/base/spinner/spinner"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 
 interface LoaderProps {
   size?: "sm" | "md" | "lg"
@@ -9,33 +13,9 @@ interface LoaderProps {
 }
 
 const sizes = {
-  sm: { svg: "w-5 h-5", text: "text-xs", gap: "gap-2" },
-  md: { svg: "w-6 h-6", text: "text-sm", gap: "gap-2.5" },
-  lg: { svg: "w-8 h-8", text: "text-sm", gap: "gap-3" },
-}
-
-function BuildingSVG({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      className={cn("text-primary", className)}
-    >
-      <rect x="7" y="4" width="10" height="17" rx="1" fill="currentColor" opacity="0.15" stroke="currentColor" strokeWidth="1.5" />
-      <rect x="9" y="7" width="2" height="2" rx="0.5" fill="currentColor" opacity="0.6" />
-      <rect x="13" y="7" width="2" height="2" rx="0.5" fill="currentColor" opacity="0.6" />
-      <rect x="9" y="11" width="2" height="2" rx="0.5" fill="currentColor" opacity="0.6" />
-      <rect x="13" y="11" width="2" height="2" rx="0.5" fill="currentColor" opacity="0.6" />
-      <rect x="10.5" y="16" width="3" height="5" rx="0.5" fill="currentColor" opacity="0.4" />
-      <rect x="2" y="10" width="5" height="11" rx="1" fill="currentColor" opacity="0.08" stroke="currentColor" strokeWidth="1" />
-      <rect x="3.5" y="12" width="1.5" height="1.5" rx="0.3" fill="currentColor" opacity="0.35" />
-      <rect x="3.5" y="15" width="1.5" height="1.5" rx="0.3" fill="currentColor" opacity="0.35" />
-      <rect x="17" y="8" width="5" height="13" rx="1" fill="currentColor" opacity="0.08" stroke="currentColor" strokeWidth="1" />
-      <rect x="19" y="10" width="1.5" height="1.5" rx="0.3" fill="currentColor" opacity="0.35" />
-      <rect x="19" y="13" width="1.5" height="1.5" rx="0.3" fill="currentColor" opacity="0.35" />
-      <line x1="1" y1="21" x2="23" y2="21" stroke="currentColor" strokeWidth="1.5" opacity="0.2" />
-    </svg>
-  )
+  sm: { spinner: "sm" as const, text: "text-[12px]", gap: "gap-2" },
+  md: { spinner: "md" as const, text: "text-[13px]", gap: "gap-2.5" },
+  lg: { spinner: "lg" as const, text: "text-[13.5px]", gap: "gap-3" },
 }
 
 export function Loader({ size = "md", text, className }: LoaderProps) {
@@ -43,23 +23,61 @@ export function Loader({ size = "md", text, className }: LoaderProps) {
 
   return (
     <div className={cn("flex items-center", s.gap, className)}>
-      <BuildingSVG className={cn(s.svg, "animate-pulse shrink-0")} />
+      <Spinner size={s.spinner} className="shrink-0 text-primary" />
       {text && (
-        <span className={cn("text-(--cream-dark)", s.text)}>{text}</span>
+        <span className={cn("font-medium text-(--cream-dark)", s.text)}>{text}</span>
       )}
     </div>
   )
 }
 
-export function PageLoader({ text = "Loading...", fullScreen = true }: { text?: string; fullScreen?: boolean }) {
+export function PageLoader({
+  text = "Loading...",
+  fullScreen = true,
+  onCancel,
+  showCancel = true,
+}: {
+  text?: string
+  fullScreen?: boolean
+  onCancel?: () => void
+  showCancel?: boolean
+}) {
+  const router = useRouter()
+  const handleCancel = () => {
+    if (onCancel) {
+      onCancel()
+    } else {
+      router.replace("/dashboard")
+    }
+  }
+
   return (
     <div
       className={cn(
-        "flex items-center justify-center bg-background",
+        "flex items-center justify-center bg-(--bg-deep) px-4",
         fullScreen ? "h-screen w-screen" : "h-full w-full"
       )}
     >
-      <Loader size="lg" text={text} />
+      <div className="flex w-full max-w-[300px] flex-col items-center gap-4 rounded-[18px] border border-(--border-pixel) bg-(--bg) px-6 py-7 text-center shadow-(--shadow-lg)">
+        <div className="relative flex size-12 items-center justify-center rounded-[14px] border border-(--border-pixel) bg-(--bg-card)">
+          <LogoMark className="size-7 rounded-[6px]" />
+        </div>
+        <div className="flex flex-col items-center gap-2">
+          <Spinner size="md" className="text-primary" />
+          <p className="text-[13.5px] font-medium text-(--cream)">{text}</p>
+        </div>
+        {showCancel && fullScreen && (
+          <BuiButton
+            type="button"
+            variant="secondary"
+            size="small"
+            onClick={handleCancel}
+            className="mt-1 px-5"
+          >
+            Cancel
+          </BuiButton>
+        )}
+      </div>
     </div>
   )
 }

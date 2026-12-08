@@ -3,7 +3,7 @@
 import { create } from "zustand"
 import { createFile, deleteFile, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
-import { cleanErrorMessage, getFileKind, isMediaKind } from "./editor-utils"
+import { cleanErrorMessage, getFileKind, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
 
 export interface EditorTab {
   path: string
@@ -70,8 +70,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     const current = () => get().repoUrl === repoUrl
     const kind = getFileKind(path)
 
-    // Media & image files skip UTF-8 reads and stream over codecity-media:// instead.
-    if (isMediaKind(kind)) {
+    // Media, image, SQLite DB, and compressed archive files skip UTF-8 text reads.
+    if (isMediaKind(kind) || isStructuredBinaryKind(kind)) {
       statProjectFile(repoUrl, path)
         .then((stat) => current() && patch(path, { stat, loading: false, error: null }))
         .catch((e) => current() && patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))

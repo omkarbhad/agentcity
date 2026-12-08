@@ -6,6 +6,9 @@ export type FileKind =
   | "mermaid"
   | "json"
   | "jsonl"
+  | "table"
+  | "sqlite"
+  | "archive"
   | "webpage"
   | "svg"
   | "video"
@@ -14,7 +17,9 @@ export type FileKind =
   | "code"
 
 export function getFileKind(path: string): FileKind {
-  const ext = path.split(".").pop()?.toLowerCase() ?? ""
+  const lower = path.toLowerCase()
+  if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "archive"
+  const ext = lower.split(".").pop() ?? ""
   switch (ext) {
     case "md":
     case "markdown":
@@ -31,6 +36,27 @@ export function getFileKind(path: string): FileKind {
     case "jsonl":
     case "ndjson":
       return "jsonl"
+    case "csv":
+    case "tsv":
+    case "psv":
+    case "ssv":
+      return "table"
+    case "db":
+    case "sqlite":
+    case "sqlite3":
+    case "db3":
+      return "sqlite"
+    case "zip":
+    case "tar":
+    case "gz":
+    case "jar":
+    case "whl":
+    case "epub":
+    case "docx":
+    case "xlsx":
+    case "pptx":
+    case "apk":
+      return "archive"
     case "html":
     case "htm":
       return "webpage"
@@ -68,6 +94,10 @@ export function isMediaKind(kind: FileKind): kind is "video" | "audio" | "image"
   return kind === "video" || kind === "audio" || kind === "image"
 }
 
+export function isStructuredBinaryKind(kind: FileKind): kind is "sqlite" | "archive" {
+  return kind === "sqlite" || kind === "archive"
+}
+
 export function hasPreviewMode(kind: FileKind): boolean {
   return (
     kind === "markdown" ||
@@ -75,6 +105,7 @@ export function hasPreviewMode(kind: FileKind): boolean {
     kind === "mermaid" ||
     kind === "json" ||
     kind === "jsonl" ||
+    kind === "table" ||
     kind === "webpage" ||
     kind === "svg"
   )

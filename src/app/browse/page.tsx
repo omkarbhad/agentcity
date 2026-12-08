@@ -36,13 +36,17 @@ import {
   DialogTitle,
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind } from "@/components/city/editor-utils"
+import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "@/components/city/editor-utils"
+import { ArchiveViewer } from "@/components/city/archive-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
+import { SpeakButton } from "@/components/city/speak-button"
+import { SqliteViewer } from "@/components/city/sqlite-viewer"
+import { TableViewer } from "@/components/city/table-viewer"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
 import { SettingsPanel } from "@/components/city/settings-panel"
 import { LogoMark } from "@/components/logo"
@@ -240,7 +244,7 @@ export default function BrowseWorkspacePage() {
     try {
       const canonical = (await openLocalFileInViewer(filePath)) ?? filePath
       const stat = await statOpenedFile(canonical).catch(() => null)
-      const shouldReadText = !isMediaKind(kind) && !(stat && stat.isBinary)
+      const shouldReadText = !isMediaKind(kind) && !isStructuredBinaryKind(kind) && !(stat && stat.isBinary)
       const content = shouldReadText ? await readOpenedFile(canonical) : ""
       setTabs((prev) =>
         prev.map((t) =>
@@ -348,11 +352,12 @@ export default function BrowseWorkspacePage() {
     [tabs, activeTabPath]
   )
   const activeKind = activeTab ? getFileKind(activeTab.name) : "code"
-  const activeHasPreview = activeTab ? hasPreviewMode(activeKind) : false
-  const activePreview = activeTab ? (previewByPath[activeTab.path] ?? activeHasPreview) : false
   const activeIsMedia = isMediaKind(activeKind)
-  const activeIsBinary = Boolean(activeTab?.stat?.isBinary && !activeIsMedia)
-  const langExt = useCodeLanguage(activeTab && !activePreview && !activeIsMedia ? activeTab.path : null)
+  const activeIsStructured = isStructuredBinaryKind(activeKind)
+  const activeIsBinary = Boolean(activeTab?.stat?.isBinary && !activeIsMedia && !activeIsStructured)
+  const activeHasPreview = activeTab && !activeIsMedia && !activeIsStructured && !activeIsBinary ? hasPreviewMode(activeKind) : false
+  const activePreview = activeTab ? (previewByPath[activeTab.path] ?? activeHasPreview) : false
+  const langExt = useCodeLanguage(activeTab && !activePreview && !activeIsMedia && !activeIsStructured ? activeTab.path : null)
   const cmExtensions = useMemo(
     () => (langExt ? [viewerTheme, editorSyntax, langExt] : [viewerTheme, editorSyntax]),
     [langExt]
@@ -750,7 +755,72 @@ export default function BrowseWorkspacePage() {
                   {rootError && (
                     <p className="px-3.5 py-6 text-[12px] text-(--sev-high)">{rootError}</p>
                   )}
-                  {!rootLoading && !rootError && rootPath && renderDirRows(rootPath, 0)}
+                  {!rootLoading && !rootError && rootPath && (
+                    <div>
+                      <div
+                        role="treeitem"
+                        aria-expanded={expandedDirs.has(rootPath)}
+                        tabIndex={0}
+                        onClick={() => void toggleFolder(rootPath)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            void toggleFolder(rootPath)
+                          }
+                        }}
+                        style={{ paddingLeft: 8 }}
+                        title={rootPath}
+                        className={cn(
+                          "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1.5 text-[12px] transition-colors",
+                          activeFolder === rootPath && !activeTabPath
+                            ? "bg-(--bg-on) text-(--cream)"
+                            : "text-(--cream) hover:bg-(--bg-raised)"
+                        )}
+                      >
+                        <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
+                          <AppIcon icon={expandedDirs.has(rootPath) ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
+                        </span>
+                        <FileIcon name={rootLabel} folder expanded={expandedDirs.has(rootPath)} className="mr-1.5 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate font-semibold">{rootLabel}</span>
+                        <DropdownMenu.Root>
+                          <DropdownMenu.Trigger asChild>
+                            <button
+                              type="button"
+                              onClick={(e) => e.stopPropagation()}
+                              aria-label={`Actions for ${rootLabel}`}
+                              className="ml-1 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-(--muted) opacity-0 transition-colors hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                            >
+                              <RiMoreLine className="size-3.5" />
+                            </button>
+                          </DropdownMenu.Trigger>
+                          <DropdownMenu.Portal>
+                            <DropdownMenu.Content
+                              align="end"
+                              sideOffset={4}
+                              onClick={(e) => e.stopPropagation()}
+                              className="z-50 min-w-[175px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+                            >
+                              <DropdownMenu.Item
+                                onSelect={() => void handleCreateCity(rootPath)}
+                                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
+                              >
+                                <RiBuilding2Line className="size-3.5 text-primary" />
+                                Create City from folder
+                              </DropdownMenu.Item>
+                              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+                              <DropdownMenu.Item
+                                onSelect={() => void navigator.clipboard.writeText(rootPath)}
+                                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                              >
+                                Copy path
+                              </DropdownMenu.Item>
+                            </DropdownMenu.Content>
+                          </DropdownMenu.Portal>
+                        </DropdownMenu.Root>
+                      </div>
+                      {expandedDirs.has(rootPath) && renderDirRows(rootPath, 1)}
+                    </div>
+                  )}
                 </div>
               </aside>
 
@@ -807,6 +877,10 @@ export default function BrowseWorkspacePage() {
                   </Breadcrumb>
                 </div>
 
+                {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && activeTab.content.trim().length > 0 && (
+                  <SpeakButton text={activeTab.content} fileKey={activeTab.path} />
+                )}
+
                 {activeHasPreview && (
                   <SegmentedControl
                     aria-label="File view mode"
@@ -820,10 +894,10 @@ export default function BrowseWorkspacePage() {
                     }}
                   >
                     <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-                      {activeKind === "json" || activeKind === "jsonl" ? "Viewer" : "Preview"}
+                      {activeKind === "table" ? "Table" : activeKind === "json" || activeKind === "jsonl" ? "Viewer" : "Preview"}
                     </SegmentedControlItem>
                     <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-                      {activeKind === "json" || activeKind === "jsonl" ? "Text" : "Source"}
+                      {activeKind === "table" || activeKind === "json" || activeKind === "jsonl" ? "Text" : "Source"}
                     </SegmentedControlItem>
                   </SegmentedControl>
                 )}
@@ -846,7 +920,11 @@ export default function BrowseWorkspacePage() {
                   </div>
                 )}
                 {!activeTab.loading && !activeTab.error && (
-                  activeIsMedia && activeTab.stat ? (
+                  activeKind === "sqlite" ? (
+                    <SqliteViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
+                  ) : activeKind === "archive" ? (
+                    <ArchiveViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
+                  ) : activeIsMedia && activeTab.stat ? (
                     <MediaViewer
                       kind={activeKind}
                       name={activeTab.name}
@@ -862,6 +940,8 @@ export default function BrowseWorkspacePage() {
                       size={activeTab.stat.size}
                       mime={activeTab.stat.mime}
                     />
+                  ) : activePreview && activeKind === "table" ? (
+                    <TableViewer source={activeTab.content} fileName={activeTab.name} />
                   ) : activePreview && (activeKind === "markdown" || activeKind === "mdx") ? (
                     <MarkdownPreview source={activeTab.content} mdx={activeKind === "mdx"} />
                   ) : activePreview && activeKind === "mermaid" ? (
@@ -898,7 +978,7 @@ export default function BrowseWorkspacePage() {
                 {cityTargetName}
               </h2>
               <p className="mt-1 max-w-[360px] text-[12.5px] leading-relaxed text-(--muted)">
-                Pick any file in the sidebar to view code, Markdown, JSON, JSONL, Mermaid, or media — or turn this folder into a 3D City whenever you want.
+                Pick any file in the sidebar to view code, Markdown, CSV/TSV tables, SQLite databases, archives, JSON, or media — or turn this folder into a 3D City whenever you want.
               </p>
 
               {shortcuts.length > 0 && (

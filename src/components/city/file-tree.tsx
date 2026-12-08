@@ -15,6 +15,8 @@ import { getExtension } from "./extension-filter"
 interface FileTreeProps {
   snapshot: CitySnapshot
   selectionSnapshot?: CitySnapshot
+  /** Optional root folder display name rendered at the top of the tree. */
+  rootName?: string
   /** Repository URL or local path used to lazily expand heavy directories on click. */
   repoUrl?: string
   /** When set, only files matching path or symbol names are listed. */
@@ -354,7 +356,8 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 })
 
-export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filterQuery, onFirstMatchChange }: FileTreeProps) {
+export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, repoUrl, filterQuery, onFirstMatchChange }: FileTreeProps) {
+  const [rootExpanded, setRootExpanded] = useState(true)
   const selectedFile = useCityStore((s) => s.selectedFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
@@ -494,17 +497,46 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, repoUrl, filt
             <p className="text-[12px] text-(--muted)">No files match</p>
           </div>
         )}
-        {tree.children.map((child) => (
-          <TreeNodeItem
-            key={child.path}
-            node={child}
-            depth={0}
-            expandedFolders={expandedFolders}
-            toggleFolder={toggleFolder}
-            searchQuery={searchQuery}
-            selectableFiles={selectableFiles}
-          />
-        ))}
+        {rootName && !isFiltering && (
+          <div
+            role="treeitem"
+            aria-expanded={rootExpanded}
+            tabIndex={0}
+            onClick={() => setRootExpanded((v) => !v)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                setRootExpanded((v) => !v)
+              }
+            }}
+            className="group mx-1.5 mb-0.5 flex h-7 cursor-pointer select-none items-center rounded-md px-2 text-[12px] text-(--cream) transition-colors hover:bg-(--bg-raised)"
+          >
+            <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
+              <AppIcon icon={rootExpanded ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
+            </span>
+            <FileIcon name={rootName} folder expanded={rootExpanded} className="mr-1.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate font-semibold">{rootName}</span>
+            <FileRowActionsMenu
+              path=""
+              name={rootName}
+              isFile={false}
+              isHidden={false}
+              onToggleVisibility={showAllPaths}
+            />
+          </div>
+        )}
+        {(rootExpanded || isFiltering || !rootName) &&
+          tree.children.map((child) => (
+            <TreeNodeItem
+              key={child.path}
+              node={child}
+              depth={rootName && !isFiltering ? 1 : 0}
+              expandedFolders={expandedFolders}
+              toggleFolder={toggleFolder}
+              searchQuery={searchQuery}
+              selectableFiles={selectableFiles}
+            />
+          ))}
       </div>
       {hiddenPaths.size > 0 && (
         <div className="flex shrink-0 items-center justify-between border-t border-(--border-pixel) px-3.5 py-2">

@@ -1154,6 +1154,349 @@ pub fn estimate_folder_size(dir: &str) -> Result<FolderEstimate, String> {
     })
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteTableInfo {
+    pub name: String,
+    pub kind: String,
+    pub row_count: i64,
+    pub sql: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SqliteInspectResult {
+    pub file_size: u64,
+    pub tables: Vec<SqliteTableInfo>,
+    pub active_table: Option<String>,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub total_rows: i64,
+}
+
+fn quote_sqlite_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+/// Inspect a local SQLite database strictly read-only.
+pub fn inspect_sqlite(
+    canonical: &Path,
+    table: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<SqliteInspectResult, String> {
+    let meta = std::fs::metadata(canonical)
+        .map_err(|e| format!("Failed to read {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err("Not a regular file".into());
+    }
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = rusqlite::Connection::open_with_flags(canonical, flags)
+        .map_err(|e| format!("Not a valid SQLite database: {e}"))?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, type, sql FROM sqlite_master \
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
+             ORDER BY type, name",
+        )
+        .map_err(|e| format!("Failed to list SQLite tables: {e}"))?;
+
+    let raw_tables: Vec<(String, String, Option<String>)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(|e| format!("Failed to query sqlite_master: {e}"))?
+        .filter_map(Result::ok)
+        .collect();
+
+    let mut tables = Vec::with_capacity(raw_tables.len());
+    for (name, kind, sql) in raw_tables {
+        let count_sql = format!("SELECT COUNT(*) FROM {}", quote_sqlite_ident(&name));
+        let row_count: i64 = conn
+            .query_row(&count_sql, [], |r| r.get(0))
+            .unwrap_or(-1);
+        tables.push(SqliteTableInfo {
+            name,
+            kind,
+            row_count,
+            sql,
+        });
+    }
+
+    let chosen = table
+        .and_then(|wanted| tables.iter().find(|t| t.name == wanted))
+        .or_else(|| tables.first());
+
+    let mut columns = Vec::new();
+    let mut rows = Vec::new();
+    let mut total_rows = 0;
+    let active_table = chosen.map(|t| t.name.clone());
+
+    if let Some(tbl) = chosen {
+        total_rows = tbl.row_count.max(0);
+        let safe_limit = limit.clamp(1, 200) as i64;
+        let safe_offset = offset.min(100_000) as i64;
+        let q = format!(
+            "SELECT * FROM {} LIMIT ?1 OFFSET ?2",
+            quote_sqlite_ident(&tbl.name)
+        );
+        let mut qstmt = conn
+            .prepare(&q)
+            .map_err(|e| format!("Failed to query table {}: {e}", tbl.name))?;
+        columns = qstmt
+            .column_names()
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect();
+        let col_count = columns.len();
+        let mut iter = qstmt
+            .query(rusqlite::params![safe_limit, safe_offset])
+            .map_err(|e| format!("Failed to read rows from {}: {e}", tbl.name))?;
+        while let Some(row) = iter.next().map_err(|e| e.to_string())? {
+            let mut vals = Vec::with_capacity(col_count);
+            for i in 0..col_count {
+                let v = match row.get_ref(i) {
+                    Ok(rusqlite::types::ValueRef::Null) => serde_json::Value::Null,
+                    Ok(rusqlite::types::ValueRef::Integer(n)) => serde_json::json!(n),
+                    Ok(rusqlite::types::ValueRef::Real(f)) => serde_json::json!(f),
+                    Ok(rusqlite::types::ValueRef::Text(bytes)) => {
+                        let s = String::from_utf8_lossy(bytes);
+                        if s.len() > 1000 {
+                            let mut end = 1000;
+                            while !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            serde_json::Value::String(format!("{}…", &s[..end]))
+                        } else {
+                            serde_json::Value::String(s.into_owned())
+                        }
+                    }
+                    Ok(rusqlite::types::ValueRef::Blob(b)) => {
+                        serde_json::Value::String(format!("<BLOB {} bytes>", b.len()))
+                    }
+                    Err(_) => serde_json::Value::Null,
+                };
+                vals.push(v);
+            }
+            rows.push(vals);
+        }
+    }
+
+    Ok(SqliteInspectResult {
+        file_size: meta.len(),
+        tables,
+        active_table,
+        columns,
+        rows,
+        total_rows,
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntryInfo {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub compressed_size: u64,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveInspectResult {
+    pub format: String,
+    pub file_size: u64,
+    pub total_entries: usize,
+    pub total_uncompressed: u64,
+    pub total_compressed: u64,
+    pub truncated: bool,
+    pub entries: Vec<ArchiveEntryInfo>,
+    pub text_preview: Option<String>,
+}
+
+fn parse_tar_entries<R: std::io::Read>(mut reader: R) -> (Vec<ArchiveEntryInfo>, usize, u64, bool) {
+    const MAX_ENTRIES: usize = 2000;
+    let mut entries = Vec::new();
+    let mut total_entries = 0usize;
+    let mut total_uncompressed = 0u64;
+    let mut truncated = false;
+    let mut header = [0u8; 512];
+
+    loop {
+        if reader.read_exact(&mut header).is_err() {
+            break;
+        }
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+        let name_end = header[..100].iter().position(|&b| b == 0).unwrap_or(100);
+        let name_part = String::from_utf8_lossy(&header[..name_end]).to_string();
+        let prefix_end = header[345..500].iter().position(|&b| b == 0).unwrap_or(155);
+        let prefix_part = String::from_utf8_lossy(&header[345..345 + prefix_end]).to_string();
+        let full_name = if prefix_part.is_empty() {
+            name_part
+        } else {
+            format!("{prefix_part}/{name_part}")
+        };
+        let size_str = String::from_utf8_lossy(&header[124..136])
+            .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace())
+            .to_string();
+        let size = u64::from_str_radix(&size_str, 8).unwrap_or(0);
+        let typeflag = header[156];
+        let is_dir = typeflag == b'5' || full_name.ends_with('/');
+
+        if !full_name.is_empty() && typeflag != b'x' && typeflag != b'g' && typeflag != b'L' {
+            total_entries += 1;
+            total_uncompressed = total_uncompressed.saturating_add(size);
+            if entries.len() < MAX_ENTRIES {
+                entries.push(ArchiveEntryInfo {
+                    name: full_name,
+                    is_dir,
+                    size,
+                    compressed_size: size,
+                });
+            } else {
+                truncated = true;
+            }
+        }
+
+        // Skip file data rounded up to 512-byte blocks
+        let skip = size.div_ceil(512).saturating_mul(512);
+        if skip > 0 {
+            let mut remaining = skip;
+            let mut sink = [0u8; 4096];
+            while remaining > 0 {
+                let want = remaining.min(sink.len() as u64) as usize;
+                match reader.read(&mut sink[..want]) {
+                    Ok(0) | Err(_) => return (entries, total_entries, total_uncompressed, truncated),
+                    Ok(n) => remaining -= n as u64,
+                }
+            }
+        }
+    }
+
+    (entries, total_entries, total_uncompressed, truncated)
+}
+
+/// Inspect a compressed archive (.zip, .jar, .whl, .tar, .tar.gz, .tgz, .gz) safely without extracting to disk.
+pub fn inspect_archive(canonical: &Path) -> Result<ArchiveInspectResult, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(canonical)
+        .map_err(|e| format!("Failed to read {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err("Not a regular file".into());
+    }
+    let file_size = meta.len();
+    let lower = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let (entries, total_entries, total_uncompressed, truncated) = parse_tar_entries(decoder);
+        return Ok(ArchiveInspectResult {
+            format: "tar.gz".into(),
+            file_size,
+            total_entries,
+            total_uncompressed,
+            total_compressed: file_size,
+            truncated,
+            entries,
+            text_preview: None,
+        });
+    }
+
+    if lower.ends_with(".tar") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        let (entries, total_entries, total_uncompressed, truncated) = parse_tar_entries(file);
+        return Ok(ArchiveInspectResult {
+            format: "tar".into(),
+            file_size,
+            total_entries,
+            total_uncompressed,
+            total_compressed: file_size,
+            truncated,
+            entries,
+            text_preview: None,
+        });
+    }
+
+    if lower.ends_with(".gz") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let mut buf = Vec::new();
+        decoder
+            .take(256 * 1024 + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Failed to decompress gzip file: {e}"))?;
+        let truncated = buf.len() > 256 * 1024;
+        if truncated {
+            buf.truncate(256 * 1024);
+        }
+        let preview = if buf.iter().take(4096).any(|&b| b == 0) {
+            None
+        } else {
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        };
+        let inner_name = lower.trim_end_matches(".gz").to_string();
+        return Ok(ArchiveInspectResult {
+            format: "gzip".into(),
+            file_size,
+            total_entries: 1,
+            total_uncompressed: buf.len() as u64,
+            total_compressed: file_size,
+            truncated,
+            entries: vec![ArchiveEntryInfo {
+                name: inner_name,
+                is_dir: false,
+                size: buf.len() as u64,
+                compressed_size: file_size,
+            }],
+            text_preview: preview,
+        });
+    }
+
+    // ZIP-based archives (.zip, .jar, .whl, .epub, .docx, .xlsx, .pptx, .apk)
+    let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Could not read archive: {e}"))?;
+    let total_entries = archive.len();
+    const MAX_ENTRIES: usize = 2000;
+    let truncated = total_entries > MAX_ENTRIES;
+    let mut entries = Vec::with_capacity(total_entries.min(MAX_ENTRIES));
+    let mut total_uncompressed = 0u64;
+    let mut total_compressed = 0u64;
+
+    for i in 0..total_entries {
+        let Ok(entry) = archive.by_index_raw(i) else { continue };
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+        total_compressed = total_compressed.saturating_add(entry.compressed_size());
+        if entries.len() < MAX_ENTRIES {
+            entries.push(ArchiveEntryInfo {
+                name: entry.name().to_string(),
+                is_dir: entry.is_dir(),
+                size: entry.size(),
+                compressed_size: entry.compressed_size(),
+            });
+        }
+    }
+
+    Ok(ArchiveInspectResult {
+        format: "zip".into(),
+        file_size,
+        total_entries,
+        total_uncompressed,
+        total_compressed,
+        truncated,
+        entries,
+        text_preview: None,
+    })
+}
+
 /// Whether this OS supports setting CodeCity as the default app for Markdown
 /// files, and whether it is already the default handler.
 #[derive(Debug, serde::Serialize)]

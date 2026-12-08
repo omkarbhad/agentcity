@@ -442,6 +442,59 @@ export async function openLocalFileInViewer(path: string): Promise<string | null
   return rpc<string | null>("files.openLocalFile", { path })
 }
 
+export interface SqliteTableInfo {
+  name: string
+  kind: string
+  rowCount: number
+  sql: string | null
+}
+
+export interface SqliteInspectResult {
+  fileSize: number
+  tables: SqliteTableInfo[]
+  activeTable: string | null
+  columns: string[]
+  rows: unknown[][]
+  totalRows: number
+}
+
+export async function inspectSqliteFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  table?: string
+  limit?: number
+  offset?: number
+}): Promise<SqliteInspectResult> {
+  return rpc<SqliteInspectResult>("files.inspectSqlite", params)
+}
+
+export interface ArchiveEntryInfo {
+  name: string
+  isDir: boolean
+  size: number
+  compressedSize: number
+}
+
+export interface ArchiveInspectResult {
+  format: string
+  fileSize: number
+  totalEntries: number
+  totalUncompressed: number
+  totalCompressed: number
+  truncated: boolean
+  entries: ArchiveEntryInfo[]
+  textPreview: string | null
+}
+
+export async function inspectArchiveFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<ArchiveInspectResult> {
+  return rpc<ArchiveInspectResult>("files.inspectArchive", params)
+}
+
 // ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
 
 export interface OpenUiModelOption {

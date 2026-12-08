@@ -717,6 +717,7 @@ export function ProjectShell({
                   <FileTree
                     snapshot={explorerSnapshot}
                     selectionSnapshot={snapshot}
+                    rootName={projectName}
                     repoUrl={repoUrl}
                     filterQuery={searchOpen ? searchQuery : ""}
                     onFirstMatchChange={setFirstSearchMatch}

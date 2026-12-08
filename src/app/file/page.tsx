@@ -26,13 +26,17 @@ import {
 import { AppIcon } from "@/components/ui/app-icon"
 import { PageLoader } from "@/components/ui/loader"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind } from "@/components/city/editor-utils"
+import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "@/components/city/editor-utils"
+import { ArchiveViewer } from "@/components/city/archive-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
+import { SpeakButton } from "@/components/city/speak-button"
+import { SqliteViewer } from "@/components/city/sqlite-viewer"
+import { TableViewer } from "@/components/city/table-viewer"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
 import { shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 import {
@@ -163,6 +167,7 @@ function FileViewer() {
   const ext = name.includes(".") ? name.split(".").pop()?.toUpperCase() ?? "" : ""
   const kind = getFileKind(path)
   const isMedia = isMediaKind(kind)
+  const isStructured = isStructuredBinaryKind(kind)
   const reserveLights = useReserveTrafficLights()
 
   const [content, setContent] = useState<string | null>(null)
@@ -179,8 +184,8 @@ function FileViewer() {
   const [copiedLocation, setCopiedLocation] = useState(false)
   const activeItemRef = useRef<HTMLButtonElement | null>(null)
   const treeRootRef = useRef<string | null>(null)
-  const isBinaryFallback = !isMedia && Boolean(stat?.isBinary)
-  const hasPreview = !isMedia && !isBinaryFallback && hasPreviewMode(kind)
+  const isBinaryFallback = !isMedia && !isStructured && Boolean(stat?.isBinary)
+  const hasPreview = !isMedia && !isStructured && !isBinaryFallback && hasPreviewMode(kind)
 
   useEffect(() => {
     let live = true
@@ -189,7 +194,7 @@ function FileViewer() {
     setError(null)
     if (!path) return
 
-    if (isMedia) {
+    if (isMedia || isStructured) {
       statOpenedFile(path)
         .then((info) => live && setStat(info))
         .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)))
@@ -214,7 +219,7 @@ function FileViewer() {
     return () => {
       live = false
     }
-  }, [path, isMedia])
+  }, [path, isMedia, isStructured])
 
   // Load the folder/project tree once per root, and auto-expand ancestors of the active file.
   useEffect(() => {
@@ -454,6 +459,10 @@ function FileViewer() {
           )}
         </div>
 
+        {!isMedia && !isStructured && !isBinaryFallback && content && content.trim().length > 0 && (
+          <SpeakButton text={content} fileKey={path} />
+        )}
+
         {hasPreview && content !== null && (
           <SegmentedControl
             aria-label="File view mode"
@@ -465,10 +474,10 @@ function FileViewer() {
             }}
           >
             <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-              {kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
+              {kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </SegmentedControlItem>
             <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-              {kind === "json" || kind === "jsonl" ? "Text" : "Source"}
+              {kind === "table" || kind === "json" || kind === "jsonl" ? "Text" : "Source"}
             </SegmentedControlItem>
           </SegmentedControl>
         )}
@@ -601,6 +610,10 @@ function FileViewer() {
             <div className="flex h-full items-center justify-center text-[13px] text-(--muted)">
               Open a file to view it here.
             </div>
+          ) : kind === "sqlite" ? (
+            <SqliteViewer path={stat?.absolutePath ?? path} />
+          ) : kind === "archive" ? (
+            <ArchiveViewer path={stat?.absolutePath ?? path} />
           ) : isMedia ? (
             stat ? (
               <MediaViewer kind={kind} name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
@@ -611,6 +624,8 @@ function FileViewer() {
             <MediaViewer kind="binary" name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
           ) : content === null ? (
             <PageLoader fullScreen={false} text="Opening file..." />
+          ) : kind === "table" && preview ? (
+            <TableViewer source={content} fileName={name} />
           ) : (kind === "markdown" || kind === "mdx") && preview ? (
             <MarkdownPreview source={content} mdx={kind === "mdx"} />
           ) : kind === "mermaid" && preview ? (
