@@ -21,7 +21,7 @@ import {
   PanelLeftIcon,
   PaletteIcon,
   CircleHelpIcon,
-  SparkleIcon,
+  RobotIcon,
   XIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
@@ -34,6 +34,7 @@ import { normalizeProjectRecord } from "@/lib/projects"
 import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
 import { useEditorStore } from "./use-editor-store"
@@ -327,7 +328,7 @@ export function ProjectShell({
   const [secondaryWidth, setSecondaryWidth] = useState(280)
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantExpanded, setAssistantExpanded] = useState(false)
-  const [assistantWidth, setAssistantWidth] = useState(400)
+  const [assistantWidth, setAssistantWidth] = useState(420)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
@@ -521,30 +522,27 @@ export function ProjectShell({
         style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            className={shellIconButton}
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={PanelLeftIcon}
             title={sidebarOpen ? "Hide explorer (⌘B)" : "Show explorer (⌘B)"}
             aria-label={sidebarOpen ? "Hide explorer" : "Show explorer"}
             aria-pressed={sidebarOpen}
             onClick={() => setSidebarOpen((v) => !v)}
-          >
-            <AppIcon icon={PanelLeftIcon} />
-          </button>
+          />
           <FrameNav />
-          <button
-            type="button"
-            className={cn(
-              shellIconButton,
-              "aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
-            )}
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={SearchIcon}
             title={searchOpen ? "Close search (Esc)" : "Search files & symbols (/)"}
             aria-label={searchOpen ? "Close search" : "Search files"}
             aria-pressed={searchOpen}
             onClick={toggleSearch}
-          >
-            <AppIcon icon={SearchIcon} />
-          </button>
+          />
         </div>
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
@@ -552,15 +550,11 @@ export function ProjectShell({
         {/* Project switcher dropdown — never unexpectedly exits to main menu */}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
-              title="Switch project"
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
-            >
+            <Button variant="quiet" size="small" title="Switch project" className="shrink-0 data-[state=open]:bg-background-secondary-default">
               <ProjectIcon name={projectName} repoUrl={repoUrl} className="size-[18px]" />
               <span className="max-w-[150px] truncate">{projectName}</span>
               <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
-            </button>
+            </Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -623,44 +617,54 @@ export function ProjectShell({
         {/* Sculpted top-right pill dock */}
         <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) px-1.5 py-0.5">
           {navbarActions}
-          <button
-            type="button"
-            onClick={() => setAssistantOpen((v) => !v)}
+          <Button
+            variant="quiet"
+            size="small"
+            leadingIcon={RobotIcon}
+            onClick={() => {
+              setAssistantOpen((v) => {
+                const next = !v
+                if (next) setSecurityOpen(false)
+                return next
+              })
+            }}
             aria-pressed={assistantOpen}
             title="CodeCity Assistant (⌘J)"
             aria-label="CodeCity Assistant"
             className={cn(
-              shellIconButton,
-              "w-auto gap-1.5 rounded-full px-2.5 text-[12px] font-medium aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
+              "rounded-full",
+              assistantOpen && "bg-primary/12 text-(--cream) hover:bg-primary/16"
             )}
           >
-            <AppIcon icon={SparkleIcon} className="size-3.5" active={assistantOpen} />
             <span className="hidden sm:inline">Assistant</span>
-          </button>
+          </Button>
           {canScan && (
-            <button
-              type="button"
+            <Button
+              variant="quiet"
+              size="small"
+              iconOnly
+              leadingIcon={ShieldCheckIcon}
               onClick={handleSecurityClick}
               title={securityLoading ? "Security scan running" : "Security scan"}
               aria-label="Security scan"
               aria-pressed={securityOpen}
-              className={cn(shellIconButton, "relative rounded-full aria-pressed:bg-(--bg-raised)")}
+              className={cn("relative rounded-full overflow-visible", securityOpen && "bg-background-tertiary-default")}
             >
-              <AppIcon icon={ShieldCheckIcon} />
               {securityLoading && (
                 <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-primary motion-safe:animate-pulse" />
               )}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className={cn(shellIconButton, "rounded-full")}
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={CircleHelpIcon}
+            className="rounded-full"
             title="Shortcuts (?)"
             aria-label="Shortcuts"
             onClick={() => setHelpOpen(true)}
-          >
-            <AppIcon icon={CircleHelpIcon} />
-          </button>
+          />
           <ThemeToggle className="rounded-full" />
         </div>
       </header>

@@ -1,32 +1,41 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import {
-  AgentInterface,
-  openAIAdapter,
-  openAIMessageFormat,
-  type ChatLLM,
-  type ChatStorage,
-  type Thread,
-} from "@openuidev/react-ui"
+import { ThemeProvider } from "@openuidev/react-ui"
 import { BuiltinActionType, type ActionEvent } from "@openuidev/react-lang"
 import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
 import {
+  RiArrowDownLine,
+  RiArrowUpLine,
+  RiChat3Line,
+  RiDeleteBin6Line,
+  RiEditBoxLine,
+  RiHistoryLine,
+  RiSparkling2Line,
+  RiStopFill,
+} from "@remixicon/react"
+import {
   ArrowUpRightIcon,
   CollapseIcon,
   ExpandIcon,
-  KeyIcon,
+  PulseIcon,
   RefreshCwIcon,
   SparkleIcon,
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { LogoMark } from "@/components/logo"
+import { Loader } from "@/components/ui/loader"
 import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
 import { Button as BuiButton } from "@/components/base/buttons/button"
-import { library } from "@/lib/openui"
+import { AssistantTrace } from "./assistant-trace"
+import {
+  AgentTurn,
+  type AgentToolStep,
+  type AgentTurnData,
+} from "./agent-turn"
 import { codecityDark, codecityLight } from "@/lib/openui-theme"
 import { useResolvedTheme } from "@/lib/settings"
 import {
@@ -41,23 +50,34 @@ import {
   listOpenUiThreads,
   setOpenUiConfig,
   startOpenUiChat,
-  updateOpenUiThread,
   type OpenUiStatus,
+  type OpenUiTraceEvent,
 } from "@/lib/tauri"
 import { useCityStore } from "./use-city-store"
 import { useEditorStore } from "./use-editor-store"
 
 interface OpenUiChunkEvent {
-  kind: "chunk" | "tool" | "error" | "done"
+  kind: "chunk" | "tool_start" | "tool_result" | "error" | "done"
   data?: unknown
+  text?: string
+  id?: string
+  arguments?: string
+  content?: string
   name?: string
   errorType?: string
   message?: string
 }
 
+interface ThreadItem {
+  id: string
+  title: string
+  createdAt: number
+}
+
 interface ProviderPreset {
   id: string
   label: string
+  badge: string
   provider: "demo" | "direct" | "gateway"
   baseUrl?: string
   model?: string
@@ -70,6 +90,7 @@ const PRESETS: ProviderPreset[] = [
   {
     id: "hermes",
     label: "Hermes Agent",
+    badge: "Local",
     provider: "direct",
     baseUrl: "http://127.0.0.1:8642/v1",
     model: "hermes-agent",
@@ -78,15 +99,28 @@ const PRESETS: ProviderPreset[] = [
     hint: "Connects to your local Hermes Gateway (127.0.0.1:8642) and renders interactive OpenUI & BoardUI artifacts for your codebase.",
   },
   {
+    id: "qwen-talos",
+    label: "Qwen (Talos)",
+    badge: "Cloud",
+    provider: "direct",
+    baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+    model: "qwen3.8-flash",
+    keyPlaceholder: "Optional (read from ~/.hermes/config.yaml)",
+    needsKey: false,
+    hint: "Qwen cloud endpoint Talos runs on. The key is read from your Hermes config, nothing to paste.",
+  },
+  {
     id: "demo",
     label: "Built-in Demo",
+    badge: "Offline",
     provider: "demo",
     needsKey: false,
     hint: "Instant offline mode: queries your real project snapshot in Rust and streams live OpenUI Mermaid diagrams, hotspots, and clickable file cards.",
   },
   {
     id: "qwen-local",
-    label: "Qwen Local",
+    label: "Local OpenAI",
+    badge: "Local",
     provider: "direct",
     baseUrl: "http://127.0.0.1:8080/v1",
     model: "qwen2.5-coder",
@@ -97,6 +131,7 @@ const PRESETS: ProviderPreset[] = [
   {
     id: "gemini",
     label: "Gemini",
+    badge: "API Key",
     provider: "direct",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     model: "gemini-2.5-flash",
@@ -107,6 +142,7 @@ const PRESETS: ProviderPreset[] = [
   {
     id: "gateway",
     label: "OpenUI Gateway",
+    badge: "BYOK",
     provider: "gateway",
     keyPlaceholder: "Paste THESYS_API_KEY…",
     needsKey: true,
@@ -116,45 +152,97 @@ const PRESETS: ProviderPreset[] = [
 
 const STARTERS = [
   {
-    displayText: "Map core architecture",
+    label: "Map core architecture",
     prompt: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
   },
   {
-    displayText: "Find top complexity hubs",
+    label: "Find top complexity hubs",
     prompt: "Find the top 6 highest-complexity and highest-fan-in files and render a breakdown chart plus clickable file cards.",
   },
   {
-    displayText: "Trace startup flow",
+    label: "Trace startup flow",
     prompt: "Trace the main application startup flow across files and explain each step visually.",
   },
   {
-    displayText: "Highlight audit risks",
+    label: "Highlight audit risks",
     prompt: "Inspect the largest and most coupled modules and summarize potential maintainability or security hotspots.",
   },
 ]
 
-function extractTitle(firstMessage: { content?: unknown }): string {
-  const c = firstMessage?.content
-  let raw = ""
-  if (typeof c === "string") {
-    raw = c
-  } else if (Array.isArray(c)) {
-    raw = c
-      .map((part) => (typeof part === "object" && part && "text" in part ? String((part as { text?: unknown }).text ?? "") : ""))
-      .join(" ")
-  }
-  const clean = raw.replace(/\s+/g, " ").trim()
-  if (!clean) return "New thread"
-  return clean.length > 52 ? `${clean.slice(0, 51)}…` : clean
-}
+const DEMO_TRACE_EVENTS: OpenUiTraceEvent[] = [
+  {
+    seq: 1,
+    tsMs: 0,
+    requestId: "demo-turn-1",
+    kind: "turn_start",
+    name: "qwen3.8-flash",
+    durMs: 0,
+    detail: { systemChars: 14200, historyMessages: 1, historyChars: 120 },
+  },
+  {
+    seq: 2,
+    tsMs: 42,
+    requestId: "demo-turn-1",
+    kind: "tool",
+    name: "overview",
+    durMs: 42,
+    detail: { outputBytes: 3840, args: '{"depth":2}' },
+  },
+  {
+    seq: 3,
+    tsMs: 110,
+    requestId: "demo-turn-1",
+    kind: "tool",
+    name: "hubs",
+    durMs: 68,
+    detail: { outputBytes: 5120, args: '{"limit":6}' },
+  },
+  {
+    seq: 4,
+    tsMs: 1590,
+    requestId: "demo-turn-1",
+    kind: "round",
+    name: "round 1",
+    durMs: 1480,
+    detail: {
+      ttfbMs: 310,
+      firstTokenMs: 420,
+      requestChars: 18400,
+      usage: { prompt_tokens: 4120, completion_tokens: 680 },
+      toolCalls: 2,
+    },
+  },
+  {
+    seq: 5,
+    tsMs: 1620,
+    requestId: "demo-turn-1",
+    kind: "turn_end",
+    name: "done",
+    durMs: 1620,
+    detail: { completedOk: true },
+  },
+]
 
-function toThread(rec: { id: string; title: string; createdAt: string }): Thread {
-  const ts = Date.parse(rec.createdAt)
-  return {
-    id: rec.id,
-    title: rec.title,
-    createdAt: Number.isNaN(ts) ? Date.now() : ts,
-  }
+const DEMO_OPENUI_REPLY = `root = Stack([intro, diagram, cards, sec])
+intro = TextContent("Here is the core architecture of **codecity** — a Tauri 2 desktop app pairing a Rust analysis engine with a Next.js static frontend and interactive 3D/2D city canvas.", "default")
+diagram = CodeCityMermaid("flowchart LR\\n  UI[Next.js Frontend] -->|JSON-RPC| Tauri[src-tauri/lib.rs]\\n  Tauri --> Core[codecity-core AST]\\n  Tauri --> Files[files.rs Inspectors]\\n  Tauri --> DB[(SQLite Store)]", "System Architecture")
+cards = Stack([card1, card2])
+card1 = CodeCityFileCard("src-tauri/src/lib.rs", "Central JSON-RPC router bridging Tauri commands, SQLite persistence, file inspectors, and OpenUI streaming.", "Rust", 842, 34, 15)
+card2 = CodeCityFileCard("src/components/city/project-shell.tsx", "Sculpted bento workspace shell coordinating the file tree, 3D city canvas, editor tabs, and Assistant panel.", "TypeScript", 798, 22, 307)
+sec = CodeCitySecurityList("Key Audit Notes", [
+  { severity: "low", title: "Large project thumbnail eager loading guarded", path: "src/components/dashboard/my-projects-tab.tsx", line: 112, detail: "IntersectionObserver + 15k file guard prevents startup freezes." },
+  { severity: "info", title: "SQLite inspector strictly read-only", path: "src-tauri/src/files.rs", line: 1208, detail: "Uses SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX." }
+])`
+
+function guessPresetId(status: OpenUiStatus | null): string {
+  if (!status || !status.configured) return "hermes"
+  if (status.provider === "demo") return "demo"
+  if (status.provider === "gateway") return "gateway"
+  const u = status.baseUrl.toLowerCase()
+  if (u.includes(":8642")) return "hermes"
+  if (u.includes("qwencloudapi.com")) return "qwen-talos"
+  if (u.includes("generativelanguage.googleapis.com")) return "gemini"
+  return "qwen-local"
 }
 
 async function openSafeUrl(url: string) {
@@ -166,14 +254,45 @@ async function openSafeUrl(url: string) {
   }
 }
 
-function guessPresetId(status: OpenUiStatus | null): string {
-  if (!status || !status.configured) return "hermes"
-  if (status.provider === "demo") return "demo"
-  if (status.provider === "gateway") return "gateway"
-  const u = status.baseUrl.toLowerCase()
-  if (u.includes(":8642")) return "hermes"
-  if (u.includes("generativelanguage.googleapis.com")) return "gemini"
-  return "qwen-local"
+function makeTitle(prompt: string): string {
+  const clean = prompt.replace(/\s+/g, " ").trim()
+  if (!clean) return "New thread"
+  return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean
+}
+
+function messagesToTurns(raw: unknown[]): AgentTurnData[] {
+  const turns: AgentTurnData[] = []
+  let current: AgentTurnData | null = null
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i]
+    if (!item || typeof item !== "object") continue
+    const m = item as Record<string, unknown>
+    const role = String(m.role ?? "")
+    const rawContent = m.content
+    const text =
+      typeof rawContent === "string"
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((p) => (typeof p === "object" && p && "text" in p ? String((p as { text?: unknown }).text ?? "") : ""))
+              .join("")
+          : ""
+    if (role === "user") {
+      if (current) turns.push(current)
+      current = {
+        id: `msg-${i}`,
+        question: text,
+        content: "",
+        status: "done",
+        startedAt: Date.now(),
+        tools: [],
+      }
+    } else if (role === "assistant" && current) {
+      if (text) current.content = current.content ? `${current.content}\n${text}` : text
+    }
+  }
+  if (current) turns.push(current)
+  return turns
 }
 
 export interface AssistantPanelProps {
@@ -183,6 +302,9 @@ export interface AssistantPanelProps {
   onToggleExpand: () => void
   onClose: () => void
   onRunSecurityScan?: () => void
+  /** Local interactive demo harness for browser preview & visual QA (no Tauri backend required). */
+  demoMode?: boolean
+  demoUnconfigured?: boolean
 }
 
 export function AssistantPanel({
@@ -192,10 +314,14 @@ export function AssistantPanel({
   onToggleExpand,
   onClose,
   onRunSecurityScan,
+  demoMode = false,
+  demoUnconfigured = false,
 }: AssistantPanelProps) {
   const [status, setStatus] = useState<OpenUiStatus | null>(null)
   const [selectedModel, setSelectedModel] = useState("hermes-agent")
   const [configOpen, setConfigOpen] = useState(false)
+  const [traceOpen, setTraceOpen] = useState(false)
+  const [threadsOpen, setThreadsOpen] = useState(false)
   const [presetId, setPresetId] = useState("hermes")
   const [baseUrlInput, setBaseUrlInput] = useState("http://127.0.0.1:8642/v1")
   const [modelInput, setModelInput] = useState("hermes-agent")
@@ -205,27 +331,477 @@ export function AssistantPanel({
   const [discovering, setDiscovering] = useState(false)
   const [saving, setSaving] = useState(false)
   const [configError, setConfigError] = useState<string | null>(null)
-  const [activeTool, setActiveTool] = useState<string | null>(null)
+
+  // style conversation & thread state
+  const [threads, setThreads] = useState<ThreadItem[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [turns, setTurns] = useState<AgentTurnData[]>([])
+  const [input, setInput] = useState("")
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [follows, setFollows] = useState(true)
+  const [overflows, setOverflows] = useState(false)
+
+  const activeRequestRef = useRef<{ requestId: string; cancel: () => void } | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const turnRefs = useRef(new Map<string, HTMLElement>())
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const modelRef = useRef(selectedModel)
   modelRef.current = selectedModel
+
+  const demoStoreRef = useRef<{
+    threads: ThreadItem[]
+    turnsByThread: Record<string, AgentTurnData[]>
+  }>({
+    threads: [
+      { id: "demo-t1", title: "Map core architecture", createdAt: Date.now() - 1000 * 60 * 15 },
+      { id: "demo-t2", title: "Audit SQLite reader safety", createdAt: Date.now() - 1000 * 60 * 60 * 2 },
+    ],
+    turnsByThread: {
+      "demo-t1": [
+        {
+          id: "demo-turn-seeded-1",
+          question: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
+          content: DEMO_OPENUI_REPLY,
+          status: "done",
+          startedAt: Date.now() - 1000 * 60 * 15,
+          elapsedMs: 1620,
+          tools: [
+            { id: "t1", name: "overview", args: '{"depth":2}', status: "done" },
+            { id: "t2", name: "hubs", args: '{"limit":6}', status: "done" },
+          ],
+        },
+      ],
+      "demo-t2": [
+        {
+          id: "demo-turn-seeded-2",
+          question: "Is the SQLite inspector strictly read-only?",
+          content:
+            "Yes — `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist.",
+          status: "done",
+          startedAt: Date.now() - 1000 * 60 * 60 * 2,
+          elapsedMs: 940,
+          tools: [{ id: "t3", name: "get_source", args: '{"path":"src-tauri/src/files.rs"}', status: "done" }],
+        },
+      ],
+    },
+  })
 
   const activePreset = useMemo(
     () => PRESETS.find((p) => p.id === presetId) ?? PRESETS[0],
     [presetId]
   )
+  const resolvedTheme = useResolvedTheme()
+  const desktop = demoMode || isTauri()
+  const configured = status?.configured ?? false
+  const busy = turns.some((t) => t.status === "running")
 
   const refreshStatus = useCallback(async () => {
+    if (demoMode) {
+      const mock: OpenUiStatus = {
+        configured: !demoUnconfigured,
+        provider: "direct",
+        keySource: "none",
+        baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+        model: "qwen3.8-flash",
+        defaultModel: "qwen3.8-flash",
+        hasDirectKey: false,
+        hasGatewayKey: false,
+        models: [],
+      }
+      setStatus(mock)
+      setPresetId(guessPresetId(mock))
+      setBaseUrlInput(mock.baseUrl)
+      setModelInput(mock.model)
+      setSelectedModel(mock.model)
+      return
+    }
     const next = await getOpenUiStatus()
     setStatus(next)
     setPresetId(guessPresetId(next))
     setBaseUrlInput(next.baseUrl)
     setModelInput(next.model)
     setSelectedModel(next.model || next.defaultModel)
-  }, [])
+  }, [demoMode, demoUnconfigured])
+
+  const loadThreads = useCallback(async () => {
+    if (demoMode) {
+      setThreads([...demoStoreRef.current.threads])
+      return
+    }
+    if (!projectId || !isTauri()) return
+    try {
+      const rows = await listOpenUiThreads(projectId)
+      setThreads(
+        rows.map((r) => ({
+          id: r.id,
+          title: r.title,
+          createdAt: Number.isNaN(Date.parse(r.createdAt)) ? Date.now() : Date.parse(r.createdAt),
+        }))
+      )
+    } catch {
+      // ignore
+    }
+  }, [demoMode, projectId])
 
   useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
+
+  useEffect(() => {
+    if (configured) void loadThreads()
+  }, [configured, loadThreads])
+
+  // Cleanup any in-flight stream on unmount
+  useEffect(() => {
+    return () => {
+      activeRequestRef.current?.cancel()
+    }
+  }, [])
+
+  // Auto-scroll to bottom while following
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (follows) {
+      el.scrollTop = el.scrollHeight
+    }
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setOverflows(fromBottom > 36)
+  }, [turns, follows])
+
+  const syncActiveFromScroll = useCallback(
+    (el: HTMLDivElement) => {
+      if (turns.length === 0) return
+      const threshold = el.scrollTop + 32
+      let idx = 0
+      for (let i = 0; i < turns.length; i++) {
+        const node = turnRefs.current.get(turns[i].id)
+        if (node && node.offsetTop <= threshold) idx = i
+      }
+      setActiveIndex(idx)
+    },
+    [turns]
+  )
+
+  const jumpToTurn = useCallback(
+    (index: number) => {
+      const el = scrollRef.current
+      const target = turns[index]
+      if (!el || !target) return
+      const node = turnRefs.current.get(target.id)
+      setActiveIndex(index)
+      setFollows(false)
+      el.scrollTop = node ? Math.max(0, node.offsetTop - 8) : 0
+      setOverflows(el.scrollHeight - el.scrollTop - el.clientHeight > 36)
+    },
+    [turns]
+  )
+
+  const selectThread = useCallback(
+    async (threadId: string) => {
+      activeRequestRef.current?.cancel()
+      setActiveThreadId(threadId)
+      if (!expanded) setThreadsOpen(false)
+      if (demoMode) {
+        setTurns(demoStoreRef.current.turnsByThread[threadId] ?? [])
+        setFollows(true)
+        return
+      }
+      try {
+        const raw = await getOpenUiMessages(threadId)
+        setTurns(messagesToTurns(raw))
+        setFollows(true)
+      } catch {
+        setTurns([])
+      }
+    },
+    [demoMode, expanded]
+  )
+
+  const startNewChat = useCallback(() => {
+    activeRequestRef.current?.cancel()
+    setActiveThreadId(null)
+    setTurns([])
+    setActiveIndex(0)
+    setFollows(true)
+    setOverflows(false)
+    if (!expanded) setThreadsOpen(false)
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [expanded])
+
+  const handleDeleteThread = useCallback(
+    async (id: string) => {
+      if (demoMode) {
+        demoStoreRef.current.threads = demoStoreRef.current.threads.filter((t) => t.id !== id)
+        delete demoStoreRef.current.turnsByThread[id]
+        setThreads([...demoStoreRef.current.threads])
+      } else {
+        await deleteOpenUiThread(id).catch(() => {})
+        await loadThreads()
+      }
+      if (activeThreadId === id) {
+        setActiveThreadId(null)
+        setTurns([])
+      }
+    },
+    [activeThreadId, demoMode, loadThreads]
+  )
+
+  const stopActiveRun = useCallback(() => {
+    activeRequestRef.current?.cancel()
+  }, [])
+
+  const sendMessage = useCallback(
+    async (promptText: string) => {
+      const clean = promptText.trim()
+      if (!clean || busy) return
+      setInput("")
+      setFollows(true)
+      setConfigOpen(false)
+      setTraceOpen(false)
+
+      const startedAt = Date.now()
+      const turnId = `turn-${startedAt}-${Math.random().toString(36).slice(2, 7)}`
+      const initialTurn: AgentTurnData = {
+        id: turnId,
+        question: clean,
+        content: "",
+        status: "running",
+        startedAt,
+        tools: [],
+      }
+
+      setTurns((prev) => [...prev, initialTurn])
+
+      const patchTurn = (updater: (t: AgentTurnData) => AgentTurnData) => {
+        setTurns((prev) => prev.map((t) => (t.id === turnId ? updater(t) : t)))
+      }
+
+      // Demo mode streaming simulation
+      if (demoMode) {
+        let tid = activeThreadId
+        if (!tid) {
+          tid = `demo-${Date.now()}`
+          const newThread: ThreadItem = { id: tid, title: makeTitle(clean), createdAt: Date.now() }
+          demoStoreRef.current.threads = [newThread, ...demoStoreRef.current.threads]
+          setThreads([...demoStoreRef.current.threads])
+          setActiveThreadId(tid)
+        }
+
+        let cancelled = false
+        activeRequestRef.current = {
+          requestId: turnId,
+          cancel: () => {
+            cancelled = true
+            patchTurn((t) =>
+              t.status === "running"
+                ? { ...t, status: "stopped", elapsedMs: Date.now() - t.startedAt }
+                : t
+            )
+            activeRequestRef.current = null
+          },
+        }
+
+        const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+        patchTurn((t) => ({
+          ...t,
+          tools: [...t.tools, { id: "c1", name: "overview", args: '{"depth":2}', status: "running" }],
+        }))
+        await wait(320)
+        if (cancelled) return
+        patchTurn((t) => ({
+          ...t,
+          tools: t.tools.map((s) => (s.id === "c1" ? { ...s, status: "done" } : s)),
+        }))
+        patchTurn((t) => ({
+          ...t,
+          tools: [...t.tools, { id: "c2", name: "hubs", args: '{"limit":6}', status: "running" }],
+        }))
+        await wait(320)
+        if (cancelled) return
+        patchTurn((t) => ({
+          ...t,
+          tools: t.tools.map((s) => (s.id === "c2" ? { ...s, status: "done" } : s)),
+        }))
+
+        const lines = DEMO_OPENUI_REPLY.split("\n")
+        let acc = ""
+        for (const line of lines) {
+          if (cancelled) return
+          acc += `${line}\n`
+          const snapshot = acc
+          patchTurn((t) => ({ ...t, content: snapshot }))
+          await wait(45)
+        }
+        if (cancelled) return
+        const finalElapsed = Date.now() - startedAt
+        patchTurn((t) => ({ ...t, status: "done", elapsedMs: finalElapsed }))
+        activeRequestRef.current = null
+        return
+      }
+
+      // Real Tauri backend streaming
+      if (!projectId) {
+        patchTurn((t) => ({
+          ...t,
+          status: "error",
+          error: "Open a project before starting an Assistant conversation.",
+          elapsedMs: Date.now() - startedAt,
+        }))
+        return
+      }
+
+      let tid = activeThreadId
+      if (!tid) {
+        try {
+          const rec = await createOpenUiThread(projectId, makeTitle(clean))
+          tid = rec.id
+          setActiveThreadId(tid)
+          void loadThreads()
+        } catch (err) {
+          patchTurn((t) => ({
+            ...t,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+            elapsedMs: Date.now() - startedAt,
+          }))
+          return
+        }
+      }
+
+      const requestId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+      let unlisten: (() => void) | null = null
+      let closed = false
+
+      const finish = () => {
+        if (unlisten) {
+          unlisten()
+          unlisten = null
+        }
+        if (activeRequestRef.current?.requestId === requestId) {
+          activeRequestRef.current = null
+        }
+      }
+
+      activeRequestRef.current = {
+        requestId,
+        cancel: () => {
+          if (closed) return
+          closed = true
+          finish()
+          void cancelOpenUiChat(requestId)
+          patchTurn((t) =>
+            t.status === "running"
+              ? { ...t, status: "stopped", elapsedMs: Date.now() - t.startedAt }
+              : t
+          )
+        },
+      }
+
+      try {
+        unlisten = await listen<OpenUiChunkEvent>(`openui:chunk:${requestId}`, (event) => {
+          if (closed) return
+          const payload = event.payload
+          if (payload.kind === "tool_start" && payload.id) {
+            const step: AgentToolStep = {
+              id: payload.id,
+              name: payload.name ?? "tool",
+              args: payload.arguments,
+              status: "running",
+            }
+            patchTurn((t) => ({ ...t, tools: [...t.tools, step] }))
+          } else if (payload.kind === "tool_result" && payload.id) {
+            patchTurn((t) => ({
+              ...t,
+              tools: t.tools.map((s) =>
+                s.id === payload.id
+                  ? { ...s, status: "done", outputBytes: payload.content?.length }
+                  : s
+              ),
+            }))
+          } else if (payload.kind === "chunk" && payload.data) {
+            const delta = (payload.data as { choices?: { delta?: { content?: string } }[] })
+              .choices?.[0]?.delta?.content
+            if (delta) {
+              patchTurn((t) => ({ ...t, content: t.content + delta }))
+            }
+          } else if (payload.kind === "error") {
+            closed = true
+            finish()
+            patchTurn((t) => ({
+              ...t,
+              status: "error",
+              error: payload.message || "Model request failed.",
+              elapsedMs: Date.now() - t.startedAt,
+            }))
+          } else if (payload.kind === "done") {
+            closed = true
+            finish()
+            patchTurn((t) => ({
+              ...t,
+              status: "done",
+              elapsedMs: Date.now() - t.startedAt,
+            }))
+          }
+        })
+
+        await startOpenUiChat({
+          requestId,
+          projectId,
+          threadId: tid,
+          model: modelRef.current,
+          userMessage: { role: "user", content: clean },
+        })
+      } catch (err) {
+        if (!closed) {
+          closed = true
+          finish()
+          patchTurn((t) => ({
+            ...t,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+            elapsedMs: Date.now() - t.startedAt,
+          }))
+        }
+      }
+    },
+    [activeThreadId, busy, demoMode, loadThreads, projectId]
+  )
+
+  const handleAction = useCallback(
+    (event: ActionEvent) => {
+      if (event.type === BuiltinActionType.OpenUrl) {
+        const url = typeof event.params?.url === "string" ? event.params.url : ""
+        if (url) void openSafeUrl(url)
+        return
+      }
+      if (event.type === "OpenFile") {
+        const path = typeof event.params?.path === "string" ? event.params.path : ""
+        if (path) {
+          useEditorStore.getState().open(path)
+          if (expanded) onToggleExpand()
+        }
+        return
+      }
+      if (event.type === "FocusBuilding") {
+        const path = typeof event.params?.path === "string" ? event.params.path : ""
+        if (path) {
+          useEditorStore.getState().activate(null)
+          useCityStore.getState().selectFile(path)
+          if (expanded) onToggleExpand()
+        }
+        return
+      }
+      if (event.type === "RunSecurityScan") {
+        onRunSecurityScan?.()
+      }
+    },
+    [expanded, onToggleExpand, onRunSecurityScan]
+  )
 
   const selectPreset = useCallback((preset: ProviderPreset) => {
     setPresetId(preset.id)
@@ -259,6 +835,25 @@ export function AssistantPanel({
     setSaving(true)
     setConfigError(null)
     try {
+      if (demoMode) {
+        setStatus({
+          configured: true,
+          provider: activePreset.provider,
+          keySource: "none",
+          baseUrl: baseUrlInput.trim() || activePreset.baseUrl || "",
+          model:
+            activePreset.provider === "demo"
+              ? "Demo"
+              : modelInput.trim() || activePreset.model || "hermes-agent",
+          defaultModel: activePreset.model || "hermes-agent",
+          hasDirectKey: false,
+          hasGatewayKey: false,
+          models: [],
+        })
+        setConfigOpen(false)
+        setSaving(false)
+        return
+      }
       if (activePreset.provider === "demo") {
         await setOpenUiConfig({ provider: "demo" })
       } else if (activePreset.provider === "gateway") {
@@ -285,7 +880,7 @@ export function AssistantPanel({
           return
         }
         const isLocal = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(cleanUrl)
-        if (!isLocal && !apiKeyInput.trim() && !status?.hasDirectKey) {
+        if (!isLocal && activePreset.id !== "qwen-talos" && !apiKeyInput.trim() && !status?.hasDirectKey) {
           setConfigError("An API key is required for remote endpoints.")
           setSaving(false)
           return
@@ -305,7 +900,19 @@ export function AssistantPanel({
     } finally {
       setSaving(false)
     }
-  }, [activePreset.provider, apiKeyInput, baseUrlInput, modelInput, refreshStatus, status?.hasDirectKey, status?.hasGatewayKey])
+  }, [
+    activePreset.baseUrl,
+    activePreset.id,
+    activePreset.model,
+    activePreset.provider,
+    apiKeyInput,
+    baseUrlInput,
+    demoMode,
+    modelInput,
+    refreshStatus,
+    status?.hasDirectKey,
+    status?.hasGatewayKey,
+  ])
 
   const handleClearKeys = useCallback(async () => {
     setSaving(true)
@@ -320,235 +927,53 @@ export function AssistantPanel({
     }
   }, [refreshStatus])
 
-  const llm = useMemo<ChatLLM>(() => {
-    return {
-      streamProtocol: openAIAdapter(),
-      async send({ threadId, messages, signal }) {
-        if (!projectId) {
-          throw new Error("Open a project before starting an Assistant conversation.")
-        }
-        const apiMessages = openAIMessageFormat.toApi(messages)
-        const lastMessage = Array.isArray(apiMessages)
-          ? apiMessages[apiMessages.length - 1]
-          : undefined
-        if (!lastMessage) {
-          throw new Error("Cannot send an empty message.")
-        }
-
-        const requestId =
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`
-
-        const encoder = new TextEncoder()
-        let unlisten: (() => void) | null = null
-        let closed = false
-
-        const cleanup = () => {
-          if (unlisten) {
-            unlisten()
-            unlisten = null
-          }
-        }
-
-        const stream = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            const onAbort = () => {
-              if (closed) return
-              closed = true
-              cleanup()
-              void cancelOpenUiChat(requestId)
-              try {
-                controller.close()
-              } catch {
-                // already closed
-              }
-            }
-
-            if (signal.aborted) {
-              onAbort()
-              return
-            }
-            signal.addEventListener("abort", onAbort, { once: true })
-
-            try {
-              unlisten = await listen<OpenUiChunkEvent>(`openui:chunk:${requestId}`, (event) => {
-                if (closed) return
-                const payload = event.payload
-                if (payload.kind === "tool" && payload.name) {
-                  setActiveTool(payload.name)
-                } else if (payload.kind === "chunk" && payload.data) {
-                  setActiveTool(null)
-                  controller.enqueue(
-                    encoder.encode(`data: ${JSON.stringify(payload.data)}\n\n`)
-                  )
-                } else if (payload.kind === "error") {
-                  setActiveTool(null)
-                  closed = true
-                  signal.removeEventListener("abort", onAbort)
-                  cleanup()
-                  controller.error(
-                    new Error(payload.message || "Model request failed.")
-                  )
-                } else if (payload.kind === "done") {
-                  setActiveTool(null)
-                  closed = true
-                  signal.removeEventListener("abort", onAbort)
-                  cleanup()
-                  controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-                  controller.close()
-                }
-              })
-
-              await startOpenUiChat({
-                requestId,
-                projectId,
-                threadId,
-                model: modelRef.current,
-                userMessage: lastMessage,
-              })
-            } catch (err) {
-              if (!closed) {
-                closed = true
-                signal.removeEventListener("abort", onAbort)
-                cleanup()
-                controller.error(err instanceof Error ? err : new Error(String(err)))
-              }
-            }
-          },
-          cancel() {
-            if (!closed) {
-              closed = true
-              cleanup()
-              void cancelOpenUiChat(requestId)
-            }
-          },
-        })
-
-        return new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        })
-      },
-    }
-  }, [projectId])
-
-  const storage = useMemo<ChatStorage | undefined>(() => {
-    if (!projectId) return undefined
-    return {
-      thread: {
-        async listThreads() {
-          const rows = await listOpenUiThreads(projectId)
-          return { threads: rows.map(toThread) }
-        },
-        async createThread(firstMessage) {
-          const rec = await createOpenUiThread(projectId, extractTitle(firstMessage))
-          return toThread(rec)
-        },
-        async getMessages(threadId) {
-          const raw = await getOpenUiMessages(threadId)
-          const visible = raw.filter((m) => {
-            if (!m || typeof m !== "object") return false
-            const role = (m as { role?: string }).role
-            if (role === "tool") return false
-            if (role === "assistant" && !(m as { content?: unknown }).content) return false
-            return true
-          })
-          return openAIMessageFormat.fromApi(visible as never)
-        },
-        async updateThread(thread) {
-          const rec = await updateOpenUiThread(thread.id, thread.title)
-          return toThread(rec)
-        },
-        async deleteThread(id) {
-          await deleteOpenUiThread(id)
-        },
-      },
-    }
-  }, [projectId])
-
-  const handleAction = useCallback(
-    (event: ActionEvent) => {
-      if (event.type === BuiltinActionType.OpenUrl) {
-        const url = typeof event.params?.url === "string" ? event.params.url : ""
-        if (url) void openSafeUrl(url)
-        return
-      }
-      if (event.type === "OpenFile") {
-        const path = typeof event.params?.path === "string" ? event.params.path : ""
-        if (path) {
-          useEditorStore.getState().open(path)
-          if (expanded) onToggleExpand()
-        }
-        return
-      }
-      if (event.type === "FocusBuilding") {
-        const path = typeof event.params?.path === "string" ? event.params.path : ""
-        if (path) {
-          useEditorStore.getState().activate(null)
-          useCityStore.getState().selectFile(path)
-          if (expanded) onToggleExpand()
-        }
-        return
-      }
-      if (event.type === "RunSecurityScan") {
-        onRunSecurityScan?.()
-      }
-    },
-    [expanded, onToggleExpand, onRunSecurityScan]
-  )
-
-  const configured = status?.configured ?? false
-  const desktop = isTauri()
-  const resolvedTheme = useResolvedTheme()
-  const openuiTheme = useMemo(
-    () => ({ mode: resolvedTheme, lightTheme: codecityLight, darkTheme: codecityDark }),
-    [resolvedTheme]
-  )
-
-  const renderProviderForm = (compact: boolean) => (
-    <div className={compact ? "space-y-2.5" : "space-y-3"}>
-      {/* Provider preset pills */}
+  const renderProviderForm = (showCancel: boolean) => (
+    <div className="space-y-3">
       <div className="grid grid-cols-2 gap-1.5">
-        {PRESETS.map((p, idx) => {
+        {PRESETS.map((p) => {
           const active = presetId === p.id
           return (
             <button
               key={p.id}
               type="button"
               onClick={() => selectPreset(p)}
-              className={`h-7 rounded-md border px-2 text-[11.5px] font-medium transition-colors ${
-                idx === 0 ? "col-span-2" : ""
-              } ${
+              className={`flex h-9 items-center justify-between gap-1.5 rounded-[10px] border px-2.5 text-left transition-colors ${
                 active
-                  ? "border-primary/60 bg-primary/15 text-(--cream)"
-                  : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
+                  ? "border-primary/60 bg-primary/10 text-(--cream)"
+                  : "border-(--border-pixel) bg-(--bg) text-(--cream-dark) hover:border-(--border-light) hover:bg-(--bg-card) hover:text-(--cream)"
               }`}
             >
-              {p.label}
+              <span className="truncate text-[12px] font-medium">{p.label}</span>
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                  active ? "bg-primary/20 text-(--cream)" : "bg-(--bg-raised) text-(--muted)"
+                }`}
+              >
+                {p.badge}
+              </span>
             </button>
           )
         })}
       </div>
 
-      <p className="text-[11.5px] leading-relaxed text-(--muted)">{activePreset.hint}</p>
+      <p className="rounded-[10px] border border-(--border-pixel) bg-(--bg) px-3 py-2 text-[11.5px] leading-relaxed text-(--muted)">
+        {activePreset.hint}
+      </p>
 
       {activePreset.provider === "demo" ? null : activePreset.provider === "direct" ? (
-        <>
+        <div className="space-y-2.5">
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-(--cream-dark)">Base URL</label>
+              <label className="text-[11.5px] font-medium text-(--cream-dark)">Base URL</label>
               {presetId === "qwen-local" && (
                 <div className="flex items-center gap-1.5 text-[10.5px] text-(--muted)">
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="hover:text-(--cream)">
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
                     :8080
                   </button>
-                  <span>·</span>
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:1234/v1")} className="hover:text-(--cream)">
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:1234/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
                     :1234
                   </button>
-                  <span>·</span>
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:11434/v1")} className="hover:text-(--cream)">
+                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:11434/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
                     :11434
                   </button>
                 </div>
@@ -559,18 +984,18 @@ export function AssistantPanel({
               value={baseUrlInput}
               onChange={(e) => setBaseUrlInput(e.target.value)}
               placeholder="http://127.0.0.1:8080/v1"
-              className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+              className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
             />
           </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11px] font-medium text-(--cream-dark)">Model</label>
+              <label className="text-[11.5px] font-medium text-(--cream-dark)">Model</label>
               <button
                 type="button"
                 disabled={discovering}
                 onClick={() => void handleDiscover()}
-                className="inline-flex items-center gap-1 text-[11px] text-(--muted) hover:text-(--cream) disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-50"
               >
                 <AppIcon icon={RefreshCwIcon} className={`size-3 ${discovering ? "animate-spin" : ""}`} />
                 Detect models
@@ -580,7 +1005,7 @@ export function AssistantPanel({
               <select
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
-                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
               >
                 {discoveredModels.map((m) => (
                   <option key={m} value={m}>
@@ -594,7 +1019,7 @@ export function AssistantPanel({
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
                 placeholder={activePreset.model ?? "qwen2.5-coder"}
-                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
               />
             )}
           </div>
@@ -602,7 +1027,7 @@ export function AssistantPanel({
           {activePreset.needsKey || showOptionalToken ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <label className="text-[11px] font-medium text-(--cream-dark)">
+                <label className="text-[11.5px] font-medium text-(--cream-dark)">
                   {activePreset.needsKey ? "API Key" : "Auth token (optional)"}
                 </label>
                 {activePreset.needsKey && status?.hasDirectKey && (
@@ -620,7 +1045,7 @@ export function AssistantPanel({
                     ? "Saved in keychain (paste to replace)…"
                     : activePreset.keyPlaceholder
                 }
-                className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleSaveConfig()
                 }}
@@ -630,15 +1055,15 @@ export function AssistantPanel({
             <button
               type="button"
               onClick={() => setShowOptionalToken(true)}
-              className="text-[11px] text-(--muted) underline-offset-2 hover:text-(--cream) hover:underline"
+              className="text-[11.5px] text-(--muted) underline-offset-2 hover:text-(--cream) hover:underline"
             >
               + Add auth token (optional)
             </button>
           )}
-        </>
+        </div>
       ) : (
-        <>
-          <div className="rounded-md border border-(--border-pixel) bg-(--bg) px-2.5 py-1.5 font-mono text-[11px] text-(--cream-dark)">
+        <div className="space-y-2.5">
+          <div className="rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 py-2 font-mono text-[11px] text-(--cream-dark)">
             pnpm dlx @openuidev/cli@latest generate-api-key
           </div>
           <input
@@ -646,12 +1071,12 @@ export function AssistantPanel({
             value={apiKeyInput}
             onChange={(e) => setApiKeyInput(e.target.value)}
             placeholder={status?.hasGatewayKey ? "Saved in keychain (paste to replace)…" : "Paste THESYS_API_KEY…"}
-            className="h-8 w-full rounded-md border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[11.5px] text-(--cream) outline-none focus:border-primary"
+            className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleSaveConfig()
             }}
           />
-          <div className="flex items-center justify-between text-[11px]">
+          <div className="flex items-center justify-between text-[11.5px]">
             <button
               type="button"
               onClick={() => void openSafeUrl("https://console.thesys.dev/keys")}
@@ -667,12 +1092,30 @@ export function AssistantPanel({
               BYOK Setup <AppIcon icon={ArrowUpRightIcon} className="size-3" />
             </button>
           </div>
-        </>
+        </div>
       )}
 
-      {configError && <p className="text-[11px] text-(--sev-high)">{configError}</p>}
+      {configError && (
+        <p className="rounded-[8px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-2.5 py-1.5 text-[11.5px] text-(--sev-high)">
+          {configError}
+        </p>
+      )}
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2 pt-1">
+        {showCancel && (
+          <BuiButton
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={saving}
+            onClick={() => {
+              setConfigError(null)
+              setConfigOpen(false)
+            }}
+          >
+            Cancel
+          </BuiButton>
+        )}
         <BuiButton
           type="button"
           variant="primary"
@@ -681,7 +1124,7 @@ export function AssistantPanel({
           onClick={() => void handleSaveConfig()}
           className="flex-1"
         >
-          {saving ? "Saving…" : "Connect & Use"}
+          {saving ? "Connecting…" : "Connect & Use"}
         </BuiButton>
         {activePreset.needsKey && (status?.hasDirectKey || status?.hasGatewayKey) && (
           <BuiButton
@@ -698,142 +1141,446 @@ export function AssistantPanel({
     </div>
   )
 
-  return (
-    <div
-      className={`cc-openui-shell flex h-full min-h-0 flex-col bg-(--bg) text-(--cream) ${
-        expanded ? "cc-openui-expanded" : "cc-openui-docked"
-      }`}
-    >
-      {/* Compact native header */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
-          <span className="truncate text-[12.5px] font-medium text-(--cream)">Assistant</span>
-          {configured && !activeTool && <StatusDot color="green" halo />}
-          {activeTool && (
-            <AgentThinking
-              variant="wave"
-              tone="primary"
-              label={`Running ${activeTool}…`}
-              className="scale-90"
-            />
-          )}
-        </div>
-
-        <div className="flex items-center gap-1">
-          {configured && status?.provider === "gateway" && status.models.length > 0 && (
-            <select
-              aria-label="Model"
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="h-6 max-w-[140px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-1.5 text-[11px] text-(--cream-dark) outline-none hover:border-(--border-light)"
-            >
-              {status.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          )}
-          {configured && (status?.provider === "direct" || status?.provider === "demo") && (
-            <button
-              type="button"
-              onClick={() => setConfigOpen((v) => !v)}
-              title={status.provider === "demo" ? "Built-in Demo (click to switch model)" : `${status.baseUrl} · ${status.model}`}
-              className="h-6 max-w-[140px] truncate rounded-md border border-(--border-pixel) bg-(--bg-card) px-2 font-mono text-[10.5px] text-(--cream-dark) transition-colors hover:border-(--border-light) hover:text-(--cream)"
-            >
-              {status.provider === "demo" ? "Demo" : status.model}
-            </button>
-          )}
-
-          {desktop && (
-            <button
-              type="button"
-              onClick={() => setConfigOpen((v) => !v)}
-              title="Model & provider settings"
-              aria-label="Model & provider settings"
-              aria-pressed={configOpen}
-              className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)"
-            >
-              <AppIcon icon={KeyIcon} className="size-3.5" />
-            </button>
-          )}
-
+  const renderThreadsList = () => (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
+        <span className="text-[12px] font-semibold text-(--cream)">Threads</span>
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={onToggleExpand}
-            title={expanded ? "Dock to side panel" : "Expand full width"}
-            aria-label={expanded ? "Dock to side panel" : "Expand full width"}
-            className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+            onClick={startNewChat}
+            title="New chat"
+            aria-label="New chat"
+            className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
           >
-            <AppIcon icon={expanded ? CollapseIcon : ExpandIcon} className="size-3.5" />
+            <RiEditBoxLine className="size-4" />
           </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close Assistant (⌘J)"
-            aria-label="Close Assistant"
-            className="flex size-6 items-center justify-center rounded-md text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-          >
-            <AppIcon icon={XIcon} className="size-3.5" />
-          </button>
+          {!expanded && (
+            <button
+              type="button"
+              onClick={() => setThreadsOpen(false)}
+              title="Close threads"
+              aria-label="Close threads"
+              className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+            >
+              <AppIcon icon={XIcon} className="size-4" />
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Inline provider config drawer */}
-      {configOpen && desktop && configured && (
-        <div className="shrink-0 border-b border-(--border-pixel) bg-(--bg-card) p-3">
-          {renderProviderForm(true)}
-        </div>
-      )}
-
-      {/* Main content */}
-      {!desktop ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
-            <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
-          </div>
-          <h3 className="mt-3 text-[13.5px] font-medium text-(--cream)">Desktop App Required</h3>
-          <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
-            CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
-          </p>
-        </div>
-      ) : !configured ? (
-        <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
-          <div className="w-full max-w-[340px] rounded-xl border border-(--border-pixel) bg-(--bg-card) p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <div className="flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                <AppIcon icon={SparkleIcon} className="size-4" />
+      <div className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+        {threads.length === 0 ? (
+          <p className="px-2 py-4 text-center text-[12px] text-(--muted)">No threads yet.</p>
+        ) : (
+          threads.map((t) => {
+            const active = t.id === activeThreadId
+            return (
+              <div
+                key={t.id}
+                onClick={() => void selectThread(t.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    void selectThread(t.id)
+                  }
+                }}
+                className={`group flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] transition-colors ${
+                  active
+                    ? "bg-(--bg-raised) font-medium text-(--cream)"
+                    : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
+                }`}
+              >
+                <RiChat3Line className="size-3.5 shrink-0 text-(--muted)" />
+                <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                <button
+                  type="button"
+                  aria-label={`Delete ${t.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void handleDeleteThread(t.id)
+                  }}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-on) hover:text-(--sev-high) group-hover:opacity-100"
+                >
+                  <RiDeleteBin6Line className="size-3.5" />
+                </button>
               </div>
-              <div>
-                <h3 className="text-[13.5px] font-medium text-(--cream)">Connect Model</h3>
-                <p className="text-[11.5px] text-(--muted)">Hermes Agent, Qwen, Gemini, or OpenUI Gateway</p>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
+      <div className="cc-agent relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+        {/* Single unified 44px header — identical in Docked & Expanded, all 28px controls */}
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-2.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {configured && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfigOpen(false)
+                  setTraceOpen(false)
+                  setThreadsOpen((v) => !v)
+                }}
+                aria-label={threadsOpen ? "Hide threads" : "Show threads"}
+                aria-pressed={threadsOpen}
+                title="Thread history"
+                className={`flex size-8 shrink-0 items-center justify-center rounded-[8px] transition-colors ${
+                  threadsOpen
+                    ? "bg-(--bg-raised) text-(--cream)"
+                    : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
+                }`}
+              >
+                <RiHistoryLine className="size-4" />
+              </button>
+            )}
+            <LogoMark className="size-4.5 shrink-0 rounded-[4px]" />
+            <span className="truncate text-[13px] font-semibold text-(--cream)">Assistant</span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {configured && (
+              <button
+                type="button"
+                onClick={startNewChat}
+                title="New chat"
+                aria-label="New chat"
+                className="flex size-8 shrink-0 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-card) hover:text-(--cream)"
+              >
+                <RiEditBoxLine className="size-4" />
+              </button>
+            )}
+
+            {configured &&
+              (status?.provider === "gateway" && status.models.length > 0 ? (
+                <select
+                  aria-label="Model"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className="h-7 max-w-[136px] truncate rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) outline-none hover:border-(--border-light)"
+                >
+                  {status.models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTraceOpen(false)
+                    setThreadsOpen(false)
+                    setConfigOpen((v) => !v)
+                  }}
+                  title={
+                    status?.provider === "demo"
+                      ? "Built-in Demo — click to switch model"
+                      : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} — click to switch`
+                  }
+                  className={`inline-flex h-7 max-w-[132px] items-center gap-1.5 rounded-[8px] border px-2 text-[11.5px] font-medium transition-colors ${
+                    configOpen
+                      ? "border-primary/50 bg-primary/10 text-(--cream)"
+                      : "border-(--border-pixel) bg-(--bg-card) text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
+                  }`}
+                >
+                  <StatusDot color="green" className="shrink-0" />
+                  <span className="truncate font-mono text-[11px]">
+                    {status?.provider === "demo" ? "Demo" : status?.model || "Model"}
+                  </span>
+                </button>
+              ))}
+
+            {desktop && (
+              <BuiButton
+                variant="quiet"
+                size="small"
+                iconOnly
+                leadingIcon={PulseIcon}
+                onClick={() => {
+                  setConfigOpen(false)
+                  setThreadsOpen(false)
+                  setTraceOpen((v) => !v)
+                }}
+                title="Trace: timings per round and tool"
+                aria-label="Trace"
+                aria-pressed={traceOpen}
+                className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+              />
+            )}
+            <BuiButton
+              variant="quiet"
+              size="small"
+              iconOnly
+              leadingIcon={expanded ? CollapseIcon : ExpandIcon}
+              onClick={onToggleExpand}
+              title={expanded ? "Dock to side panel" : "Expand full width"}
+              aria-label={expanded ? "Dock to side panel" : "Expand full width"}
+            />
+            <BuiButton
+              variant="quiet"
+              size="small"
+              iconOnly
+              leadingIcon={XIcon}
+              onClick={onClose}
+              title="Close Assistant (⌘J)"
+              aria-label="Close Assistant"
+            />
+          </div>
+        </header>
+
+        {/* Trace overlay */}
+        {traceOpen && desktop && (
+          <AssistantTrace
+            demoEvents={demoMode ? DEMO_TRACE_EVENTS : undefined}
+            onClose={() => setTraceOpen(false)}
+            className="absolute inset-x-0 top-11 bottom-0 z-30"
+          />
+        )}
+
+        {/* Model & Provider switcher overlay */}
+        {configOpen && desktop && configured && (
+          <div className="absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col overflow-hidden bg-(--bg)">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3.5">
+              <div className="flex items-center gap-2">
+                <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
+                <span className="text-[12.5px] font-semibold text-(--cream)">Model & Provider</span>
+              </div>
+              <BuiButton
+                variant="quiet"
+                size="small"
+                iconOnly
+                leadingIcon={XIcon}
+                aria-label="Close provider settings"
+                onClick={() => {
+                  setConfigError(null)
+                  setConfigOpen(false)
+                }}
+              />
+            </div>
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3.5">
+              <div className="mx-auto max-w-[440px]">{renderProviderForm(true)}</div>
+            </div>
+          </div>
+        )}
+
+        {/* Main body */}
+        {!desktop ? (
+          <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
+              <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
+            </div>
+            <h3 className="mt-3 text-[13.5px] font-semibold text-(--cream)">Desktop App Required</h3>
+            <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
+              CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
+            </p>
+          </div>
+        ) : status === null ? (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <Loader size="sm" text="Loading Assistant…" />
+          </div>
+        ) : !configured ? (
+          <div className="scroll-thin flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
+            <div className="w-full max-w-[360px] rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 shadow-(--shadow-sm)">
+              <div className="mb-3.5 flex items-center gap-2.5">
+                <LogoMark className="size-8 shrink-0 rounded-[8px]" />
+                <div className="min-w-0">
+                  <h3 className="text-[14px] font-semibold text-(--cream)">Connect Assistant</h3>
+                  <p className="text-[11.5px] text-(--muted)">Choose a local agent, cloud model, or offline demo</p>
+                </div>
+              </div>
+              {renderProviderForm(false)}
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            {/* Expanded mode: clean docked left threads sidebar */}
+            {expanded && threadsOpen && (
+              <aside className="flex w-[240px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)">
+                {renderThreadsList()}
+              </aside>
+            )}
+
+            {/* Docked mode: slide-over threads drawer */}
+            {!expanded && threadsOpen && (
+              <>
+                <div
+                  onClick={() => setThreadsOpen(false)}
+                  className="absolute inset-0 z-20 bg-black/35 backdrop-blur-[1px]"
+                />
+                <aside className="absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-(--border-pixel) bg-(--bg-deep) shadow-(--shadow-lg)">
+                  {renderThreadsList()}
+                </aside>
+              </>
+            )}
+
+            {/* conversation stage */}
+            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div
+                  ref={scrollRef}
+                  onWheel={(e) => {
+                    if (e.deltaY < 0) setFollows(false)
+                  }}
+                  onScroll={(e) => {
+                    const el = e.currentTarget
+                    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+                    setFollows(fromBottom <= 36)
+                    setOverflows(fromBottom > 36)
+                    syncActiveFromScroll(el)
+                  }}
+                  role="log"
+                  aria-label="Agent conversation"
+                  className={`scroll-thin min-h-0 flex-1 overflow-y-auto px-3.5 py-4 ${
+                    !follows && overflows ? "cc-chat-has-more" : ""
+                  }`}
+                >
+                  {turns.length === 0 ? (
+                    <div className="mx-auto flex h-full max-w-[540px] flex-col items-center justify-center py-6 text-center">
+                      <LogoMark className="size-10 rounded-[10px] shadow-sm" />
+                      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-(--cream)">
+                        {projectName}
+                      </h2>
+                      <p className="mt-1 max-w-[320px] text-[12.5px] leading-relaxed text-(--muted)">
+                        Explore architecture, call graphs, complexity hubs, and files with live interactive UI.
+                      </p>
+
+                      <div className="mt-5 grid w-full max-w-[380px] grid-cols-2 gap-1.5">
+                        {STARTERS.map((s) => (
+                          <button
+                            key={s.label}
+                            type="button"
+                            onClick={() => void sendMessage(s.prompt)}
+                            className="flex items-center gap-1.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-2.5 py-2 text-left text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) hover:text-(--cream)"
+                          >
+                            <RiSparkling2Line className="size-3.5 shrink-0 text-primary" />
+                            <span className="truncate">{s.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className={`mx-auto flex flex-col gap-4 ${
+                        expanded ? "max-w-[740px]" : "w-full"
+                      }`}
+                    >
+                      {turns.map((turn, idx) => (
+                        <div
+                          key={turn.id}
+                          ref={(el) => {
+                            if (el) turnRefs.current.set(turn.id, el)
+                            else turnRefs.current.delete(turn.id)
+                          }}
+                        >
+                          <AgentTurn
+                            turn={turn}
+                            latest={idx === turns.length - 1}
+                            onAction={handleAction}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* right-edge scroll bookmarks */}
+                {turns.length > 1 && (
+                  <nav className="cc-bookmarks" aria-label="Scroll bookmarks">
+                    {turns.map((t, i) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => jumpToTurn(i)}
+                        title={t.question}
+                        aria-label={`Jump to message ${i + 1}`}
+                        aria-current={i === activeIndex ? "true" : undefined}
+                        className={`cc-bookmark${i === activeIndex ? " is-active" : ""}`}
+                      />
+                    ))}
+                  </nav>
+                )}
+
+                {/* Floating scroll-to-bottom pill */}
+                {!follows && overflows && turns.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Scroll to bottom"
+                    title="Scroll to bottom"
+                    onClick={() => {
+                      const el = scrollRef.current
+                      if (el) {
+                        el.scrollTop = el.scrollHeight
+                        syncActiveFromScroll(el)
+                      }
+                      setFollows(true)
+                      setOverflows(false)
+                    }}
+                    className="absolute bottom-3 left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-(--border-light) bg-(--bg-card) text-(--cream) shadow-(--shadow-lg) transition-colors hover:bg-(--bg-raised)"
+                  >
+                    <RiArrowDownLine className="size-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* composer dock */}
+              <div className="shrink-0 border-t border-(--border-pixel) bg-(--bg) p-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void sendMessage(input)
+                  }}
+                  className={`mx-auto flex items-end gap-2 rounded-[12px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 transition-colors focus-within:border-(--border-light) ${
+                    expanded ? "max-w-[740px]" : "w-full"
+                  }`}
+                >
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault()
+                        void sendMessage(input)
+                      }
+                    }}
+                    placeholder={`Ask about ${projectName}…`}
+                    aria-label="Message Assistant"
+                    className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent text-[13px] leading-[1.5] text-(--cream) outline-none placeholder:text-(--muted)"
+                  />
+                  {busy ? (
+                    <button
+                      type="button"
+                      onClick={stopActiveRun}
+                      title="Stop generating"
+                      aria-label="Stop generating"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-white transition-opacity hover:opacity-90"
+                    >
+                      <RiStopFill className="size-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      title="Send message"
+                      aria-label="Send message"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-(--cream) text-(--bg) transition-opacity hover:opacity-90 disabled:opacity-30"
+                    >
+                      <RiArrowUpLine className="size-4" />
+                    </button>
+                  )}
+                </form>
               </div>
             </div>
-            {renderProviderForm(false)}
           </div>
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <AgentInterface
-            key={`${projectId ?? "none"}-${status?.provider}-${status?.model}`}
-            llm={llm}
-            storage={storage}
-            componentLibrary={library}
-            onAction={handleAction}
-            theme={openuiTheme}
-            agentName={`CodeCity · ${projectName}`}
-            starters={STARTERS}
-            starterVariant="short"
-          >
-            <AgentInterface.Welcome
-              title={projectName}
-              description="Explore architecture, call graphs, complexity hubs, and files with live interactive UI."
-            />
-          </AgentInterface>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </ThemeProvider>
   )
 }

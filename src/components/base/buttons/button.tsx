@@ -12,7 +12,7 @@ import { directionalIconClass } from "@/utils/directional-icon";
  * Figma source: Board UI → Buttons (node 3656:13819).
  *
  * Variant matrix from Figma:
- *   Type     = Primary | Secondary | Ghost | Danger
+ *   Type     = Primary | Secondary | Ghost | Danger  (+ Quiet: neutral toolbar button, not in Figma)
  *   Size     = Medium  | Small | Xs
  *   State    = Default | Hover | Active | Disabled        (CSS pseudo)
  *   OnlyIcon = false   | true
@@ -44,7 +44,7 @@ import { directionalIconClass } from "@/utils/directional-icon";
  * `variant` to avoid the clash.
  */
 
-type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "quiet" | "danger";
 type ButtonSize = "medium" | "small" | "xs";
 
 type IconComponent = ComponentType<{
@@ -132,6 +132,14 @@ const styles = sortCx({
       "active:bg-background-primary-active active:border-border-button-active",
       "disabled:bg-background-primary-disabled disabled:border-border-button-default disabled:text-text-tertiary disabled:shadow-none",
       "aria-disabled:bg-background-primary-disabled aria-disabled:border-border-button-default aria-disabled:text-text-tertiary aria-disabled:shadow-none",
+    ].join(" "),
+    // Neutral toolbar button: no fill until hover or pressed. Ghost is accent-tinted, which is
+    // too loud for a row of header icons.
+    quiet: [
+      "bg-transparent text-text-secondary",
+      "hover:bg-background-secondary-default hover:text-text-primary active:bg-background-tertiary-default",
+      "aria-pressed:text-text-primary aria-[current=page]:text-text-primary",
+      "disabled:text-text-tertiary disabled:opacity-60",
     ].join(" "),
     ghost: [
       "bg-button-ghost-background text-button-ghost-foreground",

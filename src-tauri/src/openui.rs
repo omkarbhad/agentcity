@@ -1,3 +1,4 @@
+use crate::openui_trace as trace;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +14,9 @@ use crate::files;
 const GATEWAY_CHAT_URL: &str = "https://api.thesys.dev/v1/chat/completions";
 const OPENUI_SYSTEM_PROMPT: &str = include_str!("openui_system_prompt.txt");
 const OPENUI_DIRECT_SYSTEM_PROMPT: &str = include_str!("openui_direct_system_prompt.txt");
-const MAX_TOOL_ROUNDS: usize = 6;
+const MAX_TOOL_ROUNDS: usize = 3;
+/// Old tool outputs are replayed on every later turn; keep only enough to stay coherent.
+const HISTORY_TOOL_RESULT_CHARS: usize = 700;
 const MAX_SOURCE_LINES: usize = 200;
 
 pub const SETTING_PROVIDER: &str = "openui_provider";
@@ -143,17 +146,122 @@ fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) ->
         .collect::<Vec<_>>()
         .join(", ");
 
+    // Top-level folder map: lets the model pick paths directly instead of spending rounds on list_files.
+    let mut top: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    let mut root_files: Vec<&str> = Vec::new();
+    for f in &snap.files {
+        match f.path.split_once('/') {
+            Some((dir, _)) => *top.entry(dir).or_default() += 1,
+            None => root_files.push(f.path.as_str()),
+        }
+    }
+    let mut top_sorted: Vec<(&str, usize)> = top.into_iter().collect();
+    top_sorted.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let folder_map = top_sorted
+        .iter()
+        .take(16)
+        .map(|(d, c)| format!("{d}/ ({c})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    root_files.truncate(12);
+
+    let entry_points = snap
+        .network
+        .entry_points
+        .iter()
+        .take(6)
+        .map(|e| e.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let mut by_complexity: Vec<_> = snap.files.iter().collect();
+    by_complexity.sort_by_key(|a| std::cmp::Reverse(a.complexity));
+    let top_complex = by_complexity
+        .iter()
+        .take(6)
+        .map(|f| format!("{} (cx:{}, {} LOC)", f.path, f.complexity, f.lines))
+        .collect::<Vec<_>>()
+        .join(", ");
+
     format!(
-        "\n\n---\nActive CodeCity Project: {project_name}\nStats: {} files, {} lines, {} functions, {} districts.\nTop districts: {district_list}\nTop hubs: {top_hubs}\nUse the codebase tools (overview, explain, find_callers, find_callees, find_path, hubs, get_source) to inspect details on demand.",
+        "\n\n---\nActive CodeCity Project: {project_name}\nStats: {} files, {} lines, {} functions, {} districts.\nTop districts: {district_list}\nFolders: {folder_map}\nRoot files: {}\nEntry points: {}\nTop hubs (fan-in): {top_hubs}\nTop complexity: {top_complex}\n\nTool policy (speed matters, each model round costs ~1.5s):\n- The map above is already known; do not call `overview` or `hubs` just to repeat it.\n- Call ALL independent tools together in ONE round (parallel tool calls), then answer. You get at most 3 tool rounds, then must answer.\n- Unsure of a path? Use `search` (names/symbols) or `list_files` (folders) once, not guesses. Use `grep` for text in source.\n- `get_source` and `grep` only work for local/cloned repos; if they fail, use `explain` instead of retrying.\n- Never repeat a call with the same arguments.",
         snap.stats.total_files,
         snap.stats.total_lines,
         snap.stats.total_functions,
         snap.districts.len(),
+        root_files.join(", "),
+        if entry_points.is_empty() { "none detected".to_string() } else { entry_points },
     )
+}
+
+/// Drop bulk from earlier turns: long tool outputs are truncated so the prompt does not grow with every question.
+fn compact_history(history: Vec<Value>) -> Vec<Value> {
+    history
+        .into_iter()
+        .map(|mut m| {
+            if m.get("role").and_then(|r| r.as_str()) == Some("tool") {
+                if let Some(c) = m.get("content").and_then(|c| c.as_str()) {
+                    if c.chars().count() > HISTORY_TOOL_RESULT_CHARS {
+                        let cut: String = c.chars().take(HISTORY_TOOL_RESULT_CHARS).collect();
+                        m["content"] = Value::String(format!("{cut}…[truncated]"));
+                    }
+                }
+            }
+            m
+        })
+        .collect()
 }
 
 fn tool_declarations() -> Value {
     json!([
+        {
+            "type": "function",
+            "function": {
+                "name": "search",
+                "description": "Find files by path fragment or by function/class/type name. Use this first when you do not know the exact path.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Path fragment or symbol name (case-insensitive)." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 30 }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_files",
+                "description": "List the immediate children (folders with file counts, files with line counts) under a repository directory. Empty dir = repository root.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "dir": { "type": "string", "description": "Repository-relative directory, e.g. \"src/lib\"." }
+                    },
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "grep",
+                "description": "Regex search over file contents (local or cloned repositories only). Returns path:line matches.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": { "type": "string", "description": "Rust-regex pattern." },
+                        "dir": { "type": "string", "description": "Optional repository-relative directory to limit the search." },
+                        "ignore_case": { "type": "boolean" },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 60 }
+                    },
+                    "required": ["pattern"],
+                    "additionalProperties": false
+                }
+            }
+        },
         {
             "type": "function",
             "function": {
@@ -273,6 +381,28 @@ fn find_file<'a>(snap: &'a CitySnapshot, query: &str) -> Option<&'a codecity_cor
         .or_else(|| snap.files.iter().find(|f| f.path.ends_with(trimmed)))
 }
 
+/// "File not found" with the closest paths, so the model corrects itself in one step instead of guessing.
+fn not_found(snap: &CitySnapshot, query: &str) -> Value {
+    let q = query.trim().trim_start_matches("./").to_lowercase();
+    let base = q.rsplit('/').next().unwrap_or(&q).to_string();
+    let mut hits: Vec<&str> = snap
+        .files
+        .iter()
+        .filter(|f| {
+            let p = f.path.to_lowercase();
+            !base.is_empty() && (p.contains(&base) || base.contains(p.rsplit('/').next().unwrap_or("")))
+        })
+        .map(|f| f.path.as_str())
+        .take(6)
+        .collect();
+    hits.dedup();
+    json!({
+        "error": format!("File not found in snapshot: {query}"),
+        "didYouMean": hits,
+        "hint": "Use the `search` or `list_files` tool to find the exact path.",
+    })
+}
+
 fn run_tool(
     name: &str,
     args_str: &str,
@@ -341,7 +471,7 @@ fn run_tool(
                     "importedBy": f.imported_by.iter().take(30).collect::<Vec<_>>(),
                     "externalImports": f.external_imports.iter().take(25).collect::<Vec<_>>(),
                 }),
-                None => json!({ "error": format!("File not found in snapshot: {path}") }),
+                None => not_found(snap, path),
             }
         }
         "find_callers" => {
@@ -355,7 +485,7 @@ fn run_tool(
                     "callerCount": f.imported_by.len(),
                     "callers": f.imported_by.iter().take(50).collect::<Vec<_>>(),
                 }),
-                None => json!({ "error": format!("File not found: {path}") }),
+                None => not_found(snap, path),
             }
         }
         "find_callees" => {
@@ -369,7 +499,7 @@ fn run_tool(
                     "internalImports": f.imports.iter().take(50).collect::<Vec<_>>(),
                     "externalImports": f.external_imports.iter().take(50).collect::<Vec<_>>(),
                 }),
-                None => json!({ "error": format!("File not found: {path}") }),
+                None => not_found(snap, path),
             }
         }
         "find_path" => {
@@ -454,6 +584,136 @@ fn run_tool(
                 })
                 .collect();
             json!({ "sortBy": sort_by, "files": items })
+        }
+        "search" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
+            if q.is_empty() {
+                return json!({ "error": "query is required" }).to_string();
+            }
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(15).clamp(1, 30) as usize;
+            let mut scored: Vec<(u32, Value)> = Vec::new();
+            for f in &snap.files {
+                let mut score = 0u32;
+                let path_l = f.path.to_lowercase();
+                if path_l.rsplit('/').next().map(|n| n == q).unwrap_or(false) {
+                    score += 6;
+                } else if path_l.contains(&q) {
+                    score += 3;
+                }
+                let mut symbols: Vec<String> = Vec::new();
+                for sym in f
+                    .functions
+                    .iter()
+                    .map(|x| x.name.as_str())
+                    .chain(f.classes.iter().map(|x| x.name.as_str()))
+                    .chain(f.types.iter().map(|x| x.name.as_str()))
+                {
+                    if sym.to_lowercase().contains(&q) {
+                        score += 2;
+                        if symbols.len() < 5 {
+                            symbols.push(sym.to_string());
+                        }
+                    }
+                }
+                if score > 0 {
+                    scored.push((
+                        score,
+                        json!({ "path": f.path, "district": f.district, "lines": f.lines, "symbols": symbols }),
+                    ));
+                }
+            }
+            scored.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
+            let total = scored.len();
+            json!({
+                "query": q,
+                "totalMatches": total,
+                "matches": scored.into_iter().take(limit).map(|(_, v)| v).collect::<Vec<_>>(),
+            })
+        }
+        "list_files" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let dir = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim().trim_matches('/').to_string();
+            let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+            let mut folders: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            let mut files: Vec<Value> = Vec::new();
+            for f in &snap.files {
+                let Some(rest) = f.path.strip_prefix(prefix.as_str()) else { continue };
+                match rest.split_once('/') {
+                    Some((folder, _)) => *folders.entry(folder.to_string()).or_default() += 1,
+                    None => files.push(json!({ "name": rest, "lines": f.lines, "complexity": f.complexity })),
+                }
+            }
+            if folders.is_empty() && files.is_empty() {
+                return json!({ "error": format!("No files under: {dir}"), "hint": "Call list_files with an empty dir for the repository root." }).to_string();
+            }
+            files.truncate(80);
+            json!({
+                "dir": dir,
+                "folders": folders.iter().map(|(n, c)| json!({ "name": n, "files": c })).collect::<Vec<_>>(),
+                "files": files,
+            })
+        }
+        "grep" => {
+            let Some(root) = repo_root else {
+                return json!({ "error": "grep is only available for local or cloned repositories. Use `search` instead." }).to_string();
+            };
+            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+            if pattern.is_empty() {
+                return json!({ "error": "pattern is required" }).to_string();
+            }
+            let ignore_case = args.get("ignore_case").and_then(|v| v.as_bool()).unwrap_or(true);
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(30).clamp(1, 60) as usize;
+            let re = match regex::RegexBuilder::new(pattern).case_insensitive(ignore_case).size_limit(1 << 20).build() {
+                Ok(r) => r,
+                Err(e) => return json!({ "error": format!("Invalid regex: {e}") }).to_string(),
+            };
+            let sub = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim().trim_matches('/');
+            let start = if sub.is_empty() {
+                root.to_path_buf()
+            } else {
+                match files::resolve_readable_in_root(root, sub) {
+                    Ok(p) => p,
+                    Err(e) => return json!({ "error": e }).to_string(),
+                }
+            };
+            let mut matches: Vec<Value> = Vec::new();
+            let mut scanned = 0usize;
+            let mut truncated = false;
+            'walk: for entry in ignore::WalkBuilder::new(&start).max_filesize(Some(1_000_000)).build().flatten() {
+                if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+                if rel.split('/').any(|c| c == ".git" || c == ".env" || c.starts_with(".env.")) {
+                    continue;
+                }
+                scanned += 1;
+                if scanned > 6000 {
+                    truncated = true;
+                    break;
+                }
+                let Ok(text) = std::fs::read_to_string(path) else { continue };
+                for (i, line) in text.lines().enumerate() {
+                    if re.is_match(line) {
+                        matches.push(json!({
+                            "path": rel,
+                            "line": i + 1,
+                            "text": line.trim().chars().take(180).collect::<String>(),
+                        }));
+                        if matches.len() >= limit {
+                            truncated = true;
+                            break 'walk;
+                        }
+                    }
+                }
+            }
+            json!({ "pattern": pattern, "matches": matches, "scannedFiles": scanned, "truncated": truncated })
         }
         "get_source" => {
             let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
@@ -794,6 +1054,37 @@ fn build_demo_openui_response(
     format!("root = Stack([{}])\n{}", children.join(", "), lines.join("\n"))
 }
 
+/// Keys owned by the local Hermes/Talos install, used when none is saved in the app:
+/// - gateway on 127.0.0.1:8642 -> `API_SERVER_KEY` in ~/.hermes/.env
+/// - the Qwen cloud endpoint Talos itself runs on -> `model.api_key` in ~/.hermes/config.yaml
+pub fn hermes_env_key(base_url: &str) -> Option<String> {
+    let home = std::path::PathBuf::from(std::env::var("HOME").ok()?);
+    let unquote = |v: &str| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+    if is_localhost_url(base_url) && base_url.contains(":8642") {
+        return std::fs::read_to_string(home.join(".hermes/.env")).ok()?.lines().find_map(|l| {
+            let v = unquote(l.trim().strip_prefix("API_SERVER_KEY=")?);
+            (!v.is_empty()).then_some(v)
+        });
+    }
+    let host = reqwest::Url::parse(base_url.trim()).ok()?.host_str()?.to_ascii_lowercase();
+    let cfg = std::fs::read_to_string(home.join(".hermes/config.yaml")).ok()?;
+    let mut cfg_host = None;
+    for line in cfg.lines() {
+        let t = line.trim();
+        if let Some(u) = t.strip_prefix("base_url:") {
+            cfg_host = reqwest::Url::parse(&unquote(u)).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+        } else if let Some(k) = t.strip_prefix("api_key:") {
+            if cfg_host.as_deref() == Some(host.as_str()) {
+                let k = unquote(k);
+                if !k.is_empty() {
+                    return Some(k);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Vec<String>, String> {
     let _ = validate_base_url(base_url)?;
     let trimmed = base_url.trim().trim_end_matches('/');
@@ -942,8 +1233,10 @@ pub fn spawn_chat_stream(
             .filter(|s| !s.is_empty())
             .unwrap_or(saved_model.as_str())
             .to_string();
-        let api_key = db
-            .direct_api_key(&base_url)
+        // The container's key in ~/.hermes/.env is authoritative for the local gateway;
+        // a stale saved key must not shadow it.
+        let api_key = hermes_env_key(&base_url)
+            .or_else(|| db.direct_api_key(&base_url))
             .map(|k| sanitize_api_key(&k))
             .filter(|k| !k.is_empty());
         if api_key.is_none() && !is_localhost_url(&base_url) {
@@ -996,20 +1289,59 @@ pub fn spawn_chat_stream(
 
         let mut conversation: Vec<Value> = Vec::with_capacity(history.len() + 2);
         conversation.push(json!({ "role": "system", "content": system_prompt }));
+        let history = compact_history(history);
+        let history_chars: usize = history.iter().map(|m| m.to_string().len()).sum();
+        let history_len = history.len();
+        let turn_started = std::time::Instant::now();
+        trace::record(
+            &app_handle,
+            &request_id,
+            "turn_start",
+            &model_id,
+            None,
+            json!({
+                "endpoint": redact_url_for_error(&endpoint_url),
+                "systemChars": system_prompt.len(),
+                "historyMessages": history_len,
+                "historyChars": history_chars,
+            }),
+        );
         conversation.extend(history);
         conversation.push(user_message.clone());
 
         let mut turn_messages: Vec<Value> = vec![user_message];
         let mut completed_ok = false;
 
-        'rounds: for _round in 0..MAX_TOOL_ROUNDS {
+        // One extra round past the tool budget: tools are withheld so the model must answer
+        // with what it has (models like qwen3.8-flash otherwise keep calling tools forever).
+        'rounds: for round in 0..=MAX_TOOL_ROUNDS {
+            let final_round = round == MAX_TOOL_ROUNDS;
+            if final_round {
+                conversation.push(json!({
+                    "role": "user",
+                    "content": "Tool budget used up. Answer the original question now using the tool results above. Do not call more tools.",
+                }));
+            }
             let mut body = json!({
                 "model": model_id,
                 "messages": conversation,
                 "stream": true,
             });
+            if is_direct {
+                body["stream_options"] = json!({ "include_usage": true });
+                // Qwen's hidden "thinking" adds many seconds per round and is never shown; the
+                // agent loop is faster and just as accurate without it.
+                if endpoint_url.contains("qwencloudapi.com") || endpoint_url.contains("dashscope") {
+                    body["enable_thinking"] = json!(false);
+                }
+            }
             if send_tools {
                 body["tools"] = tools.clone();
+                // Final round: keep the declarations (the history references them) but forbid
+                // calls. Qwen still emits tool calls when `tools` is simply omitted.
+                if final_round {
+                    body["tool_choice"] = json!("none");
+                }
             }
 
             let mut req = client
@@ -1019,10 +1351,13 @@ pub fn spawn_chat_stream(
             if let Some(ref key) = api_key_opt {
                 req = req.bearer_auth(key);
             }
+            let round_started = std::time::Instant::now();
+            let request_chars = body.to_string().len();
             let send_fut = req.send();
 
             let resp = tokio::select! {
                 _ = &mut cancel_rx => {
+                    eprintln!("[openui] cancelled by client before response");
                     break 'rounds;
                 }
                 res = send_fut => match res {
@@ -1046,6 +1381,14 @@ pub fn spawn_chat_stream(
                     send_tools = false;
                     continue 'rounds;
                 }
+                trace::record(
+                    &app_handle,
+                    &request_id,
+                    "error",
+                    &format!("HTTP {status}"),
+                    Some(round_started.elapsed().as_millis() as u64),
+                    json!({ "body": raw.chars().take(500).collect::<String>() }),
+                );
                 let (err_type, err_msg) = parse_gateway_error(&raw, status);
                 let _ = app_handle.emit(
                     &event_name,
@@ -1058,6 +1401,10 @@ pub fn spawn_chat_stream(
                 break 'rounds;
             }
 
+            let ttfb_ms = round_started.elapsed().as_millis() as u64;
+            let mut first_token_ms: Option<u64> = None;
+            let mut reasoning_chars = 0usize;
+            let mut usage: Option<Value> = None;
             let mut resp = resp;
             let mut raw_buf: Vec<u8> = Vec::new();
             const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
@@ -1068,6 +1415,7 @@ pub fn spawn_chat_stream(
             loop {
                 let next_chunk = tokio::select! {
                     _ = &mut cancel_rx => {
+                        eprintln!("[openui] cancelled by client mid-stream");
                         cancelled = true;
                         break;
                     }
@@ -1167,12 +1515,25 @@ pub fn spawn_chat_stream(
                         break;
                     }
 
+                    if let Some(u) = parsed.get("usage").filter(|u| !u.is_null()) {
+                        usage = Some(u.clone());
+                    }
+
                     if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
                         let finish_reason = choice
                             .get("finish_reason")
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
                         if let Some(delta) = choice.get("delta") {
+                            if let Some(t) = delta.get("reasoning_content").and_then(|v| v.as_str()) {
+                                reasoning_chars += t.len();
+                            }
+                            let has_payload = delta.get("content").and_then(|v| v.as_str()).map(|t| !t.is_empty()).unwrap_or(false)
+                                || delta.get("reasoning_content").and_then(|v| v.as_str()).map(|t| !t.is_empty()).unwrap_or(false)
+                                || delta.get("tool_calls").is_some();
+                            if has_payload && first_token_ms.is_none() {
+                                first_token_ms = Some(round_started.elapsed().as_millis() as u64);
+                            }
                             if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
                                 assistant_content.push_str(text);
                                 let _ = app_handle.emit(
@@ -1214,11 +1575,39 @@ pub fn spawn_chat_stream(
                 }
             }
 
+            trace::record(
+                &app_handle,
+                &request_id,
+                "round",
+                &format!("round {}", round + 1),
+                Some(round_started.elapsed().as_millis() as u64),
+                json!({
+                    "requestChars": request_chars,
+                    "ttfbMs": ttfb_ms,
+                    "firstTokenMs": first_token_ms,
+                    "contentChars": assistant_content.len(),
+                    "reasoningChars": reasoning_chars,
+                    "toolCalls": tool_calls_map.len(),
+                    "toolsSent": send_tools,
+                    "cancelled": cancelled,
+                    "usage": usage,
+                }),
+            );
             if cancelled {
                 break 'rounds;
             }
 
-            if tool_calls_map.is_empty() {
+            if final_round && assistant_content.trim().is_empty() {
+                let _ = app_handle.emit(
+                    &event_name,
+                    json!({
+                        "kind": "error",
+                        "message": "The model used its whole tool budget without writing an answer. Try a narrower question.",
+                    }),
+                );
+                break 'rounds;
+            }
+            if tool_calls_map.is_empty() || final_round {
                 let final_msg = json!({
                     "role": "assistant",
                     "content": assistant_content,
@@ -1257,13 +1646,39 @@ pub fn spawn_chat_stream(
             for (_, tc) in ordered {
                 let _ = app_handle.emit(
                     &event_name,
-                    json!({ "kind": "tool", "name": tc.name }),
+                    json!({
+                        "kind": "tool_start",
+                        "id": tc.id,
+                        "name": tc.name,
+                        "arguments": tc.arguments,
+                    }),
                 );
+                let tool_started = std::time::Instant::now();
                 let output = run_tool(
                     &tc.name,
                     &tc.arguments,
                     snapshot.as_ref(),
                     repo_root.as_deref(),
+                );
+                let failed = output.starts_with("{\"error\"");
+                trace::record(
+                    &app_handle,
+                    &request_id,
+                    "tool",
+                    &tc.name,
+                    Some(tool_started.elapsed().as_millis() as u64),
+                    json!({ "args": tc.arguments, "outputBytes": output.len(), "error": failed }),
+                );
+                // The timeline only needs a readable preview; the model still gets the full output.
+                let preview: String = output.chars().take(4000).collect();
+                let _ = app_handle.emit(
+                    &event_name,
+                    json!({
+                        "kind": "tool_result",
+                        "id": tc.id,
+                        "name": tc.name,
+                        "content": preview,
+                    }),
                 );
                 let tool_msg = json!({
                     "role": "tool",
@@ -1281,6 +1696,14 @@ pub fn spawn_chat_stream(
             }
         }
 
+        trace::record(
+            &app_handle,
+            &request_id,
+            "turn_end",
+            if completed_ok { "ok" } else { "failed" },
+            Some(turn_started.elapsed().as_millis() as u64),
+            json!({ "completedOk": completed_ok }),
+        );
         streams.remove(&request_id);
         let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
     });

@@ -606,3 +606,21 @@ export async function cancelOpenUiChat(requestId: string): Promise<{ cancelled: 
   )
 }
 
+
+export interface OpenUiTraceEvent {
+  seq: number
+  tsMs: number
+  requestId: string
+  kind: "turn_start" | "round" | "tool" | "turn_end" | "error"
+  name: string
+  durMs: number | null
+  detail: Record<string, unknown>
+}
+
+export async function getOpenUiTrace(): Promise<OpenUiTraceEvent[]> {
+  return rpc<OpenUiTraceEvent[]>("openui.trace", {}).catch(emptyWhenBackendUnavailable([] as OpenUiTraceEvent[]))
+}
+
+export async function clearOpenUiTrace(): Promise<void> {
+  await rpc("openui.trace.clear", {}).catch(emptyWhenBackendUnavailable(undefined))
+}

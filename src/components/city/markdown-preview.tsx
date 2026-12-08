@@ -342,12 +342,26 @@ function DefaultMarkdownPrompt() {
 }
 
 /** Rendered Markdown/MDX, sanitized (see the rehype plugins). */
-export function MarkdownPreview({ source, mdx = false }: { source: string; mdx?: boolean }) {
+export function MarkdownPreview({
+  source,
+  mdx = false,
+  compact = false,
+}: {
+  source: string
+  mdx?: boolean
+  compact?: boolean
+}) {
   const prepared = useMemo(() => prepareMarkdownPreview(source, mdx ? "mdx" : "markdown"), [source, mdx])
   return (
-    <article className="mx-auto max-w-[720px] px-10 py-10 font-[family-name:var(--font-reading)]">
-      <DefaultMarkdownPrompt />
-      {mdx && (
+    <article
+      className={
+        compact
+          ? "cc-agent-md min-w-0 font-sans text-[13px] leading-[1.6] text-(--cream)"
+          : "mx-auto max-w-[720px] px-10 py-10 font-[family-name:var(--font-reading)]"
+      }
+    >
+      {!compact && <DefaultMarkdownPrompt />}
+      {!compact && mdx && (
         <div className="mb-6 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3.5 py-2 text-[12.5px] text-(--muted)">
           MDX preview shows imports, exports and custom components as inline code.
         </div>

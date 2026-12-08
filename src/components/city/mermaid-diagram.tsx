@@ -209,9 +209,20 @@ export function MermaidDiagram({ code, variant = "inline", className }: MermaidD
 
   // Render Mermaid SVG via data URI inside <img> so scripts never execute and
   // diagram <style> rules can never leak into the host Tauri DOM.
+  // Replace width="100%" on the root <svg> with explicit viewBox pixel dimensions
+  // so <img> always has valid intrinsic sizing inside shrink-to-fit containers.
   const svgDataUrl = useMemo(() => {
     if (!svg) return null
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+    const vb = svg.match(/viewBox=["'][\d.\-e]+\s+[\d.\-e]+\s+([\d.]+)\s+([\d.]+)["']/i)
+    const normalized = vb
+      ? svg.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+          const cleaned = attrs
+            .replace(/\swidth=["'][^"']*["']/i, "")
+            .replace(/\sheight=["'][^"']*["']/i, "")
+          return `<svg${cleaned} width="${Math.ceil(Number(vb[1]))}" height="${Math.ceil(Number(vb[2]))}">`
+        })
+      : svg
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`
   }, [svg])
 
   const handlePointerDown = useCallback(

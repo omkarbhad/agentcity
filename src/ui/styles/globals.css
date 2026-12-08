@@ -516,29 +516,60 @@
   font-size: inherit;
 }
 
-/* ── Scoped OpenUI AgentInterface overrides for CodeCity side panel ── */
+/* ── Scoped OpenUI AgentInterface overrides for CodeCity Assistant ── */
 .cc-openui-shell .openui-agent-container {
+  position: relative;
+  overflow: hidden;
   height: 100%;
   width: 100%;
   min-width: 0;
   background: var(--bg);
 }
-.cc-openui-docked .openui-agent-container {
+.cc-openui-docked .openui-agent-container,
+.cc-openui-expanded .openui-agent-container {
   padding: 0 !important;
   gap: 0 !important;
 }
-.cc-openui-docked .openui-agent-sidebar-container {
+.cc-openui-shell .openui-agent-sidebar-container {
+  background: var(--bg-deep) !important;
+  border-right: 1px solid var(--border-pixel) !important;
+}
+.cc-openui-shell .openui-agent-container--mobile .openui-agent-sidebar-container {
+  transition: left 180ms ease-out !important;
+}
+.cc-openui-shell .openui-agent-container--mobile .openui-agent-sidebar-container--collapsed {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  border-right: none !important;
+}
+.cc-openui-shell .openui-agent-sidebar-header:not(.openui-agent-sidebar-header--collapsed) {
+  height: 44px !important;
+  min-height: 44px !important;
+  padding: 0 10px 0 12px !important;
+  border-bottom: 1px solid var(--border-pixel);
+}
+.cc-openui-shell .openui-agent-sidebar-header--collapsed {
+  height: 44px !important;
+  min-height: 44px !important;
+  border-bottom: 1px solid var(--border-pixel);
+}
+.cc-openui-shell .openui-agent-sidebar-header__agent-name {
+  font: 600 13px/1.3 var(--font-sans) !important;
+  color: var(--cream) !important;
+}
+.cc-openui-shell .openui-agent-sidebar-container--collapsed .openui-agent-sidebar-header__agent-name {
   display: none !important;
 }
-.cc-openui-docked .openui-agent-thread-container,
-.cc-openui-docked .openui-agent-main-container,
-.cc-openui-docked .openui-agent-content-container {
+.cc-openui-shell .openui-agent-thread-container,
+.cc-openui-shell .openui-agent-main-container,
+.cc-openui-shell .openui-agent-content-container {
   min-width: 0 !important;
   width: 100% !important;
   max-width: 100% !important;
   border-radius: 0 !important;
   border: none !important;
   box-shadow: none !important;
+  background: var(--bg) !important;
 }
 .cc-openui-docked .openui-agent-welcome-screen {
   padding-inline: 16px !important;
@@ -549,7 +580,644 @@
 .cc-openui-docked .openui-agent-welcome-glow {
   max-width: 100% !important;
 }
-.cc-openui-docked .openui-agent-welcome-screen__desktop-starters {
+.cc-openui-shell .openui-agent-conversation-starter__carousel-content {
+  display: flex !important;
   flex-wrap: wrap !important;
   justify-content: center !important;
+  gap: 6px !important;
+}
+.cc-openui-docked .openui-agent-conversation-starter {
+  padding: 0 12px 8px !important;
+}
+.cc-openui-docked .openui-agent-conversation-starter-item-short {
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+  border-radius: 9px !important;
+}
+/* Keep OpenUI dev inspect widget from covering the docked composer send button */
+.openui-inspect-trigger,
+[aria-label="Open OpenUI Inspect"] {
+  display: none !important;
+}
+
+/* ── CodeCity type ramp for the Assistant (OpenUI defaults to 16px body / 32px headings) ── */
+.cc-openui-shell {
+  --openui-text-body-lg: 400 13.5px/1.55 var(--font-sans);
+  --openui-text-body-default: 400 13px/1.55 var(--font-sans);
+  --openui-text-body-sm: 400 12.5px/1.5 var(--font-sans);
+  --openui-text-body-xs: 400 11.5px/1.45 var(--font-sans);
+  --openui-text-body-lg-heavy: 560 13.5px/1.55 var(--font-sans);
+  --openui-text-body-default-heavy: 560 13px/1.55 var(--font-sans);
+  --openui-text-body-sm-heavy: 560 12.5px/1.5 var(--font-sans);
+  --openui-text-body-xs-heavy: 560 11.5px/1.45 var(--font-sans);
+  --openui-text-label-default: 400 12.5px/1.3 var(--font-sans);
+  --openui-text-label-default-heavy: 560 12.5px/1.3 var(--font-sans);
+  --openui-text-label-sm: 400 12px/1.3 var(--font-sans);
+  --openui-text-label-sm-heavy: 560 12px/1.3 var(--font-sans);
+  --openui-text-label-xs: 400 11px/1.3 var(--font-sans);
+  --openui-text-label-xs-heavy: 560 11px/1.3 var(--font-sans);
+  --openui-text-heading-xl: 600 20px/1.2 var(--font-sans);
+  --openui-text-heading-lg: 600 18px/1.2 var(--font-sans);
+  --openui-text-heading-md: 600 16px/1.25 var(--font-sans);
+  --openui-text-heading-sm: 600 14px/1.3 var(--font-sans);
+  --openui-text-heading-xs: 600 13px/1.3 var(--font-sans);
+  --openui-text-code-default: 400 12px/1.55 var(--font-mono);
+  --openui-text-code-sm: 400 11.5px/1.5 var(--font-mono);
+  --openui-text-body-default-letter-spacing: 0;
+  --openui-text-body-sm-letter-spacing: 0;
+  font-family: var(--font-sans);
+}
+
+/* ── Replace the OpenUI mascot loader with the crisp CodeCity mark ── */
+.cc-openui-shell svg.openui-agent-mascot,
+.cc-openui-shell svg.openui-agent-mascot-loader {
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 5px;
+  background: url("/logo.png") center / cover no-repeat;
+}
+.cc-openui-shell svg.openui-agent-mascot > *,
+.cc-openui-shell svg.openui-agent-mascot-loader > * {
+  display: none;
+}
+
+/* Tighter, consistent answer column inside the docked panel */
+.cc-openui-docked .openui-agent-thread-messages {
+  padding-inline: 14px;
+  gap: 18px;
+}
+.cc-openui-docked .openui-agent-thread-message-assistant {
+  padding-right: 0;
+}
+.cc-openui-docked .openui-agent-welcome-screen__title,
+.cc-openui-docked .openui-agent-welcome-screen h1,
+.cc-openui-docked .openui-agent-welcome-screen h2 {
+  font: var(--openui-text-heading-md);
+}
+
+/* ── Assistant: Unified 44px BoardUI header (Desktop ThreadHeader + Docked MobileHeader) ── */
+.cc-openui-shell .openui-agent-thread-header {
+  min-height: 44px !important;
+  height: 44px !important;
+  padding: 0 10px 0 12px !important;
+  border-bottom: 1px solid var(--border-pixel);
+  background: var(--bg) !important;
+}
+.cc-openui-shell .openui-agent-thread-header__title,
+.cc-openui-shell .openui-agent-thread-header__title-text {
+  font: 500 12.5px/1.3 var(--font-sans) !important;
+  color: var(--cream-dark) !important;
+  letter-spacing: 0 !important;
+}
+.cc-openui-shell .openui-agent-thread-header .openui-icon-button {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+.cc-openui-shell .openui-agent-thread-header .openui-icon-button:hover {
+  background: var(--bg-card) !important;
+  border-color: var(--border-pixel) !important;
+  color: var(--cream) !important;
+}
+.cc-openui-shell .openui-agent-thread-header .openui-icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+.cc-openui-docked .openui-agent-container .openui-agent-thread-container .openui-agent-thread-chat-panel:not(:has(.openui-agent-welcome-screen)):has(> .openui-agent-thread-header) {
+  --openui-agent-floating-top: 44px;
+}
+
+/* User message: subtle BoardUI card instead of a black pill. */
+.cc-openui-shell .openui-agent-thread-message-user__content,
+.cc-openui-shell .openui-shell-thread-message-user__content {
+  background: var(--bg-card) !important;
+  color: var(--cream) !important;
+  border: 1px solid var(--border-pixel);
+  border-radius: 12px !important;
+  padding: 7px 11px !important;
+  font: 400 13px/1.5 var(--font-sans) !important;
+  max-width: 88% !important;
+}
+
+/* Composer: BoardUI input — 1px border, 12px radius, no heavy shadow. */
+.cc-openui-shell .openui-agent-thread-composer__input-wrapper,
+.cc-openui-shell .openui-agent-desktop-welcome-composer {
+  background: var(--bg) !important;
+  border: 1px solid var(--border-pixel) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04) !important;
+}
+.cc-openui-shell .openui-agent-thread-composer__input-wrapper:focus-within,
+.cc-openui-shell .openui-agent-desktop-welcome-composer:focus-within {
+  border-color: var(--border-light) !important;
+}
+.cc-openui-shell .openui-agent-thread-composer__input,
+.cc-openui-shell .openui-agent-desktop-welcome-composer__input {
+  font: 400 13px/1.5 var(--font-sans) !important;
+  color: var(--cream) !important;
+}
+.cc-openui-shell .openui-agent-thread-composer__submit-button,
+.cc-openui-shell .openui-agent-desktop-welcome-composer__submit-button {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 8px !important;
+}
+.cc-openui-docked .openui-agent-thread-composer {
+  padding: 8px 12px 12px !important;
+}
+
+/* Tool timeline ("Working" row + tool cards) in BoardUI type. */
+.cc-openui-shell .openui-behind-the-scenes__toggle {
+  padding-left: 0 !important;
+}
+.cc-openui-shell .openui-behind-the-scenes__toggle-label,
+.cc-openui-shell .openui-behind-the-scenes__ticker-item {
+  font: 500 12.5px/1.4 var(--font-sans) !important;
+  color: var(--cream-dark) !important;
+}
+.cc-openui-shell .openui-tool-call__name {
+  font: 500 12.5px/1.4 var(--font-sans) !important;
+  color: var(--cream) !important;
+}
+.cc-openui-shell .openui-tool-call__args-block,
+.cc-openui-shell .openui-tool-call__block,
+.cc-openui-shell .openui-tool-call__request {
+  font: 400 11.5px/1.5 var(--font-mono) !important;
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-pixel);
+  border-radius: 8px !important;
+  max-height: 220px;
+  overflow: auto;
+}
+.cc-openui-shell .openui-tool-call__connector {
+  background: var(--border-pixel) !important;
+}
+
+/* Docked panel header (OpenUI mobile layout): matches expanded 44px header cleanly. */
+.cc-openui-shell .openui-agent-mobile-header {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px !important;
+  gap: 6px !important;
+  background: var(--bg) !important;
+  border-bottom: 1px solid var(--border-pixel);
+}
+.cc-openui-shell .openui-agent-mobile-header-logo-container {
+  gap: 6px !important;
+}
+.cc-openui-shell .openui-agent-mobile-header-actions {
+  gap: 4px !important;
+}
+.cc-openui-shell .openui-agent-mobile-header .openui-icon-button,
+.cc-openui-shell .openui-agent-container .openui-agent-mobile-header-new-chat.openui-icon-button {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  font-size: 16px;
+}
+.cc-openui-shell .openui-agent-mobile-header .openui-icon-button svg,
+.cc-openui-shell .openui-agent-container .openui-agent-mobile-header-new-chat.openui-icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+.cc-openui-shell .openui-agent-mobile-header .openui-icon-button:hover,
+.cc-openui-shell .openui-agent-container .openui-agent-mobile-header-new-chat.openui-icon-button:hover {
+  background: var(--bg-card) !important;
+  border-color: var(--border-pixel) !important;
+  color: var(--cream) !important;
+  opacity: 1 !important;
+}
+
+/* ── inspired Agent GUI (Worked-for bento card, 3×3 pixel mark, tool track, bookmarks) ── */
+.cc-agent {
+  --cc-tool-repo: #60a5fa;
+  --cc-tool-search: #a78bfa;
+  --cc-tool-file: #34d399;
+  --cc-tool-command: #f59e0b;
+  /* Compact BoardUI/type ramp for OpenUI <Renderer> prose inside turns */
+  --openui-text-body-lg: 400 13.5px/1.6 var(--font-sans);
+  --openui-text-body-default: 400 13px/1.6 var(--font-sans);
+  --openui-text-body-sm: 400 12.5px/1.55 var(--font-sans);
+  --openui-text-body-xs: 400 11.5px/1.45 var(--font-sans);
+  --openui-text-body-lg-heavy: 560 13.5px/1.6 var(--font-sans);
+  --openui-text-body-default-heavy: 560 13px/1.6 var(--font-sans);
+  --openui-text-body-sm-heavy: 560 12.5px/1.55 var(--font-sans);
+  --openui-text-body-xs-heavy: 560 11.5px/1.45 var(--font-sans);
+  --openui-text-label-default: 400 12.5px/1.35 var(--font-sans);
+  --openui-text-label-default-heavy: 560 12.5px/1.35 var(--font-sans);
+  --openui-text-label-sm: 400 12px/1.35 var(--font-sans);
+  --openui-text-label-sm-heavy: 560 12px/1.35 var(--font-sans);
+  --openui-text-label-xs: 400 11px/1.3 var(--font-sans);
+  --openui-text-label-xs-heavy: 560 11px/1.3 var(--font-sans);
+  --openui-text-heading-xl: 600 17px/1.3 var(--font-sans);
+  --openui-text-heading-lg: 600 15.5px/1.3 var(--font-sans);
+  --openui-text-heading-md: 600 14.5px/1.35 var(--font-sans);
+  --openui-text-heading-sm: 600 13.5px/1.35 var(--font-sans);
+  --openui-text-heading-xs: 600 13px/1.35 var(--font-sans);
+  --openui-text-code-default: 400 12px/1.55 var(--font-mono);
+  --openui-text-code-sm: 400 11.5px/1.5 var(--font-mono);
+  --openui-text-body-default-letter-spacing: 0;
+  --openui-text-body-sm-letter-spacing: 0;
+  font-family: var(--font-sans);
+}
+/* Compact Markdown typography inside Assistant chat turns */
+.cc-agent-md > *:first-child {
+  margin-top: 0 !important;
+}
+.cc-agent-md > *:last-child {
+  margin-bottom: 0 !important;
+}
+.cc-agent-md p {
+  margin-top: 0;
+  margin-bottom: 0.65em;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.cc-agent-md h1 {
+  margin: 0.9em 0 0.45em;
+  font-size: 15.5px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.cc-agent-md h2 {
+  margin: 0.85em 0 0.4em;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.cc-agent-md h3,
+.cc-agent-md h4 {
+  margin: 0.75em 0 0.35em;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.cc-agent-md ul,
+.cc-agent-md ol {
+  margin: 0.4em 0 0.7em;
+  padding-left: 1.25em;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cc-agent-md li {
+  margin-bottom: 0.25em;
+}
+.cc-agent-answer .openui-text-content,
+.cc-agent-answer .openui-text-content p {
+  font-size: 13px !important;
+  line-height: 1.6 !important;
+}
+.cc-agent-answer .openui-text-content h1 {
+  font-size: 15.5px !important;
+  line-height: 1.3 !important;
+}
+.cc-agent-answer .openui-text-content h2 {
+  font-size: 14px !important;
+  line-height: 1.35 !important;
+}
+.cc-agent-answer .openui-text-content h3 {
+  font-size: 13px !important;
+  line-height: 1.4 !important;
+}
+.cc-turn-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.cc-user-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 100%;
+}
+.cc-user-bubble {
+  max-width: 88%;
+  padding: 7px 12px;
+  border-radius: 13px 13px 4px 13px;
+  border: 1px solid var(--border-pixel);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--cream) 4%, transparent), transparent 70%),
+    var(--bg-card);
+  color: var(--cream);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cc-turn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cc-worked {
+  margin-bottom: 10px;
+  border: 1px solid var(--border-pixel);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--cream) 3%, transparent), transparent 65%),
+    var(--bg-card);
+  overflow: hidden;
+}
+.cc-worked.is-running {
+  border-color: color-mix(in srgb, var(--color-accent-500, #ef4444) 35%, var(--border-pixel));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-accent-500, #ef4444) 7%, transparent), transparent 65%),
+    var(--bg-card);
+}
+.cc-worked.is-failed {
+  border-color: color-mix(in srgb, var(--sev-high) 38%, var(--border-pixel));
+}
+.cc-worked-toggle {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--cream-dark);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+.cc-worked:not(.has-steps) .cc-worked-toggle {
+  cursor: default;
+}
+.cc-worked.has-steps .cc-worked-toggle:hover {
+  background: color-mix(in srgb, var(--cream) 3.5%, transparent);
+  color: var(--cream);
+}
+.cc-worked-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cc-worked-time,
+.cc-worked-count {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cream) 7%, transparent);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cc-worked-chevron {
+  flex: none;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform 150ms ease-out;
+}
+.cc-worked-chevron.is-open {
+  transform: rotate(0deg);
+}
+.cc-pixels {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 3px);
+  gap: 1.5px;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  place-content: center;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--color-accent-500, #ef4444) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent-500, #ef4444) 26%, transparent);
+}
+.cc-pixels > i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 0.5px;
+  background: var(--color-accent-500, #ef4444);
+}
+.cc-worked-spin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--color-accent-500, #ef4444) 25%, transparent);
+  border-top-color: var(--color-accent-500, #ef4444);
+  animation: cc-spin 700ms linear infinite;
+}
+@keyframes cc-spin {
+  to { transform: rotate(360deg); }
+}
+.cc-shimmer {
+  animation: cc-breathe 1.6s ease-in-out infinite;
+}
+@keyframes cc-breathe {
+  50% { opacity: 0.7; }
+}
+.cc-worked-panel {
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--border-pixel);
+}
+.cc-steps {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+.cc-steps::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--border-light);
+}
+.cc-step {
+  --cc-tool: var(--muted);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 9px;
+  color: var(--cream-dark);
+  font-size: 12px;
+  line-height: 1.4;
+  transition: background-color 140ms ease-out;
+}
+.cc-step:hover {
+  background: color-mix(in srgb, var(--cream) 4%, transparent);
+}
+.cc-step::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cc-tool);
+  box-shadow: 0 0 0 3px var(--bg-card);
+}
+.cc-tool-repo { --cc-tool: var(--cc-tool-repo); }
+.cc-tool-search { --cc-tool: var(--cc-tool-search); }
+.cc-tool-file { --cc-tool: var(--cc-tool-file); }
+.cc-tool-command { --cc-tool: var(--cc-tool-command); }
+.cc-step svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--cc-tool);
+}
+.cc-step.is-live {
+  background: color-mix(in srgb, var(--color-accent-500, #ef4444) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent-500, #ef4444) 22%, transparent);
+  color: var(--cream);
+}
+.cc-step.is-live::before {
+  background: var(--color-accent-500, #ef4444);
+  box-shadow: 0 0 0 3px var(--bg-card), 0 0 8px color-mix(in srgb, var(--color-accent-500, #ef4444) 65%, transparent);
+}
+.cc-step.is-live svg {
+  color: var(--color-accent-500, #ef4444);
+}
+.cc-step-verb {
+  flex: none;
+}
+.cc-step-code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-pixel);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.cc-tool-pulse {
+  flex: none;
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent-500, #ef4444);
+  animation: cc-breathe 1.2s ease-in-out infinite;
+}
+.cc-step-failed {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sev-high) 16%, transparent);
+  color: var(--sev-high);
+  font-size: 10.5px;
+}
+.cc-agent-answer {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cream);
+}
+.cc-turn-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-pixel);
+  opacity: 0.72;
+  transition: opacity 180ms ease;
+}
+.cc-turn:hover .cc-turn-foot,
+.cc-turn-foot:focus-within,
+.cc-turn.is-latest .cc-turn-foot {
+  opacity: 1;
+}
+.cc-turn-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.cc-turn-action:hover {
+  background: var(--bg-raised);
+  color: var(--cream);
+}
+.cc-morph {
+  display: grid;
+}
+.cc-morph > span {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 180ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cc-morph > span[data-on] {
+  opacity: 1;
+  transform: none;
+}
+.cc-copy[data-done] {
+  color: #22c55e;
+}
+.cc-bookmarks {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 2px;
+}
+.cc-bookmark {
+  width: 4px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cream) 20%, transparent);
+  cursor: pointer;
+  transition: background-color 140ms ease, height 140ms ease;
+}
+.cc-bookmark:hover {
+  background: color-mix(in srgb, var(--cream) 45%, transparent);
+}
+.cc-bookmark.is-active {
+  height: 20px;
+  background: var(--color-accent-500, #ef4444);
+}
+.cc-chat-has-more {
+  -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, currentColor calc(100% - 28px), transparent);
 }

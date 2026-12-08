@@ -1,13 +1,12 @@
 "use client"
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { RiHome5Line } from "@remixicon/react"
 import { MoonIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
 import { cn } from "@codecity/ui/lib/utils"
-import { AppIcon } from "@/components/ui/app-icon"
+import { Button, ButtonLink } from "@/components/base/buttons/button"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 
@@ -29,19 +28,25 @@ export function useReserveTrafficLights() {
 /** Home button for the start of a page card's top bar. */
 export function FrameNav({ children }: { children?: ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
   const isHome = pathname === "/dashboard" || pathname === "/"
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       {children}
-      <Link
+      <ButtonLink
         href="/dashboard"
-        className={cn(shellIconButton, isHome && "text-(--cream)")}
+        onClick={(e) => {
+          e.preventDefault()
+          router.push("/dashboard")
+        }}
+        variant="quiet"
+        size="small"
+        iconOnly
+        leadingIcon={RiHome5Line}
         title="Home (My cities)"
         aria-label="Home"
         aria-current={isHome ? "page" : undefined}
-      >
-        <RiHome5Line className="size-4" />
-      </Link>
+              />
     </div>
   )
 }
@@ -80,14 +85,15 @@ export function ThemeToggle({ className }: { className?: string } = {}) {
   const setAppearance = useSettings((s) => s.setAppearance)
   const next = theme === "dark" ? "light" : "dark"
   return (
-    <button
-      type="button"
-      className={cn(shellIconButton, className)}
+    <Button
+      variant="quiet"
+      size="small"
+      iconOnly
+      leadingIcon={theme === "dark" ? SunIcon : MoonIcon}
+      className={className}
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
       onClick={() => setAppearance(next)}
-    >
-      <AppIcon icon={theme === "dark" ? SunIcon : MoonIcon} />
-    </button>
+    />
   )
 }

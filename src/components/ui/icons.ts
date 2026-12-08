@@ -50,6 +50,7 @@ export {
   PencilSimple as PencilIcon,
   Plus as PlusIcon,
   Robot as RobotIcon,
+  Pulse as PulseIcon,
   Question as CircleHelpIcon,
   ShieldCheck as ShieldCheckIcon,
   SidebarSimple as PanelLeftIcon,

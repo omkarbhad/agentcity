@@ -6,6 +6,7 @@ import { z } from "zod"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { FileIcon } from "@/components/city/file-icons"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 
 const OpenFileAction = defineAction({
   name: "OpenFile",
@@ -46,15 +47,15 @@ const CodeCityFileCard = defineComponent({
     const triggerAction = useTriggerAction()
     const fileName = props.path.split("/").pop() ?? props.path
     return (
-      <div className="rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 text-left">
+      <div className="rounded-[12px] border border-(--border-pixel) bg-(--bg-card) p-3 text-left">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <FileIcon name={fileName} className="size-4 shrink-0" />
             <div className="min-w-0">
-              <div className="truncate font-mono text-[12px] font-medium text-(--fg-1)">
+              <div className="truncate font-mono text-[12px] font-medium text-(--cream)">
                 {props.path}
               </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-(--fg-4)">
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-(--muted)">
                 {props.language ? <span>{props.language}</span> : null}
                 {typeof props.lines === "number" ? <span>{props.lines} LOC</span> : null}
                 {typeof props.complexity === "number" ? (
@@ -64,32 +65,34 @@ const CodeCityFileCard = defineComponent({
             </div>
           </div>
         </div>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-(--fg-2)">{props.summary}</p>
+        <p className="mt-2 text-[12.5px] leading-relaxed text-(--cream-dark)">{props.summary}</p>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-          <button
+          <BuiButton
             type="button"
+            variant="secondary"
+            size="xs"
             onClick={() =>
               triggerAction(`Open ${props.path}`, undefined, {
                 type: "OpenFile",
                 params: { path: props.path, line: props.line },
               })
             }
-            className="rounded-md border border-(--border-light) bg-(--bg-raised) px-2.5 py-1 text-[11px] font-medium text-(--fg-1) transition-colors hover:bg-(--bg-on)"
           >
             {props.line ? `Open :${props.line}` : "Open file"}
-          </button>
-          <button
+          </BuiButton>
+          <BuiButton
             type="button"
+            variant="quiet"
+            size="xs"
             onClick={() =>
               triggerAction(`Focus ${props.path} in 3D city`, undefined, {
                 type: "FocusBuilding",
                 params: { path: props.path },
               })
             }
-            className="rounded-md border border-(--border-pixel) bg-transparent px-2.5 py-1 text-[11px] font-medium text-(--fg-3) transition-colors hover:border-(--border-light) hover:text-(--fg-1)"
           >
             Focus in 3D
-          </button>
+          </BuiButton>
         </div>
       </div>
     )

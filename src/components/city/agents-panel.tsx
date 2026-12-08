@@ -3,6 +3,11 @@
 import { useMemo, useState } from "react"
 import type { CitySnapshot } from "@/lib/types/city"
 import { Switch } from "@codecity/ui/components/switch"
+import { Counter } from "@/components/base/badges/counter"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
 import { useCityStore } from "./use-city-store"
 import { AGENTS, idleLabel, useAgentActivity } from "./use-agent-activity"
 import { FileIcon } from "./file-icons"
@@ -79,13 +84,22 @@ export function AgentsPanel({ snapshot }: { snapshot: CitySnapshot }) {
       ) : (
         <>
           <div className="shrink-0 px-2.5 pb-2">
-            <div className="cc-seg w-full" role="group" aria-label="Which files to list">
+            <SegmentedControl
+              aria-label="Which files to list"
+              variant="solid"
+              selectedKeys={new Set([filter])}
+              onSelectionChange={(keys) => {
+                const first = [...keys][0]
+                if (first === "edited" || first === "uncommitted" || first === "all") setFilter(first)
+              }}
+              className="w-full"
+            >
               {FILTERS.map((f) => (
-                <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)} className="cc-seg-btn h-7 flex-1 justify-center px-1 text-[12.5px]">
+                <SegmentedControlItem key={f.key} id={f.key} className="h-7 flex-1 justify-center text-[12px]">
                   {f.label}
-                </button>
+                </SegmentedControlItem>
               ))}
-            </div>
+            </SegmentedControl>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scroll-thin">
@@ -109,7 +123,7 @@ export function AgentsPanel({ snapshot }: { snapshot: CitySnapshot }) {
                     <span className="min-w-0 flex-1 truncate text-[12px] text-(--muted)">
                       {session.active ? (current ? `working on ${current}` : "working") : idleLabel(session.idleSeconds)}
                     </span>
-                    <span className="shrink-0 text-[12px] tabular-nums text-(--muted)">{files.length}</span>
+                    <Counter color="neutral">{files.length}</Counter>
                   </div>
                   {files.length === 0 ? (
                     <p className="px-2.5 text-[12px] text-(--muted)">

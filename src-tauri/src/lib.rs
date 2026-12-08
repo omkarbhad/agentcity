@@ -11,6 +11,7 @@ pub mod analysis;
 mod agents;
 mod files;
 mod openui;
+mod openui_trace;
 
 pub struct AppState {
     db: analysis::Database,
@@ -838,6 +839,7 @@ async fn dispatch_rpc(
             let key = params
                 .api_key
                 .filter(|s| !s.trim().is_empty())
+                .or_else(|| openui::hermes_env_key(&params.base_url))
                 .or_else(|| state.db.direct_api_key(&params.base_url));
             let models = openui::discover_models(&params.base_url, key.as_deref())
                 .await
@@ -914,6 +916,11 @@ async fn dispatch_rpc(
             )
             .map_err(internal_error)?;
             Ok(json!({ "started": true }))
+        }
+        "openui.trace" => to_value(openui_trace::list()),
+        "openui.trace.clear" => {
+            openui_trace::clear();
+            Ok(json!({ "cleared": true }))
         }
         "openui.cancel" => {
             let params: OpenUiCancelParams = parse_params(params)?;
