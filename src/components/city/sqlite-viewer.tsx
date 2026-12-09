@@ -1,10 +1,12 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { RiArrowLeftSLine, RiArrowRightSLine, RiCodeSSlashLine, RiDatabase2Line, RiTableLine } from "@remixicon/react"
+import { ChevronLeftIcon, ChevronRightIcon, CodeXmlIcon, DatabaseIcon, TableIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { Counter } from "@/components/base/badges/counter"
 import { SearchField } from "@/components/base/search-field/search-field"
+import { ViewerBarSlot } from "./viewer-bar"
 import { inspectSqliteFile, type SqliteInspectResult } from "@/lib/tauri"
 
 const PAGE_SIZE = 100
@@ -85,7 +87,7 @@ export function SqliteViewer({
       <aside className="flex w-[210px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)/40">
         <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-(--cream)">
-            <RiDatabase2Line className="size-3.5 text-primary" />
+            <AppIcon icon={DatabaseIcon} className="size-3.5 text-primary" />
             Tables
           </span>
           <Counter color="neutral">{data?.tables.length ?? 0}</Counter>
@@ -107,7 +109,7 @@ export function SqliteViewer({
                     : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
                 }`}
               >
-                <RiTableLine className="size-3.5 shrink-0 text-(--muted)" />
+                <AppIcon icon={TableIcon} className="size-3.5 shrink-0 text-(--muted)" />
                 <span className="min-w-0 flex-1 truncate font-mono">{t.name}</span>
                 {t.rowCount >= 0 && (
                   <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-(--muted)">
@@ -125,59 +127,117 @@ export function SqliteViewer({
 
       {/* Main rows + schema area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/30 px-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <SearchField
-              aria-label="Filter loaded rows"
-              placeholder="Filter rows…"
-              size="small"
-              shape="pill"
-              value={query}
-              onChange={setQuery}
-              className="min-w-[110px] max-w-[200px] flex-1"
-              fieldClassName="!h-7 !text-[11.5px]"
-            />
-            {data?.activeTable && (
-              <Counter color="neutral">
-                {data.totalRows.toLocaleString()} rows
-              </Counter>
-            )}
-          </div>
+        <ViewerBarSlot
+          fallback={
+            <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/30 px-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <SearchField
+                  aria-label="Filter loaded rows"
+                  placeholder="Filter rows…"
+                  size="small"
+                  shape="pill"
+                  value={query}
+                  onChange={setQuery}
+                  className="min-w-[110px] max-w-[200px] flex-1"
+                  fieldClassName="!h-7 !text-[11.5px]"
+                />
+                {data?.activeTable && (
+                  <Counter color="neutral">
+                    {data.totalRows.toLocaleString()} rows
+                  </Counter>
+                )}
+              </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {activeTableInfo?.sql && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {activeTableInfo?.sql && (
+                  <BuiButton
+                    variant={showSchema ? "primary" : "secondary"}
+                    size="xs"
+                    onClick={() => setShowSchema((v) => !v)}
+                  >
+                    <AppIcon icon={CodeXmlIcon} className="size-3" />
+                    Schema
+                  </BuiButton>
+                )}
+                <BuiButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={offset <= 0 || loading}
+                  onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  aria-label="Previous page"
+                >
+                  <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
+                </BuiButton>
+                <span className="font-mono text-[11px] tabular-nums text-(--muted)">
+                  {offset + 1}–{Math.min(offset + PAGE_SIZE, data?.totalRows ?? 0)}
+                </span>
+                <BuiButton
+                  variant="secondary"
+                  size="xs"
+                  disabled={!data || offset + PAGE_SIZE >= data.totalRows || loading}
+                  onClick={() => setOffset((o) => o + PAGE_SIZE)}
+                  aria-label="Next page"
+                >
+                  <AppIcon icon={ChevronRightIcon} className="size-3.5" />
+                </BuiButton>
+              </div>
+            </div>
+          }
+        >
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <SearchField
+                aria-label="Filter loaded rows"
+                placeholder="Filter rows…"
+                size="small"
+                shape="pill"
+                value={query}
+                onChange={setQuery}
+                className="min-w-[110px] max-w-[200px] flex-1"
+                fieldClassName="!h-7 !text-[11.5px]"
+              />
+              {data?.activeTable && (
+                <Counter color="neutral">
+                  {data.totalRows.toLocaleString()} rows
+                </Counter>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeTableInfo?.sql && (
+                <BuiButton
+                  variant={showSchema ? "primary" : "secondary"}
+                  size="xs"
+                  onClick={() => setShowSchema((v) => !v)}
+                >
+                  <AppIcon icon={CodeXmlIcon} className="size-3" />
+                  Schema
+                </BuiButton>
+              )}
               <BuiButton
-                variant={showSchema ? "primary" : "secondary"}
+                variant="secondary"
                 size="xs"
-                onClick={() => setShowSchema((v) => !v)}
+                disabled={offset <= 0 || loading}
+                onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                aria-label="Previous page"
               >
-                <RiCodeSSlashLine className="size-3" />
-                Schema
+                <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
               </BuiButton>
-            )}
-            <BuiButton
-              variant="secondary"
-              size="xs"
-              disabled={offset <= 0 || loading}
-              onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
-              aria-label="Previous page"
-            >
-              <RiArrowLeftSLine className="size-3.5" />
-            </BuiButton>
-            <span className="font-mono text-[11px] tabular-nums text-(--muted)">
-              {offset + 1}–{Math.min(offset + PAGE_SIZE, data?.totalRows ?? 0)}
-            </span>
-            <BuiButton
-              variant="secondary"
-              size="xs"
-              disabled={!data || offset + PAGE_SIZE >= data.totalRows || loading}
-              onClick={() => setOffset((o) => o + PAGE_SIZE)}
-              aria-label="Next page"
-            >
-              <RiArrowRightSLine className="size-3.5" />
-            </BuiButton>
+              <span className="font-mono text-[11px] tabular-nums text-(--muted)">
+                {offset + 1}–{Math.min(offset + PAGE_SIZE, data?.totalRows ?? 0)}
+              </span>
+              <BuiButton
+                variant="secondary"
+                size="xs"
+                disabled={!data || offset + PAGE_SIZE >= data.totalRows || loading}
+                onClick={() => setOffset((o) => o + PAGE_SIZE)}
+                aria-label="Next page"
+              >
+                <AppIcon icon={ChevronRightIcon} className="size-3.5" />
+              </BuiButton>
+            </div>
           </div>
-        </div>
+        </ViewerBarSlot>
 
         {showSchema && activeTableInfo?.sql && (
           <pre className="shrink-0 overflow-x-auto border-b border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[11.5px] leading-relaxed text-(--cream-dark)">

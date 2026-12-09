@@ -3,14 +3,18 @@
 import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { TriangleAlertIcon, ChevronLeftIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
+import { TriangleAlertIcon, ChevronLeftIcon, CircleStopIcon, CheckIcon } from "@/components/ui/icons"
 import { cancelProject, getProject } from "@/lib/tauri"
 import { normalizeProjectRecord, type Project } from "@/lib/projects"
 import { PageLoader } from "@/components/ui/loader"
-import { LogoMark } from "@/components/logo"
+import { ProjectIcon } from "@/components/project-icon"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ProgressBar } from "@/components/base/progress/progress"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Chip } from "@/components/base/badges/chip"
+import { StatusDot } from "@/components/base/badges/status-dot"
+import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 
 const POLL_MS = 1000
 /** Consecutive backend errors tolerated before the page stops polling and shows an error. */
@@ -45,6 +49,7 @@ function AnalyzeContent() {
   const searchParams = useSearchParams()
   const id = searchParams.get("id") ?? ""
   const router = useRouter()
+  const reserveLights = useReserveTrafficLights()
   const [project, setProject] = useState<Project | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)
@@ -111,112 +116,168 @@ function AnalyzeContent() {
   }
 
   const percent = Math.round(project?.progress ?? 0)
-  const message = project?.progressMessage?.trim() || "Preparing city..."
+  const message = project?.progressMessage?.trim() || "Preparing city…"
   const stageIndex = STAGES.findIndex((s) => s.keys.includes(project?.progressStage ?? ""))
   const discovered = project?.filesDiscovered ?? 0
   const parsed = project?.filesParsed ?? 0
+  const label = repoLabel(project)
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-(--bg) px-4">
-      <section
-        aria-labelledby="analyze-title"
-        className="w-full max-w-md rounded-[14px] border border-(--border-pixel) bg-(--bg-card)"
+    <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
+      {/* Unified macOS titlebar */}
+      <header
+        data-tauri-drag-region
+        className="flex h-11 shrink-0 items-center justify-between gap-2 bg-(--bg-deep) pr-3"
+        style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
-        <header className="flex items-center gap-3 border-b border-(--border-pixel) px-5 py-4">
-          <LogoMark className="size-9" />
-          <div className="min-w-0">
-            <h1 id="analyze-title" className="text-[13px] font-semibold text-(--cream)">
-              {error ? "City not built" : "Building city"}
-            </h1>
-            <p className="mt-1 truncate text-[12px] text-(--cream-dark)">{repoLabel(project)}</p>
-          </div>
-        </header>
+        <FrameNav />
+        <div className="flex h-7.5 items-center rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
+          <ThemeToggle size="xs" className="rounded-full" />
+        </div>
+      </header>
 
-        {error ? (
-          <div className="space-y-4 px-5 py-5">
-            <p className="flex items-start gap-2 bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-3 py-2.5 text-[12px] leading-[1.5] text-(--sev-high) rounded-full">
-              <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-3.5 shrink-0" />
-              {error}
-            </p>
-            <Link
-              href="/dashboard"
-              className="flex h-9 items-center justify-center gap-2 bg-primary text-[12px] font-semibold text-primary-foreground active:translate-y-px rounded-full hover:brightness-105"
-            >
-              <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
-              Back to dashboard
-            </Link>
-          </div>
-        ) : (
-          <div className="space-y-5 px-5 py-5">
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-3">
-                <p role="status" aria-live="polite" className="truncate text-[12px] text-(--cream-dark)">
-                  {message}
-                </p>
-                <span className="text-[20px] font-semibold leading-none tabular-nums text-primary">{percent}%</span>
+      {/* Sculpted curved bento canvas */}
+      <main className="flex min-h-0 flex-1 items-center justify-center px-4 pb-4">
+        <section
+          aria-labelledby="analyze-title"
+          className="w-full max-w-[460px] overflow-hidden rounded-[20px] border border-(--border-pixel) bg-(--bg) shadow-(--shadow-lg)"
+        >
+          {/* Header */}
+          <header className="flex items-center gap-3 border-b border-(--border-pixel) px-5 py-4">
+            <ProjectIcon
+              name={project?.name || label}
+              repoUrl={project?.repoUrl}
+              className="size-9 shrink-0 rounded-[10px]"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <h1 id="analyze-title" className="truncate text-[14px] font-semibold tracking-[-0.01em] text-(--cream)">
+                  {error ? "City build stopped" : "Building city"}
+                </h1>
+                <Chip variant="caption" color={error ? "rose" : "neutral"} className="shrink-0 gap-1.5">
+                  <StatusDot color={error ? "red" : "green"} />
+                  {error ? "Stopped" : `${percent}%`}
+                </Chip>
               </div>
-              <ProgressBar
-                aria-label="Analysis progress"
-                value={percent}
-                isIndeterminate={percent <= 0}
-                size="md"
-              />
-              {discovered > 0 && (
-                <p className="text-[12px] tabular-nums text-(--muted)">
-                  {parsed.toLocaleString()} of {discovered.toLocaleString()} files parsed
-                </p>
-              )}
+              <p className="mt-0.5 truncate font-mono text-[11.5px] text-(--muted)">{label}</p>
             </div>
+          </header>
 
-            <ol className="space-y-1.5" aria-label="Pipeline stages">
-              {STAGES.map((stage, i) => {
-                const state = stageIndex < 0 ? "pending" : i < stageIndex ? "done" : i === stageIndex ? "current" : "pending"
-                return (
-                  <li key={stage.label} className="flex items-center gap-2.5 text-[12px]">
-                    <span
-                      aria-hidden="true"
-                      className={`flex size-4 shrink-0 items-center justify-center border ${
-                        state === "done"
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : state === "current"
-                            ? "border-primary"
-                            : "border-(--border-light)"
+          {error ? (
+            <div className="space-y-4 p-5">
+              <div className="flex items-start gap-2.5 rounded-[12px] border border-(--sev-high)/25 bg-(--sev-high)/8 px-3.5 py-3 text-[12.5px] leading-[1.5] text-(--sev-high)">
+                <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+              <div className="flex items-center justify-end">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-button-primary px-3.5 text-body-medium text-text-white shadow-xs button-press-motion"
+                >
+                  <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
+                  Back to dashboard
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-5 p-5">
+              {/* Live status + progress */}
+              <div className="space-y-2.5 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/60 p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <AgentThinking
+                    variant="wave"
+                    label={message}
+                    showTimer={false}
+                    className="min-w-0 flex-1 [&>span]:truncate [&>span]:text-[12.5px]"
+                  />
+                  <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-(--cream)">
+                    {percent}%
+                  </span>
+                </div>
+                <ProgressBar
+                  aria-label="Analysis progress"
+                  value={percent}
+                  isIndeterminate={percent <= 0}
+                  size="sm"
+                />
+                {discovered > 0 && (
+                  <p className="font-mono text-[11px] tabular-nums text-(--muted)">
+                    {parsed.toLocaleString()} / {discovered.toLocaleString()} files parsed
+                  </p>
+                )}
+              </div>
+
+              {/* Pipeline stages */}
+              <ol className="space-y-1" aria-label="Pipeline stages">
+                {STAGES.map((stage, i) => {
+                  const state =
+                    stageIndex < 0 ? "pending" : i < stageIndex ? "done" : i === stageIndex ? "current" : "pending"
+                  return (
+                    <li
+                      key={stage.label}
+                      className={`flex items-center gap-2.5 rounded-[10px] px-2.5 py-1.5 text-[12.5px] transition-colors ${
+                        state === "current"
+                          ? "bg-(--bg-card) font-medium text-(--cream)"
+                          : state === "done"
+                            ? "text-(--cream-dark)"
+                            : "text-(--muted)"
                       }`}
                     >
-                      {state === "done" && <AppIcon icon={CheckIcon} className="size-2.5" />}
-                      {state === "current" && <span className="size-1.5 bg-primary motion-safe:animate-pulse" />}
-                    </span>
-                    <span className={state === "pending" ? "text-(--muted)" : "text-(--cream)"}>{stage.label}</span>
-                    <span className="sr-only">{state === "done" ? "(done)" : state === "current" ? "(in progress)" : ""}</span>
-                  </li>
-                )
-              })}
-            </ol>
+                      <span
+                        aria-hidden="true"
+                        className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          state === "done"
+                            ? "border-(--sev-ok)/40 bg-(--sev-ok)/15 text-(--sev-ok)"
+                            : state === "current"
+                              ? "border-primary/60 bg-primary/12"
+                              : "border-(--border-light) bg-transparent"
+                        }`}
+                      >
+                        {state === "done" && <AppIcon icon={CheckIcon} className="size-2.5" />}
+                        {state === "current" && (
+                          <span className="size-1.5 rounded-full bg-primary" />
+                        )}
+                      </span>
+                      <span className="flex-1 truncate">{stage.label}</span>
+                      {state === "done" && (
+                        <span className="font-mono text-[10.5px] text-(--dim)">Done</span>
+                      )}
+                      {state === "current" && (
+                        <span className="font-mono text-[10.5px] text-primary">Running</span>
+                      )}
+                    </li>
+                  )
+                })}
+              </ol>
 
-            <div className="flex gap-2 border-t border-(--border-pixel) pt-4">
-              <Link
-                href="/dashboard"
-                className="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg border border-border-button-default bg-background-primary-default text-body-medium text-text-primary button-press-motion hover:border-border-button-hover hover:bg-background-primary-hover"
-              >
-                <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
-                Dashboard
-              </Link>
-              <BuiButton
-                type="button"
-                variant="danger"
-                size="small"
-                onClick={handleCancel}
-                disabled={cancelling || !project}
-                className="flex-1 gap-1.5"
-              >
-                <AppIcon icon={SquareIcon} className="size-3.5" />
-                {cancelling ? "Cancelling…" : "Cancel"}
-              </BuiButton>
+              {/* Footer actions */}
+              <div className="flex items-center justify-between gap-2 border-t border-(--border-pixel) pt-4">
+                <p className="text-[11.5px] text-(--muted)">Runs in background if you leave.</p>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-border-button-default bg-background-primary-default px-3 text-[12.5px] font-medium text-text-primary button-press-motion hover:border-border-button-hover hover:bg-background-primary-hover"
+                  >
+                    <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
+                    Dashboard
+                  </Link>
+                  <BuiButton
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={handleCancel}
+                    disabled={cancelling || !project}
+                    className="gap-1.5 text-(--sev-high) hover:border-(--sev-high)/40 hover:bg-(--sev-high)/8"
+                  >
+                    <AppIcon icon={CircleStopIcon} className="size-3.5" />
+                    {cancelling ? "Cancelling…" : "Cancel"}
+                  </BuiButton>
+                </div>
+              </div>
             </div>
-            <p className="text-[12px] text-(--muted)">It keeps running if you leave this page.</p>
-          </div>
-        )}
-      </section>
-    </main>
+          )}
+        </section>
+      </main>
+    </div>
   )
 }

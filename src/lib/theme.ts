@@ -13,7 +13,7 @@ export const THEME = {
   borderLight: "#404040",
   cream: "#fafafa",
   creamDark: "#a3a3a3",
-  muted: "#737373",
+  muted: "#969696",
   dim: "#525252",
   lime: "#ef4444",
   limeShadow: "#7f1d1d",
@@ -33,7 +33,7 @@ export const UNKNOWN_COLOR = THEME.muted
 export const DISTRICT_PALETTE = DISTRICT_COLORS
 
 /** UI font for canvas text (vis-network). */
-export const UI_FONT = '"Inter", -apple-system, BlinkMacSystemFont, sans-serif'
+export const UI_FONT = '"Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif'
 
 /** A full set of canvas colours (THEME is the dark one). */
 export type Palette = Record<keyof typeof THEME, string>

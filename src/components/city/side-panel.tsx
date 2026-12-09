@@ -6,7 +6,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ArrowRightIcon,
-  XIcon,
   CopyIcon,
   GithubIcon,
   PackageIcon,
@@ -20,6 +19,7 @@ import { Counter } from "@/components/base/badges/counter"
 import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
 import { Button as BuiButton, ButtonLink as BuiButtonLink } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
 import { FileIcon } from "./file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import type { CitySnapshot } from "@/lib/types/city"
@@ -45,8 +45,6 @@ interface SidePanelProps {
 
 type Detail = "functions" | "types" | "imports" | "importedBy" | "packages"
 
-const iconButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-[8px] text-(--muted) transition-[color,background-color] hover:bg-(--bg-raised) hover:text-(--cream)"
 const listRow =
   "flex h-8 w-full items-center gap-2 rounded-[8px] px-2.5 text-left text-[12.5px] transition-colors"
 
@@ -171,28 +169,27 @@ export function SidePanel({ snapshot }: SidePanelProps) {
             )}
           </div>
         </div>
-        <button
+        <CloseButton
+          size="sm"
           onClick={() => selectFile(null, null)}
           aria-label="Close file details"
           title="Close (Esc)"
-          className={iconButton}
-        >
-          <AppIcon icon={XIcon} className="size-3.5" />
-        </button>
+        />
       </div>
 
       {current ? (
         <div key={current.key} className="cc-drill-in flex min-h-0 flex-1 flex-col">
           <div className="flex h-10 shrink-0 items-center gap-1 border-b border-(--border-pixel) pl-2 pr-3.5">
-            <button
-              type="button"
+            <BuiButton
+              variant="quiet"
+              size="xs"
+              leadingIcon={ChevronLeftIcon}
               onClick={() => setOpenDetail(null)}
               aria-label={`Back to overview from ${current.label}`}
-              className="group flex h-7 min-w-0 items-center gap-1 rounded-[8px] pl-1 pr-2 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised)"
+              className="min-w-0"
             >
-              <AppIcon icon={ChevronLeftIcon} className="size-3.5 shrink-0 text-(--muted) group-hover:text-(--cream)" />
               <span className="truncate">{current.label}</span>
-            </button>
+            </BuiButton>
             <span className="flex-1" />
             <Counter color="neutral">{current.count.toLocaleString()}</Counter>
           </div>
@@ -354,14 +351,14 @@ export function SidePanel({ snapshot }: SidePanelProps) {
           {(file.isReactComponent || file.hasUnusedExports) && (
             <div className="flex flex-wrap items-center gap-1.5">
               {file.isReactComponent && (
-                <span className="rounded-full border border-(--sev-low)/25 bg-(--sev-low)/10 px-2 py-0.5 text-[11px] font-medium text-(--sev-low)">
+                <Chip variant="caption" color="cyan" className="py-0.5 text-[11px]">
                   React component
-                </span>
+                </Chip>
               )}
               {file.hasUnusedExports && (
-                <span className="rounded-full border border-(--sev-high)/25 bg-(--sev-high)/10 px-2 py-0.5 text-[11px] font-medium text-(--sev-high)">
+                <Chip variant="caption" color="rose" className="py-0.5 text-[11px]">
                   Unused exports
-                </span>
+                </Chip>
               )}
             </div>
           )}

@@ -1,15 +1,34 @@
 "use client"
 
-import { Suspense, useEffect, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { shellIconButton } from "@/components/window-frame"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ProjectVisualization } from "@/components/city/project-visualization"
-import { TriangleAlertIcon, ChevronLeftIcon, RefreshCwIcon } from "@/components/ui/icons"
+import { TriangleAlertIcon, ChevronLeftIcon, FolderOpenIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { PageLoader } from "@/components/ui/loader"
 import type { CitySnapshot } from "@/lib/types/city"
-import { getProject, getProjectSnapshot, refreshAnalysis, type ProjectRecord } from "@/lib/tauri"
+import {
+  checkProjectStatus,
+  getProject,
+  getProjectSnapshot,
+  pickFolderDialog,
+  refreshAnalysis,
+  updateProjectPath,
+  type ProjectRecord,
+  type ProjectStatusResult,
+} from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { Input } from "@/components/base/input/input"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@codecity/ui/components/dialog"
 
 type RefreshState = {
   status: "idle" | "running" | "failed"
@@ -41,9 +60,29 @@ function ProjectContent() {
     progress: 0,
     message: "",
   })
+  const [repoStatus, setRepoStatus] = useState<ProjectStatusResult | null>(null)
+  const [pathDialogOpen, setPathDialogOpen] = useState(false)
+  const [pathDraft, setPathDraft] = useState("")
+  const [pathSaving, setPathSaving] = useState(false)
+  const [pathError, setPathError] = useState<string | null>(null)
   const refreshPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // Id whose snapshot a finished refresh already put on screen; the load effect skips it.
   const loadedIdRef = useRef<string | null>(null)
+
+  const checkStatus = useCallback(async (projectId: string) => {
+    if (!projectId) return
+    const status = await checkProjectStatus(projectId)
+    setRepoStatus(status)
+  }, [])
+
+  // Re-check path existence & staleness on load and whenever the window regains focus
+  useEffect(() => {
+    if (!id) return
+    void checkStatus(id)
+    const onFocus = () => { void checkStatus(id) }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [id, checkStatus])
 
   useEffect(() => {
     return () => {
@@ -130,6 +169,7 @@ function ProjectContent() {
     // A re-analyze started from the error card must leave the error screen once it succeeds.
     setError(null)
     setRefreshState({ status: "idle", progress: 100, message: "" })
+    void checkStatus(project.id)
     router.replace(`/project?id=${encodeURIComponent(project.id)}`)
   }
 
@@ -185,6 +225,11 @@ function ProjectContent() {
 
   async function handleReanalyze() {
     if (!id) return
+    // If local folder is missing on disk, prompt user to relocate it instead of failing
+    if (repoStatus && !repoStatus.exists) {
+      openPathDialog()
+      return
+    }
     setRefreshState({ status: "running", progress: 1, message: "Queued refresh" })
     try {
       const result = await refreshAnalysis(id)
@@ -195,8 +240,101 @@ function ProjectContent() {
         progress: 0,
         message: err instanceof Error ? err.message : "Analysis error. Try again.",
       })
+      void checkStatus(id)
     }
   }
+
+  function openPathDialog() {
+    setPathDraft(repoUrl)
+    setPathError(null)
+    setPathDialogOpen(true)
+  }
+
+  async function handlePickFolder() {
+    const picked = await pickFolderDialog()
+    if (picked) {
+      setPathDraft(picked)
+      setPathError(null)
+    }
+  }
+
+  async function handleSavePath(andRefresh: boolean) {
+    if (!id) return
+    const next = pathDraft.trim()
+    if (!next) {
+      setPathError("Enter a folder path or repository URL.")
+      return
+    }
+    setPathSaving(true)
+    setPathError(null)
+    try {
+      const updated = await updateProjectPath(id, next)
+      setRepoUrl(updated.repo_url)
+      setPathDialogOpen(false)
+      void queryClient.invalidateQueries({ queryKey: ["projects"] })
+      const nextStatus = await checkProjectStatus(id)
+      setRepoStatus(nextStatus)
+      if (andRefresh) {
+        setRefreshState({ status: "running", progress: 1, message: "Queued refresh" })
+        const result = await refreshAnalysis(id)
+        startRefreshPolling(result.projectId)
+      }
+    } catch (err) {
+      setPathError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setPathSaving(false)
+    }
+  }
+
+  const pathDialog = (
+    <Dialog open={pathDialogOpen} onOpenChange={setPathDialogOpen}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Repository path</DialogTitle>
+          <DialogDescription>
+            {repoStatus && !repoStatus.exists
+              ? "The original folder was moved or deleted. Pick its new location to keep this city up to date."
+              : "Update the local folder path or GitHub URL linked to this city."}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3 py-2">
+          <div className="flex items-end gap-2">
+            <Input
+              label="Folder path or URL"
+              size="small"
+              value={pathDraft}
+              onChange={setPathDraft}
+              placeholder="/path/to/repository"
+              isInvalid={Boolean(pathError)}
+              hint={pathError ?? undefined}
+              className="min-w-0 flex-1"
+            />
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={FolderOpenIcon}
+              onClick={() => void handlePickFolder()}
+              className="shrink-0"
+            >
+              Browse
+            </Button>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="quiet" size="small" onClick={() => setPathDialogOpen(false)} disabled={pathSaving}>
+            Cancel
+          </Button>
+          <Button variant="secondary" size="small" onClick={() => void handleSavePath(false)} disabled={pathSaving}>
+            Save path
+          </Button>
+          <Button variant="primary" size="small" onClick={() => void handleSavePath(true)} disabled={pathSaving}>
+            {pathSaving ? <SpinnerGlyph size="xs" className="text-white" /> : null}
+            Save &amp; Refresh
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 
   if (loading) {
     return <PageLoader text="Loading city..." />
@@ -240,34 +378,53 @@ function ProjectContent() {
             )}
             <div className="flex flex-col gap-2">
               {repoUrl && (
-                <button
+                <Button
+                  variant="primary"
+                  size="medium"
                   onClick={handleReanalyze}
                   disabled={refreshState.status === "running"}
-                  className="flex h-9 w-full items-center justify-center gap-2 bg-primary px-4 text-[12px] font-semibold leading-none text-primary-foreground disabled:opacity-50 active:translate-y-px rounded-full hover:brightness-105"
+                  leadingIcon={refreshState.status === "running" ? undefined : RefreshCwIcon}
+                  className="w-full"
                 >
-                  <AppIcon icon={RefreshCwIcon} className={`size-3.5 ${refreshState.status === "running" ? "animate-spin" : ""}`} />
+                  {refreshState.status === "running" && <SpinnerGlyph size="sm" className="text-white" />}
                   {refreshState.status === "running" ? "Re-analyzing…" : "Re-analyze"}
-                </button>
+                </Button>
+              )}
+              {id && (
+                <Button
+                  variant="secondary"
+                  size="medium"
+                  leadingIcon={FolderOpenIcon}
+                  onClick={openPathDialog}
+                  className="w-full"
+                >
+                  Change repo path…
+                </Button>
               )}
               <div className="flex gap-2">
-                <button
+                <Button
+                  variant="secondary"
+                  size="medium"
+                  leadingIcon={ChevronLeftIcon}
                   onClick={() => router.back()}
-                  className="flex h-9 flex-1 items-center justify-center gap-2 px-3 text-[12px] leading-none text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+                  className="flex-1"
                 >
-                  <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
                   Back
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="medium"
+                  leadingIcon={RefreshCwIcon}
                   onClick={() => window.location.reload()}
-                  className="flex h-9 flex-1 items-center justify-center gap-2 px-3 text-[12px] leading-none text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+                  className="flex-1"
                 >
-                  <AppIcon icon={RefreshCwIcon} className="size-3.5" />
                   Retry
-                </button>
+                </Button>
               </div>
             </div>
           </div>
         </div>
+        {pathDialog}
       </div>
     )
   }
@@ -277,14 +434,17 @@ function ProjectContent() {
       <div className="flex h-screen w-screen items-center justify-center bg-background px-4">
         <div className="text-center">
           <p className="mb-3 text-[12px] leading-[1.5] text-(--cream-dark)">No visualization data available.</p>
-          <button
+          <Button
+            variant="primary"
+            size="medium"
             onClick={handleReanalyze}
             disabled={refreshState.status === "running"}
-            className="mx-auto flex h-9 items-center gap-2 bg-primary px-4 text-[12px] font-semibold leading-none text-primary-foreground disabled:opacity-50 active:translate-y-px rounded-full hover:brightness-105"
+            leadingIcon={refreshState.status === "running" ? undefined : RefreshCwIcon}
+            className="mx-auto"
           >
-            <AppIcon icon={RefreshCwIcon} className={`size-3.5 ${refreshState.status === "running" ? "animate-spin" : ""}`} />
+            {refreshState.status === "running" && <SpinnerGlyph size="sm" className="text-white" />}
             {refreshState.status === "running" ? `Re-analyzing… ${Math.round(refreshState.progress)}%` : "Re-analyze"}
-          </button>
+          </Button>
         </div>
       </div>
     )
@@ -302,29 +462,46 @@ function ProjectContent() {
         navbarActions={
           <ProjectRefreshControl
             state={refreshState}
+            repoStatus={repoStatus}
             disabled={!repoUrl}
             onRefresh={handleReanalyze}
+            onRelocate={openPathDialog}
           />
         }
       />
+      {pathDialog}
     </div>
   )
 }
 
 function ProjectRefreshControl({
   state,
+  repoStatus,
   disabled,
   onRefresh,
+  onRelocate,
 }: {
   state: RefreshState
+  repoStatus: ProjectStatusResult | null
   disabled: boolean
   onRefresh: () => void
+  onRelocate: () => void
 }) {
   const isRunning = state.status === "running"
   const isFailed = state.status === "failed"
+  const isMissing = Boolean(repoStatus && !repoStatus.exists)
+  const isStale = Boolean(repoStatus && repoStatus.exists && repoStatus.stale)
+
+  const refreshTitle = isFailed
+    ? state.message || "Refresh failed"
+    : isMissing
+      ? "Repository folder not found on disk — click to relocate"
+      : isStale
+        ? `${repoStatus?.reason || "City is out of date"} · Click to refresh`
+        : "City is up to date · Click to refresh"
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-1.5">
       {isRunning && (
         <div className="hidden h-7 min-w-[160px] max-w-[224px] items-center gap-2 rounded-full bg-(--bg-card) px-3 sm:flex">
           <span className="min-w-0 flex-1">
@@ -344,16 +521,65 @@ function ProjectRefreshControl({
           {state.message || "Refresh failed"}
         </span>
       )}
-      <button
-        type="button"
-        onClick={onRefresh}
-        disabled={disabled || isRunning}
-        title={isFailed ? state.message || "Refresh failed" : "Refresh analysis"}
-        aria-label={isFailed ? state.message || "Refresh failed" : "Refresh analysis"}
-        className={`${shellIconButton} disabled:pointer-events-none disabled:opacity-40 ${isFailed ? "text-(--sev-high) hover:text-(--sev-high)" : ""}`}
-      >
-        <AppIcon icon={RefreshCwIcon} className={isRunning ? "animate-spin" : ""} />
-      </button>
+      {!isRunning && isMissing && (
+        <Button
+          variant="secondary"
+          size="xs"
+          leadingIcon={TriangleAlertIcon}
+          onClick={onRelocate}
+          title="Repository folder not found on disk — click to update path"
+          className="rounded-full border-(--sev-high)/30 bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_16%,transparent)]"
+        >
+          Path missing
+        </Button>
+      )}
+      {!isRunning && !isMissing && isStale && (
+        <Button
+          variant="quiet"
+          size="xs"
+          onClick={onRefresh}
+          disabled={disabled}
+          title={refreshTitle}
+          className="rounded-full bg-[color-mix(in_srgb,var(--sev-med)_12%,transparent)] px-2.5 text-(--sev-med) hover:bg-[color-mix(in_srgb,var(--sev-med)_20%,transparent)]"
+        >
+          <span className="size-1.5 rounded-full bg-(--sev-med)" aria-hidden />
+          Stale
+        </Button>
+      )}
+      {!isRunning && repoStatus?.isLocal && !isMissing && (
+        <Button
+          variant="quiet"
+          size="xs"
+          iconOnly
+          leadingIcon={FolderOpenIcon}
+          onClick={onRelocate}
+          title={`Repository path: ${repoStatus.resolvedPath ?? ""} · Click to change`}
+          aria-label="Change repository path"
+          className="rounded-full"
+        />
+      )}
+      {isRunning ? (
+        <span
+          role="status"
+          aria-label="Refreshing analysis"
+          title="Refreshing analysis"
+          className="flex size-6 shrink-0 items-center justify-center"
+        >
+          <SpinnerGlyph size="xs" />
+        </span>
+      ) : (
+        <Button
+          variant="quiet"
+          size="xs"
+          iconOnly
+          leadingIcon={RefreshCwIcon}
+          onClick={onRefresh}
+          disabled={disabled}
+          title={refreshTitle}
+          aria-label={refreshTitle}
+          className={isFailed ? "rounded-full text-(--sev-high) hover:text-(--sev-high)" : "rounded-full"}
+        />
+      )}
     </div>
   )
 }

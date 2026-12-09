@@ -87,6 +87,15 @@
       },
       {
         "ext": [
+          "ipynb"
+        ],
+        "name": "Jupyter Notebook",
+        "description": "Jupyter Notebook document",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
           "json",
           "jsonc",
           "jsonl",

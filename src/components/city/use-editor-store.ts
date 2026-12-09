@@ -19,15 +19,46 @@ export interface EditorTab {
   revealFunction: string | null
 }
 
+export interface FileGroup {
+  id: string
+  name: string
+  color: string
+  paths: string[]
+}
+
+const PINNED_STORAGE_KEY = "codecity:pinned-files"
+const GROUPS_STORAGE_KEY = "codecity:file-groups"
+const GROUP_COLORS = ["var(--sev-high)", "var(--sev-low)", "var(--sev-ok)", "var(--sev-med)", "var(--syn-keyword)", "var(--syn-property)", "var(--syn-tag)"]
+
+function loadStorage<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function saveStorage(key: string, value: unknown) {
+  if (typeof window === "undefined") return
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export type FileDialog =
   | { kind: "create"; path: string }
   | { kind: "rename"; path: string }
   | { kind: "delete"; path: string }
   | { kind: "unsaved"; path: string }
+  | { kind: "group"; paths: string[] }
 
 interface EditorState {
   repoUrl: string
-  /** The open create/rename/delete/unsaved dialog, if any. */
+  /** The open create/rename/delete/unsaved/group dialog, if any. */
   dialog: FileDialog | null
   /** Called after files are created, renamed or deleted (refreshes the city). */
   filesChanged: (() => void) | null
@@ -36,10 +67,18 @@ interface EditorState {
   active: string | null
   /** Unsaved tabs of other projects, kept until that project is opened again. */
   stashed: Record<string, EditorTab[]>
+  /** Pinned file paths per repo (persisted in localStorage). */
+  pinnedByRepo: Record<string, string[]>
+  /** User-created file groups per repo (persisted in localStorage). */
+  groupsByRepo: Record<string, FileGroup[]>
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
   activate: (path: string | null) => void
   close: (path: string) => void
+  /** Close every tab except `path`, pinned tabs, and unsaved tabs. */
+  closeOthers: (path: string) => void
+  /** Close all unpinned clean tabs (or all clean pinned tabs if none unpinned remain). */
+  closeAll: () => void
   /** Close, but ask first when the tab has unsaved changes. */
   requestClose: (path: string) => void
   requestDialog: (dialog: FileDialog | null) => void
@@ -50,6 +89,12 @@ interface EditorState {
   create: (path: string, content?: string) => Promise<void>
   remove: (path: string) => Promise<void>
   rename: (from: string, to: string) => Promise<void>
+  togglePin: (path: string) => void
+  pinPaths: (paths: string[]) => void
+  createGroup: (name: string, paths: string[]) => void
+  addPathsToGroup: (groupId: string, paths: string[]) => void
+  removePathFromGroup: (groupId: string, path: string) => void
+  deleteGroup: (groupId: string) => void
   reset: () => void
 }
 
@@ -79,7 +124,15 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     }
 
     getSourceFile(repoUrl, path)
-      .then((text) => current() && patch(path, { content: text, saved: text, stat: null, loading: false, error: null }))
+      .then((text) => {
+        if (!current()) return
+        patch(path, { content: text, saved: text, stat: null, loading: false, error: null })
+        if (kind === "markdown" || kind === "mdx") {
+          void statProjectFile(repoUrl, path)
+            .then((stat) => current() && patch(path, { stat }))
+            .catch(() => {})
+        }
+      })
       .catch((e) => {
         if (!current()) return
         const msg = cleanErrorMessage(e instanceof Error ? e.message : String(e))
@@ -94,6 +147,14 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       })
   }
 
+  const sortTabs = (tabs: EditorTab[], pinned: string[]) => {
+    const pinSet = new Set(pinned)
+    return [...tabs.filter((t) => pinSet.has(t.path)), ...tabs.filter((t) => !pinSet.has(t.path))]
+  }
+
+  // Browser-style: pinned tabs first, otherwise tabs keep the order they were opened in.
+  const orderTabs = (tabs: EditorTab[], pinned: string[], _activePath: string | null) => sortTabs(tabs, pinned)
+
   return {
     repoUrl: "",
     dialog: null,
@@ -101,6 +162,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     tabs: [],
     active: null,
     stashed: {},
+    pinnedByRepo: loadStorage<Record<string, string[]>>(PINNED_STORAGE_KEY, {}),
+    groupsByRepo: loadStorage<Record<string, FileGroup[]>>(GROUPS_STORAGE_KEY, {}),
     // Switching projects can't be stopped here, and window.confirm does nothing in
     // the macOS webview, so unsaved tabs are put aside and come back with their project.
     setRepoUrl: (repoUrl) => {
@@ -111,28 +174,69 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (s.repoUrl && dirty.length > 0) stashed[s.repoUrl] = dirty
       const restored = stashed[repoUrl] ?? []
       delete stashed[repoUrl]
-      set({ repoUrl, tabs: restored, active: null, stashed })
+      const pinned = s.pinnedByRepo[repoUrl] ?? []
+      const existingPaths = new Set(restored.map((t) => t.path))
+      const pinTabs: EditorTab[] = pinned
+        .filter((p) => !existingPaths.has(p))
+        .map((path) => ({ path, content: "", saved: "", loading: true, error: null, revealFunction: null }))
+      const merged = sortTabs([...pinTabs, ...restored], pinned)
+      set({ repoUrl, tabs: merged, active: null, stashed })
+      for (const pt of pinTabs) load(pt.path)
     },
     open: (path, revealFunction = null) => {
-      const existing = get().tabs.find((t) => t.path === path)
+      const s = get()
+      const pinned = s.pinnedByRepo[s.repoUrl] ?? []
+      const existing = s.tabs.find((t) => t.path === path)
       if (existing) {
-        set({ active: path })
+        set({
+          active: path,
+          tabs: orderTabs(s.tabs, pinned, path),
+        })
         if (revealFunction) patch(path, { revealFunction })
         return
       }
-      set((s) => ({
+      set((curr) => ({
         active: path,
-        tabs: [...s.tabs, { path, content: "", saved: "", loading: true, error: null, revealFunction }],
+        tabs: orderTabs(
+          [...curr.tabs, { path, content: "", saved: "", loading: true, error: null, revealFunction }],
+          pinned,
+          path
+        ),
       }))
       load(path)
     },
-    activate: (path) => set({ active: path }),
+    activate: (path) =>
+      set((s) => {
+        if (!path) return { active: null }
+        const pinned = s.pinnedByRepo[s.repoUrl] ?? []
+        return {
+          active: path,
+          tabs: orderTabs(s.tabs, pinned, path),
+        }
+      }),
     close: (path) =>
       set((s) => {
         const index = s.tabs.findIndex((t) => t.path === path)
         const tabs = s.tabs.filter((t) => t.path !== path)
         // Closing the front tab shows its neighbour, else the City.
         const active = s.active !== path ? s.active : (tabs[index] ?? tabs[index - 1])?.path ?? null
+        return { tabs, active }
+      }),
+    closeOthers: (path) =>
+      set((s) => {
+        const pinSet = new Set(s.pinnedByRepo[s.repoUrl] ?? [])
+        const tabs = s.tabs.filter((t) => t.path === path || pinSet.has(t.path) || isDirty(t))
+        return { tabs, active: path }
+      }),
+    closeAll: () =>
+      set((s) => {
+        const pinSet = new Set(s.pinnedByRepo[s.repoUrl] ?? [])
+        const hasCleanUnpinned = s.tabs.some((t) => !pinSet.has(t.path) && !isDirty(t))
+        const tabs = hasCleanUnpinned
+          ? s.tabs.filter((t) => pinSet.has(t.path) || isDirty(t))
+          : s.tabs.filter((t) => isDirty(t))
+        const activeStillOpen = s.active && tabs.some((t) => t.path === s.active)
+        const active = activeStillOpen ? s.active : tabs[0]?.path ?? null
         return { tabs, active }
       }),
     requestClose: (path) => {
@@ -153,10 +257,17 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
     create: async (path, content = "") => {
       await createFile(get().repoUrl, path, content)
-      set((s) => ({
-        active: path,
-        tabs: [...s.tabs.filter((t) => t.path !== path), { path, content, saved: content, loading: false, error: null, revealFunction: null }],
-      }))
+      set((s) => {
+        const pinned = s.pinnedByRepo[s.repoUrl] ?? []
+        return {
+          active: path,
+          tabs: orderTabs(
+            [...s.tabs.filter((t) => t.path !== path), { path, content, saved: content, loading: false, error: null, revealFunction: null }],
+            pinned,
+            path
+          ),
+        }
+      })
     },
     remove: async (path) => {
       await deleteFile(get().repoUrl, path)
@@ -172,6 +283,99 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         active: s.active === from || s.active === to ? to : s.active,
         tabs: s.tabs.filter((t) => t.path !== to).map((t) => (t.path === from ? { ...t, path: to } : t)),
       }))
+    },
+    togglePin: (path) => {
+      const s = get()
+      if (!s.repoUrl) return
+      const current = s.pinnedByRepo[s.repoUrl] ?? []
+      const already = current.includes(path)
+      const nextList = already ? current.filter((p) => p !== path) : [...current, path]
+      const nextMap = { ...s.pinnedByRepo, [s.repoUrl]: nextList }
+      saveStorage(PINNED_STORAGE_KEY, nextMap)
+      const hasTab = s.tabs.some((t) => t.path === path)
+      if (!already && !hasTab) {
+        const newTab: EditorTab = { path, content: "", saved: "", loading: true, error: null, revealFunction: null }
+        set({
+          pinnedByRepo: nextMap,
+          tabs: sortTabs([...s.tabs, newTab], nextList),
+        })
+        load(path)
+      } else {
+        set({
+          pinnedByRepo: nextMap,
+          tabs: sortTabs(s.tabs, nextList),
+        })
+      }
+    },
+    pinPaths: (paths) => {
+      const s = get()
+      if (!s.repoUrl || paths.length === 0) return
+      const current = s.pinnedByRepo[s.repoUrl] ?? []
+      const nextList = [...current]
+      const added: string[] = []
+      for (const p of paths) {
+        if (!nextList.includes(p)) {
+          nextList.push(p)
+          added.push(p)
+        }
+      }
+      if (added.length === 0) return
+      const nextMap = { ...s.pinnedByRepo, [s.repoUrl]: nextList }
+      saveStorage(PINNED_STORAGE_KEY, nextMap)
+      const existingSet = new Set(s.tabs.map((t) => t.path))
+      const newTabs: EditorTab[] = added
+        .filter((p) => !existingSet.has(p))
+        .map((path) => ({ path, content: "", saved: "", loading: true, error: null, revealFunction: null }))
+      set({
+        pinnedByRepo: nextMap,
+        tabs: sortTabs([...s.tabs, ...newTabs], nextList),
+      })
+      for (const t of newTabs) load(t.path)
+    },
+    createGroup: (name, paths) => {
+      const s = get()
+      const clean = name.trim()
+      if (!s.repoUrl || !clean) return
+      const list = s.groupsByRepo[s.repoUrl] ?? []
+      const group: FileGroup = {
+        id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: clean,
+        color: GROUP_COLORS[list.length % GROUP_COLORS.length],
+        paths: Array.from(new Set(paths)),
+      }
+      const nextMap = { ...s.groupsByRepo, [s.repoUrl]: [...list, group] }
+      saveStorage(GROUPS_STORAGE_KEY, nextMap)
+      set({ groupsByRepo: nextMap })
+    },
+    addPathsToGroup: (groupId, paths) => {
+      const s = get()
+      if (!s.repoUrl || paths.length === 0) return
+      const list = s.groupsByRepo[s.repoUrl] ?? []
+      const nextList = list.map((g) =>
+        g.id === groupId ? { ...g, paths: Array.from(new Set([...g.paths, ...paths])) } : g
+      )
+      const nextMap = { ...s.groupsByRepo, [s.repoUrl]: nextList }
+      saveStorage(GROUPS_STORAGE_KEY, nextMap)
+      set({ groupsByRepo: nextMap })
+    },
+    removePathFromGroup: (groupId, path) => {
+      const s = get()
+      if (!s.repoUrl) return
+      const list = s.groupsByRepo[s.repoUrl] ?? []
+      const nextList = list.map((g) =>
+        g.id === groupId ? { ...g, paths: g.paths.filter((p) => p !== path) } : g
+      )
+      const nextMap = { ...s.groupsByRepo, [s.repoUrl]: nextList }
+      saveStorage(GROUPS_STORAGE_KEY, nextMap)
+      set({ groupsByRepo: nextMap })
+    },
+    deleteGroup: (groupId) => {
+      const s = get()
+      if (!s.repoUrl) return
+      const list = s.groupsByRepo[s.repoUrl] ?? []
+      const nextMap = { ...s.groupsByRepo, [s.repoUrl]: list.filter((g) => g.id !== groupId) }
+      saveStorage(GROUPS_STORAGE_KEY, nextMap)
+      set({ groupsByRepo: nextMap })
     },
     reset: () => set({ tabs: [], active: null }),
   }

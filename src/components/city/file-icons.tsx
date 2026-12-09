@@ -6,10 +6,13 @@ import {
   Code,
   Database,
   File,
+  FileArchive,
   FileCode,
   FileCss,
+  FileDoc,
   FileHtml,
   FileJs,
+  FilePdf,
   FilePy,
   FileRs,
   FileText,
@@ -22,7 +25,9 @@ import {
   Image as ImageIcon,
   LockSimple,
   MusicNotes,
+  Notebook,
   Package,
+  Table,
   TerminalWindow,
   VideoCamera,
   type Icon as PhosphorIcon,
@@ -71,7 +76,7 @@ const LANGUAGE_IDS: Record<string, string> = {
   pl: "perl", ex: "elixir", exs: "elixir", erl: "erlang", hs: "haskell",
   scala: "scala", zig: "zig", nix: "nix", sh: "shellscript", bash: "shellscript",
   zsh: "shellscript", fish: "shellscript", ps1: "powershell", json: "json",
-  jsonc: "jsonc", yml: "yaml", yaml: "yaml", toml: "toml", xml: "xml",
+  jsonc: "jsonc", ipynb: "jupyter", yml: "yaml", yaml: "yaml", toml: "toml", xml: "xml",
   html: "html", htm: "html", css: "css", scss: "scss", sass: "sass", less: "less",
   md: "markdown", mdx: "mdx", mmd: "mermaid", mermaid: "mermaid", sql: "sql", graphql: "graphql", gql: "graphql",
   vue: "vue", svelte: "svelte", astro: "astro", tf: "terraform", hcl: "hcl",
@@ -181,6 +186,8 @@ function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { 
       return { icon: FileRs, color: "#fb923c" }
     case "py":
       return { icon: FilePy, color: "#4ade80" }
+    case "ipynb":
+      return { icon: Notebook, color: "#f97316" }
     case "css":
     case "scss":
     case "sass":
@@ -194,11 +201,35 @@ function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { 
       return { icon: FileHtml, color: "#fb7185" }
     case "json":
     case "jsonc":
+    case "jsonl":
+    case "ndjson":
     case "yaml":
     case "yml":
     case "toml":
     case "xml":
       return { icon: BracketsCurly, color: "#e5c07b" }
+    case "csv":
+    case "tsv":
+    case "psv":
+    case "ssv":
+    case "xlsx":
+      return { icon: Table, color: "#34d399" }
+    case "pdf":
+      return { icon: FilePdf, color: "#f87171" }
+    case "docx":
+    case "pptx":
+    case "odt":
+    case "rtf":
+      return { icon: FileDoc, color: "#60a5fa" }
+    case "zip":
+    case "tar":
+    case "gz":
+    case "tgz":
+    case "jar":
+    case "whl":
+    case "epub":
+    case "apk":
+      return { icon: FileArchive, color: "#fbbf24" }
     case "sh":
     case "bash":
     case "zsh":

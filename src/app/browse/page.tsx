@@ -8,18 +8,16 @@ import { languages } from "@codemirror/language-data"
 import { LanguageDescription } from "@codemirror/language"
 import { DropdownMenu } from "radix-ui"
 import {
-  RiAlertLine,
-  RiArrowUpLine,
-  RiBuilding2Line,
-  RiCheckLine,
-  RiEyeLine,
-  RiEyeOffLine,
-  RiFolderOpenLine,
-  RiMoreLine,
-} from "@remixicon/react"
-import {
+  ArrowUpIcon,
+  Building2Icon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FolderOpenIcon,
+  MoreIcon,
   PanelLeftIcon,
   SearchIcon,
   SettingsIcon,
@@ -36,23 +34,32 @@ import {
   DialogTitle,
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "@/components/city/editor-utils"
+import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
 import { ArchiveViewer } from "@/components/city/archive-viewer"
+import { DocViewer } from "@/components/city/doc-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
+import { NotebookViewer } from "@/components/city/notebook-viewer"
+import { PdfViewer } from "@/components/city/pdf-viewer"
 import { SpeakButton } from "@/components/city/speak-button"
 import { SqliteViewer } from "@/components/city/sqlite-viewer"
 import { TableViewer } from "@/components/city/table-viewer"
+import { ViewerBarProvider } from "@/components/city/viewer-bar"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
+import { SearchModal } from "@/components/city/search-modal"
 import { SettingsPanel } from "@/components/city/settings-panel"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
-import { Breadcrumb, BreadcrumbItem } from "@/components/base/breadcrumb/breadcrumb"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { ChromeTabs } from "@/components/city/chrome-tabs"
+import { FolderExplorer } from "@/components/city/folder-explorer"
+import { PathBar } from "@/components/city/path-bar"
+import { useHorizontalWheel } from "@/lib/use-horizontal-wheel"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -109,7 +116,7 @@ function useCodeLanguage(path: string | null) {
   useEffect(() => {
     setExt(null)
     if (!path) return
-    const desc = LanguageDescription.matchFilename(languages, path)
+    const desc = LanguageDescription.matchFilename(languages, languageFilenameFor(path))
     if (!desc) return
     let live = true
     desc.load().then((lang) => {
@@ -127,13 +134,13 @@ export default function BrowseWorkspacePage() {
   const queryClient = useQueryClient()
   const reserveLights = useReserveTrafficLights()
 
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(260)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [searchQuery, setSearchQuery] = useState("")
   const [showHidden, setShowHidden] = useState(false)
-  const searchInputRef = useRef<HTMLInputElement>(null)
+  const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
+  useHorizontalWheel(viewerBarTarget)
 
   // Local directory state + lazy children map
   const [rootPath, setRootPath] = useState<string>("")
@@ -217,6 +224,7 @@ export default function BrowseWorkspacePage() {
   )
 
   const openFile = useCallback(async (filePath: string) => {
+    setSidebarOpen(true)
     setActiveTabPath(filePath)
     const name = baseName(filePath)
     const kind = getFileKind(name)
@@ -227,7 +235,7 @@ export default function BrowseWorkspacePage() {
       const existing = prev.find((t) => t.path === filePath)
       if (existing && !existing.error) {
         alreadyLoaded = true
-        return prev
+        return [existing, ...prev.filter((t) => t.path !== filePath)]
       }
       const nextTab: OpenFileTab = {
         path: filePath,
@@ -237,7 +245,7 @@ export default function BrowseWorkspacePage() {
         content: "",
         stat: null,
       }
-      return existing ? prev.map((t) => (t.path === filePath ? nextTab : t)) : [...prev, nextTab]
+      return [nextTab, ...prev.filter((t) => t.path !== filePath)]
     })
     if (alreadyLoaded) return
 
@@ -262,6 +270,82 @@ export default function BrowseWorkspacePage() {
       )
     }
   }, [])
+
+  const activateTab = useCallback((path: string) => {
+    setActiveTabPath(path)
+  }, [])
+
+  const closeAllTabs = useCallback(() => {
+    setTabs([])
+    setActiveTabPath(null)
+  }, [])
+
+  const closeOtherTabs = useCallback((path: string) => {
+    setTabs((prev) => prev.filter((t) => t.path === path))
+    setActiveTabPath(path)
+  }, [])
+
+  /** Opens every folder from the root down to `dirPath` in the sidebar and scrolls to it. */
+  const revealFolder = useCallback(
+    async (dirPath: string) => {
+      const root = rootPath.replace(/\/$/, "")
+      const target = dirPath.replace(/\/$/, "") || "/"
+      if (!root || !(target === root || target.startsWith(`${root}/`))) {
+        await loadRoot(target)
+        return
+      }
+      const chain = [root]
+      let cur = root
+      for (const seg of target.slice(root.length).split("/").filter(Boolean)) {
+        cur = `${cur}/${seg}`
+        chain.push(cur)
+      }
+      const loaded: Record<string, BrowseEntry[]> = {}
+      for (const dir of chain) {
+        if (childrenByDir[dir]) continue
+        const res = await browseLocalDir(dir).catch(() => null)
+        if (res) loaded[dir] = res.entries
+      }
+      setChildrenByDir((prev) => ({ ...prev, ...loaded }))
+      setExpandedDirs((prev) => {
+        const next = new Set(prev)
+        for (const dir of chain) next.add(dir)
+        return next
+      })
+      setActiveFolder(target)
+      window.setTimeout(() => {
+        document
+          .querySelector<HTMLElement>(`[data-dir-path="${CSS.escape(target)}"]`)
+          ?.scrollIntoView({ block: "center", behavior: "smooth" })
+      }, 80)
+    },
+    [rootPath, childrenByDir, loadRoot]
+  )
+
+  /** Path typed into the path bar: a folder is revealed (or opened as the root), a file is opened. */
+  const goToTypedPath = useCallback(
+    async (typed: string): Promise<string | null> => {
+      let value = typed.trim()
+      if (value.startsWith("~") && homePath) value = homePath + value.slice(1)
+      if (!value.startsWith("/") && rootPath) value = `${rootPath.replace(/\/$/, "")}/${value}`
+      value = value.replace(/\/+$/, "") || "/"
+      const asDir = await browseLocalDir(value).catch(() => null)
+      if (asDir) {
+        await revealFolder(asDir.path)
+        return null
+      }
+      const name = baseName(value)
+      if (!name.includes(".")) return "That folder doesn't exist"
+      const parent = value.slice(0, value.lastIndexOf("/")) || "/"
+      const parentListing = await browseLocalDir(parent).catch(() => null)
+      if (!parentListing) return "That path doesn't exist"
+      if (!parentListing.entries.some((e) => e.path === value || e.name === name)) return "That file doesn't exist"
+      void openFile(value)
+      void revealFolder(parentListing.path)
+      return null
+    },
+    [homePath, rootPath, revealFolder, openFile]
+  )
 
   const closeTab = useCallback((path: string) => {
     setTabs((prev) => {
@@ -316,17 +400,11 @@ export default function BrowseWorkspacePage() {
   )
 
   const openSearch = useCallback(() => {
-    setSidebarOpen(true)
     setSearchOpen(true)
-    window.setTimeout(() => {
-      searchInputRef.current?.focus()
-      searchInputRef.current?.select()
-    }, 40)
   }, [])
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false)
-    setSearchQuery("")
   }, [])
 
   useEffect(() => {
@@ -334,6 +412,7 @@ export default function BrowseWorkspacePage() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
         if (key === "b") { e.preventDefault(); setSidebarOpen((v) => !v); return }
+        if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
         if (key === ",") { e.preventDefault(); setSettingsOpen((v) => !v); return }
       }
@@ -374,7 +453,22 @@ export default function BrowseWorkspacePage() {
   const cityTargetFolder = activeFolder || rootPath
   const cityTargetName = baseName(cityTargetFolder || "Folder")
   const rootLabel = rootPath === homePath ? "Home" : baseName(rootPath || "Files")
-  const needle = searchQuery.trim().toLowerCase()
+  const recentSearchPaths = useMemo(() => {
+    if (!rootPath) return []
+    const prefix = rootPath.endsWith("/") ? rootPath : `${rootPath}/`
+    return tabs
+      .map((t) => (t.path.startsWith(prefix) ? t.path.slice(prefix.length) : t.path))
+  }, [tabs, rootPath])
+
+  const handleSearchSelect = useCallback(
+    (relPath: string) => {
+      const fullPath = rootPath
+        ? `${rootPath.replace(/\/$/, "")}/${relPath}`
+        : relPath
+      void openFile(fullPath)
+    },
+    [rootPath, openFile],
+  )
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault()
@@ -393,11 +487,7 @@ export default function BrowseWorkspacePage() {
 
   const renderDirRows = (dirPath: string, depth: number): React.ReactNode => {
     const entries = childrenByDir[dirPath] ?? []
-    const visible = entries.filter((e) => {
-      if (!showHidden && e.isHidden) return false
-      if (needle && !e.isDir && !e.name.toLowerCase().includes(needle)) return false
-      return true
-    })
+    const visible = showHidden ? entries : entries.filter((e) => !e.isHidden)
 
     return visible.map((entry) => {
       const indent = depth * 14 + 8
@@ -410,6 +500,7 @@ export default function BrowseWorkspacePage() {
             <div
               role="treeitem"
               aria-expanded={expanded}
+              data-dir-path={entry.path}
               tabIndex={0}
               onClick={() => void toggleFolder(entry.path)}
               onKeyDown={(e) => {
@@ -419,6 +510,7 @@ export default function BrowseWorkspacePage() {
                 }
               }}
               style={{ paddingLeft: indent }}
+              title={entry.path}
               className={cn(
                 "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1.5 text-[12px] transition-colors",
                 isTarget && !activeTabPath
@@ -434,14 +526,15 @@ export default function BrowseWorkspacePage() {
               {loading && <span className="mr-1 text-[10px] text-(--muted)">…</span>}
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
-                  <button
-                    type="button"
+                  <BuiButton
+                    variant="quiet"
+                    size="xs"
+                    iconOnly
+                    leadingIcon={MoreIcon}
                     onClick={(e) => e.stopPropagation()}
                     aria-label={`Actions for ${entry.name}`}
-                    className="ml-1 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-(--muted) opacity-0 transition-colors hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                  >
-                    <RiMoreLine className="size-3.5" />
-                  </button>
+                    className="ml-1 size-5 p-0 text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                  />
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content
@@ -454,14 +547,14 @@ export default function BrowseWorkspacePage() {
                       onSelect={() => void handleCreateCity(entry.path)}
                       className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
                     >
-                      <RiBuilding2Line className="size-3.5 text-primary" />
+                      <AppIcon icon={Building2Icon} className="size-3.5 text-primary" />
                       Create City from folder
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
                       onSelect={() => void loadRoot(entry.path)}
                       className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
                     >
-                      <RiFolderOpenLine className="size-3.5 text-(--muted)" />
+                      <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
                       Open as root folder
                     </DropdownMenu.Item>
                     <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
@@ -530,7 +623,7 @@ export default function BrowseWorkspacePage() {
         <DialogContent className="max-w-[440px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-[15px]">
-              <RiAlertLine className="size-4.5 text-(--sev-med)" />
+              <AppIcon icon={TriangleAlertIcon} className="size-4.5 text-(--sev-med)" />
               Large folder warning
             </DialogTitle>
             <DialogDescription className="pt-1 text-[13px] leading-relaxed">
@@ -576,27 +669,29 @@ export default function BrowseWorkspacePage() {
         style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
+          <BuiButton
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={PanelLeftIcon}
             className={shellIconButton}
             title={sidebarOpen ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
             aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
             aria-pressed={sidebarOpen}
             onClick={() => setSidebarOpen((v) => !v)}
-          >
-            <AppIcon icon={PanelLeftIcon} />
-          </button>
+          />
           <FrameNav />
-          <button
-            type="button"
+          <BuiButton
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={SearchIcon}
             className={cn(shellIconButton, "aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)")}
-            title={searchOpen ? "Close search (Esc)" : "Search files (/)"}
-            aria-label={searchOpen ? "Close search" : "Search files"}
+            title="Search files & code (⌘K)"
+            aria-label="Search files and code"
             aria-pressed={searchOpen}
             onClick={() => (searchOpen ? closeSearch() : openSearch())}
-          >
-            <AppIcon icon={SearchIcon} />
-          </button>
+          />
         </div>
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
@@ -604,15 +699,16 @@ export default function BrowseWorkspacePage() {
         {/* Folder root switcher */}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button
-              type="button"
+            <BuiButton
+              variant="quiet"
+              size="xs"
               title={rootPath || "Switch folder"}
-              className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
+              className="h-7 shrink-0 gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
             >
               <ProjectIcon name={rootLabel} repoUrl={rootPath || undefined} className="size-[18px]" />
               <span className="max-w-[150px] truncate">{rootLabel}</span>
               <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
-            </button>
+            </BuiButton>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -626,7 +722,7 @@ export default function BrowseWorkspacePage() {
                     onSelect={() => void loadRoot(parentPath)}
                     className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
                   >
-                    <RiArrowUpLine className="size-3.5 text-(--muted)" />
+                    <AppIcon icon={ArrowUpIcon} className="size-3.5 text-(--muted)" />
                     <span>Up to {baseName(parentPath)}</span>
                   </DropdownMenu.Item>
                   <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
@@ -638,9 +734,9 @@ export default function BrowseWorkspacePage() {
                   onSelect={() => void loadRoot(s.path)}
                   className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
                 >
-                  <RiFolderOpenLine className="size-3.5 text-(--muted)" />
+                  <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
                   <span className="flex-1 truncate">{s.label}</span>
-                  {rootPath === s.path && <RiCheckLine className="size-3.5 text-primary" />}
+                  {rootPath === s.path && <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />}
                 </DropdownMenu.Item>
               ))}
               <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
@@ -648,7 +744,7 @@ export default function BrowseWorkspacePage() {
                 onSelect={() => setShowHidden((v) => !v)}
                 className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
               >
-                {showHidden ? <RiEyeOffLine className="size-3.5 text-(--muted)" /> : <RiEyeLine className="size-3.5 text-(--muted)" />}
+                {showHidden ? <AppIcon icon={EyeOffIcon} className="size-3.5 text-(--muted)" /> : <AppIcon icon={EyeIcon} className="size-3.5 text-(--muted)" />}
                 <span>{showHidden ? "Hide dotfiles" : "Show dotfiles"}</span>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
@@ -656,58 +752,52 @@ export default function BrowseWorkspacePage() {
         </DropdownMenu.Root>
 
         {/* Open file tabs in the titlebar */}
-        <div
-          data-tauri-drag-region
-          role="tablist"
-          aria-label="Open files"
-          className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {tabs.map((tab) => {
-            const on = activeTabPath === tab.path
-            return (
-              <div
-                key={tab.path}
-                role="presentation"
-                title={tab.path}
-                onClick={() => setActiveTabPath(tab.path)}
-                onAuxClick={(e) => e.button === 1 && closeTab(tab.path)}
-                className={cn(
-                  "group flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] pl-2 pr-1 text-[12.5px] transition-colors",
-                  on ? "bg-(--bg-raised) font-medium text-(--cream)" : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
-                )}
-              >
-                <FileIcon name={tab.name} className="!size-3.5 shrink-0" />
-                <span className="max-w-[160px] truncate">{tab.name}</span>
-                <button
-                  type="button"
-                  aria-label={`Close ${tab.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    closeTab(tab.path)
-                  }}
-                  className="ml-0.5 flex size-4 items-center justify-center rounded text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) group-hover:opacity-100"
+        <ChromeTabs
+          items={tabs.map((t) => ({ id: t.path, name: t.name, title: t.path, loading: t.loading }))}
+          activeId={activeTabPath}
+          onActivate={activateTab}
+          onClose={closeTab}
+          onCloseOthers={closeOtherTabs}
+          onCloseAll={closeAllTabs}
+          leading={
+            tabs.length > 0 ? (
+              <>
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  role="tab"
+                  aria-selected={activeTabPath === null}
+                  onClick={() => setActiveTabPath(null)}
+                  className={cn(
+                    "h-8 shrink-0 gap-1.5 rounded-[10px] pl-2 pr-2.5 text-[12.5px]",
+                    activeTabPath === null
+                      ? "bg-(--bg) font-medium text-(--cream) shadow-[0_0_0_1px_var(--border-pixel)]"
+                      : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)",
+                  )}
                 >
-                  <AppIcon icon={XIcon} className="size-3" />
-                </button>
-              </div>
-            )
-          })}
-        </div>
+                  <AppIcon icon={FolderOpenIcon} className="size-3.5" />
+                  Files
+                </BuiButton>
+                <span className="mx-0.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
+              </>
+            ) : undefined
+          }
+        />
 
-        {/* Right pill dock: Create City CTA + Theme toggle */}
-        <div className="flex shrink-0 items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg) px-1.5 py-0.5">
+        {/* Compact right pill dock: Create City CTA + Theme toggle */}
+        <div className="flex h-7.5 shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
           <BuiButton
             variant="primary"
             size="xs"
             disabled={!cityTargetFolder || checkingPath !== null || enqueueing}
             onClick={() => void handleCreateCity(cityTargetFolder)}
             title={`Create a 3D City from ${cityTargetFolder}`}
-            className="rounded-full px-2.5"
+            className="h-6 rounded-full px-2.5"
           >
-            <LogoMark className="size-3 rounded-[3px]" />
+            <AppIcon icon={Building2Icon} className="size-3.5" />
             {checkingPath ? "Checking…" : "Create City"}
           </BuiButton>
-          <ThemeToggle className="rounded-full" />
+          <ThemeToggle size="xs" className="rounded-full" />
         </div>
       </header>
 
@@ -717,38 +807,7 @@ export default function BrowseWorkspacePage() {
           <>
             <div style={{ width: sidebarWidth }} className="flex shrink-0 flex-col gap-2 overflow-hidden">
               <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
-                {searchOpen && (
-                  <div className="shrink-0 border-b border-(--border-pixel) p-2">
-                    <div className="group relative">
-                      <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--muted) group-focus-within:text-(--cream)" />
-                      <input
-                        ref={searchInputRef}
-                        type="search"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            e.stopPropagation()
-                            closeSearch()
-                          }
-                        }}
-                        placeholder="Search files…"
-                        aria-label="Search files"
-                        className="h-8 w-full rounded-lg border border-(--border-light) bg-(--bg-card) pl-8 pr-7 text-[12px] text-(--cream) outline-none placeholder:text-(--muted) focus:border-primary [&::-webkit-search-cancel-button]:hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={closeSearch}
-                        aria-label="Close search"
-                        className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
-                      >
-                        <AppIcon icon={XIcon} className="size-3" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div role="tree" aria-label="Local files" className="min-h-0 flex-1 overflow-y-auto py-1.5 scroll-thin">
+                <div role="tree" aria-label="Local files" className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1.5">
                   {rootLoading && (
                     <p className="px-3.5 py-6 text-[12px] text-(--muted)">Loading folder…</p>
                   )}
@@ -784,14 +843,15 @@ export default function BrowseWorkspacePage() {
                         <span className="min-w-0 flex-1 truncate font-semibold">{rootLabel}</span>
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger asChild>
-                            <button
-                              type="button"
+                            <BuiButton
+                              variant="quiet"
+                              size="xs"
+                              iconOnly
+                              leadingIcon={MoreIcon}
                               onClick={(e) => e.stopPropagation()}
                               aria-label={`Actions for ${rootLabel}`}
-                              className="ml-1 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-(--muted) opacity-0 transition-colors hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                            >
-                              <RiMoreLine className="size-3.5" />
-                            </button>
+                              className="ml-1 size-5 p-0 text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                            />
                           </DropdownMenu.Trigger>
                           <DropdownMenu.Portal>
                             <DropdownMenu.Content
@@ -804,7 +864,7 @@ export default function BrowseWorkspacePage() {
                                 onSelect={() => void handleCreateCity(rootPath)}
                                 className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
                               >
-                                <RiBuilding2Line className="size-3.5 text-primary" />
+                                <AppIcon icon={Building2Icon} className="size-3.5 text-primary" />
                                 Create City from folder
                               </DropdownMenu.Item>
                               <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
@@ -826,14 +886,15 @@ export default function BrowseWorkspacePage() {
 
               {/* Separate bottom Settings capsule */}
               <div className="shrink-0 rounded-[18px] border border-(--border-pixel) bg-(--bg) p-1.5">
-                <button
-                  type="button"
+                <BuiButton
+                  variant="quiet"
+                  size="small"
                   onClick={() => setSettingsOpen(true)}
-                  className="flex h-8 w-full items-center gap-2 rounded-[12px] px-2.5 text-[12px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+                  className="w-full justify-start gap-2 rounded-[12px] px-2.5 text-[12px] font-medium text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
                 >
                   <AppIcon icon={SettingsIcon} className="size-3.5 text-(--muted)" />
                   Settings
-                </button>
+                </BuiButton>
               </div>
             </div>
 
@@ -852,30 +913,44 @@ export default function BrowseWorkspacePage() {
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
           {actionError && (
             <div className="mx-4 mt-3 flex items-center gap-2 rounded-lg border border-(--sev-high)/30 bg-(--sev-high)/10 px-3 py-2 text-[12px] text-(--sev-high)">
-              <RiAlertLine className="size-4 shrink-0" />
+              <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
               <span className="flex-1">{actionError}</span>
-              <button type="button" onClick={() => setActionError(null)} className="text-(--sev-high)/80 hover:text-(--sev-high)">
-                <AppIcon icon={XIcon} className="size-3.5" />
-              </button>
+              <CloseButton
+                size="xs"
+                aria-label="Dismiss error"
+                onClick={() => setActionError(null)}
+                className="bg-transparent text-(--sev-high)/80 hover:bg-(--sev-high)/15 hover:text-(--sev-high)"
+              />
             </div>
           )}
 
           {activeTab ? (
             <>
-              {/* File viewer breadcrumb + mode bar */}
-              <div className="flex h-10 shrink-0 items-center gap-2 border-b border-(--border-pixel) px-3.5">
-                <div className="min-w-0 flex-1 overflow-hidden" title={activeTab.path}>
-                  <Breadcrumb aria-label="File path">
-                    <BreadcrumbItem>{rootLabel}</BreadcrumbItem>
-                    {activeBreadcrumbs.slice(0, -1).map((seg, i) => (
-                      <BreadcrumbItem key={`${seg}-${i}`}>{seg}</BreadcrumbItem>
-                    ))}
-                    <BreadcrumbItem current>
-                      <FileIcon name={activeTab.name} className="!size-3.5 shrink-0" />
-                      <span className="truncate">{activeTab.name}</span>
-                    </BreadcrumbItem>
-                  </Breadcrumb>
+              {/* Single unified viewer bar */}
+              <div className="@container/vbar flex h-9.5 shrink-0 items-center gap-1.5 border-b border-(--border-pixel) px-3">
+                <div className="min-w-0 max-w-[34%] shrink" title={activeTab.path}>
+                  <PathBar
+                    rootLabel={activeTab.path.startsWith(`${rootPath}/`) ? rootLabel : undefined}
+                    folders={activeBreadcrumbs.slice(0, -1)}
+                    fileName={activeTab.name}
+                    fullPath={activeTab.path}
+                    onFolderClick={(index) => {
+                      const inRoot = rootPath && activeTab.path.startsWith(`${rootPath}/`)
+                      const base = inRoot ? rootPath.replace(/\/$/, "") : ""
+                      const segs = activeBreadcrumbs.slice(0, -1).slice(0, index + 1)
+                      const target = index < 0 ? base : `${base}/${segs.join("/")}`
+                      if (target) {
+                        setActiveTabPath(null)
+                        void revealFolder(target)
+                      }
+                    }}
+                    onSubmitPath={goToTypedPath}
+                  />
                 </div>
+
+                <div ref={setViewerBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
+
+                <CopyPathButton path={activeTab.path} />
 
                 {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && activeTab.content.trim().length > 0 && (
                   <SpeakButton text={activeTab.content} fileKey={activeTab.path} />
@@ -894,7 +969,7 @@ export default function BrowseWorkspacePage() {
                     }}
                   >
                     <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-                      {activeKind === "table" ? "Table" : activeKind === "json" || activeKind === "jsonl" ? "Viewer" : "Preview"}
+                      {activeKind === "notebook" ? "Notebook" : activeKind === "table" ? "Table" : activeKind === "json" || activeKind === "jsonl" ? "Viewer" : "Preview"}
                     </SegmentedControlItem>
                     <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
                       {activeKind === "table" || activeKind === "json" || activeKind === "jsonl" ? "Text" : "Source"}
@@ -904,6 +979,7 @@ export default function BrowseWorkspacePage() {
               </div>
 
               {/* Universal viewer body */}
+              <ViewerBarProvider target={viewerBarTarget}>
               <div
                 className={cn(
                   "relative min-h-0 flex-1 scroll-thin",
@@ -924,7 +1000,16 @@ export default function BrowseWorkspacePage() {
                     <SqliteViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
                   ) : activeKind === "archive" ? (
                     <ArchiveViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
-                  ) : activeIsMedia && activeTab.stat ? (
+                  ) : activeKind === "document" ? (
+                    <DocViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
+                  ) : activeKind === "pdf" && activeTab.stat ? (
+                    <PdfViewer
+                      name={activeTab.name}
+                      absolutePath={activeTab.stat.absolutePath}
+                      displayPath={activeTab.path}
+                      size={activeTab.stat.size}
+                    />
+                  ) : activeIsMedia && activeKind !== "pdf" && activeTab.stat ? (
                     <MediaViewer
                       kind={activeKind}
                       name={activeTab.name}
@@ -940,10 +1025,17 @@ export default function BrowseWorkspacePage() {
                       size={activeTab.stat.size}
                       mime={activeTab.stat.mime}
                     />
+                  ) : activePreview && activeKind === "notebook" ? (
+                    <NotebookViewer
+                      source={activeTab.content}
+                      fileName={activeTab.name}
+                      displayPath={activeTab.path}
+                      absolutePath={activeTab.path}
+                    />
                   ) : activePreview && activeKind === "table" ? (
                     <TableViewer source={activeTab.content} fileName={activeTab.name} />
                   ) : activePreview && (activeKind === "markdown" || activeKind === "mdx") ? (
-                    <MarkdownPreview source={activeTab.content} mdx={activeKind === "mdx"} />
+                    <MarkdownPreview source={activeTab.content} mdx={activeKind === "mdx"} absolutePath={activeTab.path} />
                   ) : activePreview && activeKind === "mermaid" ? (
                     <MermaidDiagram code={activeTab.content} variant="standalone" />
                   ) : activePreview && activeKind === "jsonl" ? (
@@ -968,56 +1060,67 @@ export default function BrowseWorkspacePage() {
                   )
                 )}
               </div>
+              </ViewerBarProvider>
             </>
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <div className="flex size-12 items-center justify-center rounded-2xl border border-(--border-pixel) bg-(--bg-card) text-(--cream)">
-                <RiFolderOpenLine className="size-6" />
-              </div>
-              <h2 className="mt-4 text-[16px] font-semibold tracking-[-0.015em] text-(--cream)">
-                {cityTargetName}
-              </h2>
-              <p className="mt-1 max-w-[360px] text-[12.5px] leading-relaxed text-(--muted)">
-                Pick any file in the sidebar to view code, Markdown, CSV/TSV tables, SQLite databases, archives, JSON, or media — or turn this folder into a 3D City whenever you want.
-              </p>
-
-              {shortcuts.length > 0 && (
-                <div className="mt-5 flex flex-wrap justify-center gap-1.5">
-                  {shortcuts.map((s) => (
-                    <button
-                      key={s.path}
-                      type="button"
-                      onClick={() => void loadRoot(s.path)}
-                      className={cn(
-                        "h-7 rounded-lg border px-2.5 text-[12px] font-medium transition-colors",
-                        rootPath === s.path
-                          ? "border-primary/50 bg-primary/10 text-(--cream)"
-                          : "border-(--border-pixel) bg-(--bg-card) text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
-                      )}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {cityTargetFolder && (
-                <div className="mt-5">
-                  <BuiButton
-                    variant="primary"
-                    size="small"
-                    disabled={checkingPath !== null || enqueueing}
-                    onClick={() => void handleCreateCity(cityTargetFolder)}
-                  >
-                    <LogoMark className="size-3.5 rounded-[3px]" />
-                    {checkingPath ? "Checking folder size…" : `Create City from "${cityTargetName}"`}
-                  </BuiButton>
-                </div>
-              )}
-            </div>
+            <FolderExplorer
+              folderPath={cityTargetFolder}
+              rootPath={rootPath}
+              rootLabel={rootLabel}
+              homePath={homePath}
+              entries={childrenByDir[cityTargetFolder] ?? []}
+              loading={rootLoading || loadingDirs.has(cityTargetFolder)}
+              error={rootError}
+              shortcuts={shortcuts}
+              showHidden={showHidden}
+              onToggleHidden={() => setShowHidden((v) => !v)}
+              onOpenFolder={(dirPath) => {
+                setActiveTabPath(null)
+                void revealFolder(dirPath)
+              }}
+              onOpenRoot={(dirPath) => {
+                setActiveTabPath(null)
+                void loadRoot(dirPath)
+              }}
+              onOpenFile={(filePath) => void openFile(filePath)}
+              onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+              onSubmitPath={goToTypedPath}
+              checkingCityPath={checkingPath}
+            />
           )}
         </main>
       </div>
+
+      <SearchModal
+        isOpen={searchOpen}
+        onOpenChange={setSearchOpen}
+        rootPath={rootPath || undefined}
+        workspaceName={rootLabel}
+        recentPaths={recentSearchPaths}
+        onSelectFile={handleSearchSelect}
+      />
     </div>
+  )
+}
+
+function CopyPathButton({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <BuiButton
+      variant="quiet"
+      size="xs"
+      onClick={() => {
+        void navigator.clipboard.writeText(path).then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        })
+      }}
+      title={`Copy path (${path})`}
+      aria-label="Copy file path"
+      className="shrink-0 px-1.5 text-[11.5px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+    >
+      <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+      <span className="hidden @[680px]/vbar:inline">{copied ? "Copied" : "Copy path"}</span>
+    </BuiButton>
   )
 }

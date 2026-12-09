@@ -32,6 +32,20 @@ function getInitial(name: string): string {
   return (cleaned[0] ?? leaf[0] ?? "P").toUpperCase()
 }
 
+function getGithubOwnerAvatar(repoUrl?: string): string | null {
+  if (!repoUrl) return null
+  const raw = repoUrl.trim()
+  const urlMatch = raw.match(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)([^/\s]+)\/[^/\s#?]+/i)
+  if (urlMatch) {
+    return `https://github.com/${encodeURIComponent(urlMatch[1])}.png?size=64`
+  }
+  if (!raw.startsWith("/") && !raw.startsWith("~") && !raw.startsWith(".") && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/?$/.test(raw)) {
+    const owner = raw.split("/")[0]
+    return `https://github.com/${encodeURIComponent(owner)}.png?size=64`
+  }
+  return null
+}
+
 export function ProjectIcon({
   name,
   repoUrl,
@@ -45,15 +59,17 @@ export function ProjectIcon({
   imageUrl?: string
   className?: string
 }) {
-  const [imgFailed, setImgFailed] = useState(false)
-  const { data: discoveredUri } = useQuery({
+  const [failedUri, setFailedUri] = useState<string | null>(null)
+  const { data: discoveredUri, isFetched } = useQuery({
     queryKey: ["project-icon", repoUrl ?? ""],
     enabled: Boolean(repoUrl) && !imageUrl && isTauri(),
     queryFn: () => findProjectIcon(repoUrl!),
     staleTime: Infinity,
     gcTime: 1000 * 60 * 30,
   })
-  const iconUri = imageUrl || discoveredUri
+  const ghAvatar = !isTauri() || isFetched ? getGithubOwnerAvatar(repoUrl) : null
+  const iconUri = imageUrl || discoveredUri || ghAvatar
+  const imgFailed = Boolean(iconUri && failedUri === iconUri)
 
   if (iconUri && !imgFailed) {
     return (
@@ -69,8 +85,8 @@ export function ProjectIcon({
           src={iconUri}
           alt=""
           draggable={false}
-          onError={() => setImgFailed(true)}
-          className="size-full object-contain"
+          onError={() => setFailedUri(iconUri)}
+          className="size-full object-cover"
         />
       </span>
     )

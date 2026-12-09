@@ -593,12 +593,6 @@ const CITY2D_STYLES = `
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.city2d-edge-out .react-flow__edge-path {
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--sev-high) 85%, transparent)) drop-shadow(0 0 10px color-mix(in srgb, var(--sev-high) 45%, transparent));
-}
-.city2d-edge-in .react-flow__edge-path {
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--sev-low) 85%, transparent)) drop-shadow(0 0 10px color-mix(in srgb, var(--sev-low) 45%, transparent));
-}
 .city2d-edge.animated .react-flow__edge-path {
   stroke-dasharray: 8 6;
   animation: city2d-dashflow 0.7s linear infinite;

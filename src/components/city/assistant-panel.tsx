@@ -6,22 +6,19 @@ import { BuiltinActionType, type ActionEvent } from "@openuidev/react-lang"
 import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
 import {
-  RiArrowDownLine,
-  RiArrowUpLine,
-  RiChat3Line,
-  RiDeleteBin6Line,
-  RiEditBoxLine,
-  RiHistoryLine,
-  RiSparkling2Line,
-  RiStopFill,
-} from "@remixicon/react"
-import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
+  ChatIcon,
   CollapseIcon,
   ExpandIcon,
+  HistoryIcon,
+  NotePencilIcon,
   PulseIcon,
   RefreshCwIcon,
   SparkleIcon,
+  StopIcon,
+  Trash2Icon,
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -30,6 +27,11 @@ import { Loader } from "@/components/ui/loader"
 import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { IconButton } from "@/components/base/buttons/icon-button"
+import { Input, inputFieldClassName } from "@/components/base/input/input"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { cx } from "@/utils/cx"
 import { AssistantTrace } from "./assistant-trace"
 import {
   AgentTurn,
@@ -224,7 +226,7 @@ const DEMO_TRACE_EVENTS: OpenUiTraceEvent[] = [
 ]
 
 const DEMO_OPENUI_REPLY = `root = Stack([intro, diagram, cards, sec])
-intro = TextContent("Here is the core architecture of **codecity** — a Tauri 2 desktop app pairing a Rust analysis engine with a Next.js static frontend and interactive 3D/2D city canvas.", "default")
+intro = TextContent("Here is the core architecture of **codecity**, a Tauri 2 desktop app pairing a Rust analysis engine with a Next.js static frontend and interactive 3D/2D city canvas.", "default")
 diagram = CodeCityMermaid("flowchart LR\\n  UI[Next.js Frontend] -->|JSON-RPC| Tauri[src-tauri/lib.rs]\\n  Tauri --> Core[codecity-core AST]\\n  Tauri --> Files[files.rs Inspectors]\\n  Tauri --> DB[(SQLite Store)]", "System Architecture")
 cards = Stack([card1, card2])
 card1 = CodeCityFileCard("src-tauri/src/lib.rs", "Central JSON-RPC router bridging Tauri commands, SQLite persistence, file inspectors, and OpenUI streaming.", "Rust", 842, 34, 15)
@@ -289,6 +291,24 @@ function messagesToTurns(raw: unknown[]): AgentTurnData[] {
       }
     } else if (role === "assistant" && current) {
       if (text) current.content = current.content ? `${current.content}\n${text}` : text
+      const toolCalls = Array.isArray(m.tool_calls) ? m.tool_calls : []
+      for (const rawTc of toolCalls) {
+        if (!rawTc || typeof rawTc !== "object") continue
+        const tc = rawTc as { id?: unknown; function?: { name?: unknown; arguments?: unknown } }
+        const id = String(tc.id ?? `tc-${i}-${current.tools.length}`)
+        const name = String(tc.function?.name ?? "tool")
+        const args = typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined
+        current.tools.push({ id, name, args, status: "done" })
+      }
+    } else if (role === "tool" && current) {
+      const callId = String(m.tool_call_id ?? "")
+      const isErr = text.trimStart().startsWith('{"error"')
+      const existing = current.tools.find((t) => t.id === callId)
+      if (existing) {
+        existing.output = text.slice(0, 4000)
+        existing.outputBytes = text.length
+        existing.status = isErr ? "error" : "done"
+      }
     }
   }
   if (current) turns.push(current)
@@ -376,7 +396,7 @@ export function AssistantPanel({
           id: "demo-turn-seeded-2",
           question: "Is the SQLite inspector strictly read-only?",
           content:
-            "Yes — `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist.",
+            "Yes, `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist.",
           status: "done",
           startedAt: Date.now() - 1000 * 60 * 60 * 2,
           elapsedMs: 940,
@@ -712,14 +732,23 @@ export function AssistantPanel({
               name: payload.name ?? "tool",
               args: payload.arguments,
               status: "running",
+              startedAt: Date.now(),
             }
             patchTurn((t) => ({ ...t, tools: [...t.tools, step] }))
           } else if (payload.kind === "tool_result" && payload.id) {
+            const outText = payload.content ?? ""
+            const isErr = outText.trimStart().startsWith('{"error"')
             patchTurn((t) => ({
               ...t,
               tools: t.tools.map((s) =>
                 s.id === payload.id
-                  ? { ...s, status: "done", outputBytes: payload.content?.length }
+                  ? {
+                      ...s,
+                      status: isErr ? "error" : "done",
+                      output: outText,
+                      outputBytes: outText.length,
+                      durationMs: s.startedAt ? Math.max(1, Date.now() - s.startedAt) : undefined,
+                    }
                   : s
               ),
             }))
@@ -774,6 +803,14 @@ export function AssistantPanel({
 
   const handleAction = useCallback(
     (event: ActionEvent) => {
+      if (event.type === BuiltinActionType.ContinueConversation) {
+        const msg =
+          typeof event.params?.message === "string"
+            ? event.params.message
+            : event.humanFriendlyMessage || ""
+        if (msg.trim()) void sendMessage(msg)
+        return
+      }
       if (event.type === BuiltinActionType.OpenUrl) {
         const url = typeof event.params?.url === "string" ? event.params.url : ""
         if (url) void openSafeUrl(url)
@@ -800,7 +837,7 @@ export function AssistantPanel({
         onRunSecurityScan?.()
       }
     },
-    [expanded, onToggleExpand, onRunSecurityScan]
+    [expanded, onToggleExpand, onRunSecurityScan, sendMessage]
   )
 
   const selectPreset = useCallback((preset: ProviderPreset) => {
@@ -966,46 +1003,55 @@ export function AssistantPanel({
             <div className="flex items-center justify-between">
               <label className="text-[11.5px] font-medium text-(--cream-dark)">Base URL</label>
               {presetId === "qwen-local" && (
-                <div className="flex items-center gap-1.5 text-[10.5px] text-(--muted)">
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
+                <div className="flex items-center gap-1 text-[10.5px] text-(--muted)">
+                  <BuiButton variant="quiet" size="xs" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="h-5 px-1.5 text-[10.5px]">
                     :8080
-                  </button>
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:1234/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
+                  </BuiButton>
+                  <BuiButton variant="quiet" size="xs" onClick={() => setBaseUrlInput("http://127.0.0.1:1234/v1")} className="h-5 px-1.5 text-[10.5px]">
                     :1234
-                  </button>
-                  <button type="button" onClick={() => setBaseUrlInput("http://127.0.0.1:11434/v1")} className="rounded px-1 hover:bg-(--bg-raised) hover:text-(--cream)">
+                  </BuiButton>
+                  <BuiButton variant="quiet" size="xs" onClick={() => setBaseUrlInput("http://127.0.0.1:11434/v1")} className="h-5 px-1.5 text-[10.5px]">
                     :11434
-                  </button>
+                  </BuiButton>
                 </div>
               )}
             </div>
-            <input
-              type="text"
+            <Input
+              size="small"
+              aria-label="Base URL"
               value={baseUrlInput}
-              onChange={(e) => setBaseUrlInput(e.target.value)}
+              onChange={setBaseUrlInput}
               placeholder="http://127.0.0.1:8080/v1"
-              className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
+              inputClassName="font-mono text-[12px]"
             />
           </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
               <label className="text-[11.5px] font-medium text-(--cream-dark)">Model</label>
-              <button
-                type="button"
+              <BuiButton
+                variant="quiet"
+                size="xs"
                 disabled={discovering}
+                leadingIcon={discovering ? undefined : RefreshCwIcon}
                 onClick={() => void handleDiscover()}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-50"
+                className="h-5 px-1.5 text-[11px]"
               >
-                <AppIcon icon={RefreshCwIcon} className={`size-3 ${discovering ? "animate-spin" : ""}`} />
+                {discovering && <SpinnerGlyph size="xs" />}
                 Detect models
-              </button>
+              </BuiButton>
             </div>
             {discoveredModels.length > 0 ? (
               <select
                 value={modelInput}
                 onChange={(e) => setModelInput(e.target.value)}
-                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
+                className={cx(
+                  inputFieldClassName(
+                    { isFocusWithin: false, isHovered: false, isDisabled: false, isInvalid: false },
+                    "small",
+                  ),
+                  "font-mono text-[12px] text-text-primary outline-none focus:ring-border-button-active",
+                )}
               >
                 {discoveredModels.map((m) => (
                   <option key={m} value={m}>
@@ -1014,12 +1060,13 @@ export function AssistantPanel({
                 ))}
               </select>
             ) : (
-              <input
-                type="text"
+              <Input
+                size="small"
+                aria-label="Model"
                 value={modelInput}
-                onChange={(e) => setModelInput(e.target.value)}
+                onChange={setModelInput}
                 placeholder={activePreset.model ?? "qwen2.5-coder"}
-                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
+                inputClassName="font-mono text-[12px]"
               />
             )}
           </div>
@@ -1036,29 +1083,32 @@ export function AssistantPanel({
                   </Chip>
                 )}
               </div>
-              <input
+              <Input
+                size="small"
                 type="password"
+                aria-label={activePreset.needsKey ? "API Key" : "Auth token (optional)"}
                 value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
+                onChange={setApiKeyInput}
                 placeholder={
                   activePreset.needsKey && status?.hasDirectKey
                     ? "Saved in keychain (paste to replace)…"
                     : activePreset.keyPlaceholder
                 }
-                className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
+                inputClassName="font-mono text-[12px]"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleSaveConfig()
                 }}
               />
             </div>
           ) : (
-            <button
-              type="button"
+            <BuiButton
+              variant="quiet"
+              size="xs"
               onClick={() => setShowOptionalToken(true)}
-              className="text-[11.5px] text-(--muted) underline-offset-2 hover:text-(--cream) hover:underline"
+              className="h-auto px-1 py-0.5 text-[11.5px]"
             >
               + Add auth token (optional)
-            </button>
+            </BuiButton>
           )}
         </div>
       ) : (
@@ -1066,31 +1116,37 @@ export function AssistantPanel({
           <div className="rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 py-2 font-mono text-[11px] text-(--cream-dark)">
             pnpm dlx @openuidev/cli@latest generate-api-key
           </div>
-          <input
+          <Input
+            size="small"
             type="password"
+            aria-label="THESYS_API_KEY"
             value={apiKeyInput}
-            onChange={(e) => setApiKeyInput(e.target.value)}
+            onChange={setApiKeyInput}
             placeholder={status?.hasGatewayKey ? "Saved in keychain (paste to replace)…" : "Paste THESYS_API_KEY…"}
-            className="h-8.5 w-full rounded-[9px] border border-(--border-light) bg-(--bg) px-2.5 font-mono text-[12px] text-(--cream) outline-none transition-colors focus:border-primary"
+            inputClassName="font-mono text-[12px]"
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleSaveConfig()
             }}
           />
           <div className="flex items-center justify-between text-[11.5px]">
-            <button
-              type="button"
+            <BuiButton
+              variant="quiet"
+              size="xs"
+              trailingIcon={ArrowUpRightIcon}
               onClick={() => void openSafeUrl("https://console.thesys.dev/keys")}
-              className="inline-flex items-center gap-1 text-(--muted) hover:text-(--cream)"
+              className="px-1.5 text-[11.5px]"
             >
-              Thesys Console <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-            </button>
-            <button
-              type="button"
+              Thesys Console
+            </BuiButton>
+            <BuiButton
+              variant="quiet"
+              size="xs"
+              trailingIcon={ArrowUpRightIcon}
               onClick={() => void openSafeUrl("https://console.thesys.dev/byok")}
-              className="inline-flex items-center gap-1 text-(--muted) hover:text-(--cream)"
+              className="px-1.5 text-[11.5px]"
             >
-              BYOK Setup <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-            </button>
+              BYOK Setup
+            </BuiButton>
           </div>
         </div>
       )}
@@ -1145,26 +1201,23 @@ export function AssistantPanel({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
         <span className="text-[12px] font-semibold text-(--cream)">Threads</span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
+        <div className="flex items-center gap-1">
+          <BuiButton
+            variant="quiet"
+            size="xs"
+            iconOnly
+            leadingIcon={NotePencilIcon}
             onClick={startNewChat}
             title="New chat"
             aria-label="New chat"
-            className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-          >
-            <RiEditBoxLine className="size-4" />
-          </button>
+          />
           {!expanded && (
-            <button
-              type="button"
+            <CloseButton
+              size="sm"
               onClick={() => setThreadsOpen(false)}
               title="Close threads"
               aria-label="Close threads"
-              className="flex size-7 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-            >
-              <AppIcon icon={XIcon} className="size-4" />
-            </button>
+            />
           )}
         </div>
       </div>
@@ -1192,19 +1245,20 @@ export function AssistantPanel({
                     : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
                 }`}
               >
-                <RiChat3Line className="size-3.5 shrink-0 text-(--muted)" />
+                <AppIcon icon={ChatIcon} className="size-3.5 shrink-0 text-(--muted)" />
                 <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                <button
-                  type="button"
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={Trash2Icon}
                   aria-label={`Delete ${t.title}`}
                   onClick={(e) => {
                     e.stopPropagation()
                     void handleDeleteThread(t.id)
                   }}
-                  className="flex size-5 shrink-0 items-center justify-center rounded text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-on) hover:text-(--sev-high) group-hover:opacity-100"
-                >
-                  <RiDeleteBin6Line className="size-3.5" />
-                </button>
+                  className="size-5 shrink-0 opacity-0 transition-opacity hover:text-(--sev-high) group-hover:opacity-100"
+                />
               </div>
             )
           })
@@ -1216,53 +1270,20 @@ export function AssistantPanel({
   return (
     <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
       <div className="cc-agent relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-        {/* Single unified 44px header — identical in Docked & Expanded, all 28px controls */}
-        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-2.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {configured && (
-              <button
-                type="button"
-                onClick={() => {
-                  setConfigOpen(false)
-                  setTraceOpen(false)
-                  setThreadsOpen((v) => !v)
-                }}
-                aria-label={threadsOpen ? "Hide threads" : "Show threads"}
-                aria-pressed={threadsOpen}
-                title="Thread history"
-                className={`flex size-8 shrink-0 items-center justify-center rounded-[8px] transition-colors ${
-                  threadsOpen
-                    ? "bg-(--bg-raised) text-(--cream)"
-                    : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
-                }`}
-              >
-                <RiHistoryLine className="size-4" />
-              </button>
-            )}
-            <LogoMark className="size-4.5 shrink-0 rounded-[4px]" />
-            <span className="truncate text-[13px] font-semibold text-(--cream)">Assistant</span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {configured && (
-              <button
-                type="button"
-                onClick={startNewChat}
-                title="New chat"
-                aria-label="New chat"
-                className="flex size-8 shrink-0 items-center justify-center rounded-[8px] text-(--muted) transition-colors hover:bg-(--bg-card) hover:text-(--cream)"
-              >
-                <RiEditBoxLine className="size-4" />
-              </button>
-            )}
-
+        {/* Clean unified 40px header — identity + model on left, grouped actions on right */}
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <LogoMark className="size-4.5 shrink-0 rounded-[5px]" />
+            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-(--cream)">
+              Atlas
+            </span>
             {configured &&
               (status?.provider === "gateway" && status.models.length > 0 ? (
                 <select
                   aria-label="Model"
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="h-7 max-w-[136px] truncate rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-2 text-[11.5px] font-medium text-(--cream-dark) outline-none hover:border-(--border-light)"
+                  className="h-6 max-w-[132px] truncate rounded-full border border-border-button-default bg-background-primary-default px-2 text-[11px] font-medium text-text-secondary outline-none hover:border-border-button-hover"
                 >
                   {status.models.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -1271,8 +1292,9 @@ export function AssistantPanel({
                   ))}
                 </select>
               ) : (
-                <button
-                  type="button"
+                <BuiButton
+                  variant="secondary"
+                  size="xs"
                   onClick={() => {
                     setTraceOpen(false)
                     setThreadsOpen(false)
@@ -1280,26 +1302,56 @@ export function AssistantPanel({
                   }}
                   title={
                     status?.provider === "demo"
-                      ? "Built-in Demo — click to switch model"
-                      : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} — click to switch`
+                      ? "Built-in Demo · click to switch model"
+                      : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} · click to switch`
                   }
-                  className={`inline-flex h-7 max-w-[132px] items-center gap-1.5 rounded-[8px] border px-2 text-[11.5px] font-medium transition-colors ${
-                    configOpen
-                      ? "border-primary/50 bg-primary/10 text-(--cream)"
-                      : "border-(--border-pixel) bg-(--bg-card) text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
-                  }`}
+                  className={cx(
+                    "max-w-[136px] rounded-full px-2 text-[11px]",
+                    configOpen && "border-primary/50 bg-primary/10 text-text-primary",
+                  )}
                 >
                   <StatusDot color="green" className="shrink-0" />
-                  <span className="truncate font-mono text-[11px]">
+                  <span className="truncate font-mono text-[10.5px]">
                     {status?.provider === "demo" ? "Demo" : status?.model || "Model"}
                   </span>
-                </button>
+                </BuiButton>
               ))}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {configured && (
+              <>
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={NotePencilIcon}
+                  onClick={startNewChat}
+                  title="New chat"
+                  aria-label="New chat"
+                />
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={HistoryIcon}
+                  onClick={() => {
+                    setConfigOpen(false)
+                    setTraceOpen(false)
+                    setThreadsOpen((v) => !v)
+                  }}
+                  aria-label={threadsOpen ? "Hide threads" : "Show threads"}
+                  aria-pressed={threadsOpen}
+                  title="Thread history"
+                  className={threadsOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+                />
+              </>
+            )}
 
             {desktop && (
               <BuiButton
                 variant="quiet"
-                size="small"
+                size="xs"
                 iconOnly
                 leadingIcon={PulseIcon}
                 onClick={() => {
@@ -1313,9 +1365,12 @@ export function AssistantPanel({
                 className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
               />
             )}
+
+            <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
+
             <BuiButton
               variant="quiet"
-              size="small"
+              size="xs"
               iconOnly
               leadingIcon={expanded ? CollapseIcon : ExpandIcon}
               onClick={onToggleExpand}
@@ -1324,12 +1379,12 @@ export function AssistantPanel({
             />
             <BuiButton
               variant="quiet"
-              size="small"
+              size="xs"
               iconOnly
               leadingIcon={XIcon}
               onClick={onClose}
-              title="Close Assistant (⌘J)"
-              aria-label="Close Assistant"
+              title="Close Atlas (⌘J)"
+              aria-label="Close Atlas"
             />
           </div>
         </header>
@@ -1339,7 +1394,7 @@ export function AssistantPanel({
           <AssistantTrace
             demoEvents={demoMode ? DEMO_TRACE_EVENTS : undefined}
             onClose={() => setTraceOpen(false)}
-            className="absolute inset-x-0 top-11 bottom-0 z-30"
+            className="absolute inset-x-0 top-10 bottom-0 z-30"
           />
         )}
 
@@ -1411,7 +1466,7 @@ export function AssistantPanel({
               <>
                 <div
                   onClick={() => setThreadsOpen(false)}
-                  className="absolute inset-0 z-20 bg-black/35 backdrop-blur-[1px]"
+                  className="absolute inset-0 z-20 bg-black/35"
                 />
                 <aside className="absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-(--border-pixel) bg-(--bg-deep) shadow-(--shadow-lg)">
                   {renderThreadsList()}
@@ -1452,15 +1507,16 @@ export function AssistantPanel({
 
                       <div className="mt-5 grid w-full max-w-[380px] grid-cols-2 gap-1.5">
                         {STARTERS.map((s) => (
-                          <button
+                          <BuiButton
                             key={s.label}
-                            type="button"
+                            variant="secondary"
+                            size="small"
+                            leadingIcon={SparkleIcon}
                             onClick={() => void sendMessage(s.prompt)}
-                            className="flex items-center gap-1.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-2.5 py-2 text-left text-[12px] font-medium text-(--cream-dark) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised) hover:text-(--cream)"
+                            className="justify-start text-left text-[12px]"
                           >
-                            <RiSparkling2Line className="size-3.5 shrink-0 text-primary" />
                             <span className="truncate">{s.label}</span>
-                          </button>
+                          </BuiButton>
                         ))}
                       </div>
                     </div>
@@ -1508,8 +1564,9 @@ export function AssistantPanel({
 
                 {/* Floating scroll-to-bottom pill */}
                 {!follows && overflows && turns.length > 0 && (
-                  <button
-                    type="button"
+                  <IconButton
+                    icon={ArrowDownIcon}
+                    size="small"
                     aria-label="Scroll to bottom"
                     title="Scroll to bottom"
                     onClick={() => {
@@ -1521,10 +1578,8 @@ export function AssistantPanel({
                       setFollows(true)
                       setOverflows(false)
                     }}
-                    className="absolute bottom-3 left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-(--border-light) bg-(--bg-card) text-(--cream) shadow-(--shadow-lg) transition-colors hover:bg-(--bg-raised)"
-                  >
-                    <RiArrowDownLine className="size-4" />
-                  </button>
+                    className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-(--shadow-lg)"
+                  />
                 )}
               </div>
 
@@ -1535,9 +1590,10 @@ export function AssistantPanel({
                     e.preventDefault()
                     void sendMessage(input)
                   }}
-                  className={`mx-auto flex items-end gap-2 rounded-[12px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 transition-colors focus-within:border-(--border-light) ${
-                    expanded ? "max-w-[740px]" : "w-full"
-                  }`}
+                  className={cx(
+                    "mx-auto flex items-end gap-2 rounded-2lg border border-border-button-default bg-background-secondary-default px-3 py-2 transition-colors focus-within:border-border-button-active",
+                    expanded ? "max-w-[740px]" : "w-full",
+                  )}
                 >
                   <textarea
                     ref={textareaRef}
@@ -1552,28 +1608,31 @@ export function AssistantPanel({
                     }}
                     placeholder={`Ask about ${projectName}…`}
                     aria-label="Message Assistant"
-                    className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent text-[13px] leading-[1.5] text-(--cream) outline-none placeholder:text-(--muted)"
+                    className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent text-[13px] leading-[1.5] text-text-primary outline-none placeholder:text-text-tertiary"
                   />
                   {busy ? (
-                    <button
-                      type="button"
+                    <BuiButton
+                      variant="primary"
+                      size="xs"
+                      iconOnly
+                      leadingIcon={StopIcon}
                       onClick={stopActiveRun}
                       title="Stop generating"
                       aria-label="Stop generating"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-primary text-white transition-opacity hover:opacity-90"
-                    >
-                      <RiStopFill className="size-3.5" />
-                    </button>
+                      className="size-7 shrink-0 rounded-lg"
+                    />
                   ) : (
-                    <button
+                    <BuiButton
                       type="submit"
+                      variant="primary"
+                      size="xs"
+                      iconOnly
+                      leadingIcon={ArrowUpIcon}
                       disabled={!input.trim()}
                       title="Send message"
                       aria-label="Send message"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-(--cream) text-(--bg) transition-opacity hover:opacity-90 disabled:opacity-30"
-                    >
-                      <RiArrowUpLine className="size-4" />
-                    </button>
+                      className="size-7 shrink-0 rounded-lg"
+                    />
                   )}
                 </form>
               </div>

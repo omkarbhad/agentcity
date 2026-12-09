@@ -20,6 +20,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { JsonViewer } from "./json-viewer"
+import { ViewerBarSlot } from "./viewer-bar"
 
 const PAGE_SIZE = 200
 const SUMMARY_KEYS = [
@@ -227,129 +228,139 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
 
   const visibleRows = filtered.slice(0, visibleLimit)
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      {/* Toolbar */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep) px-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <SegmentedControl
-            aria-label="JSONL layout"
-            variant="solid"
-            selectedKeys={new Set([mode])}
-            onSelectionChange={(keys) => {
-              const first = [...keys][0]
-              if (first === "split" || first === "table") setMode(first)
-            }}
-          >
-            <SegmentedControlItem id="split" className="h-6 px-2 text-[11.5px]">
-              Records
-            </SegmentedControlItem>
-            <SegmentedControlItem id="table" className="h-6 px-2 text-[11.5px]">
-              Table
-            </SegmentedControlItem>
-          </SegmentedControl>
+  const toolbarControls = (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <SegmentedControl
+          aria-label="JSONL layout"
+          variant="solid"
+          selectedKeys={new Set([mode])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0]
+            if (first === "split" || first === "table") setMode(first)
+          }}
+        >
+          <SegmentedControlItem id="split" className="h-6 px-2 text-[11.5px]">
+            Records
+          </SegmentedControlItem>
+          <SegmentedControlItem id="table" className="h-6 px-2 text-[11.5px]">
+            Table
+          </SegmentedControlItem>
+        </SegmentedControl>
 
-          <SearchField
-            aria-label="Filter JSONL records"
-            placeholder="Filter…"
-            size="small"
-            shape="pill"
-            value={query}
-            onChange={setQuery}
-            className="min-w-[100px] max-w-[180px] flex-1"
-            fieldClassName="!h-7 !text-[11.5px]"
-          />
+        <SearchField
+          aria-label="Filter JSONL records"
+          placeholder="Filter…"
+          size="small"
+          shape="pill"
+          value={query}
+          onChange={setQuery}
+          className="w-[144px] shrink-0"
+          fieldClassName="!h-7 !text-[11.5px]"
+        />
 
-          <Counter
-            color="neutral"
-            className="shrink-0"
-            title={`${filtered.length.toLocaleString()} of ${parsed.records.length.toLocaleString()} records`}
-          >
-            {filtered.length === parsed.records.length
-              ? parsed.records.length.toLocaleString()
-              : `${filtered.length.toLocaleString()}/${parsed.records.length.toLocaleString()}`}
-          </Counter>
+        <Counter
+          color="neutral"
+          className="shrink-0"
+          title={`${filtered.length.toLocaleString()} of ${parsed.records.length.toLocaleString()} records`}
+        >
+          {filtered.length === parsed.records.length
+            ? parsed.records.length.toLocaleString()
+            : `${filtered.length.toLocaleString()}/${parsed.records.length.toLocaleString()}`}
+        </Counter>
 
-          {parsed.errorCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setOnlyErrors((v) => !v)}
-              aria-pressed={onlyErrors}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-colors",
-                onlyErrors
-                  ? "border-(--sev-med) bg-(--sev-med)/20 text-(--sev-med)"
-                  : "border-(--sev-med)/30 bg-(--sev-med)/10 text-(--sev-med) hover:bg-(--sev-med)/20"
-              )}
-            >
-              <AppIcon icon={TriangleAlertIcon} className="size-3" />
-              {parsed.errorCount} invalid
-            </button>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <button
+        {parsed.errorCount > 0 && (
+          <BuiButton
             type="button"
-            disabled={activePos <= 0}
-            onClick={() => stepRecord(-1)}
-            title="Previous record"
-            aria-label="Previous record"
-            className="flex size-6 items-center justify-center rounded-md text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-35"
+            variant={onlyErrors ? "primary" : "secondary"}
+            size="xs"
+            onClick={() => setOnlyErrors((v) => !v)}
+            aria-pressed={onlyErrors}
+            className="gap-1 text-(--sev-med)"
           >
-            <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
-          </button>
-          <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-(--cream-dark)">
-            {activePos >= 0 ? `#${activeRecord!.index + 1}` : "—"}
-          </span>
-          <button
-            type="button"
-            disabled={activePos < 0 || activePos >= filtered.length - 1}
-            onClick={() => stepRecord(1)}
-            title="Next record"
-            aria-label="Next record"
-            className="flex size-6 items-center justify-center rounded-md text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-35"
-          >
-            <AppIcon icon={ChevronRightIcon} className="size-3.5" />
-          </button>
+            <AppIcon icon={TriangleAlertIcon} className="size-3" />
+            {parsed.errorCount} invalid
+          </BuiButton>
+        )}
+      </div>
 
-          <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
+      <div className="flex shrink-0 items-center gap-1">
+        <BuiButton
+          type="button"
+          variant="quiet"
+          size="xs"
+          disabled={activePos <= 0}
+          onClick={() => stepRecord(-1)}
+          title="Previous record"
+          aria-label="Previous record"
+        >
+          <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
+        </BuiButton>
+        <span className="min-w-[40px] text-center font-mono text-[11px] tabular-nums text-(--cream-dark)">
+          {activePos >= 0 ? `#${activeRecord!.index + 1}` : "—"}
+        </span>
+        <BuiButton
+          type="button"
+          variant="quiet"
+          size="xs"
+          disabled={activePos < 0 || activePos >= filtered.length - 1}
+          onClick={() => stepRecord(1)}
+          title="Next record"
+          aria-label="Next record"
+        >
+          <AppIcon icon={ChevronRightIcon} className="size-3.5" />
+        </BuiButton>
 
-          {activeRecord && (
-            <BuiButton
-              type="button"
-              variant="secondary"
-              size="xs"
-              onClick={() =>
-                copyText(
-                  "record",
-                  activeRecord.error
-                    ? activeRecord.raw
-                    : JSON.stringify(activeRecord.value, null, 2)
-                )
-              }
-              className="gap-1"
-            >
-              <AppIcon icon={copied === "record" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "record" && "text-(--sev-ok)")} />
-              {copied === "record" ? "Copied" : "Copy record"}
-            </BuiButton>
-          )}
+        <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
 
+        {activeRecord && (
           <BuiButton
             type="button"
             variant="secondary"
             size="xs"
-            onClick={() => {
-              const valid = filtered.filter((r) => !r.error).map((r) => r.value)
-              copyText("array", JSON.stringify(valid, null, 2))
-            }}
+            onClick={() =>
+              copyText(
+                "record",
+                activeRecord.error
+                  ? activeRecord.raw
+                  : JSON.stringify(activeRecord.value, null, 2)
+              )
+            }
             className="gap-1"
           >
-            <AppIcon icon={copied === "array" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "array" && "text-(--sev-ok)")} />
-            {copied === "array" ? "Copied" : "Copy as JSON[]"}
+            <AppIcon icon={copied === "record" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "record" && "text-(--sev-ok)")} />
+            {copied === "record" ? "Copied" : "Copy record"}
           </BuiButton>
-        </div>
+        )}
+
+        <BuiButton
+          type="button"
+          variant="secondary"
+          size="xs"
+          onClick={() => {
+            const valid = filtered.filter((r) => !r.error).map((r) => r.value)
+            copyText("array", JSON.stringify(valid, null, 2))
+          }}
+          className="gap-1"
+        >
+          <AppIcon icon={copied === "array" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "array" && "text-(--sev-ok)")} />
+          {copied === "array" ? "Copied" : "Copy JSON[]"}
+        </BuiButton>
       </div>
+    </div>
+  )
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+      <ViewerBarSlot
+        fallback={
+          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep) px-2.5">
+            {toolbarControls}
+          </div>
+        }
+      >
+        {toolbarControls}
+      </ViewerBarSlot>
 
       {/* Body */}
       {parsed.records.length === 0 ? (

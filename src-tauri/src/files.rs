@@ -119,6 +119,8 @@ pub fn is_safe_media_extension(path: &Path) -> bool {
             | "avif"
             | "ico"
             | "bmp"
+            | "svg"
+            | "pdf"
             | "mp4"
             | "webm"
             | "mov"
@@ -193,6 +195,7 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
         "json" | "jsonc" | "webmanifest" => "application/json; charset=utf-8",
+        "ipynb" => "application/x-ipynb+json; charset=utf-8",
         "pdf" => "application/pdf",
         "wasm" => "application/wasm",
         "zip" => "application/zip",
@@ -1494,6 +1497,820 @@ pub fn inspect_archive(canonical: &Path) -> Result<ArchiveInspectResult, String>
         truncated,
         entries,
         text_preview: None,
+    })
+}
+
+/// Read a binary file (e.g. PDF) as base64, capped at 32 MiB.
+pub fn read_binary_base64(canonical: &Path) -> Result<String, String> {
+    const MAX_BYTES: u64 = 32 * 1024 * 1024;
+    let meta = std::fs::metadata(canonical)
+        .map_err(|e| format!("Failed to stat {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err("Not a regular file".into());
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(format!(
+            "File is too large to preview ({:.1} MB, limit 32 MB)",
+            meta.len() as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    let bytes = std::fs::read(canonical)
+        .map_err(|e| format!("Failed to read {}: {e}", canonical.display()))?;
+    Ok(encode_base64(&bytes))
+}
+
+/// Deterministic temporary cache directory for binary entries extracted from archives.
+pub fn archive_cache_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join("codecity-archive-cache");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.canonicalize().unwrap_or(dir)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntryContent {
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+    pub is_binary: bool,
+    pub text: Option<String>,
+    pub absolute_path: Option<String>,
+}
+
+fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+
+    if entry_name.is_empty() || entry_name.contains('\0') {
+        return Err("Invalid archive entry name".into());
+    }
+    let norm_target = entry_name.trim_start_matches("./").trim_start_matches('/');
+    let lower = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        return extract_tar_entry_bytes(decoder, norm_target, MAX_ENTRY_BYTES);
+    }
+
+    if lower.ends_with(".tar") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        return extract_tar_entry_bytes(file, norm_target, MAX_ENTRY_BYTES);
+    }
+
+    if lower.ends_with(".gz") {
+        let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+        let decoder = flate2::read::GzDecoder::new(file);
+        let mut buf = Vec::new();
+        decoder
+            .take((MAX_ENTRY_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Failed to decompress gzip file: {e}"))?;
+        if buf.len() > MAX_ENTRY_BYTES {
+            return Err("Archive entry exceeds 16 MB preview limit".into());
+        }
+        return Ok(buf);
+    }
+
+    let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Could not open archive: {e}"))?;
+    let entry_index = (0..archive.len())
+        .find(|&i| {
+            archive
+                .by_index_raw(i)
+                .map(|e| {
+                    let n = e.name();
+                    n == entry_name || n.trim_start_matches("./").trim_start_matches('/') == norm_target
+                })
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| format!("Archive entry not found: {entry_name}"))?;
+    let entry = archive
+        .by_index(entry_index)
+        .map_err(|e| format!("Archive entry not found: {e}"))?;
+    if entry.is_dir() {
+        return Err("Selected archive entry is a directory".into());
+    }
+    if entry.size() > MAX_ENTRY_BYTES as u64 {
+        return Err(format!(
+            "Archive entry is too large to preview ({:.1} MB, limit 16 MB)",
+            entry.size() as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    let mut buf = Vec::with_capacity((entry.size() as usize).min(MAX_ENTRY_BYTES));
+    entry
+        .take((MAX_ENTRY_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed to read archive entry: {e}"))?;
+    if buf.len() > MAX_ENTRY_BYTES {
+        return Err("Archive entry exceeds 16 MB preview limit".into());
+    }
+    Ok(buf)
+}
+
+fn extract_tar_entry_bytes<R: std::io::Read>(
+    mut reader: R,
+    target: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let mut header = [0u8; 512];
+    loop {
+        if reader.read_exact(&mut header).is_err() {
+            break;
+        }
+        if header.iter().all(|&b| b == 0) {
+            break;
+        }
+        let name_end = header[0..100].iter().position(|&b| b == 0).unwrap_or(100);
+        let name = String::from_utf8_lossy(&header[0..name_end]).to_string();
+        let prefix_end = header[345..500].iter().position(|&b| b == 0).unwrap_or(155);
+        let prefix = String::from_utf8_lossy(&header[345..345 + prefix_end]).to_string();
+        let full_name = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let norm_full = full_name.trim_start_matches("./").trim_start_matches('/');
+        let size_str = String::from_utf8_lossy(&header[124..136])
+            .trim_matches(|c: char| c == '\0' || c == ' ')
+            .to_string();
+        let size = u64::from_str_radix(&size_str, 8).unwrap_or(0);
+        let typeflag = header[156];
+        let is_dir = typeflag == b'5' || full_name.ends_with('/');
+
+        if !is_dir && (norm_full == target || full_name == target) {
+            if size > max_bytes as u64 {
+                return Err(format!(
+                    "Archive entry is too large to preview ({:.1} MB, limit 16 MB)",
+                    size as f64 / (1024.0 * 1024.0)
+                ));
+            }
+            let mut buf = vec![0u8; size as usize];
+            reader
+                .read_exact(&mut buf)
+                .map_err(|e| format!("Failed to read tar entry: {e}"))?;
+            return Ok(buf);
+        }
+
+        let padded = ((size + 511) / 512) * 512;
+        if padded > 0 {
+            let mut limited = std::io::Read::take(&mut reader, padded);
+            if std::io::copy(&mut limited, &mut std::io::sink()).is_err() {
+                break;
+            }
+        }
+    }
+    Err(format!("Archive entry not found: {target}"))
+}
+
+/// Read a single entry from an archive so it can be routed to CodeCity's native viewers.
+pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveEntryContent, String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let bytes = read_archive_entry_bytes(canonical, entry_name)?;
+    let size = bytes.len() as u64;
+    let leaf = Path::new(entry_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("entry")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' })
+        .collect::<String>();
+    let leaf = if leaf.is_empty() { "entry".to_string() } else { leaf };
+    let mime = mime_for_path(Path::new(&leaf)).to_string();
+    let lower_leaf = leaf.to_ascii_lowercase();
+    let force_file = mime.starts_with("video/")
+        || mime.starts_with("audio/")
+        || (mime.starts_with("image/") && mime != "image/svg+xml")
+        || mime == "application/pdf"
+        || lower_leaf.ends_with(".docx")
+        || lower_leaf.ends_with(".xlsx")
+        || lower_leaf.ends_with(".pptx")
+        || lower_leaf.ends_with(".odt")
+        || lower_leaf.ends_with(".rtf")
+        || lower_leaf.ends_with(".sqlite")
+        || lower_leaf.ends_with(".sqlite3")
+        || lower_leaf.ends_with(".db")
+        || lower_leaf.ends_with(".db3")
+        || lower_leaf.ends_with(".zip")
+        || lower_leaf.ends_with(".tar")
+        || lower_leaf.ends_with(".gz")
+        || lower_leaf.ends_with(".tgz");
+
+    let has_nul = bytes.iter().take(4096).any(|&b| b == 0);
+    let is_binary = force_file || has_nul || std::str::from_utf8(&bytes).is_err();
+
+    if !is_binary {
+        let text = String::from_utf8(bytes)
+            .map_err(|e| format!("Archive entry is not valid UTF-8: {e}"))?;
+        return Ok(ArchiveEntryContent {
+            name: entry_name.to_string(),
+            size,
+            mime,
+            is_binary: false,
+            text: Some(text),
+            absolute_path: None,
+        });
+    }
+
+    let mut hasher = DefaultHasher::new();
+    canonical.to_string_lossy().hash(&mut hasher);
+    entry_name.hash(&mut hasher);
+    let key = format!("{:016x}", hasher.finish());
+    let dir = archive_cache_dir().join(&key);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create cache dir: {e}"))?;
+    let out_path = dir.join(&leaf);
+    std::fs::write(&out_path, &bytes).map_err(|e| format!("Failed to write cached entry: {e}"))?;
+    let out_canon = out_path.canonicalize().unwrap_or(out_path);
+
+    Ok(ArchiveEntryContent {
+        name: entry_name.to_string(),
+        size,
+        mime,
+        is_binary: true,
+        text: None,
+        absolute_path: Some(out_canon.to_string_lossy().into_owned()),
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocBlock {
+    pub kind: String, // "heading" | "paragraph" | "list_item" | "table" | "slide"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Vec<Vec<String>>>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocSheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentInspectResult {
+    pub format: String,
+    pub file_size: u64,
+    pub blocks: Vec<DocBlock>,
+    pub sheets: Vec<DocSheet>,
+    pub plain_text: String,
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            if let Some(semi) = input[i..].find(';') {
+                let entity = &input[i + 1..i + semi];
+                let decoded = match entity {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "nbsp" => Some(' '),
+                    s if s.starts_with("#x") || s.starts_with("#X") => {
+                        u32::from_str_radix(&s[2..], 16).ok().and_then(char::from_u32)
+                    }
+                    s if s.starts_with('#') => s[1..].parse::<u32>().ok().and_then(char::from_u32),
+                    _ => None,
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    i += semi + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn extract_tag_texts(xml: &str, open_tag: &str, close_tag: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find(open_tag) {
+        let after = &rest[start + open_tag.len()..];
+        let Some(gt) = after.find('>') else { break };
+        if after[..gt].ends_with('/') {
+            rest = &after[gt + 1..];
+            continue;
+        }
+        let content_start = &after[gt + 1..];
+        let Some(end) = content_start.find(close_tag) else { break };
+        out.push_str(&decode_xml_entities(&content_start[..end]));
+        rest = &content_start[end + close_tag.len()..];
+    }
+    out
+}
+
+fn parse_docx_blocks(xml: &str) -> Vec<DocBlock> {
+    let mut blocks = Vec::new();
+    let mut rest = xml;
+
+    while let Some(idx_p) = rest.find("<w:p") {
+        let idx_tbl = rest.find("<w:tbl");
+        if let Some(tbl_pos) = idx_tbl {
+            if tbl_pos < idx_p {
+                if let Some(tbl_end) = rest[tbl_pos..].find("</w:tbl>") {
+                    let tbl_xml = &rest[tbl_pos..tbl_pos + tbl_end + 8];
+                    let mut rows = Vec::new();
+                    let mut tr_rest = tbl_xml;
+                    while let Some(tr_start) = tr_rest.find("<w:tr") {
+                        let Some(tr_end) = tr_rest[tr_start..].find("</w:tr>") else { break };
+                        let tr_xml = &tr_rest[tr_start..tr_start + tr_end];
+                        let mut cells = Vec::new();
+                        let mut tc_rest = tr_xml;
+                        while let Some(tc_start) = tc_rest.find("<w:tc") {
+                            let Some(tc_end) = tc_rest[tc_start..].find("</w:tc>") else { break };
+                            let tc_xml = &tc_rest[tc_start..tc_start + tc_end];
+                            let cell_text = extract_tag_texts(tc_xml, "<w:t", "</w:t>").trim().to_string();
+                            cells.push(cell_text);
+                            tc_rest = &tc_rest[tc_start + tc_end + 7..];
+                        }
+                        if !cells.is_empty() {
+                            rows.push(cells);
+                        }
+                        tr_rest = &tr_rest[tr_start + tr_end + 7..];
+                    }
+                    if !rows.is_empty() {
+                        blocks.push(DocBlock {
+                            kind: "table".into(),
+                            level: None,
+                            text: None,
+                            rows: Some(rows),
+                        });
+                    }
+                    rest = &rest[tbl_pos + tbl_end + 8..];
+                    continue;
+                }
+            }
+        }
+
+        // Ensure `<w:p` is `<w:p>` or `<w:p ` (not `<w:pPr` or `<w:pStyle`)
+        let after_p = &rest[idx_p + 4..];
+        if !after_p.starts_with('>') && !after_p.starts_with(' ') {
+            rest = after_p;
+            continue;
+        }
+        let Some(p_end) = rest[idx_p..].find("</w:p>") else { break };
+        let p_xml = &rest[idx_p..idx_p + p_end];
+        let text = extract_tag_texts(p_xml, "<w:t", "</w:t>").trim().to_string();
+        if !text.is_empty() {
+            let mut heading_level: Option<u8> = None;
+            if let Some(style_pos) = p_xml.find("w:pStyle") {
+                let snippet = &p_xml[style_pos..(style_pos + 80).min(p_xml.len())];
+                if snippet.contains("Title") {
+                    heading_level = Some(1);
+                } else if let Some(hpos) = snippet.find("Heading") {
+                    let digit = snippet.as_bytes().get(hpos + 7).copied().unwrap_or(b'2');
+                    let lvl = digit.saturating_sub(b'0').clamp(1, 6);
+                    heading_level = Some(lvl);
+                }
+            }
+            let is_list = p_xml.contains("<w:numPr");
+            if let Some(lvl) = heading_level {
+                blocks.push(DocBlock {
+                    kind: "heading".into(),
+                    level: Some(lvl),
+                    text: Some(text),
+                    rows: None,
+                });
+            } else if is_list {
+                blocks.push(DocBlock {
+                    kind: "list_item".into(),
+                    level: None,
+                    text: Some(text),
+                    rows: None,
+                });
+            } else {
+                blocks.push(DocBlock {
+                    kind: "paragraph".into(),
+                    level: None,
+                    text: Some(text),
+                    rows: None,
+                });
+            }
+        }
+        rest = &rest[idx_p + p_end + 6..];
+    }
+
+    blocks
+}
+
+fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocSheet> {
+    use std::io::Read;
+
+    // 1. Read shared strings if present
+    let mut shared_strings: Vec<String> = Vec::new();
+    if let Ok(ss_entry) = archive.by_name("xl/sharedStrings.xml") {
+        let mut ss_xml = String::new();
+        let _ = ss_entry.take(8 * 1024 * 1024).read_to_string(&mut ss_xml);
+        let mut rest = ss_xml.as_str();
+        while let Some(si_start) = rest.find("<si") {
+            let Some(si_end) = rest[si_start..].find("</si>") else { break };
+            let si_xml = &rest[si_start..si_start + si_end];
+            shared_strings.push(extract_tag_texts(si_xml, "<t", "</t>"));
+            rest = &rest[si_start + si_end + 5..];
+        }
+    }
+
+    // 2. Read sheet names from workbook.xml
+    let mut sheet_names: Vec<String> = Vec::new();
+    if let Ok(wb_entry) = archive.by_name("xl/workbook.xml") {
+        let mut wb_xml = String::new();
+        let _ = wb_entry.take(2 * 1024 * 1024).read_to_string(&mut wb_xml);
+        let mut rest = wb_xml.as_str();
+        while let Some(pos) = rest.find("<sheet ") {
+            let Some(end) = rest[pos..].find('>') else { break };
+            let tag = &rest[pos..pos + end];
+            if let Some(n_pos) = tag.find("name=\"") {
+                let after = &tag[n_pos + 6..];
+                if let Some(q) = after.find('"') {
+                    sheet_names.push(decode_xml_entities(&after[..q]));
+                }
+            }
+            rest = &rest[pos + end + 1..];
+        }
+    }
+
+    // 3. Collect worksheet paths sorted numerically
+    let mut sheet_paths: Vec<(usize, String)> = Vec::new();
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index_raw(i) else { continue };
+        let name = entry.name().to_string();
+        if name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml") {
+            let num = name
+                .trim_start_matches("xl/worksheets/sheet")
+                .trim_end_matches(".xml")
+                .parse::<usize>()
+                .unwrap_or(999);
+            sheet_paths.push((num, name));
+        }
+    }
+    sheet_paths.sort_by_key(|(n, _)| *n);
+
+    const MAX_ROWS: usize = 500;
+    let mut sheets = Vec::new();
+    for (idx, (_, path)) in sheet_paths.into_iter().enumerate() {
+        let Ok(entry) = archive.by_name(&path) else { continue };
+        let mut xml = String::new();
+        let _ = entry.take(8 * 1024 * 1024).read_to_string(&mut xml);
+
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut truncated = false;
+        let mut rest = xml.as_str();
+        while let Some(r_start) = rest.find("<row") {
+            let Some(r_end) = rest[r_start..].find("</row>") else { break };
+            if rows.len() >= MAX_ROWS {
+                truncated = true;
+                break;
+            }
+            let row_xml = &rest[r_start..r_start + r_end];
+            let mut cells: Vec<String> = Vec::new();
+            let mut c_rest = row_xml;
+            while let Some(c_start) = c_rest.find("<c ") {
+                let Some(tag_end) = c_rest[c_start..].find('>') else { break };
+                let open_tag = &c_rest[c_start..c_start + tag_end + 1];
+                let is_self_closing = open_tag.ends_with("/>");
+                let cell_xml = if is_self_closing {
+                    c_rest = &c_rest[c_start + tag_end + 1..];
+                    ""
+                } else if let Some(c_end) = c_rest[c_start..].find("</c>") {
+                    let slice = &c_rest[c_start + tag_end + 1..c_start + c_end];
+                    c_rest = &c_rest[c_start + c_end + 4..];
+                    slice
+                } else {
+                    break;
+                };
+
+                let is_shared = open_tag.contains("t=\"s\"");
+                let is_inline = open_tag.contains("t=\"inlineStr\"");
+                let val = if is_inline {
+                    extract_tag_texts(cell_xml, "<t", "</t>")
+                } else {
+                    let raw = extract_tag_texts(cell_xml, "<v", "</v>");
+                    if is_shared {
+                        raw.trim()
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|i| shared_strings.get(i).cloned())
+                            .unwrap_or(raw)
+                    } else {
+                        raw
+                    }
+                };
+                cells.push(val);
+            }
+            if !cells.is_empty() {
+                rows.push(cells);
+            }
+            rest = &rest[r_start + r_end + 6..];
+        }
+
+        let name = sheet_names
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format!("Sheet {}", idx + 1));
+        sheets.push(DocSheet { name, rows, truncated });
+    }
+
+    sheets
+}
+
+fn parse_pptx_blocks(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocBlock> {
+    use std::io::Read;
+
+    let mut slide_paths: Vec<(usize, String)> = Vec::new();
+    for i in 0..archive.len() {
+        let Ok(entry) = archive.by_index_raw(i) else { continue };
+        let name = entry.name().to_string();
+        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
+            let num = name
+                .trim_start_matches("ppt/slides/slide")
+                .trim_end_matches(".xml")
+                .parse::<usize>()
+                .unwrap_or(999);
+            slide_paths.push((num, name));
+        }
+    }
+    slide_paths.sort_by_key(|(n, _)| *n);
+
+    let mut blocks = Vec::new();
+    for (num, path) in slide_paths {
+        let Ok(entry) = archive.by_name(&path) else { continue };
+        let mut xml = String::new();
+        let _ = entry.take(4 * 1024 * 1024).read_to_string(&mut xml);
+
+        blocks.push(DocBlock {
+            kind: "slide".into(),
+            level: Some(2),
+            text: Some(format!("Slide {num}")),
+            rows: None,
+        });
+
+        let mut rest = xml.as_str();
+        while let Some(p_start) = rest.find("<a:p") {
+            let after = &rest[p_start + 4..];
+            if !after.starts_with('>') && !after.starts_with(' ') {
+                rest = after;
+                continue;
+            }
+            let Some(p_end) = rest[p_start..].find("</a:p>") else { break };
+            let p_xml = &rest[p_start..p_start + p_end];
+            let text = extract_tag_texts(p_xml, "<a:t", "</a:t>").trim().to_string();
+            if !text.is_empty() {
+                blocks.push(DocBlock {
+                    kind: "paragraph".into(),
+                    level: None,
+                    text: Some(text),
+                    rows: None,
+                });
+            }
+            rest = &rest[p_start + p_end + 6..];
+        }
+    }
+
+    blocks
+}
+
+fn parse_rtf_text(raw: &str) -> Vec<DocBlock> {
+    let mut out = String::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    let mut skip_depth: Option<usize> = None;
+    let mut depth = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'{' => {
+                depth += 1;
+                let ahead = &raw[i + 1..(i + 24).min(raw.len())];
+                if skip_depth.is_none()
+                    && (ahead.starts_with("\\fonttbl")
+                        || ahead.starts_with("\\colortbl")
+                        || ahead.starts_with("\\stylesheet")
+                        || ahead.starts_with("\\info")
+                        || ahead.starts_with("\\*\\"))
+                {
+                    skip_depth = Some(depth);
+                }
+                i += 1;
+            }
+            b'}' => {
+                if skip_depth == Some(depth) {
+                    skip_depth = None;
+                }
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'\\' => {
+                i += 1;
+                if i >= bytes.len() {
+                    break;
+                }
+                let next = bytes[i];
+                if matches!(next, b'\\' | b'{' | b'}') {
+                    if skip_depth.is_none() {
+                        out.push(next as char);
+                    }
+                    i += 1;
+                } else if next == b'\'' && i + 2 < bytes.len() {
+                    if let Ok(hex) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                        if skip_depth.is_none() {
+                            out.push(hex as char);
+                        }
+                    }
+                    i += 3;
+                } else {
+                    let start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word = &raw[start..i];
+                    if i < bytes.len() && (bytes[i] == b'-' || bytes[i].is_ascii_digit()) {
+                        i += 1;
+                        while i < bytes.len() && bytes[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    }
+                    if i < bytes.len() && bytes[i] == b' ' {
+                        i += 1;
+                    }
+                    if skip_depth.is_none() {
+                        if word == "par" || word == "line" {
+                            out.push('\n');
+                        } else if word == "tab" {
+                            out.push('\t');
+                        }
+                    }
+                }
+            }
+            b'\r' | b'\n' => {
+                i += 1;
+            }
+            _ => {
+                if skip_depth.is_none() {
+                    let ch = raw[i..].chars().next().unwrap();
+                    out.push(ch);
+                    i += ch.len_utf8();
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    out.lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| DocBlock {
+            kind: "paragraph".into(),
+            level: None,
+            text: Some(l.to_string()),
+            rows: None,
+        })
+        .collect()
+}
+
+/// Inspect rich office/document files (.docx, .xlsx, .pptx, .odt, .rtf) into structured content.
+pub fn inspect_document(canonical: &Path) -> Result<DocumentInspectResult, String> {
+    use std::io::Read;
+    let meta = std::fs::metadata(canonical)
+        .map_err(|e| format!("Failed to read {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err("Not a regular file".into());
+    }
+    let file_size = meta.len();
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let mut blocks = Vec::new();
+    let mut sheets = Vec::new();
+
+    match ext.as_str() {
+        "docx" => {
+            let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("Could not read DOCX archive: {e}"))?;
+            let mut xml = String::new();
+            let doc = archive
+                .by_name("word/document.xml")
+                .map_err(|_| "DOCX is missing word/document.xml".to_string())?;
+            doc.take(16 * 1024 * 1024)
+                .read_to_string(&mut xml)
+                .map_err(|e| format!("Failed to read DOCX content: {e}"))?;
+            blocks = parse_docx_blocks(&xml);
+        }
+        "xlsx" => {
+            let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("Could not read XLSX archive: {e}"))?;
+            sheets = parse_xlsx_sheets(&mut archive);
+        }
+        "pptx" => {
+            let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("Could not read PPTX archive: {e}"))?;
+            blocks = parse_pptx_blocks(&mut archive);
+        }
+        "odt" => {
+            let file = std::fs::File::open(canonical).map_err(|e| e.to_string())?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| format!("Could not read ODT archive: {e}"))?;
+            let mut xml = String::new();
+            let doc = archive
+                .by_name("content.xml")
+                .map_err(|_| "ODT is missing content.xml".to_string())?;
+            doc.take(16 * 1024 * 1024)
+                .read_to_string(&mut xml)
+                .map_err(|e| format!("Failed to read ODT content: {e}"))?;
+            let mut rest = xml.as_str();
+            while let Some(p_start) = rest.find("<text:p") {
+                let Some(p_end) = rest[p_start..].find("</text:p>") else { break };
+                let p_xml = &rest[p_start..p_start + p_end];
+                let Some(gt) = p_xml.find('>') else { break };
+                let mut text = String::new();
+                let mut in_tag = false;
+                for ch in p_xml[gt + 1..].chars() {
+                    if ch == '<' {
+                        in_tag = true;
+                    } else if ch == '>' {
+                        in_tag = false;
+                    } else if !in_tag {
+                        text.push(ch);
+                    }
+                }
+                let cleaned = decode_xml_entities(&text).trim().to_string();
+                if !cleaned.is_empty() {
+                    blocks.push(DocBlock {
+                        kind: "paragraph".into(),
+                        level: None,
+                        text: Some(cleaned),
+                        rows: None,
+                    });
+                }
+                rest = &rest[p_start + p_end + 9..];
+            }
+        }
+        "rtf" => {
+            let raw = std::fs::read_to_string(canonical)
+                .map_err(|e| format!("Failed to read RTF: {e}"))?;
+            blocks = parse_rtf_text(&raw);
+        }
+        _ => return Err(format!("Unsupported document format: .{ext}")),
+    }
+
+    let plain_text = if !sheets.is_empty() {
+        sheets
+            .iter()
+            .map(|s| {
+                let rows_txt = s
+                    .rows
+                    .iter()
+                    .map(|r| r.join("\t"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("## {}\n{}", s.name, rows_txt)
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else {
+        blocks
+            .iter()
+            .filter_map(|b| b.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+
+    Ok(DocumentInspectResult {
+        format: ext,
+        file_size,
+        blocks,
+        sheets,
+        plain_text,
     })
 }
 

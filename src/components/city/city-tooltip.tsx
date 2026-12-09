@@ -1,6 +1,9 @@
 "use client"
 
 import { useEffect, useState, useMemo, useRef } from "react"
+import { CodeXmlIcon, FileTextIcon, PulseIcon, WaypointsIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
+import { FileIcon } from "./file-icons"
 import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore } from "./use-city-store"
 import { UNKNOWN_COLOR } from "@/lib/theme"
@@ -63,7 +66,7 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
     >
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-(--border-pixel) px-3 py-2">
-        <span className="size-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: districtColor }} />
+        <FileIcon name={fileName} className="!size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-(--cream)">
           {fileName}
         </span>
@@ -76,22 +79,26 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
 
       <div className="px-3 py-2.5">
         {/* Path */}
-        <p className="mb-2.5 truncate text-[12px] text-(--muted)">{file.path}</p>
+        <p className="mb-2.5 flex items-center gap-1.5 truncate text-[12px] text-(--muted)">
+          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: districtColor }} />
+          <span className="truncate">{file.path}</span>
+        </p>
 
         {/* Stats grid */}
         <div className="grid grid-cols-4 gap-1">
           {[
-            { v: file.lines, l: "Lines", c: "text-(--cream)" },
-            { v: file.functions.length, l: "Fns", c: "text-(--cream)" },
-            { v: file.complexity, l: "Cplx", c: cplxClass },
-            { v: file.imports.length, l: "Deps", c: "text-(--sev-low)" },
+            { v: file.lines, l: "Lines", c: "text-(--cream)", icon: FileTextIcon },
+            { v: file.functions.length, l: "Fns", c: "text-(--cream)", icon: CodeXmlIcon },
+            { v: file.complexity, l: "Cplx", c: cplxClass, icon: PulseIcon },
+            { v: file.imports.length, l: "Deps", c: "text-(--sev-low)", icon: WaypointsIcon },
           ].map((s, i) => (
             <div key={i} className="rounded-[8px] bg-(--bg-raised) px-1 py-1.5 text-center">
               <div className={`text-[13px] font-semibold tabular-nums leading-none ${s.c}`}>
                 {s.v.toLocaleString()}
               </div>
-              <div className="mt-1 text-[10px] text-(--muted)">
-                {s.l}
+              <div className="mt-1 flex items-center justify-center gap-0.5 text-[10px] text-(--muted)">
+                <AppIcon icon={s.icon} className="size-2.5 shrink-0 opacity-75" />
+                <span>{s.l}</span>
               </div>
             </div>
           ))}

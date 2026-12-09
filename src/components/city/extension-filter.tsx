@@ -5,6 +5,8 @@ import { FileIcon } from "./file-icons"
 import { EyeIcon, EyeOffIcon } from "@/components/ui/icons"
 import type { CitySnapshot } from "@/lib/types/city"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { ProgressTrack } from "@/components/base/progress/progress"
 import { useCityStore } from "./use-city-store"
 
 interface ExtensionFilterProps {
@@ -49,23 +51,23 @@ export function ExtensionFilter({ snapshot }: ExtensionFilterProps) {
       {/* Section header */}
       <div className="flex shrink-0 items-center gap-2 px-3.5 pb-2">
         <span className="flex-1 text-[12px] text-(--muted)">Show in the city</span>
-        <div className="cc-seg" role="group" aria-label="Show or hide all file types">
-          <button
-            type="button"
+        <div className="flex items-center gap-0.5" role="group" aria-label="Show or hide all file types">
+          <Button
+            variant="quiet"
+            size="xs"
             onClick={showAllExtensions}
             disabled={noneHidden}
-            className="cc-seg-btn h-6 px-2.5 text-[12px] disabled:pointer-events-none disabled:opacity-40"
           >
             All
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="quiet"
+            size="xs"
             onClick={() => hideAllExtensions(allExts)}
             disabled={allHidden}
-            className="cc-seg-btn h-6 px-2.5 text-[12px] disabled:pointer-events-none disabled:opacity-40"
           >
             None
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -105,9 +107,7 @@ export function ExtensionFilter({ snapshot }: ExtensionFilterProps) {
         <span className="text-[12px] text-(--muted)">
           <span className="tabular-nums text-(--cream-dark)">{visibleCount}</span>/<span className="tabular-nums">{snapshot.files.length}</span> shown
         </span>
-        <span className="h-1 flex-1 overflow-hidden rounded-full bg-(--bg-raised)" aria-hidden="true">
-          <span className="block h-full rounded-full bg-(--cream-dark) transition-[width] duration-300" style={{ width: `${pctShown}%` }} />
-        </span>
+        <ProgressTrack percentage={pctShown} size="sm" className="flex-1" />
       </div>
     </div>
   )

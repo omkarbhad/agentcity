@@ -1,7 +1,7 @@
 import { createTheme } from "@openuidev/react-ui"
 
 const FONT_UI =
-  'var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'
+  'var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'
 const FONT_MONO =
   '"SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace'
 
@@ -36,7 +36,7 @@ export const codecityDark = createTheme({
   invertedBackground: "#fafafa",
   textNeutralPrimary: "#fafafa",
   textNeutralSecondary: "#a3a3a3",
-  textNeutralTertiary: "#737373",
+  textNeutralTertiary: "#969696",
   textNeutralLink: "#60a5fa",
   textBrand: "#ef4444",
   textAccentPrimary: "#ffffff",

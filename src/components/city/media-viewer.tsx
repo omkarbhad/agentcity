@@ -1,11 +1,11 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { MusicNotes, File as FileGlyph } from "@phosphor-icons/react"
-import { MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/ui/icons"
+import { CheckIcon, CopyIcon, FileIcon as FileGlyphIcon, MinusIcon, MusicNotesIcon, PlusIcon, RotateCcwIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { mediaFileUrl } from "@/lib/media-url"
 import { cn } from "@codecity/ui/lib/utils"
+import { Button } from "@/components/base/buttons/button"
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -40,7 +40,15 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
   const [zoom, setZoom] = useState(1)
   const [checkerboard, setCheckerboard] = useState(false)
   const [rate, setRate] = useState(1)
+  const [copiedPath, setCopiedPath] = useState(false)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const copyPath = () => {
+    void navigator.clipboard.writeText(absolutePath).then(() => {
+      setCopiedPath(true)
+      window.setTimeout(() => setCopiedPath(false), 1500)
+    })
+  }
 
   if (kind === "video") {
     return (
@@ -66,6 +74,17 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
             {dims && <span>{dims.w} × {dims.h}</span>}
             {duration !== null && <span>{formatDuration(duration)}</span>}
             {size !== undefined && <span>{formatBytes(size)}</span>}
+            <Button
+              variant="quiet"
+              size="xs"
+              onClick={copyPath}
+              title="Copy file path"
+              aria-label="Copy file path"
+              className="px-1.5 text-[11.5px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+            >
+              <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"} />
+              <span>{copiedPath ? "Copied" : "Path"}</span>
+            </Button>
           </div>
         </div>
       </div>
@@ -79,7 +98,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
         <div className="w-full max-w-[460px] rounded-[14px] border border-(--border-pixel) bg-(--bg-card) p-6">
           <div className="flex items-center gap-4">
             <div className="flex size-14 shrink-0 items-center justify-center rounded-[12px] border border-(--border-light) bg-(--bg-deep) text-(--md-link)">
-              <MusicNotes size={28} weight="duotone" aria-hidden="true" />
+              <AppIcon icon={MusicNotesIcon} size={26} />
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="truncate text-[15px] font-semibold text-(--cream)" title={name}>
@@ -109,22 +128,23 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
             <span className="text-[11.5px] text-(--muted)">Playback speed</span>
             <div className="flex items-center gap-1">
               {speeds.map((s) => (
-                <button
+                <Button
                   key={s}
-                  type="button"
+                  variant={rate === s ? "secondary" : "quiet"}
+                  size="xs"
                   onClick={() => {
                     setRate(s)
                     if (audioRef.current) audioRef.current.playbackRate = s
                   }}
                   className={cn(
-                    "h-6 rounded-[6px] px-2 font-mono text-[11px] transition-colors",
+                    "font-mono text-[11px]",
                     rate === s
                       ? "bg-(--bg-raised) font-medium text-(--cream)"
-                      : "text-(--muted) hover:bg-(--bg-deep) hover:text-(--cream)"
+                      : "font-normal text-(--muted) hover:bg-(--bg-deep) hover:text-(--cream)"
                   )}
                 >
                   {s}×
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -168,26 +188,57 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
             {size !== undefined && <span>{formatBytes(size)}</span>}
           </div>
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <Button
+              variant="quiet"
+              size="xs"
+              onClick={copyPath}
+              title="Copy file path"
+              aria-label="Copy file path"
+              className={cn(ctrl, "font-normal")}
+            >
+              <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"} />
+              <span>{copiedPath ? "Copied" : "Path"}</span>
+            </Button>
+            <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" />
+            <Button
+              variant={checkerboard ? "secondary" : "quiet"}
+              size="xs"
               onClick={() => setCheckerboard((c) => !c)}
               aria-pressed={checkerboard}
-              className={cn(ctrl, checkerboard && "bg-(--bg-raised) text-(--cream)")}
+              className={cn(ctrl, "font-normal", checkerboard && "bg-(--bg-raised) text-(--cream)")}
             >
               Grid
-            </button>
+            </Button>
             <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" />
-            <button type="button" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.25) * 100) / 100))} aria-label="Zoom out" className={ctrl}>
-              <AppIcon icon={MinusIcon} className="size-3.5" />
-            </button>
+            <Button
+              variant="quiet"
+              size="xs"
+              iconOnly
+              leadingIcon={MinusIcon}
+              onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.25) * 100) / 100))}
+              aria-label="Zoom out"
+              className={ctrl}
+            />
             <span className="min-w-[40px] text-center font-mono text-[11px] text-(--cream-dark)">{Math.round(zoom * 100)}%</span>
-            <button type="button" onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.25) * 100) / 100))} aria-label="Zoom in" className={ctrl}>
-              <AppIcon icon={PlusIcon} className="size-3.5" />
-            </button>
+            <Button
+              variant="quiet"
+              size="xs"
+              iconOnly
+              leadingIcon={PlusIcon}
+              onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.25) * 100) / 100))}
+              aria-label="Zoom in"
+              className={ctrl}
+            />
             {zoom !== 1 && (
-              <button type="button" onClick={() => setZoom(1)} aria-label="Reset zoom" className={ctrl}>
-                <AppIcon icon={RotateCcwIcon} className="size-3.5" />
-              </button>
+              <Button
+                variant="quiet"
+                size="xs"
+                iconOnly
+                leadingIcon={RotateCcwIcon}
+                onClick={() => setZoom(1)}
+                aria-label="Reset zoom"
+                className={ctrl}
+              />
             )}
           </div>
         </div>
@@ -200,7 +251,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
     <div className="flex h-full w-full items-center justify-center bg-(--bg) p-8">
       <div className="flex max-w-md flex-col items-center rounded-[14px] border border-(--border-pixel) bg-(--bg-card) px-8 py-7 text-center">
         <div className="flex size-12 items-center justify-center rounded-[10px] border border-(--border-light) bg-(--bg-deep) text-(--muted)">
-          <FileGlyph size={24} weight="duotone" aria-hidden="true" />
+          <AppIcon icon={FileGlyphIcon} size={24} />
         </div>
         <h2 className="mt-4 text-[14px] font-semibold text-(--cream)">{name}</h2>
         <p className="mt-1 text-[12.5px] text-(--muted) tabular-nums">
@@ -209,6 +260,15 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
         <p className="mt-2 text-[12px] text-(--dim)">
           This file format isn&apos;t plain text and cannot be displayed as source code.
         </p>
+        <Button
+          variant="secondary"
+          size="small"
+          onClick={copyPath}
+          className="mt-4 h-7 px-3 text-[12px] font-normal text-(--cream-dark)"
+        >
+          <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+          {copiedPath ? "Path copied" : "Copy path"}
+        </Button>
       </div>
     </div>
   )

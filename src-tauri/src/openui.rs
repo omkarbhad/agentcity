@@ -1044,11 +1044,16 @@ fn build_demo_openui_response(
         children.push(var);
     }
 
-    // Interactive FollowUpBlock chips so clicking a suggestion sends the next turn
+    // Interactive follow-up action buttons so clicking a suggestion sends the next turn
     lines.push(
-        "followups = FollowUpBlock([FollowUpItem(\"Highlight complexity & audit risks\"), FollowUpItem(\"Map core architecture and dependencies\")])"
+        "fBtn1 = Button(\"Highlight complexity & audit risks\", @ToAssistant(\"Highlight complexity & audit risks\"), \"secondary\", \"normal\", \"small\")"
             .to_string(),
     );
+    lines.push(
+        "fBtn2 = Button(\"Map core architecture and dependencies\", @ToAssistant(\"Map core architecture and dependencies\"), \"secondary\", \"normal\", \"small\")"
+            .to_string(),
+    );
+    lines.push("followups = Buttons([fBtn1, fBtn2], \"row\")".to_string());
     children.push("followups".to_string());
 
     format!("root = Stack([{}])\n{}", children.join(", "), lines.join("\n"))
@@ -1151,10 +1156,32 @@ pub fn spawn_chat_stream(
         let project_name = project.name.clone();
 
         tauri::async_runtime::spawn(async move {
-            let _ = app_handle.emit(&event_name, json!({ "kind": "tool", "name": "overview" }));
+            let _ = app_handle.emit(&event_name, json!({
+                "kind": "tool_start",
+                "id": "demo-tool-1",
+                "name": "overview",
+                "arguments": "{\"depth\":2}",
+            }));
             tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-            let _ = app_handle.emit(&event_name, json!({ "kind": "tool", "name": "hubs" }));
+            let _ = app_handle.emit(&event_name, json!({
+                "kind": "tool_result",
+                "id": "demo-tool-1",
+                "name": "overview",
+                "content": "{\"status\":\"ok\"}",
+            }));
+            let _ = app_handle.emit(&event_name, json!({
+                "kind": "tool_start",
+                "id": "demo-tool-2",
+                "name": "hubs",
+                "arguments": "{\"limit\":6}",
+            }));
             tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let _ = app_handle.emit(&event_name, json!({
+                "kind": "tool_result",
+                "id": "demo-tool-2",
+                "name": "hubs",
+                "content": "{\"status\":\"ok\"}",
+            }));
 
             let full = build_demo_openui_response(&project_name, &user_text, snapshot.as_ref());
             let mut cancelled = false;

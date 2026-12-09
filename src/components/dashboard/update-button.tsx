@@ -1,7 +1,9 @@
 "use client"
 
 import * as React from "react"
-import { DownloadIcon, LoaderCircleIcon, RefreshCwIcon, RotateCcwIcon, CheckIcon } from "@/components/ui/icons"
+import { DownloadIcon, RefreshCwIcon, RotateCcwIcon, CheckIcon } from "@/components/ui/icons"
+import { Button } from "@/components/base/buttons/button"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { AppIcon } from "@/components/ui/app-icon"
 import { checkForAppUpdate, installAppUpdate, relaunchApp, type AppUpdateInfo } from "@/lib/app-updater"
 import { isTauri } from "@/lib/tauri"
@@ -77,28 +79,28 @@ export function UpdateButton() {
 
   const disabled = state === "checking" || state === "downloading"
   const action = state === "available" ? handleInstall : state === "installed" ? handleRelaunch : handleCheck
-  const icon = state === "checking" || state === "downloading"
-    ? LoaderCircleIcon
-    : state === "available"
-      ? DownloadIcon
-      : state === "installed"
-        ? RotateCcwIcon
-        : state === "current"
-          ? CheckIcon
-          : RefreshCwIcon
+  const icon = state === "available"
+    ? DownloadIcon
+    : state === "installed"
+      ? RotateCcwIcon
+      : state === "current"
+        ? CheckIcon
+        : RefreshCwIcon
 
   return (
     <div className="relative flex shrink-0 justify-end">
-      <button
+      <Button
         type="button"
+        variant="quiet"
+        size="xs"
         onClick={action}
         disabled={disabled}
         title={message}
         aria-label={message}
-        className="flex size-7 items-center justify-center border border-transparent bg-transparent text-[var(--muted)] transition-colors hover:border-[var(--border-pixel)] hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:cursor-wait disabled:opacity-70 rounded-md"
+        className="size-7 p-0 border border-transparent bg-transparent text-[var(--muted)] hover:border-[var(--border-pixel)] hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:cursor-wait disabled:opacity-70 rounded-md"
       >
-        <AppIcon icon={icon} className={`size-3.5 shrink-0 ${disabled ? "animate-spin text-primary" : ""}`} />
-      </button>
+        {disabled ? <SpinnerGlyph size="xs" /> : <AppIcon icon={icon} className="size-3.5 shrink-0" />}
+      </Button>
       {state === "downloading" && (
         <div className="absolute -bottom-1 left-0 right-0 h-0.5 overflow-hidden bg-[var(--border-pixel)]">
           <div

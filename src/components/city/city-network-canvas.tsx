@@ -8,9 +8,12 @@ import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { DISTRICT_PALETTE, INCOMING_COLOR, UI_FONT, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
-import { XIcon, ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons"
+import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons"
 import { FileIcon } from "./file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { cx } from "@/utils/cx"
 
 // Communities use the city's district palette, so a cluster reads the same
 // colour family here as in the 3D and 2D views. Stable per-rank assignment.
@@ -67,12 +70,16 @@ const PANEL_VIEWS: Record<PanelView, { title: string; hint: string }> = {
 }
 
 const panelRow = "flex h-8 items-center gap-2 rounded-[8px] px-2.5 text-left text-[13px] text-(--cream-dark) transition-colors hover:text-(--cream)"
-const panelIconButton = "flex size-7 shrink-0 items-center justify-center rounded-[7px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
 
 /** How many of the best-connected files get a name tag large enough to read from the overview. */
 const LANDMARK_LABELS = 24
 /** Communities smaller than this are drawn in a neutral colour. */
 const MIN_COLOURED_COMMUNITY = 3
+/** Cap nodes/edges for huge repos (e.g. 3k+ files) so vis-network stabilizes in ~1-2s instead of freezing. */
+const MAX_NETWORK_NODES = 1200
+const MAX_NETWORK_EDGES = 3600
+/** Hard wall-clock cap on physics stabilization so the UI can never stall forever. */
+const STABILIZE_TIMEOUT_MS = 5000
 
 export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) {
   // Colours for the current scheme; the accent marks selection and traces.
@@ -207,7 +214,15 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     }
 
     const nodeFileOf = new Map(symbolNodes.map((n) => [n.id, n.filePath]))
-    const nodes: NodeRecord[] = []
+    type CandidateNode = {
+      sn: (typeof symbolNodes)[number]
+      total: number
+      cid: number
+      hasBaked: boolean
+      x?: number
+      y?: number
+    }
+    const candidates: CandidateNode[] = []
     // vis-network throws on a repeated id, which would take down the whole view,
     // so a duplicate from the analyzer (two symbols with one name in a file) is skipped.
     const seenNodeIds = new Set<string>()
@@ -216,31 +231,60 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       if (seenNodeIds.has(sn.id)) continue
       seenNodeIds.add(sn.id)
       const total = (sn.inDegree ?? 0) + (sn.outDegree ?? 0)
-      // Skip leaf-and-isolate noise:
-      //   - degree-0 nodes (isolated files, unconnected symbols) have no
-      //     edges to position them, so ForceAtlas2 strands them on a
-      //     regular grid as a side effect of `avoidOverlap` — visible as
-      //     a "starfield" above the cluster.
-      //   - degree-1 symbols are single-call leaves (e.g. a helper called
-      //     once and never seen again) — they add a spike per file but no
-      //     architectural information. Keep degree-1 *files* though, since
-      //     a file connected to one other file is still a real edge in the
-      //     dependency view.
       if (total === 0) continue
       if (total === 1 && sn.kind !== "file") continue
-      const cid = sn.community ?? -1
-      const color = cid >= 0 ? colorForCommunity(cid) : UNKNOWN_COLOR
-
-      // Baked positions come from `networkX`/`networkY` on each node when
-      // the snapshot ships them; otherwise vis-network places + stabilizes.
       const x = sn.position?.x ?? sn.networkX
       const y = sn.position?.y ?? sn.networkY
       const hasBaked = typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)
+      candidates.push({ sn, total, cid: sn.community ?? -1, hasBaked, x: hasBaked ? x : undefined, y: hasBaked ? y : undefined })
+    }
 
-      // No `title` field — vis-network's built-in tooltip would stack on
-      // top of CityTooltip (the React-rendered file card). The React card
-      // already shows the file name, line count, complexity, etc., which
-      // is strictly more useful than the symbol-name string.
+    // For large repos (e.g. hindsight), prioritize file nodes and highest-degree symbols
+    // so vis-network stabilizes quickly instead of choking the main thread.
+    let kept = candidates
+    if (kept.length > MAX_NETWORK_NODES) {
+      const fileOnly = kept.filter((c) => c.sn.kind === "file")
+      if (fileOnly.length <= MAX_NETWORK_NODES) {
+        const extraSymbols = kept
+          .filter((c) => c.sn.kind !== "file")
+          .sort((a, b) => b.total - a.total)
+          .slice(0, MAX_NETWORK_NODES - fileOnly.length)
+        kept = [...fileOnly, ...extraSymbols]
+      } else {
+        kept = [...fileOnly].sort((a, b) => b.total - a.total).slice(0, MAX_NETWORK_NODES)
+      }
+    }
+
+    // Group unbaked nodes by community so we can pre-seed a clean spiral layout
+    // (ForceAtlas2 converges in ~40-75 iterations instead of 200+ from random positions).
+    const commIndex = new Map<number, number>()
+    const commOffsets = new Map<number, number>()
+    const GOLDEN_ANGLE = 2.399963229728653
+    let bakedCount = 0
+
+    const nodes: NodeRecord[] = []
+    for (const { sn, total, cid, hasBaked, x, y } of kept) {
+      const color = cid >= 0 ? colorForCommunity(cid) : UNKNOWN_COLOR
+      let initX = x
+      let initY = y
+      if (hasBaked) {
+        bakedCount += 1
+      } else {
+        let cIdx = commIndex.get(cid)
+        if (cIdx === undefined) {
+          cIdx = commIndex.size
+          commIndex.set(cid, cIdx)
+        }
+        const memberIdx = commOffsets.get(cid) ?? 0
+        commOffsets.set(cid, memberIdx + 1)
+        const clusterR = cIdx === 0 ? 0 : 280 * Math.sqrt(cIdx)
+        const clusterA = cIdx * GOLDEN_ANGLE
+        const localR = 32 * Math.sqrt(memberIdx + 1)
+        const localA = memberIdx * GOLDEN_ANGLE
+        initX = Math.cos(clusterA) * clusterR + Math.cos(localA) * localR
+        initY = Math.sin(clusterA) * clusterR + Math.sin(localA) * localR
+      }
+
       nodes.push({
         id: sn.id,
         label: labelFor(sn),
@@ -252,19 +296,22 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         size: sizeFor(sn.kind, total),
         font: { size: sn.kind === "file" ? 11 : 0, color: palette.cream },
         baseColor: color,
-        ...(hasBaked ? { x, y } : {}),
+        x: initX,
+        y: initY,
       })
       if (sn.kind === "file" && total >= landmarkDegree) {
         landmarks.push({ id: sn.id, label: shortLabel(sn.filePath), size: sizeFor(sn.kind, total) })
       }
     }
+    const allBaked = nodes.length > 0 && bakedCount / nodes.length >= 0.9
     const visibleIds = new Set(nodes.map((n) => n.id))
+    const nodeDegree = new Map(kept.map((k) => [k.sn.id, k.total]))
 
     // Edges come straight from the symbol graph. `contains` edges are dropped
     // visually — every file already visually owns its symbols via co-location,
     // so drawing the link adds noise without information.
     const nodeColor = new Map(nodes.map((n) => [n.id, n.baseColor]))
-    const edges: EdgeRecord[] = []
+    const rawEdges: { id: string; from: string; to: string; color: string; weight: number }[] = []
     const seenEdge = new Set<string>()
     for (const e of symbolEdges) {
       if (e.kind === "contains") continue
@@ -274,16 +321,22 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       if (seenEdge.has(id)) continue
       seenEdge.add(id)
       const edgeColor = nodeColor.get(e.source) ?? UNKNOWN_COLOR
-      edges.push({
-        id,
-        from: e.source,
-        to: e.target,
-        color: { color: edgeColor, opacity: 0.5 },
-        baseColor: edgeColor,
-        arrows: "to",
-        width: 0.8,
-      })
+      const weight = (nodeDegree.get(e.source) ?? 0) + (nodeDegree.get(e.target) ?? 0)
+      rawEdges.push({ id, from: e.source, to: e.target, color: edgeColor, weight })
     }
+    if (rawEdges.length > MAX_NETWORK_EDGES) {
+      rawEdges.sort((a, b) => b.weight - a.weight)
+      rawEdges.length = MAX_NETWORK_EDGES
+    }
+    const edges: EdgeRecord[] = rawEdges.map((e) => ({
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      color: { color: e.color, opacity: 0.5 },
+      baseColor: e.color,
+      arrows: "to",
+      width: 0.8,
+    }))
 
     // Filter community summaries to only members that are still visible.
     // Members come pre-sorted by degree desc from the Rust side.
@@ -342,6 +395,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     return {
       nodes,
       edges,
+      allBaked,
       landmarks,
       landmarkFileCount,
       communityCount: communitySummaries.length,
@@ -407,23 +461,35 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     nodesDsRef.current = nodesDs
     edgesDsRef.current = edgesDs
 
+    const isLarge = dataset.nodes.length > 400
+    const isHuge = dataset.nodes.length > 800
+    const iterations = isHuge ? 45 : isLarge ? 75 : 140
+
     const data: Data = { nodes: nodesDs as unknown as Data["nodes"], edges: edgesDs as unknown as Data["edges"] }
-    // ForceAtlas2 constants match graphify's HTML viewer 1:1 — same library
-    // (vis-network), same iteration cap.
     const options: Options = {
-      physics: {
-        enabled: true,
-        solver: "forceAtlas2Based",
-        forceAtlas2Based: {
-          gravitationalConstant: -60,
-          centralGravity: 0.005,
-          springLength: 120,
-          springConstant: 0.08,
-          damping: 0.4,
-          avoidOverlap: 0.8,
-        },
-        stabilization: { enabled: true, iterations: 200, fit: true, updateInterval: 25 },
-      },
+      physics: dataset.allBaked
+        ? { enabled: false }
+        : {
+            enabled: true,
+            solver: "forceAtlas2Based",
+            forceAtlas2Based: {
+              gravitationalConstant: -60,
+              centralGravity: 0.005,
+              springLength: 120,
+              springConstant: 0.08,
+              damping: 0.45,
+              avoidOverlap: isLarge ? 0.25 : 0.65,
+            },
+            timestep: isLarge ? 0.7 : 0.5,
+            maxVelocity: 80,
+            minVelocity: isLarge ? 1.5 : 0.75,
+            stabilization: {
+              enabled: true,
+              iterations,
+              fit: true,
+              updateInterval: isLarge ? 3 : 10,
+            },
+          },
       interaction: {
         hover: true,
         tooltipDelay: 150,
@@ -433,16 +499,25 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         keyboard: false,
       },
       nodes: { shape: "dot", borderWidth: 1.5, font: { face: UI_FONT, strokeWidth: 3, strokeColor: palette.bgDeep } },
-      edges: { smooth: { enabled: true, type: "continuous", roundness: 0.2 }, selectionWidth: 3 },
+      edges: {
+        smooth: isLarge ? false : { enabled: true, type: "continuous", roundness: 0.2 },
+        selectionWidth: 3,
+      },
     }
 
     const network = new Network(containerRef.current, data, options)
     networkRef.current = network
 
-    network.on("stabilizationProgress", (params: { iterations: number; total: number }) => {
-      setProgress(Math.round((params.iterations / params.total) * 100))
-    })
-    network.once("stabilizationIterationsDone", () => {
+    let finished = false
+    let safetyTimer: ReturnType<typeof setTimeout> | null = null
+    const finishStabilization = () => {
+      if (finished) return
+      finished = true
+      if (safetyTimer) {
+        clearTimeout(safetyTimer)
+        safetyTimer = null
+      }
+      network.stopSimulation()
       network.setOptions({ physics: { enabled: false } })
       // Fit the graph into the area the insights panel leaves free, not under it
       const width = containerRef.current?.clientWidth ?? 0
@@ -458,7 +533,19 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       }
       setPhase("ready")
       setProgress(100)
-    })
+    }
+
+    if (dataset.allBaked) {
+      requestAnimationFrame(finishStabilization)
+    } else {
+      network.on("stabilizationProgress", (params: { iterations: number; total: number }) => {
+        if (finished) return
+        setProgress(Math.min(99, Math.round((params.iterations / Math.max(1, params.total)) * 100)))
+      })
+      network.once("stabilizationIterationsDone", finishStabilization)
+      // Hard wall-clock cap so huge graphs never hang on "Stabilizing network"
+      safetyTimer = setTimeout(finishStabilization, STABILIZE_TIMEOUT_MS)
+    }
 
     // Name tags for the landmark files, at a constant size on screen. Once the
     // view is zoomed in far enough for the built-in labels to read, those take over.
@@ -517,6 +604,8 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     })
 
     return () => {
+      finished = true
+      if (safetyTimer) clearTimeout(safetyTimer)
       network.destroy()
       networkRef.current = null
       nodesDsRef.current = null
@@ -729,25 +818,27 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
           <div className="ml-1 flex items-center gap-1 border-l border-(--border-pixel) pl-2">
             <span className="text-[11px] text-(--muted)">depth</span>
             {[1, 2, 3, Infinity].map((d) => (
-              <button
+              <Button
                 key={String(d)}
+                variant={traceDepth === d ? "primary" : "quiet"}
+                size="xs"
                 onClick={() => setTraceDepth(d)}
-                className={`px-1.5 py-0.5 text-[11px] transition-colors ${
-                  traceDepth === d ? "bg-(--sev-low) text-(--bg)" : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
-                }`}
+                className={cx(
+                  "h-5 px-1.5 text-[11px]",
+                  traceDepth === d && "bg-(--sev-low) text-(--bg)",
+                )}
               >
                 {d === Infinity ? "All" : d}
-              </button>
+              </Button>
             ))}
           </div>
-          <button
+          <CloseButton
+            size="sm"
             onClick={() => setTraceFrom(null)}
-            className="ml-1 rounded-[6px] p-1 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+            className="ml-1"
             aria-label="Clear trace"
             title="Clear trace"
-          >
-            <AppIcon icon={XIcon} className="size-3.5" />
-          </button>
+          />
         </div>
       )}
 
@@ -758,22 +849,21 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
           {/* Header: the panel's name, or the way back from a list */}
           <div className="flex h-10 shrink-0 items-center gap-1 pl-1.5 pr-1.5">
             {panelView ? (
-              <button
-                type="button"
+              <Button
+                variant="quiet"
+                size="xs"
+                leadingIcon={ChevronLeftIcon}
                 onClick={() => setPanelView(null)}
                 aria-label={`Back to insights from ${PANEL_VIEWS[panelView].title}`}
-                className="group flex h-7 min-w-0 items-center gap-1 rounded-[8px] pl-1 pr-2 text-[13.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised)"
+                className="h-7 min-w-0 px-1.5 text-[13.5px] font-medium text-(--cream)"
               >
-                <AppIcon icon={ChevronLeftIcon} className="size-3.5 shrink-0 text-(--muted) transition-colors group-hover:text-(--cream)" />
-                <span className="truncate">{PANEL_VIEWS[panelView].title}</span>
-              </button>
+                {PANEL_VIEWS[panelView].title}
+              </Button>
             ) : (
               <span className="pl-2 text-[13.5px] font-medium text-(--cream)">Insights</span>
             )}
             <span className="flex-1" />
-            <button type="button" onClick={() => setPanelOpen(false)} aria-label="Hide insights" title="Hide" className={panelIconButton}>
-              <AppIcon icon={XIcon} className="size-3.5" />
-            </button>
+            <CloseButton size="sm" onClick={() => setPanelOpen(false)} aria-label="Hide insights" title="Hide" />
           </div>
 
           {!panelView ? (
@@ -811,20 +901,22 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
                         <span className="min-w-0 flex-1 truncate">{e.label}</span>
                         <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)" title={`${e.reachable} files can be reached from here`}>{e.reachable}</span>
                       </button>
-                      <button
-                        type="button"
+                      <Button
+                        variant={isActive ? "primary" : "quiet"}
+                        size="xs"
                         onClick={() => {
                           setTraceFrom(isActive ? null : e.path)
                           if (!isActive) networkRef.current?.fit({ nodes: [e.path], animation: { duration: 500, easingFunction: "easeInOutQuad" } })
                         }}
                         aria-pressed={isActive}
                         title="Highlight everything this file reaches"
-                        className={`h-6 shrink-0 rounded-full px-2 text-[11.5px] font-medium transition-colors ${
-                          isActive ? "bg-(--cream) text-(--bg-deep)" : "text-(--muted) hover:bg-(--bg-on) hover:text-(--cream)"
-                        }`}
+                        className={cx(
+                          "shrink-0 rounded-full",
+                          isActive && "bg-(--cream) text-(--bg-deep)",
+                        )}
                       >
                         {isActive ? "Tracing" : "Trace"}
-                      </button>
+                      </Button>
                     </div>
                   )
                 })}
@@ -856,9 +948,14 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
                         </button>
                       ))}
                       {c.size > 5 && (
-                        <button type="button" onClick={() => setExpandedCommunity(isExpanded ? null : c.id)} className="ml-7 mt-0.5 h-6 rounded-full px-2 text-[11.5px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)">
+                        <Button
+                          variant="quiet"
+                          size="xs"
+                          onClick={() => setExpandedCommunity(isExpanded ? null : c.id)}
+                          className="ml-7 mt-0.5 rounded-full"
+                        >
                           {isExpanded ? "Show fewer" : `Show ${c.size - 5} more`}
-                        </button>
+                        </Button>
                       )}
                     </section>
                   )
@@ -869,12 +966,14 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       )}
 
       {phase === "ready" && !panelOpen && dataset.nodes.length > 0 && (
-        <button
+        <Button
+          variant="secondary"
+          size="small"
           onClick={() => setPanelOpen(true)}
-          className="absolute right-3 top-16 h-8 rounded-full bg-(--bg-card) px-3.5 text-[13px] text-(--cream-dark) shadow-(--shadow-lg) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+          className="absolute right-3 top-16 rounded-full bg-(--bg-card) px-3.5 text-(--cream-dark) shadow-(--shadow-lg)"
         >
           Insights
-        </button>
+        </Button>
       )}
     </div>
   )

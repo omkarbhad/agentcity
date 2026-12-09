@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { open as openDialog } from "@tauri-apps/plugin-dialog"
-import { FolderOpenIcon, GithubIcon, GitBranchIcon, LoaderCircleIcon } from "@/components/ui/icons"
+import { FolderOpenIcon, GithubIcon, GitBranchIcon } from "@/components/ui/icons"
 import {
   Dialog,
   DialogContent,
@@ -11,8 +11,13 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@codecity/ui/components/dialog"
-import { Input } from "@codecity/ui/components/input"
+import { Input } from "@/components/base/input/input"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { enqueueAnalysis, isTauri } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
@@ -112,55 +117,50 @@ export function NewAnalysisDialog({
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {!submitting && isTauri() && (
-              <div className="cc-seg w-full" role="group" aria-label="Source">
-                {([
-                  { mode: "github" as const, label: "GitHub", icon: GithubIcon },
-                  { mode: "local" as const, label: "Offline folder", icon: FolderOpenIcon },
-                ]).map((item) => {
-                  const active = sourceMode === item.mode
-                  return (
-                    <button
-                      key={item.mode}
-                      type="button"
-                      onClick={() => {
-                        setSourceMode(item.mode)
-                        setUrl("")
-                        setError(null)
-                      }}
-                      aria-pressed={active}
-                      className="cc-seg-btn h-8 flex-1 justify-center"
-                    >
-                      <AppIcon icon={item.icon} className="size-3.5" />
-                      {item.label}
-                    </button>
-                  )
-                })}
-              </div>
+              <SegmentedControl
+                aria-label="Source"
+                variant="solid"
+                selectedKeys={new Set([sourceMode])}
+                onSelectionChange={(keys) => {
+                  const first = [...keys][0]
+                  if (first === "github" || first === "local") {
+                    setSourceMode(first)
+                    setUrl("")
+                    setError(null)
+                  }
+                }}
+                className="w-full"
+              >
+                <SegmentedControlItem id="github" className="h-8 flex-1 justify-center gap-1.5">
+                  <AppIcon icon={GithubIcon} className="size-3.5" />
+                  GitHub
+                </SegmentedControlItem>
+                <SegmentedControlItem id="local" className="h-8 flex-1 justify-center gap-1.5">
+                  <AppIcon icon={FolderOpenIcon} className="size-3.5" />
+                  Offline folder
+                </SegmentedControlItem>
+              </SegmentedControl>
             )}
 
             {/* URL input */}
             <div className="space-y-1.5">
-              <label htmlFor="new-city-source" className="block text-[12px] font-medium text-(--muted)">
-                {sourceMode === "local" ? "Folder path" : "Repository URL"}
-              </label>
-              <div className="flex gap-2">
-                <div className="relative min-w-0 flex-1">
-                {sourceMode === "local" || (isTauri() && (url.startsWith("/") || url.startsWith("~"))) ? (
-                  <AppIcon icon={FolderOpenIcon} className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-                ) : (
-                  <AppIcon icon={GitBranchIcon} className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--muted)] pointer-events-none" />
-                )}
+              <div className="flex items-end gap-2">
                 <Input
-                  id="new-city-source"
+                  label={sourceMode === "local" ? "Folder path" : "Repository URL"}
                   type={isTauri() ? "text" : "url"}
                   placeholder={sourceMode === "local" ? "/Users/you/code/project" : "https://github.com/owner/repo"}
+                  leadingIcon={
+                    sourceMode === "local" || (isTauri() && (url.startsWith("/") || url.startsWith("~")))
+                      ? FolderOpenIcon
+                      : GitBranchIcon
+                  }
                   value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  disabled={submitting}
-                  className="h-10 pl-9"
-                  required
+                  onChange={setUrl}
+                  isDisabled={submitting}
+                  isRequired
+                  className="min-w-0 flex-1"
+                  fieldClassName="h-10"
                 />
-                </div>
                 {isTauri() && sourceMode === "local" && !submitting && (
                   <BuiButton
                     type="button"
@@ -178,16 +178,18 @@ export function NewAnalysisDialog({
               {!submitting && sourceMode === "github" && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {QUICK_REPOS.map((repo) => (
-                    <button
+                    <BuiButton
                       key={repo.url}
                       type="button"
+                      variant={url === repo.url ? "secondary" : "quiet"}
+                      size="xs"
                       onClick={() => setUrl(repo.url)}
-                      className={`h-6 rounded-full px-2.5 text-[12px] transition-colors ${
+                      className={`rounded-full ${
                         url === repo.url ? "bg-(--bg-on) text-(--cream)" : "bg-(--bg-card) text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
                       }`}
                     >
                       {repo.label}
-                    </button>
+                    </BuiButton>
                   ))}
                 </div>
               )}
@@ -197,7 +199,7 @@ export function NewAnalysisDialog({
             {submitting && (
               <div className="rounded-[10px] bg-(--bg-card) px-4 py-4 text-center">
                 <div className="flex items-center justify-center gap-2.5">
-                  <AppIcon icon={LoaderCircleIcon} className="size-4 shrink-0 animate-spin text-primary" />
+                  <SpinnerGlyph size="sm" />
                   <span className="text-[12px] text-[var(--cream)]">
                     Adding city to queue…
                   </span>

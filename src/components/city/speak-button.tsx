@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { RiStopCircleLine, RiVolumeUpLine } from "@remixicon/react"
+import { CircleStopIcon, SpeakerIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 
 function cleanForSpeech(text: string): string {
@@ -55,14 +56,19 @@ export function SpeakButton({ text, fileKey }: { text: string; fileKey: string }
 
   return (
     <BuiButton
-      variant={speaking ? "primary" : "secondary"}
+      variant={speaking ? "primary" : "quiet"}
       size="xs"
       onClick={toggle}
       title={speaking ? "Stop reading aloud" : "Read file aloud"}
       aria-label={speaking ? "Stop reading aloud" : "Read file aloud"}
+      className={
+        speaking
+          ? "h-7 shrink-0 gap-1.5 rounded-2lg px-2.5 text-[12px]"
+          : "h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
+      }
     >
-      {speaking ? <RiStopCircleLine className="size-3.5" /> : <RiVolumeUpLine className="size-3.5" />}
-      {speaking ? "Stop" : "Speak"}
+      <AppIcon icon={speaking ? CircleStopIcon : SpeakerIcon} className="size-3.5" />
+      <span className="hidden @[740px]/vbar:inline">{speaking ? "Stop" : "Speak"}</span>
     </BuiButton>
   )
 }

@@ -5,7 +5,14 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { SwitchCard } from "@/components/base/switch/switch-card"
-import { APPEARANCES, FILE_ICON_THEMES, useSettings, type Appearance } from "@/lib/settings"
+import {
+  APPEARANCES,
+  FILE_ICON_THEMES,
+  MONO_FONTS,
+  UI_FONTS,
+  useSettings,
+  type Appearance,
+} from "@/lib/settings"
 import { FileIcon } from "./file-icons"
 import { DISTRICT_PALETTE as P } from "@/lib/theme"
 
@@ -29,6 +36,10 @@ function SectionLabel({ children }: { children: string }) {
 export function SettingsPanel() {
   const appearance = useSettings((s) => s.appearance)
   const setAppearance = useSettings((s) => s.setAppearance)
+  const uiFont = useSettings((s) => s.uiFont)
+  const setUiFont = useSettings((s) => s.setUiFont)
+  const monoFont = useSettings((s) => s.monoFont)
+  const setMonoFont = useSettings((s) => s.setMonoFont)
   const fileIconTheme = useSettings((s) => s.fileIconTheme)
   const setFileIconTheme = useSettings((s) => s.setFileIconTheme)
   const indentGuides = useSettings((s) => s.indentGuides)
@@ -54,6 +65,64 @@ export function SettingsPanel() {
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
+      </section>
+
+      <section className="mb-5">
+        <SectionLabel>UI font</SectionLabel>
+        <div role="radiogroup" aria-label="UI font" className="grid grid-cols-1 gap-1.5">
+          {UI_FONTS.map((f) => {
+            const active = uiFont === f.key
+            return (
+              <button
+                key={f.key}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setUiFont(f.key)}
+                style={{ fontFamily: f.family }}
+                className={`flex items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors ${
+                  active
+                    ? "border-primary/60 bg-(--bg-card)"
+                    : "border-(--border-pixel) bg-(--bg-card)/45 hover:border-(--border-light) hover:bg-(--bg-card)"
+                }`}
+              >
+                <span className="text-[12.5px] font-medium text-(--cream)">{f.label}</span>
+                <span className="truncate text-[11px] text-(--muted)">{f.preview}</span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      <section className="mb-5">
+        <SectionLabel>Code & mono font</SectionLabel>
+        <div role="radiogroup" aria-label="Code and mono font" className="grid grid-cols-1 gap-1.5">
+          {MONO_FONTS.map((f) => {
+            const active = monoFont === f.key
+            return (
+              <button
+                key={f.key}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setMonoFont(f.key)}
+                className={`flex items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors ${
+                  active
+                    ? "border-primary/60 bg-(--bg-card)"
+                    : "border-(--border-pixel) bg-(--bg-card)/45 hover:border-(--border-light) hover:bg-(--bg-card)"
+                }`}
+              >
+                <span className="shrink-0 text-[12.5px] font-medium text-(--cream)">{f.label}</span>
+                <span
+                  style={{ fontFamily: f.family }}
+                  className="truncate text-[11px] text-(--muted)"
+                >
+                  {f.preview}
+                </span>
+              </button>
+            )
+          })}
+        </div>
       </section>
 
       <section>

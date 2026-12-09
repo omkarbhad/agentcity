@@ -14,6 +14,7 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { SearchField } from "@/components/base/search-field/search-field"
 import { cn } from "@codecity/ui/lib/utils"
+import { ViewerBarSlot } from "./viewer-bar"
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
@@ -189,13 +190,13 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
         <p className="max-w-md text-[12.5px] text-(--muted)">
           Tree view is paused above 5 MB to keep the app responsive. Switch to Source/Text view or load the tree anyway.
         </p>
-        <button
-          type="button"
+        <BuiButton
+          variant="secondary"
+          size="small"
           onClick={() => setForceLarge(true)}
-          className="h-8 rounded-[8px] border border-(--border-light) bg-(--bg-card) px-3.5 text-[12.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised)"
         >
           Load tree anyway
-        </button>
+        </BuiButton>
       </div>
     )
   }
@@ -260,17 +261,18 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
           )}
         >
           {isContainer ? (
-            <button
-              type="button"
+            <BuiButton
+              variant="quiet"
+              size="xs"
+              iconOnly
               onClick={(e) => {
                 e.stopPropagation()
                 toggleExpand(nodePath)
               }}
               aria-label={isOpen ? "Collapse" : "Expand"}
-              className="flex size-4 shrink-0 items-center justify-center rounded text-(--dim) hover:text-(--cream)"
-            >
-              <AppIcon icon={isOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3" />
-            </button>
+              leadingIcon={isOpen ? ChevronDownIcon : ChevronRightIcon}
+              className="size-4 p-0 text-(--dim) hover:text-(--cream)"
+            />
           ) : (
             <span className="size-4 shrink-0" />
           )}
@@ -321,16 +323,17 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
           <div>
             {visibleChildren.map(([k, v]) => renderTreeNode(k, v, pathSegment(nodePath, k), depth + 1))}
             {remaining > 0 && (
-              <button
-                type="button"
+              <BuiButton
+                variant="quiet"
+                size="xs"
                 onClick={() =>
                   setArrayLimits((prev) => ({ ...prev, [nodePath]: (prev[nodePath] ?? ARRAY_PAGE_SIZE) + ARRAY_PAGE_SIZE }))
                 }
                 style={{ paddingLeft: `${28 + (depth + 1) * 14}px` }}
-                className="flex h-7 w-full items-center text-left text-[11.5px] text-(--md-link) hover:underline"
+                className="h-7 w-full justify-start text-left text-[11.5px] font-normal text-(--md-link) hover:bg-transparent hover:text-(--md-link) hover:underline"
               >
                 Show {Math.min(remaining, ARRAY_PAGE_SIZE)} more ({remaining} remaining)…
-              </button>
+              </BuiButton>
             )}
           </div>
         )}
@@ -347,60 +350,71 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
         ? Object.entries(selectedVal as Record<string, JsonValue>).slice(0, 500)
         : []
 
+  const toolbarControls = (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      <SearchField
+        aria-label="Search JSON"
+        placeholder="Search keys or values…"
+        size="small"
+        shape="pill"
+        value={query}
+        onChange={setQuery}
+        className="w-[160px] shrink-0"
+        fieldClassName="!h-7 !text-[11.5px]"
+      />
+
+      <BuiButton variant="secondary" size="xs" onClick={expandOneLevel}>
+        Expand
+      </BuiButton>
+      <BuiButton variant="secondary" size="xs" onClick={collapseAll}>
+        Collapse
+      </BuiButton>
+
+      <div className="min-w-0 flex-1" />
+
+      {editable && onChange && (
+        <>
+          <BuiButton
+            variant="secondary"
+            size="xs"
+            onClick={() => onChange(JSON.stringify(rootData, null, 2))}
+            title="Pretty-print with 2 spaces"
+          >
+            Format
+          </BuiButton>
+          <BuiButton
+            variant="secondary"
+            size="xs"
+            onClick={() => onChange(JSON.stringify(rootData))}
+            title="Compact to single line"
+          >
+            Minify
+          </BuiButton>
+        </>
+      )}
+
+      <BuiButton
+        variant="secondary"
+        size="xs"
+        onClick={() => copy("all", JSON.stringify(rootData, null, 2))}
+      >
+        <AppIcon icon={copiedKey === "all" ? CheckIcon : CopyIcon} className="size-3" />
+        <span>{copiedKey === "all" ? "Copied" : "Copy JSON"}</span>
+      </BuiButton>
+    </div>
+  )
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg)">
-      {/* Top toolbar: search, expand/collapse, format/minify, copy */}
-      <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep)/40 px-2.5">
-        <SearchField
-          aria-label="Search JSON"
-          placeholder="Search keys or values…"
-          size="small"
-          shape="pill"
-          value={query}
-          onChange={setQuery}
-          className="min-w-[100px] max-w-[210px] flex-1"
-          fieldClassName="!h-7 !text-[11.5px]"
-        />
-
-        <BuiButton variant="secondary" size="xs" onClick={expandOneLevel}>
-          Expand
-        </BuiButton>
-        <BuiButton variant="secondary" size="xs" onClick={collapseAll}>
-          Collapse
-        </BuiButton>
-
-        <div className="min-w-0 flex-1" />
-
-        {editable && onChange && (
-          <>
-            <BuiButton
-              variant="secondary"
-              size="xs"
-              onClick={() => onChange(JSON.stringify(rootData, null, 2))}
-              title="Pretty-print with 2 spaces"
-            >
-              Format
-            </BuiButton>
-            <BuiButton
-              variant="secondary"
-              size="xs"
-              onClick={() => onChange(JSON.stringify(rootData))}
-              title="Compact to single line"
-            >
-              Minify
-            </BuiButton>
-          </>
-        )}
-
-        <BuiButton
-          variant="secondary"
-          size="xs"
-          onClick={() => copy("all", JSON.stringify(rootData, null, 2))}
-        >
-          <AppIcon icon={copiedKey === "all" ? CheckIcon : CopyIcon} className="size-3" />
-          <span>{copiedKey === "all" ? "Copied" : "Copy JSON"}</span>
-        </BuiButton>
-      </div>
+      <ViewerBarSlot
+        fallback={
+          <div className="flex h-9.5 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep)/40 px-2.5">
+            {toolbarControls}
+          </div>
+        }
+      >
+        {toolbarControls}
+      </ViewerBarSlot>
 
       {/* Split body: Tree (left) + Name/Value Property Inspector (right) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -424,17 +438,19 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
               <span className="rounded-[5px] border border-(--border-pixel) bg-(--bg-card) px-1.5 py-0.5 text-[10.5px] font-medium text-(--muted)">
                 {selectedType}
               </span>
-              <button
-                type="button"
+              <BuiButton
+                variant="quiet"
+                size="xs"
                 onClick={() => copy("path", effectiveSelectedPath)}
                 title="Copy JSONPath"
-                className="flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11px] text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                className="px-1.5 text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
               >
                 <AppIcon icon={copiedKey === "path" ? CheckIcon : CopyIcon} className="size-3" />
                 <span>{copiedKey === "path" ? "Copied" : "Path"}</span>
-              </button>
-              <button
-                type="button"
+              </BuiButton>
+              <BuiButton
+                variant="quiet"
+                size="xs"
                 onClick={() =>
                   copy(
                     "val",
@@ -442,11 +458,11 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
                   )
                 }
                 title="Copy selected value"
-                className="flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[11px] text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                className="px-1.5 text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
               >
                 <AppIcon icon={copiedKey === "val" ? CheckIcon : CopyIcon} className="size-3" />
                 <span>{copiedKey === "val" ? "Copied" : "Value"}</span>
-              </button>
+              </BuiButton>
             </div>
           </div>
 
@@ -485,17 +501,18 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
                               <span className={cn("min-w-0 truncate", valueColorClass(v))} title={formatPreview(v, 300)}>
                                 {formatPreview(v, 140)}
                               </span>
-                              <button
-                                type="button"
+                              <BuiButton
+                                variant="quiet"
+                                size="xs"
+                                iconOnly
+                                leadingIcon={copiedKey === childPath ? CheckIcon : CopyIcon}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   copy(childPath, typeof v === "string" ? v : JSON.stringify(v, null, 2))
                                 }}
                                 aria-label={`Copy ${k}`}
-                                className="flex size-5 shrink-0 items-center justify-center rounded text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-raised) hover:text-(--cream) group-hover:opacity-100"
-                              >
-                                <AppIcon icon={copiedKey === childPath ? CheckIcon : CopyIcon} className="size-3" />
-                              </button>
+                                className="size-5 p-0 text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-raised) hover:text-(--cream) group-hover:opacity-100"
+                              />
                             </div>
                           </td>
                         </tr>

@@ -13,7 +13,7 @@ const OpenFileAction = defineAction({
   description: "Open a repository file in CodeCity's editor pane at an optional 1-based line number.",
   params: z.object({
     path: z.string(),
-    line: z.number().optional(),
+    line: z.number().nullish(),
   }),
 })
 
@@ -38,10 +38,10 @@ const CodeCityFileCard = defineComponent({
   props: z.object({
     path: z.string(),
     summary: z.string(),
-    language: z.string().optional(),
-    lines: z.number().optional(),
-    complexity: z.number().optional(),
-    line: z.number().optional(),
+    language: z.string().nullish(),
+    lines: z.number().nullish(),
+    complexity: z.number().nullish(),
+    line: z.number().nullish(),
   }),
   component: ({ props }) => {
     const triggerAction = useTriggerAction()
@@ -74,7 +74,7 @@ const CodeCityFileCard = defineComponent({
             onClick={() =>
               triggerAction(`Open ${props.path}`, undefined, {
                 type: "OpenFile",
-                params: { path: props.path, line: props.line },
+                params: { path: props.path, line: props.line ?? undefined },
               })
             }
           >
@@ -105,19 +105,10 @@ const CodeCityMermaid = defineComponent({
     "Render an interactive pan-and-zoom Mermaid diagram (flowchart, sequenceDiagram, classDiagram, stateDiagram-v2, erDiagram) for architecture, call graphs, or data flows.",
   props: z.object({
     code: z.string(),
-    title: z.string().optional(),
+    title: z.string().nullish(),
   }),
   component: ({ props }) => (
-    <div className="overflow-hidden rounded-lg border border-(--border-pixel) bg-(--bg-card)">
-      {props.title ? (
-        <div className="border-b border-(--border-pixel) px-3 py-1.5 text-[11.5px] font-medium text-(--fg-2)">
-          {props.title}
-        </div>
-      ) : null}
-      <div className="p-2">
-        <MermaidDiagram code={props.code} variant="inline" />
-      </div>
-    </div>
+    <MermaidDiagram code={props.code} title={props.title ?? undefined} variant="inline" className="mb-0" />
   ),
 })
 
@@ -127,7 +118,7 @@ const CodeCityJsonView = defineComponent({
     "Render an interactive collapsible JSON tree and property inspector for structured payloads, configs, or dependency manifests. Pass valid JSON text in `json`.",
   props: z.object({
     json: z.string(),
-    title: z.string().optional(),
+    title: z.string().nullish(),
   }),
   component: ({ props }) => (
     <div className="overflow-hidden rounded-lg border border-(--border-pixel) bg-(--bg-card)">
@@ -148,14 +139,14 @@ const CodeCitySecurityList = defineComponent({
   description:
     "Render a compact list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation.",
   props: z.object({
-    title: z.string().optional(),
+    title: z.string().nullish(),
     findings: z.array(
       z.object({
         severity: z.enum(["critical", "high", "medium", "low", "info"]),
         title: z.string(),
         path: z.string(),
-        line: z.number().optional(),
-        detail: z.string().optional(),
+        line: z.number().nullish(),
+        detail: z.string().nullish(),
       })
     ),
   }),
@@ -190,7 +181,7 @@ const CodeCitySecurityList = defineComponent({
               onClick={() =>
                 triggerAction(`Open ${f.path}`, undefined, {
                   type: "OpenFile",
-                  params: { path: f.path, line: f.line },
+                  params: { path: f.path, line: f.line ?? undefined },
                 })
               }
               className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-(--bg-raised)/60"

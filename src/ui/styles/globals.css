@@ -21,10 +21,10 @@
 /* Fonts (Instrument Sans + DM Mono) are loaded via next/font in app/layout.tsx */
 
 :root {
-  /* ── Type families (BoardUI Inter + DM Mono) ───────────── */
-  --font-display: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-reading: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono-stack: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* ── Type families (Instrument Sans + DM Mono) ─────────── */
+  --font-display: var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-reading: var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono-stack: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* ── Backgrounds (BoardUI dark neutral ramp) ───────────── */
   --bg:           #171717;   /* neutral-900 — main canvas & floating cards */
@@ -42,7 +42,7 @@
   --cream:        #fafafa;   /* neutral-50  — text-primary */
   --cream-dark:   #a3a3a3;   /* neutral-400 */
   --warm:         #e5e5e5;   /* neutral-200 */
-  --muted:        #737373;   /* neutral-500 — text-secondary */
+  --muted:        #969696;   /* neutral-400 — text-secondary (WCAG AA on dark) */
   --dim:          #525252;   /* neutral-600 — text-tertiary */
   --very-dim:     #404040;   /* neutral-700 */
 
@@ -114,8 +114,8 @@
    automatically across the 77+ components in src/.
    ============================================================ */
 @theme {
-  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Re-tint BoardUI's accent ramp to CodeCity crimson red */
   --color-accent-50:  var(--color-red-50);
@@ -146,7 +146,7 @@
   --color-secondary-foreground: #fafafa;
 
   --color-muted: #262626;
-  --color-muted-foreground: #737373;
+  --color-muted-foreground: #969696;
 
   --color-accent: #262626;
   --color-accent-foreground: #fafafa;
@@ -279,15 +279,10 @@
   .cc-drill-in { animation: none; }
 }
 
-/* ── Scrollbar styling (minimal overlay-like hairlines, transparent track) ── */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
-}
-:root[data-theme="light"] * {
-  scrollbar-color: rgba(15, 15, 20, 0.12) transparent;
-}
-
+/* ── Scrollbar styling (minimal overlay-like hairlines, transparent track) ──
+   Note: Do NOT set `scrollbar-width` / `scrollbar-color` globally — on macOS
+   WKWebView/Safari 18+, setting the standard properties disables all
+   `::-webkit-scrollbar` rules and falls back to the thick native scrollbar. */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-corner { background: transparent; }
@@ -305,17 +300,18 @@
   background: rgba(15, 15, 20, 0.24);
 }
 
-/* Ultra-thin scrollbar for dense sidebars */
+/* Ultra-thin scrollbar for dense sidebars & file trees */
 .scroll-thin::-webkit-scrollbar { width: 4px; height: 4px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.07);
+  background: transparent;
   border-radius: 999px;
 }
-.scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); }
+.scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); }
 .scroll-thin::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.26); }
-:root[data-theme="light"] .scroll-thin::-webkit-scrollbar-thumb { background: rgba(15, 15, 20, 0.08); }
-:root[data-theme="light"] .scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(15, 15, 20, 0.18); }
+:root[data-theme="light"] .scroll-thin::-webkit-scrollbar-thumb { background: transparent; }
+:root[data-theme="light"] .scroll-thin:hover::-webkit-scrollbar-thumb { background: rgba(15, 15, 20, 0.14); }
+:root[data-theme="light"] .scroll-thin::-webkit-scrollbar-thumb:hover { background: rgba(15, 15, 20, 0.26); }
 
 /* ============================================================
    Block utilities (class names kept from the pixel theme)
@@ -458,7 +454,7 @@
   --color-secondary: #ebebeb;
   --color-secondary-foreground: #0a0a0a;
   --color-muted: #f7f7f7;
-  --color-muted-foreground: #737373;
+  --color-muted-foreground: #969696;
   --color-accent: #ebebeb;
   --color-accent-foreground: #0a0a0a;
   --color-border: #ebebeb;
@@ -507,13 +503,25 @@
 }
 
 /* Fenced code blocks in Markdown never inherit inline-code pill styles. */
+.cc-md-pre {
+  font-family: var(--font-mono-stack);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  tab-size: 4;
+}
+.cc-md-pre.cc-md-pre-diagram {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  line-height: 1.25;
+}
 .cc-md-pre code {
   background: transparent;
   border: none;
   border-radius: 0;
   padding: 0;
   color: inherit;
+  font-family: inherit;
   font-size: inherit;
+  line-height: inherit;
 }
 
 /* ── Scoped OpenUI AgentInterface overrides for CodeCity Assistant ── */
@@ -907,9 +915,7 @@
   padding: 7px 12px;
   border-radius: 13px 13px 4px 13px;
   border: 1px solid var(--border-pixel);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--cream) 4%, transparent), transparent 70%),
-    var(--bg-card);
+  background: var(--bg-card);
   color: var(--cream);
   font-size: 13px;
   line-height: 1.5;
@@ -924,16 +930,12 @@
   margin-bottom: 10px;
   border: 1px solid var(--border-pixel);
   border-radius: 12px;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--cream) 3%, transparent), transparent 65%),
-    var(--bg-card);
+  background: var(--bg-card);
   overflow: hidden;
 }
 .cc-worked.is-running {
-  border-color: color-mix(in srgb, var(--color-accent-500, #ef4444) 35%, var(--border-pixel));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-accent-500, #ef4444) 7%, transparent), transparent 65%),
-    var(--bg-card);
+  border-color: var(--border-light);
+  background: var(--bg-card);
 }
 .cc-worked.is-failed {
   border-color: color-mix(in srgb, var(--sev-high) 38%, var(--border-pixel));
@@ -1075,10 +1077,10 @@
   background: var(--cc-tool);
   box-shadow: 0 0 0 3px var(--bg-card);
 }
-.cc-tool-repo { --cc-tool: var(--cc-tool-repo); }
-.cc-tool-search { --cc-tool: var(--cc-tool-search); }
-.cc-tool-file { --cc-tool: var(--cc-tool-file); }
-.cc-tool-command { --cc-tool: var(--cc-tool-command); }
+.cc-tool-repo { --cc-tool: var(--sev-low); }
+.cc-tool-search { --cc-tool: var(--syn-keyword); }
+.cc-tool-file { --cc-tool: var(--sev-ok); }
+.cc-tool-command { --cc-tool: var(--sev-med); }
 .cc-step svg {
   flex: none;
   width: 13px;
@@ -1086,16 +1088,15 @@
   color: var(--cc-tool);
 }
 .cc-step.is-live {
-  background: color-mix(in srgb, var(--color-accent-500, #ef4444) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent-500, #ef4444) 22%, transparent);
+  background: var(--bg-raised);
   color: var(--cream);
 }
 .cc-step.is-live::before {
-  background: var(--color-accent-500, #ef4444);
-  box-shadow: 0 0 0 3px var(--bg-card), 0 0 8px color-mix(in srgb, var(--color-accent-500, #ef4444) 65%, transparent);
+  background: var(--cream);
+  box-shadow: 0 0 0 3px var(--bg-card);
 }
 .cc-step.is-live svg {
-  color: var(--color-accent-500, #ef4444);
+  color: var(--cream);
 }
 .cc-step-verb {
   flex: none;
@@ -1112,15 +1113,6 @@
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
-}
-.cc-tool-pulse {
-  flex: none;
-  margin-left: auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-accent-500, #ef4444);
-  animation: cc-breathe 1.2s ease-in-out infinite;
 }
 .cc-step-failed {
   flex: none;
@@ -1220,4 +1212,276 @@
 .cc-chat-has-more {
   -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 28px), transparent);
   mask-image: linear-gradient(to bottom, currentColor calc(100% - 28px), transparent);
+}
+
+/* ── GitHub-like Markdown viewer (strictly scoped under .cc-github-md) ── */
+.cc-github-md .cc-gh-img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+  border-style: none;
+  border-radius: 6px;
+}
+.cc-github-md p > a + a,
+.cc-github-md p > .cc-gh-img + .cc-gh-img {
+  margin-left: 4px;
+}
+.cc-github-md a > .cc-gh-img {
+  margin: 2px 0;
+}
+.cc-github-md [align="center"] {
+  text-align: center;
+}
+.cc-github-md [align="center"] img,
+.cc-github-md [align="center"] picture {
+  display: inline-block;
+}
+.cc-github-md details > *:not(summary) {
+  padding: 0 14px;
+}
+.cc-github-md details > *:last-child:not(summary) {
+  padding-bottom: 12px;
+}
+
+/* ── VS Code Dark+ / Light+ syntax highlighting for Markdown code blocks ── */
+.cc-github-md .cc-md-pre .hljs-comment,
+.cc-github-md .cc-md-pre .hljs-quote {
+  color: #6a9955;
+  font-style: italic;
+}
+.cc-github-md .cc-md-pre .hljs-keyword,
+.cc-github-md .cc-md-pre .hljs-selector-tag,
+.cc-github-md .cc-md-pre .hljs-meta-keyword {
+  color: #c586c0;
+}
+.cc-github-md .cc-md-pre .hljs-string,
+.cc-github-md .cc-md-pre .hljs-regexp,
+.cc-github-md .cc-md-pre .hljs-addition,
+.cc-github-md .cc-md-pre .hljs-attribute {
+  color: #ce9178;
+}
+.cc-github-md .cc-md-pre .hljs-number,
+.cc-github-md .cc-md-pre .hljs-literal,
+.cc-github-md .cc-md-pre .hljs-symbol {
+  color: #b5cea8;
+}
+.cc-github-md .cc-md-pre .hljs-title,
+.cc-github-md .cc-md-pre .hljs-title\.function_,
+.cc-github-md .cc-md-pre .hljs-built_in,
+.cc-github-md .cc-md-pre .hljs-section {
+  color: #dcdcaa;
+}
+.cc-github-md .cc-md-pre .hljs-type,
+.cc-github-md .cc-md-pre .hljs-title\.class_,
+.cc-github-md .cc-md-pre .hljs-class .hljs-title {
+  color: #4ec9b0;
+}
+.cc-github-md .cc-md-pre .hljs-variable,
+.cc-github-md .cc-md-pre .hljs-template-variable,
+.cc-github-md .cc-md-pre .hljs-params,
+.cc-github-md .cc-md-pre .hljs-attr,
+.cc-github-md .cc-md-pre .hljs-property {
+  color: #9cdcfe;
+}
+.cc-github-md .cc-md-pre .hljs-tag,
+.cc-github-md .cc-md-pre .hljs-name {
+  color: #569cd6;
+}
+.cc-github-md .cc-md-pre .hljs-meta,
+.cc-github-md .cc-md-pre .hljs-doctag {
+  color: #569cd6;
+}
+.cc-github-md .cc-md-pre .hljs-deletion {
+  color: #f87171;
+}
+
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-comment,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-quote {
+  color: #008000;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-keyword,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-selector-tag,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-meta-keyword {
+  color: #af00db;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-string,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-regexp,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-addition,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-attribute {
+  color: #a31515;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-number,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-literal,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-symbol {
+  color: #098658;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title\.function_,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-built_in,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-section {
+  color: #795e26;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-type,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title\.class_,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-class .hljs-title {
+  color: #267f99;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-variable,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-template-variable,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-params,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-attr,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-property {
+  color: #001080;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-tag,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-name {
+  color: #800000;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-meta,
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-doctag {
+  color: #0000ff;
+}
+:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-deletion {
+  color: #b91c1c;
+}
+
+/* ── Jupyter Notebook code & Pandas DataFrame HTML outputs ─────────── */
+.cc-nb-code.cc-github-md {
+  color: var(--cream);
+  font-size: 13px;
+}
+.cc-nb-code .cc-md-pre {
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.cc-nb-html table {
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-pixel);
+  border-radius: 6px;
+}
+.cc-nb-html thead th {
+  background: var(--bg-card);
+  color: var(--cream);
+  font-weight: 600;
+  text-align: left;
+  padding: 5px 9px;
+  border: 1px solid var(--border-pixel);
+  white-space: nowrap;
+}
+.cc-nb-html tbody th {
+  background: color-mix(in srgb, var(--bg-card) 60%, transparent);
+  color: var(--cream-dark);
+  font-weight: 500;
+  text-align: left;
+  padding: 4px 9px;
+  border: 1px solid var(--border-pixel);
+}
+.cc-nb-html tbody td {
+  padding: 4px 9px;
+  border: 1px solid var(--border-pixel);
+  color: var(--cream-dark);
+}
+.cc-nb-html tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--bg-card) 35%, transparent);
+}
+
+/* Hide scrollbars cleanly on macOS WKWebView horizontal tab strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+/* Smooth GPU-composited isometric skyline pulse for PageLoader */
+@keyframes cc-tower-rise {
+  0%, 100% {
+    transform: translateY(0px) scaleY(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translateY(-5px) scaleY(1.12);
+    opacity: 1;
+  }
+}
+
+.cc-tower {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: cc-tower-rise 1.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-tower {
+    animation: none;
+  }
+}
+
+/* ── BoardUI Table (.bui-table) ── */
+.bui-table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13px;
+}
+
+.bui-table thead th {
+  height: 36px;
+  padding: 0 14px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+  background: var(--color-background-primary-default);
+  border-bottom: 1px solid var(--color-separator-border);
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  user-select: none;
+}
+
+.bui-table thead th[data-allows-sorting] {
+  cursor: pointer;
+}
+
+.bui-table thead th[data-allows-sorting]:hover {
+  color: var(--color-text-primary);
+}
+
+.bui-table tbody tr {
+  border-bottom: 1px solid var(--color-separator-border);
+  transition: background-color 120ms ease;
+}
+
+.bui-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.bui-table tbody tr:hover,
+.bui-table tbody tr[data-hovered],
+.bui-table tbody tr[data-focused] {
+  background: var(--color-background-primary-hover);
+  outline: none;
+}
+
+.bui-table tbody td {
+  height: 48px;
+  padding: 0 14px;
+  vertical-align: middle;
+  color: var(--color-text-primary);
+}
+
+.bui-table.bui-table-sm tbody td {
+  height: 38px;
+  padding: 0 14px;
 }

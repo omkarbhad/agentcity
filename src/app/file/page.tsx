@@ -19,24 +19,28 @@ import {
   FolderOpenIcon,
   FolderTreeIcon,
   PanelLeftIcon,
-  SearchIcon,
   TriangleAlertIcon,
-  XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { SearchField } from "@/components/base/search-field/search-field"
 import { PageLoader } from "@/components/ui/loader"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "@/components/city/editor-utils"
+import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
 import { ArchiveViewer } from "@/components/city/archive-viewer"
+import { DocViewer } from "@/components/city/doc-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
+import { NotebookViewer } from "@/components/city/notebook-viewer"
+import { PdfViewer } from "@/components/city/pdf-viewer"
 import { SpeakButton } from "@/components/city/speak-button"
 import { SqliteViewer } from "@/components/city/sqlite-viewer"
 import { TableViewer } from "@/components/city/table-viewer"
+import { ViewerBarProvider } from "@/components/city/viewer-bar"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
 import { shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 import {
@@ -182,6 +186,8 @@ function FileViewer() {
   const [filter, setFilter] = useState("")
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [copiedLocation, setCopiedLocation] = useState(false)
+  const [copiedFilePath, setCopiedFilePath] = useState(false)
+  const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
   const activeItemRef = useRef<HTMLButtonElement | null>(null)
   const treeRootRef = useRef<string | null>(null)
   const isBinaryFallback = !isMedia && !isStructured && Boolean(stat?.isBinary)
@@ -276,7 +282,7 @@ function FileViewer() {
   useEffect(() => {
     let live = true
     setLanguage([])
-    LanguageDescription.matchFilename(languages, name)
+    LanguageDescription.matchFilename(languages, languageFilenameFor(name))
       ?.load()
       .then((support) => live && setLanguage([support]))
       .catch(() => {})
@@ -411,7 +417,7 @@ function FileViewer() {
           className={cn(
             "relative flex h-7 w-full items-center gap-2 rounded-[7px] pr-2 pl-5.5 text-left text-[12.5px] transition-colors",
             isActive
-              ? "bg-(--bg-raised) font-medium text-(--cream) before:absolute before:top-1.5 before:bottom-1.5 before:left-1 before:w-[2px] before:rounded-full before:bg-(--accent)"
+              ? "bg-(--bg-raised) font-medium text-(--cream)"
               : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
           )}
           title={node.path}
@@ -431,21 +437,29 @@ function FileViewer() {
           reserveLights ? "pl-[92px]" : "pl-3"
         )}
       >
-        <button
-          type="button"
+        <Button
+          variant="quiet"
+          size="small"
+          iconOnly
+          leadingIcon={PanelLeftIcon}
           className={cn(shellIconButton, sidebarOpen && "bg-(--bg-raised) text-(--cream)")}
           title={sidebarOpen ? "Hide Explorer" : "Show Explorer"}
           aria-label={sidebarOpen ? "Hide Explorer" : "Show Explorer"}
           aria-pressed={sidebarOpen}
           onClick={() => setSidebarOpen((open) => !open)}
-        >
-          <AppIcon icon={PanelLeftIcon} />
-        </button>
-        <button type="button" className={shellIconButton} title="Back" aria-label="Back" onClick={() => router.back()}>
-          <AppIcon icon={ChevronLeftIcon} />
-        </button>
+        />
+        <Button
+          variant="quiet"
+          size="small"
+          iconOnly
+          leadingIcon={ChevronLeftIcon}
+          className={shellIconButton}
+          title="Back"
+          aria-label="Back"
+          onClick={() => router.back()}
+        />
 
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]" title={path}>
+        <div className="flex min-w-0 max-w-[260px] shrink items-center gap-1.5 text-[13px]" title={path}>
           {name && <FileIcon name={name} className="!size-4 shrink-0" />}
           {activeFolderParts.length > 0 && (
             <>
@@ -458,6 +472,27 @@ function FileViewer() {
             <span className="ml-1 min-w-0 truncate text-[12px] text-(--muted)">{shortenLocation(path)}</span>
           )}
         </div>
+
+        <div ref={setViewerBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
+
+        {path && (
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => {
+              void navigator.clipboard.writeText(path).then(() => {
+                setCopiedFilePath(true)
+                window.setTimeout(() => setCopiedFilePath(false), 1500)
+              })
+            }}
+            title={`Copy file path (${path})`}
+            aria-label="Copy file path"
+            className="h-7 shrink-0 px-2 text-[12px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+          >
+            <AppIcon icon={copiedFilePath ? CheckIcon : CopyIcon} className={copiedFilePath ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+            <span className="hidden sm:inline">{copiedFilePath ? "Copied" : "Copy path"}</span>
+          </Button>
+        )}
 
         {!isMedia && !isStructured && !isBinaryFallback && content && content.trim().length > 0 && (
           <SpeakButton text={content} fileKey={path} />
@@ -474,7 +509,7 @@ function FileViewer() {
             }}
           >
             <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-              {kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
+              {kind === "notebook" ? "Notebook" : kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
             </SegmentedControlItem>
             <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
               {kind === "table" || kind === "json" || kind === "jsonl" ? "Text" : "Source"}
@@ -482,15 +517,16 @@ function FileViewer() {
           </SegmentedControl>
         )}
         <ThemeToggle />
-        <button
-          type="button"
+        <Button
+          variant="quiet"
+          size="small"
+          iconOnly
+          leadingIcon={FolderOpenIcon}
           className={shellIconButton}
           title="Open a file"
           aria-label="Open a file"
           onClick={() => void pickFileToOpen().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))}
-        >
-          <AppIcon icon={FolderOpenIcon} />
-        </button>
+        />
       </header>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -513,24 +549,26 @@ function FileViewer() {
                     <div className="flex shrink-0 items-center gap-0.5">
                       {tree && (
                         <>
-                          <button
-                            type="button"
+                          <Button
+                            variant="quiet"
+                            size="xs"
+                            iconOnly
+                            leadingIcon={FolderTreeIcon}
                             onClick={collapseAll}
                             title="Collapse folders"
                             aria-label="Collapse folders"
-                            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-                          >
-                            <AppIcon icon={FolderTreeIcon} className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
+                            className="size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                          />
+                          <Button
+                            variant="quiet"
+                            size="xs"
+                            iconOnly
+                            leadingIcon={copiedLocation ? CheckIcon : CopyIcon}
                             onClick={copyLocation}
                             title="Copy folder path"
                             aria-label="Copy folder path"
-                            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-                          >
-                            <AppIcon icon={copiedLocation ? CheckIcon : CopyIcon} className="size-3.5" />
-                          </button>
+                            className="size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                          />
                         </>
                       )}
                     </div>
@@ -547,27 +585,15 @@ function FileViewer() {
               </div>
 
               {/* Filter input */}
-              <div className="relative mt-2.5 flex items-center">
-                <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2.5 size-3.5 text-(--dim)" />
-                <input
-                  type="text"
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter files…"
-                  aria-label="Filter files"
-                  className="h-7.5 w-full rounded-[8px] border border-(--border-pixel) bg-(--bg) pr-7 pl-8 text-[12px] text-(--cream) placeholder:text-(--dim) transition-colors focus:border-(--border-light) focus:outline-none"
-                />
-                {filter && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter("")}
-                    aria-label="Clear filter"
-                    className="absolute right-2 flex size-4 items-center justify-center rounded text-(--muted) hover:text-(--cream)"
-                  >
-                    <AppIcon icon={XIcon} className="size-3" />
-                  </button>
-                )}
-              </div>
+              <SearchField
+                aria-label="Filter files"
+                placeholder="Filter files…"
+                size="small"
+                shape="rounded"
+                value={filter}
+                onChange={setFilter}
+                className="mt-2.5"
+              />
             </div>
 
             {/* Full directory tree */}
@@ -600,6 +626,7 @@ function FileViewer() {
           </aside>
         )}
 
+        <ViewerBarProvider target={viewerBarTarget}>
         <main className="min-h-0 flex-1 overflow-auto bg-(--bg) scroll-thin">
           {error ? (
             <div className="flex h-full items-center justify-center gap-2 px-6 text-[13px] text-(--muted)">
@@ -614,6 +641,14 @@ function FileViewer() {
             <SqliteViewer path={stat?.absolutePath ?? path} />
           ) : kind === "archive" ? (
             <ArchiveViewer path={stat?.absolutePath ?? path} />
+          ) : kind === "document" ? (
+            <DocViewer path={stat?.absolutePath ?? path} displayPath={path} />
+          ) : kind === "pdf" ? (
+            stat ? (
+              <PdfViewer name={name} absolutePath={stat.absolutePath} displayPath={path} size={stat.size} />
+            ) : (
+              <PageLoader fullScreen={false} text="Opening PDF..." />
+            )
           ) : isMedia ? (
             stat ? (
               <MediaViewer kind={kind} name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
@@ -624,10 +659,17 @@ function FileViewer() {
             <MediaViewer kind="binary" name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
           ) : content === null ? (
             <PageLoader fullScreen={false} text="Opening file..." />
+          ) : kind === "notebook" && preview ? (
+            <NotebookViewer
+              source={content}
+              fileName={name}
+              displayPath={path}
+              absolutePath={path}
+            />
           ) : kind === "table" && preview ? (
             <TableViewer source={content} fileName={name} />
           ) : (kind === "markdown" || kind === "mdx") && preview ? (
-            <MarkdownPreview source={content} mdx={kind === "mdx"} />
+            <MarkdownPreview source={content} mdx={kind === "mdx"} absolutePath={path} />
           ) : kind === "mermaid" && preview ? (
             <MermaidDiagram code={content} variant="standalone" />
           ) : kind === "jsonl" && preview ? (
@@ -651,6 +693,7 @@ function FileViewer() {
             />
           )}
         </main>
+        </ViewerBarProvider>
       </div>
     </div>
   )

@@ -2,8 +2,7 @@
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import { RiHome5Line } from "@remixicon/react"
-import { MoonIcon, SunIcon } from "@/components/ui/icons"
+import { HomeIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
 import { cn } from "@codecity/ui/lib/utils"
 import { Button, ButtonLink } from "@/components/base/buttons/button"
@@ -42,7 +41,7 @@ export function FrameNav({ children }: { children?: ReactNode }) {
         variant="quiet"
         size="small"
         iconOnly
-        leadingIcon={RiHome5Line}
+        leadingIcon={HomeIcon}
         title="Home (My cities)"
         aria-label="Home"
         aria-current={isHome ? "page" : undefined}
@@ -80,14 +79,14 @@ export function WindowFrame({ children }: { children: ReactNode }) {
 }
 
 /** Light/dark switch for the top bars (Settings also offers "System"). */
-export function ThemeToggle({ className }: { className?: string } = {}) {
+export function ThemeToggle({ className, size = "small" }: { className?: string; size?: "small" | "xs" } = {}) {
   const theme = useResolvedTheme()
   const setAppearance = useSettings((s) => s.setAppearance)
   const next = theme === "dark" ? "light" : "dark"
   return (
     <Button
       variant="quiet"
-      size="small"
+      size={size}
       iconOnly
       leadingIcon={theme === "dark" ? SunIcon : MoonIcon}
       className={className}

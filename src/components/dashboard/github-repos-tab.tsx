@@ -2,15 +2,15 @@
 
 import { useMemo, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { PlusIcon, CircleAlertIcon, ChevronDownIcon, BuildingIcon, CircleCheckIcon, ClockIcon, GithubIcon, LayoutGridIcon, ListIcon, LoaderCircleIcon, LockIcon, RefreshCwIcon, SearchIcon, UserIcon, GlobeIcon } from "@/components/ui/icons"
+import { PlusIcon, CircleAlertIcon, ChevronDownIcon, BuildingIcon, CircleCheckIcon, ClockIcon, GithubIcon, LayoutGridIcon, ListIcon, LockIcon, RefreshCwIcon, SearchIcon, UserIcon, GlobeIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Input } from "@codecity/ui/components/input"
 import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl as BuiSegmentedControl,
   SegmentedControlItem as BuiSegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { Button } from "@codecity/ui/components/button"
+import { Button } from "@/components/base/buttons/button"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { enqueueAnalysis, githubStatus, isTauri, listGithubRepos, type GitHubRepoSummary } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -153,15 +153,17 @@ export function GitHubReposTab() {
               : "GitHub did not respond. Check your connection and try again."
         }
         action={
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="medium"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="flex h-9 items-center gap-2 px-4 text-[12px] text-(--cream) transition-colors disabled:pointer-events-none disabled:opacity-60 active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
+            className="rounded-full"
           >
-            <AppIcon icon={isFetching ? LoaderCircleIcon : RefreshCwIcon} className={`size-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            {isFetching ? <SpinnerGlyph size="xs" /> : <AppIcon icon={RefreshCwIcon} className="size-3.5" />}
             {notConnected ? "Load repositories" : "Try again"}
-          </button>
+          </Button>
         }
       />
     )
@@ -333,17 +335,19 @@ function OwnerIconSwitcher({
   return (
     <div className="cc-seg">
       {options.map((option) => (
-        <button
+        <Button
           key={option.value}
           type="button"
+          variant={value === option.value ? "secondary" : "quiet"}
+          size="xs"
           title={option.label}
           aria-label={option.label}
           aria-pressed={value === option.value}
           onClick={() => onChange(value === option.value ? "all" : option.value)}
-          className="cc-seg-btn"
+          className="cc-seg-btn h-7 w-7 p-0"
         >
           <AppIcon icon={option.icon} className="size-3.5" />
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -380,13 +384,15 @@ function RepoCard({
         <span className="truncate text-[11px] text-(--muted)">{timeAgo(repo.updated_at)}</span>
         <Button
           type="button"
+          variant="secondary"
+          size="xs"
           onClick={onQueue}
           disabled={isQueueing || isQueued}
           title={isQueued ? "Queued" : "Queue new city"}
           aria-label={isQueued ? "Queued" : "Queue new city"}
           className="size-7 p-0 text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-70 active:translate-y-px bg-(--bg-card) rounded-[10px]"
         >
-          {isQueueing ? <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin" /> : isQueued ? <AppIcon icon={CircleCheckIcon} className="size-3.5" /> : <AppIcon icon={PlusIcon} className="size-3.5" />}
+          {isQueueing ? <SpinnerGlyph size="xs" /> : isQueued ? <AppIcon icon={CircleCheckIcon} className="size-3.5" /> : <AppIcon icon={PlusIcon} className="size-3.5" />}
         </Button>
       </div>
     )
@@ -414,6 +420,8 @@ function RepoCard({
         <span className="text-[11px] text-(--muted)">updated {timeAgo(repo.updated_at)}</span>
         <Button
           type="button"
+          variant="secondary"
+          size="xs"
           onClick={onQueue}
           disabled={isQueueing || isQueued}
           title={isQueued ? "Queued" : "Queue new city"}
@@ -421,7 +429,7 @@ function RepoCard({
           className="size-7 p-0 text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream) disabled:opacity-70 active:translate-y-px bg-(--bg-card) rounded-[10px]"
         >
           {isQueueing ? (
-            <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin" />
+            <SpinnerGlyph size="xs" />
           ) : isQueued ? (
             <AppIcon icon={CircleCheckIcon} className="size-3.5" />
           ) : (

@@ -12,6 +12,7 @@ mod agents;
 mod files;
 mod openui;
 mod openui_trace;
+mod search;
 
 pub struct AppState {
     db: analysis::Database,
@@ -65,6 +66,27 @@ struct IdParams {
 #[serde(rename_all = "camelCase")]
 struct ProjectIdParams {
     project_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProjectPathParams {
+    project_id: String,
+    repo_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectStatusResult {
+    exists: bool,
+    is_local: bool,
+    resolved_path: Option<String>,
+    stale: bool,
+    reason: Option<String>,
+    changed_files: usize,
+    dirty_count: usize,
+    head_commit: Option<String>,
+    analyzed_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +153,24 @@ struct StatFileParams {
     repo_url: Option<String>,
     #[serde(default)]
     file_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceSearchParams {
+    #[serde(default)]
+    repo_url: Option<String>,
+    #[serde(default)]
+    root_path: Option<String>,
+    query: String,
+    #[serde(default)]
+    mode: search::SearchMode,
+    #[serde(default)]
+    max_files: Option<usize>,
+    #[serde(default)]
+    max_content: Option<usize>,
+    #[serde(default)]
+    case_sensitive: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -422,6 +462,41 @@ async fn dispatch_rpc(
             };
             to_value(files::list_dir_entries(&root, &params.dir_path).map_err(invalid_params)?)
         }
+        "files.search" => {
+            let params: WorkspaceSearchParams = parse_params(params)?;
+            let root = if let Some(repo_url) = params.repo_url.as_deref() {
+                readable_project_root(&state.db, repo_url)?
+            } else if let Some(root_path) = params.root_path.as_deref() {
+                let expanded = PathBuf::from(expand_local_path(root_path));
+                let canonical = expanded
+                    .canonicalize()
+                    .map_err(|e| invalid_params(format!("Failed to resolve {root_path}: {e}")))?;
+                if !canonical.is_dir() {
+                    return Err(invalid_params(format!("Not a directory: {root_path}")));
+                }
+                canonical
+            } else {
+                return Err(invalid_params("Either repoUrl or rootPath is required".into()));
+            };
+            let query = params.query;
+            let mode = params.mode;
+            let max_files = params.max_files.unwrap_or(35);
+            let max_content = params.max_content.unwrap_or(50);
+            let case_sensitive = params.case_sensitive;
+            let result = tokio::task::spawn_blocking(move || {
+                search::search_workspace(
+                    &root,
+                    &query,
+                    mode,
+                    max_files,
+                    max_content,
+                    case_sensitive,
+                )
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(result)
+        }
         "files.stat" => {
             let params: StatFileParams = parse_params(params)?;
             let canonical = if let (Some(repo_url), Some(file_path)) =
@@ -457,6 +532,17 @@ async fn dispatch_rpc(
                 }
                 None => Ok(json!(false)),
             }
+        }
+        "files.pickFolderDialog" => {
+            use tauri_plugin_dialog::DialogExt;
+            let handle = app_handle.clone();
+            let picked = tokio::task::spawn_blocking(move || handle.dialog().file().blocking_pick_folder())
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            let path = picked
+                .and_then(|file| file.into_path().ok())
+                .map(|p| p.to_string_lossy().to_string());
+            to_value(path)
         }
         "files.markdownDefaultStatus" => {
             let bundle_id = app_handle.config().identifier.as_str();
@@ -556,28 +642,55 @@ async fn dispatch_rpc(
         }
         "files.inspectArchive" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = if let (Some(repo_url), Some(file_path)) =
-                (params.repo_url.as_deref(), params.file_path.as_deref())
-            {
-                let root = readable_project_root(&state.db, repo_url)?;
-                files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
-            } else if let Some(path) = params.path.as_deref() {
-                let opened = app_handle.state::<files::OpenedFiles>();
-                let canonical = Path::new(path)
-                    .canonicalize()
-                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
-                if !opened.is_allowed(&canonical) {
-                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
-                }
-                canonical
-            } else {
-                return Err(invalid_params("Provide path or (repoUrl, filePath)".into()));
-            };
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
             let res = tokio::task::spawn_blocking(move || files::inspect_archive(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
                 .map_err(invalid_params)?;
             to_value(res)
+        }
+        "files.readArchiveEntry" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ReadArchiveEntryParams {
+                repo_url: Option<String>,
+                file_path: Option<String>,
+                path: Option<String>,
+                entry_name: String,
+            }
+            let params: ReadArchiveEntryParams = parse_params(params)?;
+            let target = StatFileParams {
+                repo_url: params.repo_url,
+                file_path: params.file_path,
+                path: params.path,
+            };
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let entry_name = params.entry_name;
+            let res = tokio::task::spawn_blocking(move || {
+                files::read_archive_entry(&canonical, &entry_name)
+            })
+            .await
+            .map_err(|e| internal_error(e.to_string()))?
+            .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.inspectDocument" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let res = tokio::task::spawn_blocking(move || files::inspect_document(&canonical))
+                .await
+                .map_err(|e| internal_error(e.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.readBinaryBase64" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let b64 = tokio::task::spawn_blocking(move || files::read_binary_base64(&canonical))
+                .await
+                .map_err(|e| internal_error(e.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(b64)
         }
         "projects.get" => {
             let params: IdParams = parse_params(params)?;
@@ -617,6 +730,49 @@ async fn dispatch_rpc(
         "projects.getParsedFiles" => {
             let params: ProjectIdParams = parse_params(params)?;
             to_value(state.db.get_parsed_files(&params.project_id).ok().flatten())
+        }
+        "projects.checkStatus" => {
+            let params: ProjectIdParams = parse_params(params)?;
+            let project = state
+                .db
+                .get_project(&params.project_id)
+                .map_err(internal_error)?
+                .ok_or_else(|| invalid_params(format!("Project not found: {}", params.project_id)))?;
+            let status = tokio::task::spawn_blocking(move || check_project_status_impl(&project))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            to_value(status)
+        }
+        "projects.updatePath" => {
+            let params: UpdateProjectPathParams = parse_params(params)?;
+            let trimmed = params.repo_url.trim();
+            if trimmed.is_empty() {
+                return Err(invalid_params("Repository path cannot be empty".into()));
+            }
+            let is_remote = trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || trimmed.starts_with("git@");
+            let normalized = if is_remote {
+                trimmed.to_string()
+            } else {
+                let expanded = PathBuf::from(expand_local_path(trimmed));
+                if !expanded.is_dir() {
+                    return Err(invalid_params(format!(
+                        "Folder does not exist: {}",
+                        expanded.display()
+                    )));
+                }
+                expanded
+                    .canonicalize()
+                    .unwrap_or(expanded)
+                    .to_string_lossy()
+                    .to_string()
+            };
+            let updated = state
+                .db
+                .update_project_repo_url(&params.project_id, &normalized)
+                .map_err(internal_error)?;
+            to_value(updated)
         }
         "git.getCommits" => {
             let params: CommitsParams = parse_params(params)?;
@@ -1100,6 +1256,163 @@ fn is_commit_sha(sha: &str) -> bool {
     (4..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// Fast check on whether a project's repo path still exists on disk and whether
+/// files or git state have changed since the city was last analyzed.
+fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectStatusResult {
+    let repo_url = project.repo_url.trim();
+    let is_remote = repo_url.starts_with("http://")
+        || repo_url.starts_with("https://")
+        || repo_url.starts_with("git@")
+        || analysis::parse_github_url(repo_url).is_ok();
+
+    let analyzed_at = project.updated_at.clone();
+    let analyzed_sys = chrono::DateTime::parse_from_rfc3339(&project.updated_at)
+        .ok()
+        .map(|dt| std::time::SystemTime::from(dt) + std::time::Duration::from_secs(2));
+
+    let dir_opt: Option<PathBuf> = if !is_remote {
+        let p = PathBuf::from(expand_local_path(repo_url));
+        if p.is_dir() {
+            Some(p.canonicalize().unwrap_or(p))
+        } else {
+            None
+        }
+    } else {
+        cached_repo_dir(repo_url).filter(|d| d.is_dir())
+    };
+
+    if !is_remote && dir_opt.is_none() {
+        return ProjectStatusResult {
+            exists: false,
+            is_local: true,
+            resolved_path: None,
+            stale: true,
+            reason: Some("Repository folder not found on disk".to_string()),
+            changed_files: 0,
+            dirty_count: 0,
+            head_commit: None,
+            analyzed_at,
+        };
+    }
+
+    let Some(dir) = dir_opt else {
+        // Remote GitHub repo without a local cache folder (can still be refreshed from GitHub)
+        return ProjectStatusResult {
+            exists: true,
+            is_local: false,
+            resolved_path: None,
+            stale: false,
+            reason: None,
+            changed_files: 0,
+            dirty_count: 0,
+            head_commit: None,
+            analyzed_at,
+        };
+    };
+
+    let resolved_path = Some(dir.to_string_lossy().to_string());
+
+    // Fast git status / HEAD check if this is a git checkout
+    let mut head_commit: Option<String> = None;
+    let mut dirty_count: usize = 0;
+    if dir.join(".git").exists() {
+        if let Ok(out) = std::process::Command::new("git")
+            .args(["rev-parse", "--short", "HEAD"])
+            .current_dir(&dir)
+            .output()
+        {
+            if out.status.success() {
+                let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !sha.is_empty() {
+                    head_commit = Some(sha);
+                }
+            }
+        }
+        if let Ok(out) = std::process::Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(&dir)
+            .output()
+        {
+            if out.status.success() {
+                dirty_count = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .count();
+            }
+        }
+    }
+
+    // Fast mtime scan against `project.updated_at`
+    let mut changed_files: usize = 0;
+    if let Some(since) = analyzed_sys {
+        const SKIP: &[&str] = &[
+            ".git", "node_modules", "target", ".next", "dist", "build", "__pycache__", ".venv",
+        ];
+        let mut builder = ignore::WalkBuilder::new(&dir);
+        builder
+            .hidden(false)
+            .git_ignore(true)
+            .git_global(true)
+            .git_exclude(true)
+            .filter_entry(|entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if SKIP.contains(&name) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            });
+        for entry in builder.build().flatten() {
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                if let Ok(mtime) = meta.modified() {
+                    if mtime > since {
+                        changed_files += 1;
+                        if changed_files >= 200 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let stale = changed_files > 0 || dirty_count > 0;
+    let reason = if changed_files > 0 {
+        let count_str = if changed_files >= 200 {
+            "200+".to_string()
+        } else {
+            changed_files.to_string()
+        };
+        let noun = if changed_files == 1 { "file" } else { "files" };
+        Some(format!("{count_str} {noun} modified since last analysis"))
+    } else if dirty_count > 0 {
+        let noun = if dirty_count == 1 { "uncommitted change" } else { "uncommitted changes" };
+        Some(format!("{dirty_count} {noun} in working tree"))
+    } else {
+        None
+    };
+
+    ProjectStatusResult {
+        exists: true,
+        is_local: !is_remote,
+        resolved_path,
+        stale,
+        reason,
+        changed_files,
+        dirty_count,
+        head_commit,
+        analyzed_at,
+    }
+}
+
 /// Canonical folder for reading files in either an analysed local project or
 /// a cached GitHub checkout.
 fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<PathBuf, JsonRpcError> {
@@ -1110,6 +1423,34 @@ fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<Path
         return Ok(cached);
     }
     Err(invalid_params(format!("Project files are not available locally: {repo_url}")))
+}
+
+fn resolve_inspect_target(
+    db: &analysis::Database,
+    app_handle: &AppHandle,
+    params: &StatFileParams,
+) -> Result<PathBuf, JsonRpcError> {
+    if let (Some(repo_url), Some(file_path)) =
+        (params.repo_url.as_deref(), params.file_path.as_deref())
+    {
+        let root = readable_project_root(db, repo_url)?;
+        files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)
+    } else if let Some(path) = params.path.as_deref() {
+        let canonical = Path::new(path)
+            .canonicalize()
+            .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
+        let opened_ok = app_handle
+            .state::<files::OpenedFiles>()
+            .is_allowed(&canonical);
+        let cache_ok = canonical.starts_with(files::archive_cache_dir());
+        let project_ok = !opened_ok && !cache_ok && is_path_in_known_project(db, &canonical);
+        if !opened_ok && !cache_ok && !project_ok {
+            return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+        }
+        Ok(canonical)
+    } else {
+        Err(invalid_params("Provide path or (repoUrl, filePath)".into()))
+    }
 }
 
 fn is_path_in_known_project(db: &analysis::Database, canonical: &Path) -> bool {
@@ -1212,12 +1553,14 @@ fn handle_media_request(
     let opened_ok = app
         .try_state::<files::OpenedFiles>()
         .is_some_and(|opened| opened.is_allowed(&canonical));
+    let cache_ok = !opened_ok && canonical.starts_with(files::archive_cache_dir());
     let project_ok = !opened_ok
+        && !cache_ok
         && app
             .try_state::<AppState>()
             .is_some_and(|state| is_path_in_known_project(&state.db, &canonical));
 
-    if !opened_ok && !project_ok {
+    if !opened_ok && !cache_ok && !project_ok {
         return bad(403, "Forbidden");
     }
 
@@ -1229,6 +1572,11 @@ fn handle_media_request(
     };
     let total = meta.len();
     let mime = files::mime_for_path(&canonical);
+    let csp = if mime == "application/pdf" {
+        "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'"
+    } else {
+        "default-src 'none'; sandbox"
+    };
 
     if let Some(range_hdr) = request
         .headers()
@@ -1254,7 +1602,7 @@ fn handle_media_request(
             .status(206)
             .header("Content-Type", mime)
             .header("X-Content-Type-Options", "nosniff")
-            .header("Content-Security-Policy", "default-src 'none'; sandbox")
+            .header("Content-Security-Policy", csp)
             .header("Accept-Ranges", "bytes")
             .header("Content-Range", format!("bytes {start}-{end}/{total}"))
             .header("Content-Length", len.to_string())
@@ -1278,7 +1626,7 @@ fn handle_media_request(
         .status(200)
         .header("Content-Type", mime)
         .header("X-Content-Type-Options", "nosniff")
-        .header("Content-Security-Policy", "default-src 'none'; sandbox")
+        .header("Content-Security-Policy", csp)
         .header("Accept-Ranges", "bytes")
         .header("Content-Length", buf.len().to_string())
         .body(buf)

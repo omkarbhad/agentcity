@@ -448,6 +448,32 @@ impl Database {
         Ok(())
     }
 
+    /// Updates the stored `repo_url` (e.g. when a local folder moved on disk) and returns the updated row.
+    pub fn update_project_repo_url(
+        &self,
+        id: &str,
+        repo_url: &str,
+    ) -> Result<ProjectRecord, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "UPDATE projects SET repo_url = ?1 WHERE id = ?2",
+                params![repo_url, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Project not found: {}", id));
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+                 FROM projects WHERE id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        stmt.query_row(params![id], Self::project_from_row)
+            .map_err(|e| e.to_string())
+    }
+
     /// Removes the project and everything stored for it (snapshots, parsed files,
     /// security scans and findings, through `ON DELETE CASCADE`).
     pub fn delete_project(&self, id: &str) -> Result<(), String> {

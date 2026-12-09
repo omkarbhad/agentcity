@@ -4414,16 +4414,28 @@
             "type": "string"
           },
           "language": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "lines": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "complexity": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "line": {
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4440,7 +4452,10 @@
             "type": "string"
           },
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4456,7 +4471,10 @@
             "type": "string"
           },
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4469,7 +4487,10 @@
         "type": "object",
         "properties": {
           "title": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "findings": {
             "type": "array",
@@ -4493,10 +4514,16 @@
                   "type": "string"
                 },
                 "line": {
-                  "type": "number"
+                  "type": [
+                    "number",
+                    "null"
+                  ]
                 },
                 "detail": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -4525,7 +4552,10 @@
               "type": "string"
             },
             "line": {
-              "type": "number"
+              "type": [
+                "number",
+                "null"
+              ]
             }
           },
           "required": [

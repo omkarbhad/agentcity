@@ -4,10 +4,13 @@ import { isValidElement, useCallback, useEffect, useMemo, useState, type ReactNo
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import rehypeRaw from "rehype-raw"
-import rehypeSanitize from "rehype-sanitize"
-import { Button } from "@codecity/ui/components/button"
-import { CheckIcon, CopyIcon, TriangleAlertIcon, XIcon } from "@/components/ui/icons"
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
+import rehypeHighlight from "rehype-highlight"
+import { Button } from "@/components/base/buttons/button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { mediaFileUrl } from "@/lib/media-url"
 import { getMarkdownDefaultStatus, setDefaultMarkdownApp } from "@/lib/opened-files"
 import { isTauri } from "@/lib/tauri"
 import { MermaidDiagram } from "./mermaid-diagram"
@@ -27,6 +30,143 @@ const KNOWN_HTML_TAGS = new Set([
   "sub","summary","sup","table","tbody","td","template","textarea","tfoot","th",
   "thead","time","title","tr","track","u","ul","var","video","wbr",
 ])
+
+// GitHub-compatible sanitize schema: keeps align, width, height, <picture>, <source>
+// while still blocking scripts, iframes, event handlers, and unsafe URLs.
+const GITHUB_SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []), "picture", "source", "figure", "figcaption", "mark"],
+  attributes: {
+    ...defaultSchema.attributes,
+    "*": [...(defaultSchema.attributes?.["*"] ?? []), "align"],
+    img: [...(defaultSchema.attributes?.img ?? []), "width", "height", "align", "loading"],
+    source: ["srcSet", "srcset", "media", "type", "sizes"],
+    div: [...(defaultSchema.attributes?.div ?? []), "align"],
+    p: [...(defaultSchema.attributes?.p ?? []), "align"],
+    h1: [...(defaultSchema.attributes?.h1 ?? []), "align"],
+    h2: [...(defaultSchema.attributes?.h2 ?? []), "align"],
+    h3: [...(defaultSchema.attributes?.h3 ?? []), "align"],
+    table: [...(defaultSchema.attributes?.table ?? []), "align"],
+    td: [...(defaultSchema.attributes?.td ?? []), "align", "valign", "colSpan", "rowSpan", "width"],
+    th: [...(defaultSchema.attributes?.th ?? []), "align", "valign", "colSpan", "rowSpan", "width"],
+  },
+}
+
+interface FrontmatterEntry {
+  key: string
+  value: string | string[]
+}
+
+/**
+ * Extract leading YAML frontmatter (`---\n...\n---`) so react-markdown doesn't
+ * misparse it as an <hr> + Setext <h2> heading.
+ */
+function extractFrontmatter(source: string): { entries: FrontmatterEntry[]; body: string } {
+  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source)
+  if (!match) return { entries: [], body: source }
+
+  const rawYaml = match[1]
+  const body = source.slice(match[0].length)
+  const entries: FrontmatterEntry[] = []
+  const lines = rawYaml.split(/\r?\n/)
+
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim() || line.trimStart().startsWith("#")) {
+      i++
+      continue
+    }
+    const kv = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line)
+    if (!kv) {
+      i++
+      continue
+    }
+    const key = kv[1].trim()
+    let val = kv[2].trim()
+
+    // Inline array: [a, b, c]
+    if (val.startsWith("[") && val.endsWith("]")) {
+      const items = val
+        .slice(1, -1)
+        .split(",")
+        .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+        .filter(Boolean)
+      entries.push({ key, value: items })
+      i++
+      continue
+    }
+
+    // Multi-line block scalar (`>` or `|`) or indented continuation / YAML list
+    if (val === "" || val === ">" || val === "|" || val === ">-" || val === "|-") {
+      const listItems: string[] = []
+      const textLines: string[] = []
+      i++
+      while (i < lines.length && (/^\s+/.test(lines[i]) || lines[i].trim() === "")) {
+        const sub = lines[i].trim()
+        if (sub.startsWith("- ")) {
+          listItems.push(sub.slice(2).trim().replace(/^["']|["']$/g, ""))
+        } else if (sub) {
+          textLines.push(sub)
+        }
+        i++
+      }
+      if (listItems.length > 0) {
+        entries.push({ key, value: listItems })
+      } else if (textLines.length > 0) {
+        entries.push({ key, value: textLines.join(val.startsWith("|") ? "\n" : " ") })
+      }
+      continue
+    }
+
+    // Single-line scalar (may have indented continuation lines)
+    val = val.replace(/^["']|["']$/g, "")
+    const parts = [val]
+    i++
+    while (i < lines.length && /^[ \t]{2,}\S/.test(lines[i]) && !/^[ \t]*[A-Za-z0-9_.-]+\s*:/.test(lines[i])) {
+      parts.push(lines[i].trim())
+      i++
+    }
+    entries.push({ key, value: parts.join(" ") })
+  }
+
+  return { entries, body }
+}
+
+function FrontmatterCard({ entries }: { entries: FrontmatterEntry[] }) {
+  if (entries.length === 0) return null
+  return (
+    <div className="mb-5 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card)/60">
+      <table className="w-full border-collapse text-[12px]">
+        <tbody className="divide-y divide-(--border-pixel)/70">
+          {entries.map((entry) => (
+            <tr key={entry.key}>
+              <th className="w-[120px] whitespace-nowrap border-r border-(--border-pixel)/70 bg-(--bg-card) px-3 py-1.5 text-left align-top font-mono text-[11px] font-medium text-(--muted)">
+                {entry.key}
+              </th>
+              <td className="px-3 py-1.5 align-top leading-[1.55] text-(--cream-dark)">
+                {Array.isArray(entry.value) ? (
+                  <div className="flex flex-wrap gap-1">
+                    {entry.value.map((item, idx) => (
+                      <span
+                        key={`${item}-${idx}`}
+                        className="rounded-md border border-(--border-pixel) bg-(--bg) px-1.5 py-px font-mono text-[11px] text-(--cream)"
+                      >
+                        {item}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="whitespace-pre-wrap break-words">{entry.value}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
 
 function prepareMarkdownPreview(code: string, lang: string): string {
   if (lang !== "mdx") return code
@@ -55,11 +195,77 @@ function prepareMarkdownPreview(code: string, lang: string): string {
 }
 
 const REMARK_PLUGINS = [remarkGfm]
-// Raw HTML in a README is parsed, then sanitized with GitHub's rules
-// (no iframes, scripts, event handlers or styles), so a repo can't
-// run code inside the app.
-const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitize]
+const REHYPE_PLUGINS = [
+  rehypeRaw,
+  [rehypeSanitize, GITHUB_SANITIZE_SCHEMA] as [typeof rehypeSanitize, typeof GITHUB_SANITIZE_SCHEMA],
+  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ["mermaid", "mmd", "text", "txt"] }] as [
+    typeof rehypeHighlight,
+    { detect: boolean; ignoreMissing: boolean; plainText: string[] },
+  ],
+]
 const allowKnownElement = (element: { tagName: string }) => KNOWN_HTML_TAGS.has(element.tagName)
+
+function isExternalUrl(url: string): boolean {
+  return /^(?:https?:|data:|blob:|mailto:|tel:|codecity-media:|#)/i.test(url.trim())
+}
+
+function normalizePosixPath(parts: string[], leadingSlash: boolean): string {
+  const stack: string[] = []
+  for (const part of parts) {
+    if (!part || part === ".") continue
+    if (part === "..") {
+      if (stack.length > 0 && stack[stack.length - 1] !== "..") stack.pop()
+      else if (!leadingSlash) stack.push("..")
+    } else {
+      stack.push(part)
+    }
+  }
+  return (leadingSlash ? "/" : "") + stack.join("/")
+}
+
+function resolveRelativeFsPath(baseFileAbs: string, rel: string): string {
+  const cleanRel = rel.split(/[?#]/)[0]
+  const normBase = baseFileAbs.replace(/\\/g, "/")
+  const leadingSlash = normBase.startsWith("/")
+  const baseParts = normBase.split("/").slice(0, -1)
+  if (cleanRel.startsWith("/")) {
+    return normalizePosixPath(cleanRel.split("/"), true)
+  }
+  return normalizePosixPath([...baseParts, ...cleanRel.split("/")], leadingSlash)
+}
+
+function resolveRelativeRepoPath(baseFileRel: string, rel: string): string {
+  const cleanRel = rel.split(/[?#]/)[0]
+  if (cleanRel.startsWith("/")) {
+    return normalizePosixPath(cleanRel.slice(1).split("/"), false)
+  }
+  const baseParts = baseFileRel.replace(/\\/g, "/").split("/").slice(0, -1)
+  return normalizePosixPath([...baseParts, ...cleanRel.split("/")], false)
+}
+
+function resolveAssetUrl(
+  rawUrl: string | undefined,
+  opts: { absolutePath?: string; filePath?: string; repoUrl?: string }
+): string | undefined {
+  if (!rawUrl) return rawUrl
+  const trimmed = rawUrl.trim()
+  if (!trimmed || isExternalUrl(trimmed)) return trimmed
+
+  if (opts.absolutePath && isTauri()) {
+    const resolved = resolveRelativeFsPath(opts.absolutePath, trimmed)
+    return mediaFileUrl(resolved)
+  }
+
+  if (opts.repoUrl && /^https?:\/\/(www\.)?github\.com\//.test(opts.repoUrl)) {
+    const match = opts.repoUrl.replace(/\.git$/, "").match(/github\.com\/([^/]+\/[^/]+)/)
+    if (match) {
+      const rel = resolveRelativeRepoPath(opts.filePath ?? "", trimmed)
+      return `https://raw.githubusercontent.com/${match[1]}/HEAD/${rel}`
+    }
+  }
+
+  return trimmed
+}
 
 function extractText(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node)
@@ -83,10 +289,56 @@ function getCodeBlockLang(children: ReactNode): string | null {
   return match ? match[1] : null
 }
 
+type AlertKind = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION"
+
+const ALERT_STYLES: Record<AlertKind, { label: string; border: string; title: string; bg: string }> = {
+  NOTE: {
+    label: "Note",
+    border: "border-(--sev-low)/35",
+    title: "text-(--sev-low)",
+    bg: "bg-(--sev-low)/6",
+  },
+  TIP: {
+    label: "Tip",
+    border: "border-(--sev-ok)/35",
+    title: "text-(--sev-ok)",
+    bg: "bg-(--sev-ok)/6",
+  },
+  IMPORTANT: {
+    label: "Important",
+    border: "border-(--syn-keyword)/35",
+    title: "text-(--syn-keyword)",
+    bg: "bg-(--syn-keyword)/6",
+  },
+  WARNING: {
+    label: "Warning",
+    border: "border-(--sev-med)/35",
+    title: "text-(--sev-med)",
+    bg: "bg-(--sev-med)/6",
+  },
+  CAUTION: {
+    label: "Caution",
+    border: "border-(--sev-high)/35",
+    title: "text-(--sev-high)",
+    bg: "bg-(--sev-high)/6",
+  },
+}
+
+function detectGithubAlert(children: ReactNode): { kind: AlertKind; body: string } | null {
+  const full = extractText(children).trim()
+  const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)/i.exec(full)
+  if (!match) return null
+  return {
+    kind: match[1].toUpperCase() as AlertKind,
+    body: match[2].trim(),
+  }
+}
+
 function CodeBlock({ children }: { children: ReactNode }) {
   const [copied, setCopied] = useState(false)
   const lang = getCodeBlockLang(children)
   const raw = useMemo(() => extractText(children).replace(/\n$/, ""), [children])
+  const isBoxDiagram = useMemo(() => /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬╭╮╰╯]/.test(raw), [raw])
 
   const handleCopy = useCallback(() => {
     void navigator.clipboard.writeText(raw)
@@ -95,159 +347,272 @@ function CodeBlock({ children }: { children: ReactNode }) {
   }, [raw])
 
   return (
-    <div className="group relative my-6 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-deep)">
-      <div className="flex h-8.5 items-center justify-between border-b border-(--border-pixel) bg-[linear-gradient(180deg,var(--bg-card),var(--bg-deep))] px-3.5">
+    <div className="group relative my-4 overflow-hidden rounded-[8px] border border-(--border-pixel) bg-(--bg-deep)">
+      <div className="flex h-8 items-center justify-between border-b border-(--border-pixel) bg-(--bg-card)/80 px-3">
         <span className="font-mono text-[11px] font-medium text-(--muted)">{lang ?? "text"}</span>
-        <button
-          type="button"
+        <Button
+          variant="quiet"
+          size="xs"
           onClick={handleCopy}
           aria-label="Copy code"
-          className="flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+          className="text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
         >
-          <AppIcon icon={copied ? CheckIcon : CopyIcon} className="size-3" />
+          <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3 text-(--sev-ok)" : "size-3"} />
           <span>{copied ? "Copied" : "Copy"}</span>
-        </button>
+        </Button>
       </div>
-      <pre className="cc-md-pre overflow-x-auto px-4 py-3.5 font-mono text-[13px] leading-[1.68] text-(--md-prose)">
+      <pre
+        className={`cc-md-pre overflow-x-auto px-4 py-3 font-mono text-[13px] text-(--md-prose) ${
+          isBoxDiagram ? "cc-md-pre-diagram leading-[1.25]" : "leading-[1.5]"
+        }`}
+      >
         {children}
       </pre>
     </div>
   )
 }
 
-const COMPONENTS: Components = {
-  h1: ({ children }) => (
-    <h1 className="mb-7 border-b border-(--border-pixel) pb-3.5 font-[family-name:var(--font-display)] text-[1.875rem] leading-[1.22] font-semibold tracking-[-0.02em] text-(--md-heading) [text-wrap:balance]">
-      {children}
-    </h1>
-  ),
-  h2: ({ children }) => (
-    <h2 className="mt-11 mb-4 border-b border-(--border-pixel) pb-2 font-[family-name:var(--font-display)] text-[1.375rem] leading-[1.28] font-semibold tracking-[-0.018em] text-(--md-heading) [text-wrap:balance]">
-      {children}
-    </h2>
-  ),
-  h3: ({ children }) => (
-    <h3 className="mt-8 mb-2.5 font-[family-name:var(--font-display)] text-[1.125rem] leading-[1.35] font-semibold tracking-[-0.012em] text-(--md-heading) [text-wrap:balance]">
-      {children}
-    </h3>
-  ),
-  h4: ({ children }) => (
-    <h4 className="mt-6 mb-2 font-[family-name:var(--font-display)] text-[0.95rem] leading-[1.4] font-semibold text-(--warm)">
-      {children}
-    </h4>
-  ),
-  p: ({ children }) => (
-    <p className="mb-4 text-[1rem] leading-[1.76] text-(--md-prose) [text-wrap:pretty]">
-      {children}
-    </p>
-  ),
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-(--md-link) underline decoration-[color-mix(in_srgb,var(--md-link)_40%,transparent)] underline-offset-[3px] transition-colors hover:decoration-(--md-link)"
-    >
-      {children}
-    </a>
-  ),
-  ul: ({ children }) => (
-    <ul className="mb-5 list-disc space-y-2.5 pl-5.5 text-[1rem] leading-[1.74] text-(--md-prose) marker:text-(--dim)">
-      {children}
-    </ul>
-  ),
-  ol: ({ children }) => (
-    <ol className="mb-5 list-decimal space-y-2.5 pl-5.5 text-[1rem] leading-[1.74] text-(--md-prose) tabular-nums marker:font-medium marker:text-(--muted)">
-      {children}
-    </ol>
-  ),
-  li: ({ children }) => <li className="pl-1 text-(--md-prose)">{children}</li>,
-  blockquote: ({ children }) => (
-    <blockquote className="my-5 rounded-[8px] border border-(--border-pixel) border-l-[3px] border-l-(--md-quote-border) bg-[color-mix(in_srgb,var(--bg-card)_45%,transparent)] px-4 py-3 text-[0.9375rem] leading-[1.68] text-(--cream-dark) [&>p]:text-[0.9375rem] [&>p]:leading-[1.68] [&>p:last-child]:mb-0">
-      {children}
-    </blockquote>
-  ),
-  hr: () => (
-    <hr
-      className="my-9 h-px border-0"
-      style={{
-        background: "linear-gradient(90deg, transparent, var(--border-light) 25%, var(--border-light) 75%, transparent)",
-      }}
-    />
-  ),
-  strong: ({ children }) => <strong className="font-semibold text-(--md-heading)">{children}</strong>,
-  em: ({ children }) => <em className="italic text-(--warm)">{children}</em>,
-  del: ({ children }) => <del className="text-(--muted) line-through">{children}</del>,
-  kbd: ({ children }) => (
-    <kbd className="rounded-[5px] border border-(--border-light) bg-[linear-gradient(180deg,var(--bg-raised),var(--bg-card))] px-1.5 py-0.5 font-mono text-[0.8em] text-(--cream) shadow-[0_1px_0_var(--border-pixel)]">
-      {children}
-    </kbd>
-  ),
-  mark: ({ children }) => (
-    <mark className="rounded-[4px] bg-[color-mix(in_srgb,var(--syn-type)_22%,transparent)] px-1 text-(--md-heading)">
-      {children}
-    </mark>
-  ),
-  code: ({ className, children }) => {
-    const isBlock = Boolean(className?.includes("language-")) || (typeof children === "string" && children.includes("\n"))
-    if (isBlock) {
-      return <code className={className}>{children}</code>
-    }
-    return (
-      <code className="rounded-[5px] bg-(--md-code-bg) px-[0.38em] py-[0.12em] font-mono text-[0.84em] text-(--md-code-fg)">
+function alignClass(align?: string): string {
+  if (align === "center") return "text-center"
+  if (align === "right") return "text-right"
+  return ""
+}
+
+function buildComponents(opts: {
+  absolutePath?: string
+  filePath?: string
+  repoUrl?: string
+  onOpenRelativeFile?: (relativePath: string) => void
+}): Components {
+  return {
+    div: ({ children, ...props }) => {
+      const align = (props as { align?: string }).align
+      return (
+        <div {...props} className={alignClass(align)}>
+          {children}
+        </div>
+      )
+    },
+    h1: ({ children, ...props }) => {
+      const align = (props as { align?: string }).align
+      return (
+        <h1
+          className={`mt-5 mb-3 border-b border-(--border-pixel) pb-1.5 text-[1.4rem] leading-[1.25] font-semibold tracking-[-0.02em] text-(--md-heading) first:mt-0 ${alignClass(align)}`}
+        >
+          {children}
+        </h1>
+      )
+    },
+    h2: ({ children, ...props }) => {
+      const align = (props as { align?: string }).align
+      return (
+        <h2
+          className={`mt-6 mb-2.5 border-b border-(--border-pixel) pb-1 text-[1.15rem] leading-[1.28] font-semibold tracking-[-0.015em] text-(--md-heading) ${alignClass(align)}`}
+        >
+          {children}
+        </h2>
+      )
+    },
+    h3: ({ children, ...props }) => {
+      const align = (props as { align?: string }).align
+      return (
+        <h3
+          className={`mt-5 mb-2 text-[0.98rem] leading-[1.32] font-semibold tracking-[-0.01em] text-(--md-heading) ${alignClass(align)}`}
+        >
+          {children}
+        </h3>
+      )
+    },
+    h4: ({ children }) => (
+      <h4 className="mt-4 mb-1.5 text-[0.875rem] leading-[1.35] font-semibold text-(--md-heading)">
         {children}
-      </code>
-    )
-  },
-  pre: ({ children }) => {
-    const mermaidCode = getMermaidBlockCode(children)
-    if (mermaidCode !== null) {
-      return <MermaidDiagram code={mermaidCode} variant="inline" />
-    }
-    return <CodeBlock>{children}</CodeBlock>
-  },
-  table: ({ children }) => (
-    <div className="my-6 overflow-x-auto rounded-[10px] border border-(--border-pixel)">
-      <table className="w-full border-collapse text-[14px] tabular-nums">{children}</table>
-    </div>
-  ),
-  thead: ({ children }) => (
-    <thead className="bg-[linear-gradient(180deg,var(--bg-raised),var(--bg-card))]">{children}</thead>
-  ),
-  tr: ({ children }) => (
-    <tr className="border-b border-(--border-pixel) transition-colors last:border-b-0 hover:bg-[color-mix(in_srgb,var(--bg-card)_50%,transparent)]">
-      {children}
-    </tr>
-  ),
-  th: ({ children }) => (
-    <th className="border-r border-(--border-pixel) px-4 py-2.5 text-left text-[12.5px] font-semibold text-(--md-heading) last:border-r-0">
-      {children}
-    </th>
-  ),
-  td: ({ children }) => (
-    <td className="border-r border-(--border-pixel) px-4 py-2.5 text-[14px] leading-[1.6] text-(--md-prose) last:border-r-0">
-      {children}
-    </td>
-  ),
-  img: ({ src, alt }) => (
-    <img src={src} alt={alt ?? ""} className="my-5 max-w-full rounded-[10px] border border-(--border-pixel)" />
-  ),
-  input: ({ checked, ...props }) => {
-    if (props.type === "checkbox") {
-      return <input type="checkbox" checked={checked} readOnly className="mr-2 accent-(--accent)" />
-    }
-    return <input {...props} />
-  },
-  details: ({ children }) => (
-    <details className="my-5 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-deep)">
-      {children}
-    </details>
-  ),
-  summary: ({ children }) => (
-    <summary className="cursor-pointer bg-(--bg-card) px-4 py-2.5 text-[14px] font-medium text-(--md-heading) transition-colors hover:bg-(--bg-raised)">
-      {children}
-    </summary>
-  ),
+      </h4>
+    ),
+    h5: ({ children }) => (
+      <h5 className="mt-3.5 mb-1 text-[0.8125rem] leading-[1.4] font-semibold text-(--md-heading)">
+        {children}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mt-3.5 mb-1 text-[0.78rem] leading-[1.4] font-semibold text-(--muted)">
+        {children}
+      </h6>
+    ),
+    p: ({ children, ...props }) => {
+      const align = (props as { align?: string }).align
+      return (
+        <p className={`mb-3 text-[0.84375rem] leading-[1.62] text-(--md-prose) ${alignClass(align)}`}>
+          {children}
+        </p>
+      )
+    },
+    a: ({ href, children }) => {
+      const isRel = href && !isExternalUrl(href)
+      if (isRel && opts.onOpenRelativeFile) {
+        const target = resolveRelativeRepoPath(opts.filePath ?? "", href)
+        return (
+          <a
+            href={href}
+            onClick={(e) => {
+              e.preventDefault()
+              opts.onOpenRelativeFile?.(target)
+            }}
+            className="text-(--md-link) no-underline hover:underline underline-offset-[3px]"
+          >
+            {children}
+          </a>
+        )
+      }
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-(--md-link) no-underline hover:underline underline-offset-[3px]"
+        >
+          {children}
+        </a>
+      )
+    },
+    ul: ({ children, className }) => {
+      const isTaskList = className?.includes("contains-task-list")
+      return (
+        <ul
+          className={
+            isTaskList
+              ? "mb-3 list-none space-y-1 pl-1 text-[0.84375rem] leading-[1.6] text-(--md-prose)"
+              : "mb-3 list-disc space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) marker:text-(--muted)"
+          }
+        >
+          {children}
+        </ul>
+      )
+    },
+    ol: ({ children }) => (
+      <ol className="mb-3 list-decimal space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) tabular-nums marker:text-(--muted)">
+        {children}
+      </ol>
+    ),
+    li: ({ children, className }) => {
+      const isTask = className?.includes("task-list-item")
+      return (
+        <li className={isTask ? "list-none text-(--md-prose)" : "text-(--md-prose)"}>
+          {children}
+        </li>
+      )
+    },
+    blockquote: ({ children }) => {
+      const alert = detectGithubAlert(children)
+      if (alert) {
+        const style = ALERT_STYLES[alert.kind]
+        return (
+          <div className={`my-4 rounded-[8px] border ${style.border} ${style.bg} px-4 py-3 text-[0.9rem] leading-[1.6]`}>
+            <div className={`mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold ${style.title}`}>
+              <AppIcon icon={alert.kind === "WARNING" || alert.kind === "CAUTION" ? TriangleAlertIcon : InfoIcon} className="size-3.5" />
+              <span>{style.label}</span>
+            </div>
+            <p className="m-0 whitespace-pre-wrap text-(--md-prose)">{alert.body}</p>
+          </div>
+        )
+      }
+      return (
+        <blockquote className="my-3 border-l-2 border-(--border-light) pl-3.5 text-[0.84375rem] leading-[1.6] text-(--muted) [&>p:last-child]:mb-0">
+          {children}
+        </blockquote>
+      )
+    },
+    hr: () => <hr className="my-6 h-[2px] border-0 bg-(--border-pixel)" />,
+    strong: ({ children }) => <strong className="font-semibold text-(--md-heading)">{children}</strong>,
+    em: ({ children }) => <em className="italic">{children}</em>,
+    del: ({ children }) => <del className="text-(--muted) line-through">{children}</del>,
+    kbd: ({ children }) => (
+      <kbd className="rounded-[5px] border border-(--border-light) bg-(--bg-card) px-1.5 py-0.5 font-mono text-[0.8em] text-(--cream) shadow-[inset_0_-1px_0_var(--border-pixel)]">
+        {children}
+      </kbd>
+    ),
+    mark: ({ children }) => (
+      <mark className="rounded-[4px] bg-[color-mix(in_srgb,var(--syn-type)_22%,transparent)] px-1 text-(--md-heading)">
+        {children}
+      </mark>
+    ),
+    code: ({ className, children }) => {
+      const isBlock =
+        Boolean(className?.includes("language-")) ||
+        Boolean(className?.includes("hljs")) ||
+        (typeof children === "string" && children.includes("\n"))
+      if (isBlock) {
+        return <code className={className}>{children}</code>
+      }
+      return (
+        <code className="rounded-[5px] bg-(--md-code-bg) px-[0.38em] py-[0.14em] font-mono text-[0.85em] text-(--md-code-fg)">
+          {children}
+        </code>
+      )
+    },
+    pre: ({ children }) => {
+      const mermaidCode = getMermaidBlockCode(children)
+      if (mermaidCode !== null) {
+        return <MermaidDiagram code={mermaidCode} variant="inline" />
+      }
+      return <CodeBlock>{children}</CodeBlock>
+    },
+    table: ({ children }) => (
+      <div className="my-3.5 overflow-x-auto rounded-[8px] border border-(--border-pixel)">
+        <table className="w-full border-collapse text-[12.5px] tabular-nums">{children}</table>
+      </div>
+    ),
+    thead: ({ children }) => <thead className="bg-(--bg-card)">{children}</thead>,
+    tr: ({ children }) => (
+      <tr className="border-b border-(--border-pixel) last:border-b-0 even:bg-(--bg-card)/35">
+        {children}
+      </tr>
+    ),
+    th: ({ children }) => (
+      <th className="border-r border-(--border-pixel) px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) last:border-r-0">
+        {children}
+      </th>
+    ),
+    td: ({ children }) => (
+      <td className="border-r border-(--border-pixel) px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) last:border-r-0">
+        {children}
+      </td>
+    ),
+    picture: ({ children }) => <picture className="inline-block max-w-full">{children}</picture>,
+    source: ({ srcSet, ...props }) => {
+      const resolved = typeof srcSet === "string" ? resolveAssetUrl(srcSet, opts) : srcSet
+      return <source {...props} srcSet={resolved} />
+    },
+    img: ({ src, alt, width, height, ...props }) => {
+      const resolvedSrc = typeof src === "string" ? resolveAssetUrl(src, opts) : undefined
+      return (
+        <img
+          {...props}
+          src={resolvedSrc}
+          alt={alt ?? ""}
+          width={width}
+          height={height}
+          loading="lazy"
+          className="cc-gh-img"
+        />
+      )
+    },
+    input: ({ checked, ...props }) => {
+      if (props.type === "checkbox") {
+        return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-(--accent)" />
+      }
+      return <input {...props} />
+    },
+    details: ({ children }) => (
+      <details className="my-4 overflow-hidden rounded-[8px] border border-(--border-pixel) bg-(--bg-deep)">
+        {children}
+      </details>
+    ),
+    summary: ({ children }) => (
+      <summary className="cursor-pointer bg-(--bg-card) px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-(--bg-raised)">
+        {children}
+      </summary>
+    ),
+  }
 }
 
 /** Quiet banner asking whether to make CodeCity the OS default for `.md` files. */
@@ -301,7 +666,7 @@ function DefaultMarkdownPrompt() {
 
   if (state === "done") {
     return (
-      <div className="mb-7 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--border-pixel))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--bg-card))] px-4 py-2.5 text-[13px] text-(--cream)">
+      <div className="mb-6 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--border-pixel))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--bg-card))] px-4 py-2.5 text-[13px] text-(--cream)">
         <AppIcon icon={CheckIcon} className="size-4 shrink-0 text-(--sev-ok)" />
         <span>CodeCity is now your default app for Markdown files.</span>
       </div>
@@ -309,7 +674,7 @@ function DefaultMarkdownPrompt() {
   }
 
   return (
-    <div className="mb-7 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-4 py-2.5">
+    <div className="mb-6 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-[13px] text-(--md-prose)">
           Open <span className="font-mono text-(--md-heading)">.md</span> files with CodeCity by default?
@@ -318,17 +683,10 @@ function DefaultMarkdownPrompt() {
           <Button size="xs" disabled={state === "saving"} onClick={() => void makeDefault()}>
             {state === "saving" ? "Setting…" : "Make default"}
           </Button>
-          <Button size="xs" variant="ghost" disabled={state === "saving"} onClick={dismiss}>
+          <Button size="xs" variant="quiet" disabled={state === "saving"} onClick={dismiss}>
             No, thanks
           </Button>
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={dismiss}
-            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-          >
-            <AppIcon icon={XIcon} className="size-3.5" />
-          </button>
+          <CloseButton size="sm" aria-label="Dismiss" onClick={dismiss} />
         </div>
       </div>
       {error && (
@@ -341,28 +699,43 @@ function DefaultMarkdownPrompt() {
   )
 }
 
-/** Rendered Markdown/MDX, sanitized (see the rehype plugins). */
+/** GitHub-flavored Markdown/MDX preview, safely sanitized and asset-resolved. */
 export function MarkdownPreview({
   source,
   mdx = false,
   compact = false,
+  filePath,
+  absolutePath,
+  repoUrl,
+  onOpenRelativeFile,
 }: {
   source: string
   mdx?: boolean
   compact?: boolean
+  filePath?: string
+  absolutePath?: string
+  repoUrl?: string
+  onOpenRelativeFile?: (relativePath: string) => void
 }) {
-  const prepared = useMemo(() => prepareMarkdownPreview(source, mdx ? "mdx" : "markdown"), [source, mdx])
+  const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(source), [source])
+  const prepared = useMemo(() => prepareMarkdownPreview(body, mdx ? "mdx" : "markdown"), [body, mdx])
+  const components = useMemo(
+    () => buildComponents({ absolutePath, filePath, repoUrl, onOpenRelativeFile }),
+    [absolutePath, filePath, repoUrl, onOpenRelativeFile]
+  )
+
   return (
     <article
       className={
         compact
-          ? "cc-agent-md min-w-0 font-sans text-[13px] leading-[1.6] text-(--cream)"
-          : "mx-auto max-w-[720px] px-10 py-10 font-[family-name:var(--font-reading)]"
+          ? "cc-github-md cc-agent-md min-w-0 font-sans text-[12.5px] leading-[1.58] text-(--cream)"
+          : "cc-github-md mx-auto max-w-[780px] px-7 py-6 font-sans"
       }
     >
       {!compact && <DefaultMarkdownPrompt />}
+      {!compact && frontmatter.length > 0 && <FrontmatterCard entries={frontmatter} />}
       {!compact && mdx && (
-        <div className="mb-6 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3.5 py-2 text-[12.5px] text-(--muted)">
+        <div className="mb-5 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3.5 py-2 text-[12.5px] text-(--muted)">
           MDX preview shows imports, exports and custom components as inline code.
         </div>
       )}
@@ -371,7 +744,7 @@ export function MarkdownPreview({
         rehypePlugins={REHYPE_PLUGINS}
         unwrapDisallowed
         allowElement={allowKnownElement}
-        components={COMPONENTS}
+        components={components}
       >
         {prepared}
       </ReactMarkdown>

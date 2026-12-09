@@ -3,11 +3,13 @@
 import { useMemo, useState } from "react"
 import { MoonIcon, RefreshCwIcon, SunIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button as BuiButton } from "@/components/base/buttons/button"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { cn } from "@codecity/ui/lib/utils"
+import { ViewerBarSlot } from "./viewer-bar"
 
 type ViewportPreset = "full" | "tablet" | "mobile"
 
@@ -54,52 +56,65 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
 
   const currentWidth = VIEWPORTS.find((v) => v.key === viewport)?.width ?? "100%"
 
+  const controls = (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <SegmentedControl
+        aria-label="Preview viewport"
+        variant="solid"
+        selectedKeys={new Set([viewport])}
+        onSelectionChange={(keys) => {
+          const first = [...keys][0]
+          if (first === "full" || first === "tablet" || first === "mobile") setViewport(first)
+        }}
+      >
+        {VIEWPORTS.map((v) => (
+          <SegmentedControlItem key={v.key} id={v.key} className="h-6 px-2 text-[11.5px]">
+            {v.label}
+          </SegmentedControlItem>
+        ))}
+      </SegmentedControl>
+
+      <div className="flex items-center gap-1">
+        {hasRelativeAssets && (
+          <span className="hidden text-[11px] text-(--muted) sm:inline" title="Sandboxed preview isolates local relative files for security">
+            Sandboxed
+          </span>
+        )}
+        <BuiButton
+          type="button"
+          variant="quiet"
+          size="xs"
+          onClick={() => setLightBackdrop((b) => !b)}
+          title={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
+          aria-label={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
+        >
+          <AppIcon icon={lightBackdrop ? SunIcon : MoonIcon} className="size-3.5" />
+        </BuiButton>
+        <BuiButton
+          type="button"
+          variant="quiet"
+          size="xs"
+          onClick={() => setReloadKey((k) => k + 1)}
+          title="Reload preview"
+          aria-label="Reload preview"
+        >
+          <AppIcon icon={RefreshCwIcon} className="size-3.5" />
+        </BuiButton>
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)">
-      {/* Compact viewport & backdrop controls */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
-        <SegmentedControl
-          aria-label="Preview viewport"
-          variant="solid"
-          selectedKeys={new Set([viewport])}
-          onSelectionChange={(keys) => {
-            const first = [...keys][0]
-            if (first === "full" || first === "tablet" || first === "mobile") setViewport(first)
-          }}
-        >
-          {VIEWPORTS.map((v) => (
-            <SegmentedControlItem key={v.key} id={v.key} className="h-6 px-2 text-[11.5px]">
-              {v.label}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
-
-        <div className="flex items-center gap-1.5">
-          {hasRelativeAssets && (
-            <span className="hidden text-[11px] text-(--muted) sm:inline" title="Sandboxed preview isolates local relative files for security">
-              Sandboxed preview
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => setLightBackdrop((b) => !b)}
-            title={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
-            aria-label={lightBackdrop ? "Switch to dark canvas" : "Switch to light canvas"}
-            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-          >
-            <AppIcon icon={lightBackdrop ? SunIcon : MoonIcon} className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setReloadKey((k) => k + 1)}
-            title="Reload preview"
-            aria-label="Reload preview"
-            className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
-          >
-            <AppIcon icon={RefreshCwIcon} className="size-3.5" />
-          </button>
-        </div>
-      </div>
+      <ViewerBarSlot
+        fallback={
+          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
+            {controls}
+          </div>
+        }
+      >
+        {controls}
+      </ViewerBarSlot>
 
       {/* Sandboxed iframe stage */}
       <div className="flex min-h-0 flex-1 justify-center overflow-auto p-3">

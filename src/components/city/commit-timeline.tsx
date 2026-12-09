@@ -1,9 +1,12 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { TriangleAlertIcon, ChevronDownIcon, XIcon, CopyIcon, GitCommitHorizontalIcon, LoaderCircleIcon, SearchIcon, CheckIcon, RefreshCwIcon } from "@/components/ui/icons"
+import { TriangleAlertIcon, ChevronDownIcon, CopyIcon, GitCommitHorizontalIcon, CheckIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { FileIcon } from "./file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Button } from "@/components/base/buttons/button"
+import { SearchField } from "@/components/base/search-field/search-field"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { getCommitFiles, getCommits } from "@/lib/tauri"
 import { useCityStore } from "./use-city-store"
 
@@ -157,7 +160,7 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
   if (loading) {
     return (
       <div className="flex flex-1 items-center justify-center gap-2 p-4 text-[12px] text-(--cream-dark)">
-        <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />
+        <SpinnerGlyph size="sm" />
         Loading commits
       </div>
     )
@@ -170,14 +173,15 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
           <AppIcon icon={TriangleAlertIcon} className="mt-px size-3.5 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="break-words">{error}</p>
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
+              leadingIcon={RefreshCwIcon}
               onClick={() => setAttempt((n) => n + 1)}
-              className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-full border border-(--sev-high) px-3 text-[12px] font-medium hover:bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] focus-visible:outline-2 focus-visible:outline-(--sev-high)"
+              className="mt-2"
             >
-              <AppIcon icon={RefreshCwIcon} className="size-3" />
               Try again
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -195,22 +199,16 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-2 border-b border-(--border-pixel) px-3 py-2.5">
-        <div className="relative flex-1">
-          <AppIcon icon={SearchIcon} className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-(--muted)" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filter commits…"
-            aria-label="Filter commits"
-            className="h-8 w-full rounded-[10px] border border-transparent bg-(--bg-card) pl-8 pr-8 text-[13px] text-(--cream) outline-none placeholder:text-(--muted) focus:border-(--border-light)"
-          />
-          {query && (
-            <button type="button" onClick={() => setQuery("")} aria-label="Clear commit filter" title="Clear filter" className="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center text-(--muted) transition-colors hover:text-(--cream)">
-              <AppIcon icon={XIcon} className="size-3.5" />
-            </button>
-          )}
-        </div>
+      <div className="shrink-0 border-b border-(--border-pixel) px-3 py-2.5">
+        <SearchField
+          size="small"
+          shape="rounded"
+          value={query}
+          onChange={setQuery}
+          placeholder="Filter commits…"
+          aria-label="Filter commits"
+          clearLabel="Clear commit filter"
+        />
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain scroll-thin">
@@ -243,15 +241,15 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
               {isExpanded && (
                 <div className="px-10 pb-2 pt-1">
                   <div className="mb-2 flex items-center gap-1.5">
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      leadingIcon={copiedSha === commit.sha ? CheckIcon : CopyIcon}
                       onClick={() => copySha(commit.sha)}
                       aria-label={`Copy commit SHA ${commit.sha.slice(0, 7)}`}
-                      className="flex items-center gap-1 px-1.5 py-1 text-[11px] text-(--cream-dark) transition-colors hover:text-(--cream) active:translate-y-px bg-(--bg-card) hover:bg-(--bg-raised) rounded-full"
                     >
-                      <AppIcon icon={copiedSha === commit.sha ? CheckIcon : CopyIcon} className={`size-3.5 ${copiedSha === commit.sha ? "text-(--lime)" : ""}`} />
                       {copiedSha === commit.sha ? "Copied" : "SHA"}
-                    </button>
+                    </Button>
                     <span className="text-[11px] text-(--muted)">
                       <span className="tabular-nums text-(--cream-dark)">{commit.files.length}</span> files
                     </span>
@@ -259,15 +257,15 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
 
                   {loadingFiles === commit.sha ? (
                     <div className="flex items-center gap-1.5 py-1 text-[11px] text-(--cream-dark)">
-                      <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />
+                      <SpinnerGlyph size="xs" />
                       Loading files
                     </div>
                   ) : filesError[commit.sha] ? (
                     <div className="flex items-center justify-between gap-2 bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-1.5 text-[11px] text-(--sev-high) rounded-full">
                       <span className="min-w-0 truncate" title={filesError[commit.sha]}>{filesError[commit.sha]}</span>
-                      <button type="button" onClick={() => loadCommitFiles(commit)} className="shrink-0 underline-offset-2 hover:underline">
+                      <Button variant="quiet" size="xs" onClick={() => loadCommitFiles(commit)} className="shrink-0">
                         Retry
-                      </button>
+                      </Button>
                     </div>
                   ) : (
                     <div className="space-y-1">
@@ -297,15 +295,16 @@ export function CommitTimeline({ repoUrl }: CommitTimelineProps) {
             {loadMoreError && (
               <p className="border-t border-(--border-pixel) px-3 py-1.5 text-[11px] text-(--sev-high)">{loadMoreError}</p>
             )}
-            <button
-              type="button"
+            <Button
+              variant="quiet"
+              size="small"
               onClick={loadMore}
               disabled={loadingMore}
-              className="flex w-full items-center justify-center gap-1.5 border-t border-(--border-pixel) bg-(--bg-raised) px-3 py-2 text-[11px] text-(--cream-dark) transition-colors hover:bg-(--bg-card) hover:text-(--cream) disabled:opacity-50"
+              className="w-full rounded-none border-t border-(--border-pixel)"
             >
-              {loadingMore && <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />}
+              {loadingMore && <SpinnerGlyph size="xs" />}
               {loadingMore ? "Loading" : loadMoreError ? "Try again" : "Load more"}
-            </button>
+            </Button>
           </>
         )}
       </div>

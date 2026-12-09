@@ -1,10 +1,12 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
-import { RiArrowDownSLine, RiArrowUpSLine, RiCheckLine, RiFileCopyLine } from "@remixicon/react"
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { Counter } from "@/components/base/badges/counter"
 import { SearchField } from "@/components/base/search-field/search-field"
+import { ViewerBarSlot } from "./viewer-bar"
 
 const PAGE_SIZE = 200
 
@@ -132,30 +134,48 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
 
   const visible = filtered.slice(0, limit)
 
+  const controls = (
+    <div className="flex shrink-0 items-center gap-2">
+      <SearchField
+        aria-label="Filter table rows"
+        placeholder="Filter rows…"
+        size="small"
+        shape="pill"
+        value={query}
+        onChange={setQuery}
+        className="w-[152px] shrink-0"
+        fieldClassName="!h-7 !text-[11.5px]"
+      />
+      <Counter
+        color="neutral"
+        className="shrink-0"
+        title={`${filtered.length.toLocaleString()} rows × ${headers.length} columns`}
+      >
+        {filtered.length.toLocaleString()} × {headers.length}
+      </Counter>
+      <BuiButton
+        variant="quiet"
+        size="xs"
+        onClick={copyAsJson}
+        className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
+      >
+        <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+        {copied ? "Copied" : "Copy JSON"}
+      </BuiButton>
+    </div>
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <SearchField
-            aria-label="Filter table rows"
-            placeholder="Filter rows…"
-            size="small"
-            shape="pill"
-            value={query}
-            onChange={setQuery}
-            className="min-w-[120px] max-w-[220px] flex-1"
-            fieldClassName="!h-7 !text-[11.5px]"
-          />
-          <Counter color="neutral" title={`${filtered.length.toLocaleString()} rows × ${headers.length} columns`}>
-            {filtered.length.toLocaleString()} × {headers.length}
-          </Counter>
-        </div>
-
-        <BuiButton variant="secondary" size="xs" onClick={copyAsJson}>
-          {copied ? <RiCheckLine className="size-3 text-(--sev-ok)" /> : <RiFileCopyLine className="size-3" />}
-          {copied ? "Copied" : "Copy JSON"}
-        </BuiButton>
-      </div>
+      <ViewerBarSlot
+        fallback={
+          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
+            {controls}
+          </div>
+        }
+      >
+        {controls}
+      </ViewerBarSlot>
 
       <div className="min-h-0 flex-1 overflow-auto scroll-thin">
         {headers.length === 0 ? (
@@ -173,12 +193,9 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                   >
                     <span className="inline-flex items-center gap-1">
                       <span>{h}</span>
-                      {sortCol === i &&
-                        (sortDir === "asc" ? (
-                          <RiArrowUpSLine className="size-3.5 text-primary" />
-                        ) : (
-                          <RiArrowDownSLine className="size-3.5 text-primary" />
-                        ))}
+                      {sortCol === i && (
+                        <AppIcon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} className="size-3.5 text-primary" />
+                      )}
                     </span>
                   </th>
                 ))}

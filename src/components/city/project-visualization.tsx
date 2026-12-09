@@ -326,7 +326,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         {/* Layout transition overlay */}
         {isTransitioning && (
           <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none">
-            <div className="bg-[color-mix(in_srgb,var(--bg-card)_85%,transparent)] backdrop-blur-2xl border border-(--border-pixel) rounded-[10px] shadow-(--shadow-lg) px-5 py-3">
+            <div className="bg-(--bg-card) border border-(--border-pixel) rounded-[10px] shadow-(--shadow-lg) px-5 py-3">
               <Loader size="sm" text="Rebuilding layout..." />
             </div>
           </div>

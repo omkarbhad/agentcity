@@ -4,7 +4,7 @@ import * as React from "react"
 import { useRouter, usePathname } from "next/navigation"
 import Link from "next/link"
 import { open } from "@tauri-apps/plugin-shell"
-import { Building2Icon, ClockIcon, GithubIcon, LoaderCircleIcon, LogOutIcon, StarIcon, UserIcon } from "@/components/ui/icons"
+import { Building2Icon, ClockIcon, FlameIcon, FolderOpenIcon, GithubIcon, HistoryIcon, LogOutIcon, StarIcon, UserIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { fetchProjects, type Project } from "@/lib/projects"
 import {
@@ -20,7 +20,8 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@codecity/ui/components/sidebar"
-import { IconButton } from "@codecity/ui/components/icon-button"
+import { IconButton } from "@/components/base/buttons/icon-button"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import {
   enqueueAnalysis,
   githubGetUser,
@@ -33,13 +34,6 @@ import {
 } from "@/lib/tauri"
 import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
-import {
-  RiBuilding2Line,
-  RiFireLine,
-  RiFolderOpenLine,
-  RiGithubLine,
-  RiHistoryLine,
-} from "@remixicon/react"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
@@ -207,13 +201,13 @@ export function AppSidebar({
           <div className={group}>
             <div className="flex size-10 items-center justify-center"><ThemeToggle /></div>
             {activeUser?.name ? (
-              <button type="button" onClick={handleLogout} title={`Sign out ${activeUser.name} from GitHub`} aria-label="Sign out of GitHub" className={railButton(false)}>
+              <BuiButton type="button" variant="quiet" size="medium" onClick={handleLogout} title={`Sign out ${activeUser.name} from GitHub`} aria-label="Sign out of GitHub" className={railButton(false)}>
                 {activeUser.image ? <img src={activeUser.image} alt="" className="size-6 rounded-full" /> : <AppIcon icon={UserIcon} className="size-[18px]" />}
-              </button>
+              </BuiButton>
             ) : (
-              <button type="button" onClick={handleGithubLogin} disabled={isSigningIn} title="Connect GitHub" aria-label="Connect GitHub" className={railButton(false)}>
-                <AppIcon icon={isSigningIn ? LoaderCircleIcon : GithubIcon} className={`size-[18px] ${isSigningIn ? "animate-spin" : ""}`} />
-              </button>
+              <BuiButton type="button" variant="quiet" size="medium" onClick={handleGithubLogin} disabled={isSigningIn} title="Connect GitHub" aria-label="Connect GitHub" className={railButton(false)}>
+                {isSigningIn ? <SpinnerGlyph size="sm" /> : <AppIcon icon={GithubIcon} className="size-[18px]" />}
+              </BuiButton>
             )}
           </div>
         </div>
@@ -252,7 +246,7 @@ export function AppSidebar({
                 className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
               >
                 <Link href="/dashboard">
-                  <RiBuilding2Line className="size-[18px] shrink-0" />
+                  <AppIcon icon={Building2Icon} className="size-[18px] shrink-0" />
                   My cities
                 </Link>
               </SidebarMenuButton>
@@ -264,7 +258,7 @@ export function AppSidebar({
                 className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
               >
                 <Link href="/browse">
-                  <RiFolderOpenLine className="size-[18px] shrink-0" />
+                  <AppIcon icon={FolderOpenIcon} className="size-[18px] shrink-0" />
                   File explorer
                 </Link>
               </SidebarMenuButton>
@@ -276,7 +270,7 @@ export function AppSidebar({
                 className="h-[34px] gap-2.5 rounded-[6px] px-2.5 text-[14px] font-medium text-[var(--cream-dark)] transition-[color,background-color,transform] duration-150 hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] active:scale-[0.985] data-[active=true]:bg-[var(--bg-raised)] data-[active=true]:text-[var(--cream)] [&_svg]:text-[var(--muted)] data-[active=true]:[&_svg]:text-[var(--cream)]"
               >
                 <Link href="/repos">
-                  <RiGithubLine className="size-[18px] shrink-0" />
+                  <AppIcon icon={GithubIcon} className="size-[18px] shrink-0" />
                   GitHub repos
                 </Link>
               </SidebarMenuButton>
@@ -291,12 +285,12 @@ export function AppSidebar({
         <SidebarGroup className="px-2 pb-2">
           <div className="flex items-center justify-between px-1 mb-1.5">
             <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted)]">
-              <RiHistoryLine className="size-3.5 text-[var(--muted)]" />
+              <AppIcon icon={HistoryIcon} className="size-3.5 text-[var(--muted)]" />
               Recent
             </span>
             {activeCount > 0 && (
               <span className="flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin text-primary" />
+                <SpinnerGlyph size="xs" />
                 {activeCount} running
               </span>
             )}
@@ -332,7 +326,7 @@ export function AppSidebar({
         {trendingRepos.length > 0 && (
           <SidebarGroup className="px-2 pb-2">
             <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] font-medium text-[var(--muted)]">
-              <RiFireLine className="size-3.5 text-primary" />
+              <AppIcon icon={FlameIcon} className="size-3.5 text-primary" />
               Trending
             </div>
             <div className="space-y-0.5">
@@ -341,23 +335,25 @@ export function AppSidebar({
                 const isQueueing = queueingTrendingId === repo.id
 
                 return (
-                  <button
+                  <BuiButton
                     key={repo.id}
                     type="button"
+                    variant="quiet"
+                    size="small"
                     onClick={() => handleTrendingClick(repo)}
                     disabled={isQueueing}
                     aria-busy={isQueueing}
                     title={`Build a city from ${repo.full_name}`}
-                    className="group flex h-[30px] w-full items-center gap-2 rounded-[6px] px-2 text-left text-[13px] text-[var(--cream-dark)] transition-colors hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:opacity-60"
+                    className="group h-[30px] w-full justify-start rounded-[6px] px-2 text-left text-[13px] text-[var(--cream-dark)] hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:opacity-60 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:justify-start"
                   >
                     {isQueueing
-                      ? <AppIcon icon={LoaderCircleIcon} className="size-4 shrink-0 animate-spin text-primary" />
+                      ? <SpinnerGlyph size="sm" />
                       : <ProjectIcon name={name} imageUrl={`https://github.com/${owner}.png?size=64`} className="size-4 shrink-0" />}
                     <span className="min-w-0 truncate">
                       <span className="text-[var(--muted)]">{owner}/</span>
                       <span className="text-[var(--cream-dark)] group-hover:text-[var(--cream)]">{name}</span>
                     </span>
-                  </button>
+                  </BuiButton>
                 )
               })}
             </div>
@@ -390,13 +386,13 @@ export function AppSidebar({
               <span className="truncate text-[11px] text-[var(--muted)]">GitHub connected</span>
             </div>
             <IconButton
+              icon={LogOutIcon}
+              size="small"
               onClick={handleLogout}
               title="Sign out of GitHub"
               aria-label="Sign out of GitHub"
               className="size-6 border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--bg-raised)] hover:text-[var(--cream)]"
-            >
-              <AppIcon icon={LogOutIcon} />
-            </IconButton>
+            />
           </div>
         ) : (
           <div className="space-y-1.5 px-1.5 py-1.5">
@@ -408,7 +404,7 @@ export function AppSidebar({
               disabled={isSigningIn}
               className="w-full"
             >
-              {isSigningIn ? <AppIcon icon={LoaderCircleIcon} className="size-3.5 animate-spin" /> : <AppIcon icon={GithubIcon} className="size-3.5" />}
+              {isSigningIn ? <SpinnerGlyph size="xs" /> : <AppIcon icon={GithubIcon} className="size-3.5" />}
               {isSigningIn ? "Connecting GitHub…" : "Connect GitHub"}
             </BuiButton>
           </div>

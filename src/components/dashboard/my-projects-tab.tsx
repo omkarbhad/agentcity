@@ -2,17 +2,24 @@
 
 import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
-import { PlusIcon, CircleAlertIcon, TriangleAlertIcon, XIcon, Building2Icon, Trash2Icon, GithubIcon, LayoutGridIcon, ListIcon, LoaderCircleIcon, RefreshCwIcon, CircleStopIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
+import { PlusIcon, CircleAlertIcon, TriangleAlertIcon, Building2Icon, Trash2Icon, GithubIcon, LayoutGridIcon, ListIcon, RefreshCwIcon, CircleStopIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { IconButton } from "@/components/base/buttons/icon-button"
+import { CloseButton } from "@/components/base/buttons/close-button"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { ProgressBar } from "@/components/base/progress/progress"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { MiniCityPreview } from "@/components/city/mini-city-preview"
-import type { CitySnapshot } from "@/lib/types/city"
-import { getProjectSnapshot, deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
+import {
+  getCachedCityThumbnail,
+  invalidateCityThumbnail,
+  loadCityThumbnail,
+} from "@/lib/city-thumbnail"
+import { LIGHT_THEME, usePalette } from "@/lib/theme"
+import { deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ProjectIcon } from "@/components/project-icon"
 import { fetchProjects, type Project } from "@/lib/projects"
@@ -163,36 +170,51 @@ function DeleteButton({
         onClick={(e) => e.stopPropagation()}
       >
         <span className="pr-1 text-[11px] font-medium leading-none text-(--cream)">Remove?</span>
-        <button type="button" onClick={confirm} aria-label="Confirm remove" className="flex size-6 items-center justify-center rounded-[6px] text-(--sev-high) transition-colors hover:bg-[color-mix(in_srgb,var(--sev-high)_15%,transparent)]">
+        <BuiButton type="button" variant="quiet" size="xs" onClick={confirm} aria-label="Confirm remove" className="size-6 p-0 rounded-[6px] text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_15%,transparent)]">
           <AppIcon icon={CheckIcon} className="size-3.5" />
-        </button>
-        <button type="button" onClick={cancel} aria-label="Cancel remove" className="flex size-6 items-center justify-center rounded-[6px] text-(--muted) transition-colors hover:text-(--cream)">
-          <AppIcon icon={XIcon} className="size-3.5" />
-        </button>
+        </BuiButton>
+        <CloseButton size="sm" onClick={cancel} aria-label="Cancel remove" className="bg-transparent text-(--muted) hover:text-(--cream)" />
       </div>
     )
   }
 
   return (
-    <button type="button" onClick={openConfirm} aria-label="Remove city" title="Remove city" className={`${cardAction} hover:text-(--sev-high)`}>
-      <AppIcon icon={Trash2Icon} className="size-3.5" />
-    </button>
+    <IconButton icon={Trash2Icon} size="small" onClick={openConfirm} aria-label="Remove city" title="Remove city" className={`${cardAction} hover:text-(--sev-high)`} />
   )
 }
 
-function useSnapshot(projectId: string, enabled: boolean) {
-  const { data: snapshot = null, isLoading: loading } = useQuery<CitySnapshot | null>({
-    queryKey: ["project-snapshot", projectId],
-    enabled,
-    staleTime: Infinity,
-    gcTime: 30 * 60 * 1000,
-    queryFn: async () => {
-      const data = await getProjectSnapshot(projectId)
-      return data ? (data as unknown as CitySnapshot) : null
-    },
-  })
+function useCityThumbnail(
+  projectId: string,
+  version: string,
+  theme: "light" | "dark",
+  enabled: boolean,
+) {
+  const [src, setSrc] = useState<string | null>(() =>
+    enabled ? getCachedCityThumbnail(projectId, version, theme) : null,
+  )
+  const [loading, setLoading] = useState<boolean>(false)
 
-  return { snapshot, loading }
+  useEffect(() => {
+    if (!enabled) return
+    const cached = getCachedCityThumbnail(projectId, version, theme)
+    if (cached) {
+      setSrc(cached)
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    void loadCityThumbnail(projectId, version, theme).then((url) => {
+      if (cancelled) return
+      setSrc(url)
+      setLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, version, theme, enabled])
+
+  return { src, loading }
 }
 
 function useNearViewport(enabled: boolean) {
@@ -241,13 +263,18 @@ function ProjectCard({
   queryClient: ReturnType<typeof useQueryClient>
   view: "grid" | "list"
 }) {
-  // Avoid streaming huge (>15k-file) snapshots over IPC just for a 270px grid thumbnail.
-  const isMegaCity = (project.fileCount ?? 0) > 15_000
+  const palette = usePalette()
+  const thumbTheme = palette === LIGHT_THEME ? "light" : "dark"
+  const thumbVersion = `${project.fileCount ?? 0}-${project.lineCount ?? 0}-${project.createdAt ?? ""}`
+  // Skip IPC streaming only for truly extreme (>25k-file) snapshots; normal & large repos use cached 2D isometric thumbnails (0 WebGL!).
+  const isMegaCity = (project.fileCount ?? 0) > 25_000
   const wantsPreview = project.status === "COMPLETED" && view === "grid" && !isMegaCity
   const { ref: cardRef, near } = useNearViewport(wantsPreview)
-  const { snapshot, loading: snapshotLoading } = useSnapshot(
+  const { src: thumbnailSrc, loading: snapshotLoading } = useCityThumbnail(
     project.id,
-    wantsPreview && near
+    thumbVersion,
+    thumbTheme,
+    wantsPreview && near,
   )
   const isProcessing = project.status === "PROCESSING" || project.status === "PENDING"
   const isCompleted = project.status === "COMPLETED"
@@ -260,20 +287,20 @@ function ProjectCard({
   const { owner, repo, isExternal } = getProjectLabel(project)
 
   const retryButton = canRetry && (
-    <button
+    <BuiButton
       type="button"
+      variant="secondary"
+      size="xs"
       onClick={(e) => { e.preventDefault(); onRetry(project) }}
       disabled={retrying}
       className={`${cardAction} w-auto gap-1.5 px-2 text-[12px] font-medium text-(--cream-dark)`}
     >
-      <AppIcon icon={retrying ? LoaderCircleIcon : RefreshCwIcon} className={`size-3.5 ${retrying ? "animate-spin" : ""}`} />
+      {retrying ? <SpinnerGlyph size="xs" /> : <AppIcon icon={RefreshCwIcon} className="size-3.5" />}
       {retrying ? "Queueing" : "Retry"}
-    </button>
+    </BuiButton>
   )
   const stopButton = isProcessing && (
-    <button type="button" onClick={(e) => { e.preventDefault(); onCancel(project.id) }} title="Stop analysis" aria-label="Stop analysis" className={cardAction}>
-      <AppIcon icon={SquareIcon} className="size-3.5" />
-    </button>
+    <IconButton icon={SquareIcon} size="small" onClick={(e) => { e.preventDefault(); onCancel(project.id) }} title="Stop analysis" aria-label="Stop analysis" className={cardAction} />
   )
   const githubLink = isExternal && project.repoUrl && (
     <a href={project.repoUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} title="Open on GitHub" aria-label="Open repository on GitHub" className={cardAction}>
@@ -332,20 +359,23 @@ function ProjectCard({
       {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 z-10 rounded-[16px]" />}
 
       <div
-        className={`relative aspect-[16/10] w-full overflow-hidden rounded-[16px] border bg-(--bg-deep) transition-[border-color,box-shadow] duration-200 ${
+        className={`relative aspect-[16/10] w-full overflow-hidden rounded-[16px] border bg-(--bg-deep) transition-colors duration-150 ${
           isFailed
             ? "border-[color-mix(in_srgb,var(--sev-high)_40%,transparent)]"
             : isActive
               ? "border-[color-mix(in_srgb,var(--lime)_45%,transparent)]"
-              : "border-(--border-pixel) group-hover/card:border-(--border-light) group-hover/card:shadow-(--shadow-lg)"
+              : "border-(--border-pixel) group-hover/card:border-(--border-light)"
         }`}
       >
-        {isCompleted && snapshot && (
-          <div className="pointer-events-none absolute inset-0">
-            <MiniCityPreview snapshot={snapshot} speed={0.4} className="h-full w-full transition-transform duration-500 ease-out group-hover/card:scale-[1.03]" />
-          </div>
+        {isCompleted && thumbnailSrc && (
+          <img
+            src={thumbnailSrc}
+            alt={`${repo} city preview`}
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          />
         )}
-        {isCompleted && !snapshot && (
+        {isCompleted && !thumbnailSrc && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-4 text-center text-[12px] text-(--muted)">
             {isMegaCity ? (
               <>
@@ -354,7 +384,7 @@ function ProjectCard({
                 <span className="text-[11px] text-(--muted)">Large city · preview skipped</span>
               </>
             ) : snapshotLoading ? (
-              <AppIcon icon={LoaderCircleIcon} className="size-4 animate-spin" />
+              <SpinnerGlyph size="sm" />
             ) : (
               "No preview"
             )}
@@ -458,6 +488,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         old ? old.filter((p) => p.id !== id) : []
       )
       queryClient.removeQueries({ queryKey: ["project-snapshot", id] })
+      invalidateCityThumbnail(id)
     } catch (err) {
       setActionError(`Could not remove city: ${errorText(err, "unknown error")}`)
     }
@@ -480,6 +511,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
     try {
       await refreshAnalysis(project.id)
       queryClient.removeQueries({ queryKey: ["project-snapshot", project.id] })
+      invalidateCityThumbnail(project.id)
       await queryClient.invalidateQueries({ queryKey: ["projects"] })
     } catch (err) {
       setActionError(`Could not retry ${project.name}: ${errorText(err, "unknown error")}`)
@@ -604,9 +636,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         <div role="alert" className="flex items-start gap-2 rounded-[12px] bg-[color-mix(in_srgb,var(--sev-high)_8%,transparent)] px-3 py-2.5 text-[12.5px] leading-[1.4] text-(--sev-high)">
           <AppIcon icon={CircleAlertIcon} className="mt-px size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" title="Dismiss" className="flex size-5 shrink-0 items-center justify-center rounded-[5px] transition-colors hover:bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)]">
-            <AppIcon icon={XIcon} className="size-3.5" />
-          </button>
+          <CloseButton size="xs" onClick={() => setActionError(null)} aria-label="Dismiss error" title="Dismiss" className="bg-transparent text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)]" />
         </div>
       )}
 

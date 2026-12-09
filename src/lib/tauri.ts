@@ -495,6 +495,132 @@ export async function inspectArchiveFile(params: {
   return rpc<ArchiveInspectResult>("files.inspectArchive", params)
 }
 
+export interface ArchiveEntryContent {
+  name: string
+  size: number
+  mime: string
+  isBinary: boolean
+  text: string | null
+  absolutePath: string | null
+}
+
+export async function readArchiveEntry(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  entryName: string
+}): Promise<ArchiveEntryContent> {
+  return rpc<ArchiveEntryContent>("files.readArchiveEntry", params)
+}
+
+export interface DocBlock {
+  kind: "heading" | "paragraph" | "list_item" | "table" | "slide"
+  level?: number
+  text?: string
+  rows?: string[][]
+}
+
+export interface DocSheet {
+  name: string
+  rows: string[][]
+  truncated: boolean
+}
+
+export interface DocumentInspectResult {
+  format: string
+  fileSize: number
+  blocks: DocBlock[]
+  sheets: DocSheet[]
+  plainText: string
+}
+
+export async function inspectDocumentFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<DocumentInspectResult> {
+  return rpc<DocumentInspectResult>("files.inspectDocument", params)
+}
+
+export async function readBinaryFileBase64(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<string> {
+  return rpc<string>("files.readBinaryBase64", params)
+}
+
+export type WorkspaceSearchMode = "all" | "files" | "content"
+
+export interface FileSearchHit {
+  path: string
+  name: string
+  dir: string
+  score: number
+}
+
+export interface ContentSearchHit {
+  path: string
+  name: string
+  dir: string
+  line: number
+  column: number
+  before: string
+  matched: string
+  after: string
+}
+
+export interface WorkspaceSearchResult {
+  files: FileSearchHit[]
+  content: ContentSearchHit[]
+  scannedFiles: number
+  truncated: boolean
+  elapsedMs: number
+}
+
+export async function searchWorkspace(params: {
+  repoUrl?: string
+  rootPath?: string
+  query: string
+  mode?: WorkspaceSearchMode
+  maxFiles?: number
+  maxContent?: number
+  caseSensitive?: boolean
+}): Promise<WorkspaceSearchResult> {
+  return rpc<WorkspaceSearchResult>("files.search", params)
+}
+
+export interface ProjectStatusResult {
+  exists: boolean
+  isLocal: boolean
+  resolvedPath: string | null
+  stale: boolean
+  reason: string | null
+  changedFiles: number
+  dirtyCount: number
+  headCommit: string | null
+  analyzedAt: string
+}
+
+export async function checkProjectStatus(projectId: string): Promise<ProjectStatusResult | null> {
+  return rpc<ProjectStatusResult>("projects.checkStatus", { projectId }).catch(
+    emptyWhenBackendUnavailable<ProjectStatusResult | null>(null)
+  )
+}
+
+export async function updateProjectPath(
+  projectId: string,
+  repoUrl: string,
+): Promise<ProjectRecord> {
+  return rpc<ProjectRecord>("projects.updatePath", { projectId, repoUrl })
+}
+
+export async function pickFolderDialog(): Promise<string | null> {
+  return rpc<string | null>("files.pickFolderDialog").catch(
+    emptyWhenBackendUnavailable<string | null>(null)
+  )
+}
+
 // ── OpenUI Assistant (Gateway proxy + SQLite threads) ──
 
 export interface OpenUiModelOption {

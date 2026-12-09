@@ -5,13 +5,85 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
 /** Icon set used by the file tree. */
-export type FileIconTheme = "modern" | "material" | "vscode" | "minimal"
+export type FileIconTheme = "material" | "vscode" | "modern" | "minimal"
 
 export const FILE_ICON_THEMES: { key: FileIconTheme; label: string; description: string }[] = [
-  { key: "modern", label: "Modern", description: "Crisp duotone glyphs with calm semantic tints" },
-  { key: "material", label: "Material", description: "Material Icon Theme, full colour" },
+  { key: "material", label: "Material", description: "Material Icon Theme, crisp full colour" },
   { key: "vscode", label: "VS Code", description: "vscode-icons, full colour" },
+  { key: "modern", label: "Modern", description: "Duotone glyphs with calm semantic tints" },
   { key: "minimal", label: "Minimal", description: "Outline glyphs tinted by district" },
+]
+
+/** Primary UI font. */
+export type UiFont = "instrument" | "inter" | "geist" | "jakarta" | "system"
+
+export const UI_FONTS: { key: UiFont; label: string; family: string; preview: string }[] = [
+  {
+    key: "instrument",
+    label: "Instrument Sans",
+    family: 'var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    preview: "Clean editorial geometric sans",
+  },
+  {
+    key: "geist",
+    label: "Geist",
+    family: 'var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    preview: "Crisp Vercel developer sans",
+  },
+  {
+    key: "inter",
+    label: "Inter",
+    family: 'var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    preview: "Neutral high-legibility UI",
+  },
+  {
+    key: "jakarta",
+    label: "Plus Jakarta",
+    family: '"Plus Jakarta Sans Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+    preview: "Warm modern rounded sans",
+  },
+  {
+    key: "system",
+    label: "SF Pro / System",
+    family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif',
+    preview: "Native macOS system font",
+  },
+]
+
+/** Monospace / code font. */
+export type MonoFont = "jetbrains" | "geistMono" | "sfMono" | "ibmPlex" | "firaCode"
+
+export const MONO_FONTS: { key: MonoFont; label: string; family: string; preview: string }[] = [
+  {
+    key: "jetbrains",
+    label: "JetBrains Mono",
+    family: '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+    preview: "const fn = (x) => x !== 0",
+  },
+  {
+    key: "geistMono",
+    label: "Geist Mono",
+    family: 'var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
+    preview: "const fn = (x) => x !== 0",
+  },
+  {
+    key: "sfMono",
+    label: "SF Mono",
+    family: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    preview: "const fn = (x) => x !== 0",
+  },
+  {
+    key: "ibmPlex",
+    label: "IBM Plex Mono",
+    family: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    preview: "const fn = (x) => x !== 0",
+  },
+  {
+    key: "firaCode",
+    label: "Fira Code",
+    family: '"Fira Code Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
+    preview: "const fn = (x) => x !== 0",
+  },
 ]
 
 /** Colour scheme; "system" follows the OS. */
@@ -28,8 +100,12 @@ interface SettingsState {
   setAppearance: (appearance: Appearance) => void
   fileIconTheme: FileIconTheme
   indentGuides: boolean
+  uiFont: UiFont
+  monoFont: MonoFont
   setFileIconTheme: (theme: FileIconTheme) => void
   setIndentGuides: (on: boolean) => void
+  setUiFont: (font: UiFont) => void
+  setMonoFont: (font: MonoFont) => void
 }
 
 /** UI preferences, kept on this device (localStorage). */
@@ -38,18 +114,27 @@ export const useSettings = create<SettingsState>()(
     (set) => ({
       appearance: "system",
       setAppearance: (appearance) => set({ appearance }),
-      fileIconTheme: "modern",
+      fileIconTheme: "material",
       indentGuides: true,
+      uiFont: "instrument",
+      monoFont: "jetbrains",
       setFileIconTheme: (fileIconTheme) => set({ fileIconTheme }),
       setIndentGuides: (indentGuides) => set({ indentGuides }),
+      setUiFont: (uiFont) => set({ uiFont }),
+      setMonoFont: (monoFont) => set({ monoFont }),
     }),
     {
       name: "codecity-settings",
-      version: 3,
+      version: 4,
       migrate: (persisted, version) => {
         const state = (persisted as Partial<SettingsState> | null) ?? {}
-        if (version < 3) {
-          return { ...state, fileIconTheme: "modern" as FileIconTheme }
+        if (version < 4) {
+          return {
+            ...state,
+            fileIconTheme: "material" as FileIconTheme,
+            uiFont: state.uiFont ?? ("instrument" as UiFont),
+            monoFont: state.monoFont ?? ("jetbrains" as MonoFont),
+          }
         }
         return state
       },
@@ -72,14 +157,29 @@ export function useResolvedTheme(): "dark" | "light" {
   return appearance
 }
 
-/** Puts the resolved scheme on <html> (data-theme + the .dark class). Mount once. */
+/** Puts the resolved scheme and selected fonts on <html>. Mount once. */
 export function ThemeApplier() {
   const theme = useResolvedTheme()
+  const uiFont = useSettings((s) => s.uiFont)
+  const monoFont = useSettings((s) => s.monoFont)
+
   useEffect(() => {
     const root = document.documentElement
     root.dataset.theme = theme
     root.classList.toggle("dark", theme === "dark")
     root.style.colorScheme = theme
   }, [theme])
+
+  useEffect(() => {
+    const root = document.documentElement
+    const ui = UI_FONTS.find((f) => f.key === uiFont) ?? UI_FONTS[0]
+    const mono = MONO_FONTS.find((f) => f.key === monoFont) ?? MONO_FONTS[0]
+    root.style.setProperty("--font-display", ui.family)
+    root.style.setProperty("--font-reading", ui.family)
+    root.style.setProperty("--font-sans", ui.family)
+    root.style.setProperty("--font-mono-stack", mono.family)
+    root.style.setProperty("--font-mono", mono.family)
+  }, [uiFont, monoFont])
+
   return null
 }
