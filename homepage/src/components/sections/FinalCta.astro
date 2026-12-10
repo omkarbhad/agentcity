@@ -16,7 +16,7 @@ import ProofLine from "../ui/ProofLine.astro"
     decoding="async"
   />
   <div class="container final-inner">
-    <img src="/brand/logo-mark.svg" width="64" height="64" alt="" aria-hidden="true" class="final-mark" />
+    <img src="/brand/logo.png" width="64" height="64" alt="" aria-hidden="true" class="final-mark" />
     <h2 id="final-title" class="heading-2">Open your <span class="grad-text">first city</span> tonight</h2>
     <p class="title-2 muted">Free for personal and noncommercial use. No account needed for public repositories, and your code stays on your machine.</p>
     <Downloads />
@@ -45,5 +45,5 @@ import ProofLine from "../ui/ProofLine.astro"
   .final-inner h2 .grad-text { white-space: nowrap; }
   .final-inner { display: grid; justify-items: center; text-align: center; gap: var(--s-300); }
   .final-inner h2 { max-width: 680px; }
-  .final-mark { filter: drop-shadow(0 12px 32px rgba(200, 230, 74, 0.35)); }
+  .final-mark { border-radius: 22%; filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.55)); }
 </style>

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CodeCity",
+  "productName": "Agentcity",
   "version": "0.1.2",
   "identifier": "com.codecity.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "CodeCity",
+        "title": "Agentcity",
         "width": 1280,
         "height": 800,
         "resizable": true,
@@ -164,7 +164,7 @@
     },
     "updater": {
       "endpoints": [
-        "https://github.com/omkarbhad/codecity/releases/latest/download/latest.json"
+        "https://github.com/omkarbhad/agentcity/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0MkU5NUY4OUNFRTg3MkIKUldRcmgrNmMrSlV1MUlxODFTRlIwTzgzdkhWRXFNLzE0elV5SUhBdE16RnFhU3BMVkFWdU9vcmMK"
     }

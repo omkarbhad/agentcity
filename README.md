@@ -1,13 +1,13 @@
 <div align="center">
-  <img src="public/brand/app-icon.svg" width="96" height="96" alt="CodeCity logo" />
-  <h1>CodeCity</h1>
+  <img src="public/brand/app-icon.png" width="96" height="96" alt="Agentcity logo" />
+  <h1>Agentcity</h1>
   <p><strong>A visual tool for your codebase.</strong></p>
   <p>See its shape as a 3D city, discover how its files connect, and read any file in the built-in viewer.<br />A desktop app, a CLI and an MCP server on one Rust analysis engine.</p>
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-c8e64a.svg" alt="PolyForm Noncommercial license" /></a>
-    <img src="https://img.shields.io/badge/version-0.1.2-c8e64a.svg" alt="Version 0.1.2" />
-    <a href="https://github.com/omkarbhad/codecity/actions/workflows/ci.yml"><img src="https://github.com/omkarbhad/codecity/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-ef4444.svg" alt="PolyForm Noncommercial license" /></a>
+    <img src="https://img.shields.io/badge/version-0.1.2-ef4444.svg" alt="Version 0.1.2" />
+    <a href="https://github.com/omkarbhad/agentcity/actions/workflows/ci.yml"><img src="https://github.com/omkarbhad/agentcity/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
     <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="macOS and Windows, Linux coming soon" />
   </p>
 
@@ -19,7 +19,7 @@
   </p>
 </div>
 
-![A codebase shown as a 3D city in CodeCity](docs/assets/city-3d-dark.webp)
+![A codebase shown as a 3D city in Agentcity](docs/assets/city-3d-dark.webp)
 
 ## What it does
 
@@ -47,7 +47,7 @@ You need Node.js 20.9 or newer, pnpm 9.15 and stable Rust. The desktop app also 
 [Tauri 2 system libraries](https://v2.tauri.app/start/prerequisites/); the CLI and MCP server need Rust alone.
 
 ```bash
-git clone https://github.com/omkarbhad/codecity.git
+git clone https://github.com/omkarbhad/agentcity.git
 cd codecity
 pnpm install
 pnpm desktop
@@ -83,7 +83,7 @@ pnpm desktop
 4. Clone the repository and install packages:
 
    ```bash
-   git clone https://github.com/omkarbhad/codecity.git
+   git clone https://github.com/omkarbhad/agentcity.git
    cd codecity
    pnpm install
    ```
@@ -126,7 +126,7 @@ pnpm desktop
 4. Clone the repository and install packages:
 
    ```powershell
-   git clone https://github.com/omkarbhad/codecity.git
+   git clone https://github.com/omkarbhad/agentcity.git
    cd codecity
    pnpm install
    ```
@@ -160,7 +160,7 @@ Every release file is attested by GitHub, a signed record that it was built from
 release workflow. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
-gh attestation verify CodeCity_0.1.2_universal.dmg --repo omkarbhad/codecity
+gh attestation verify AgentCity_0.1.2_universal.dmg --repo omkarbhad/agentcity
 ```
 
 This checks that a file is genuine and unaltered. It does not remove the macOS or Windows warning about an

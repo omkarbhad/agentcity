@@ -178,7 +178,7 @@ jobs:
           releaseAssetNamePattern: CodeCity-[version]-[platform]-[arch][setup].[ext]
 
       # One signed statement per installer and updater file, recorded in GitHub's
-      # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/codecity
+      # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity
       - name: List the files that were built
         id: artifacts
         shell: bash

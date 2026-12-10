@@ -3,10 +3,14 @@
 // viewer, the network insights, and agent mode.
 const spots = [
   {
-    eyebrow: "File viewer",
-    title: "Read the file without leaving the city",
-    body: "Open any building in a tab beside the map. Code is highlighted for more than 40 languages, Markdown opens as a preview, and a function in the file panel takes you straight to its definition.",
-    points: ["Functions, types, imports and what uses the file, each a list you go into", "Edit, rename and create files in projects opened from a folder", "Several files open at once, in tabs"],
+    eyebrow: "Universal file workspace",
+    title: "Inspect every file without leaving the city",
+    body: "Double-click any building — or browse local folders in the Finder-style File Explorer — to open files in pinnable tabs. Code, GitHub-flavored Markdown with Mermaid diagrams, PDFs, Office docs, Jupyter notebooks, CSV/JSON/JSONL tables, SQLite databases, and ZIP archives all open natively.",
+    points: [
+      "Syntax highlighting for 40+ languages, live Mermaid diagrams, and read-aloud TTS",
+      "Finder-style Places sidebar, multi-select file tree, and safe Move to Trash",
+      "Instant pure-Rust file and full-text search with multi-signal reranking",
+    ],
     img: "file-viewer",
     alt: "The file viewer showing a TypeScript file with syntax highlighting, the file tree on the left and the file panel on the right",
   },
@@ -19,11 +23,15 @@ const spots = [
     alt: "The network view with the best connected files labelled and a list of hubs with how many files import each",
   },
   {
-    eyebrow: "Agent mode",
+    eyebrow: "Cody AI & Agent mode",
     badge: "Beta",
-    title: "Watch Claude and Codex work on your code",
-    body: "Turn on agent mode and a small builder appears on the roof of the file a coding agent is editing, then jumps to the next one. Buildings it has edited get scaffolding.",
-    points: ["Which files each agent edited, and which edits are not committed yet", "Read from the session logs on your computer and from git", "Nothing leaves your machine"],
+    title: "Ask Cody or watch coding agents work live",
+    body: "Ask Cody to trace startup flows, explain hubs, or draw interactive architecture diagrams with streaming task logs. Turn on agent mode to watch Claude and Codex move across the rooftops of files they edit in real time.",
+    points: [
+      "Streaming tool-call task logs with clickable file chips and interactive OpenUI views",
+      "Live 3D agent tracking from local Claude and Codex session logs and git",
+      "Bring your own OpenAI-compatible or local model — nothing leaves your machine without you",
+    ],
     img: "agent-mode",
     alt: "Agent mode: a builder in a hard hat on the roof of a tower labelled Claude, scaffolding around edited towers, and a list of the files Claude and Codex edited",
   },

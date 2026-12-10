@@ -38,7 +38,7 @@ From the repository root you can also run `pnpm dev:homepage` (port 3001).
 ```
 homepage/
 ├── public/
-│   ├── brand/logo-mark.svg     the CodeCity mark (also favicon.svg)
+│   ├── brand/logo.png          the CodeCity mark (also favicon-32.png)
 │   ├── og.png                  1200x630 share image
 │   └── assets/
 │       ├── art/                section illustrations and the hero cover (hero-city-*.webp)

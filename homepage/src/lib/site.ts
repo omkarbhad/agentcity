@@ -1,12 +1,12 @@
 // Facts the page states. Keep them true: each one is checked against the repo or a release.
 export const SITE = {
-  name: "CodeCity",
+  name: "Agentcity",
   url: "https://codecity.magnova.ai",
-  repo: "https://github.com/omkarbhad/codecity",
-  releases: "https://github.com/omkarbhad/codecity/releases/latest",
-  license: "https://github.com/omkarbhad/codecity/blob/main/LICENSE",
-  contributing: "https://github.com/omkarbhad/codecity/blob/main/CONTRIBUTING.md",
-  issues: "https://github.com/omkarbhad/codecity/issues",
+  repo: "https://github.com/omkarbhad/agentcity",
+  releases: "https://github.com/omkarbhad/agentcity/releases/latest",
+  license: "https://github.com/omkarbhad/agentcity/blob/main/LICENSE",
+  contributing: "https://github.com/omkarbhad/agentcity/blob/main/CONTRIBUTING.md",
+  issues: "https://github.com/omkarbhad/agentcity/issues",
   version: "0.1.2",
   owner: "Omkar Bhad",
   year: 2026,

@@ -1,16 +1,20 @@
 // FAQ content, shared by the FAQ section and the FAQPage schema. Every answer is checked against the code.
 export const FAQ = [
   {
-    q: "Is CodeCity free?",
+    q: "Is Agentcity free?",
     a: "Yes, for personal, study, research, educational and nonprofit use. The code is public under the PolyForm Noncommercial License 1.0.0, which does not allow commercial use, so you cannot use it in a business, sell it, or build a paid service on it.",
   },
   {
     q: "Does my code leave my computer?",
-    a: "No. CodeCity downloads the repository to your machine and analyzes it there. The app has no analytics. It talks to GitHub only to download repositories, list yours if you connect an account, and check for updates.",
+    a: "No. Agentcity downloads the repository to your machine and analyzes it there. The app has no analytics. It talks to GitHub only to download repositories, list yours if you connect an account, and check for updates.",
   },
   {
     q: "Which languages does it understand?",
     a: "It parses more than 40 languages with real grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
+  },
+  {
+    q: "Which file formats can I open in the viewer?",
+    a: "Beyond 40+ programming languages, Agentcity includes built-in viewers for GitHub-flavored Markdown, Mermaid diagrams, PDFs, Office documents (DOCX/PPTX/XLSX), Jupyter notebooks (.ipynb), CSV/TSV tables, JSON/JSONL, SQLite databases, ZIP/TAR archives, and media files — both inside a city and in the standalone File Explorer.",
   },
   {
     q: "Can I analyze private repositories?",
@@ -34,7 +38,7 @@ export const FAQ = [
   },
   {
     q: "How can I check a download is genuine?",
-    a: "Every release file is attested by GitHub, a signed record that it was built from the CodeCity repository by its release workflow. Run gh attestation verify with the file name and the repository omkarbhad/codecity to check it.",
+    a: "Every release file is attested by GitHub, a signed record that it was built from the Agentcity repository by its release workflow. Run gh attestation verify with the file name and the repository omkarbhad/agentcity to check it.",
   },
   {
     q: "How do updates work?",

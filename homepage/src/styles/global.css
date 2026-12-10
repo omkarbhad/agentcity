@@ -1,4 +1,4 @@
-/* CodeCity homepage design system, shared with the desktop app.
+/* Agentcity homepage design system, shared with the desktop app.
    One typeface (Instrument Sans, with DM Mono only for code and data), named
    text styles, spacing tokens, neutral grounds and soft 6/10/16 radii.
 
@@ -22,21 +22,22 @@
   --text-2: #a3a3a3;
   --text-3: #8a8a8a;
 
-  /* Brand (token name `--lime` kept for compatibility across templates) */
-  --lime: #ef4444;
-  --lime-soft: rgba(239, 68, 68, 0.14);
+  /* Brand (WCAG AA primary #dc2626 = 4.83:1 with white text) */
+  --lime: #dc2626;
+  --lime-ink: #f87171;
+  --lime-soft: rgba(220, 38, 38, 0.14);
   --on-lime: #ffffff;
   --sky: #f97316;
   --pink: #fb7185;
   --amber: #fbbf24;
 
-  /* Gradients: crimson -> rose -> ember ramp */
-  --grad-brand: linear-gradient(120deg, #ff7878 0%, #ef4444 55%, #dc2626 100%);
-  --grad-button: linear-gradient(180deg, #f44949 0%, #ef4444 50%, #dc2626 100%);
+  /* Gradients: crimson ramp without colored dark glows */
+  --grad-brand: linear-gradient(120deg, #f87171 0%, #dc2626 100%);
+  --grad-button: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
   --grad-border: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.06));
-  --grad-border-hot: linear-gradient(160deg, rgba(239, 68, 68, 0.55), rgba(239, 68, 68, 0.16) 60%, rgba(255, 255, 255, 0.06));
-  --glow-lime: rgba(239, 68, 68, 0.16);
-  --glow-sky: rgba(249, 115, 22, 0.08);
+  --grad-border-hot: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.08));
+  --glow-lime: rgba(220, 38, 38, 0.14);
+  --glow-sky: rgba(249, 115, 22, 0.07);
 
   /* Radii (match the app) */
   --r-sm: 6px;
@@ -117,7 +118,7 @@ p { margin: 0; text-wrap: pretty; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--text-2); }
 .subtle { color: var(--text-3); }
-.lime { color: var(--lime); }
+.lime { color: var(--lime-ink); }
 
 /* Smaller screens step the large headings down the same scale */
 @media (max-width: 767px) {
@@ -128,7 +129,7 @@ p { margin: 0; text-wrap: pretty; }
 
 /* ── Layout ─────────────────────────────────────────────────── */
 .container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--s-300); }
-.section { padding-block: var(--s-900); }
+.section { padding: var(--s-900) 0; }
 .section--band {
   background:
     radial-gradient(55% 60% at 8% 0%, var(--glow-lime), transparent 70%),
@@ -137,23 +138,20 @@ p { margin: 0; text-wrap: pretty; }
   border-block: 1px solid var(--surface-2);
 }
 
-/* Gradient text for one key phrase per heading at most */
+/* Solid accent emphasis (no decorative gradient text) */
 .grad-text {
-  background: var(--grad-brand);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--lime-ink);
 }
-@media (max-width: 767px) { .section { padding-block: var(--s-700); } }
+@media (max-width: 767px) { .section { padding: var(--s-700) 0; } }
 
 .eyebrow {
   display: inline-flex;
   align-items: center;
   gap: var(--s-75);
-  color: var(--lime);
+  color: var(--lime-ink);
   margin-bottom: var(--s-200);
 }
-.eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--grad-brand); box-shadow: 0 0 10px var(--glow-lime); }
+.eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--lime); }
 
 .section-head { max-width: 680px; margin-bottom: var(--s-600); }
 .section-head p { margin-top: var(--s-200); }
@@ -193,9 +191,9 @@ p { margin: 0; text-wrap: pretty; }
 .button--primary {
   background: var(--grad-button);
   color: var(--on-lime);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 24px -8px rgba(239, 68, 68, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px -6px rgba(0, 0, 0, 0.55);
 }
-.button--primary:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 12px 32px -8px rgba(239, 68, 68, 0.72); }
+.button--primary:hover { transform: translateY(-1px); background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 24px -8px rgba(0, 0, 0, 0.65); }
 .button--primary:active { transform: translateY(1px) scale(0.98); }
 .button--secondary { background: var(--surface-2); color: var(--text-1); border-color: var(--surface-4); }
 .button--secondary:hover { background: var(--surface-3); }
@@ -222,7 +220,7 @@ p { margin: 0; text-wrap: pretty; }
   transform-origin: left;
   transition: transform var(--t-move) var(--ease);
 }
-.text-link:hover { color: var(--lime); }
+.text-link:hover { color: var(--lime-ink); }
 .text-link:hover::after { transform: scaleX(1); }
 .text-link svg { width: 16px; height: 16px; }
 
@@ -237,7 +235,7 @@ p { margin: 0; text-wrap: pretty; }
 .card:hover {
   transform: translateY(-2px);
   background: linear-gradient(180deg, var(--surface-1), #111111) padding-box, var(--grad-border-hot) border-box;
-  box-shadow: 0 18px 40px -24px rgba(239, 68, 68, 0.35);
+  box-shadow: 0 14px 32px -16px rgba(0, 0, 0, 0.72);
 }
 
 .frame {
@@ -245,7 +243,7 @@ p { margin: 0; text-wrap: pretty; }
   border-radius: var(--r-lg);
   background: linear-gradient(var(--surface-1), var(--surface-1)) padding-box, var(--grad-border-hot) border-box;
   overflow: hidden;
-  box-shadow: 0 40px 120px -40px rgba(239, 68, 68, 0.22), 0 24px 60px -24px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
 }
 
 /* ── Tagline reveal ─────────────────────────────────────────── */
@@ -314,13 +312,12 @@ html:not(.js) .tagline-word { color: var(--text-1); }
     linear-gradient(to bottom, var(--bg), transparent 18%, transparent 82%, var(--bg));
 }
 
-/* arcs: rings rising from below with a crimson and ember light at their source */
+/* arcs: soft ember light rising from below (no decorative repeating stripe rings) */
 .g-arcs::before {
   background:
-    radial-gradient(56% 56% at 50% 100%, rgba(239, 68, 68, 0.22), transparent),
-    radial-gradient(30% 40% at 76% 100%, rgba(249, 115, 22, 0.18), transparent),
-    radial-gradient(26% 36% at 24% 100%, rgba(244, 63, 94, 0.14), transparent),
-    repeating-radial-gradient(circle at 50% 140%, transparent 0 79px, rgba(243, 243, 243, 0.07) 79px 80px);
+    radial-gradient(56% 56% at 50% 100%, rgba(220, 38, 38, 0.16), transparent),
+    radial-gradient(30% 40% at 76% 100%, rgba(249, 115, 22, 0.12), transparent),
+    radial-gradient(26% 36% at 24% 100%, rgba(244, 63, 94, 0.10), transparent);
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);
           mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);
   -webkit-mask-composite: source-in;

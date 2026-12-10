@@ -14,13 +14,15 @@ const facts = [
     <div class="section-head">
       <p class="eyebrow caption-3">Source available</p>
       <h2 id="open-title" class="heading-2">Built in the open</h2>
-      <p class="body-3 muted">Every line of CodeCity is public. You can read how it parses your code before you run it, and you can use it freely as long as nobody earns money from it.</p>
+      <p class="body-3 muted">Every line of Agentcity is public. You can read how it parses your code before you run it, and you can use it freely as long as nobody earns money from it.</p>
     </div>
     <ul class="facts">
       {facts.map((f) => (
         <li class="card fact">
-          <span class="fact-icon"><Icon name={f.icon} size={24} /></span>
-          <h3 class="title-2">{f.title}</h3>
+          <div class="fact-head">
+            <span class="fact-icon" aria-hidden="true"><Icon name={f.icon} size={20} /></span>
+            <h3 class="title-2">{f.title}</h3>
+          </div>
           <p class="body-6 muted">{f.body}</p>
         </li>
       ))}
@@ -33,8 +35,9 @@ const facts = [
 
 <style>
   .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-300); margin: 0; padding: 0; list-style: none; }
-  .fact { display: grid; align-content: start; gap: var(--s-75); }
-  .fact-icon { display: inline-flex; width: var(--s-600); height: var(--s-600); align-items: center; justify-content: center; margin-bottom: var(--s-100); background: var(--surface-3); color: var(--lime); }
+  .fact { display: grid; align-content: start; gap: var(--s-100); }
+  .fact-head { display: flex; align-items: center; gap: var(--s-100); }
+  .fact-icon { display: inline-flex; flex-shrink: 0; color: var(--lime-ink); }
   .open-link { margin-top: var(--s-500); }
   @media (max-width: 899px) { .facts { grid-template-columns: 1fr 1fr; } }
   @media (max-width: 599px) { .facts { grid-template-columns: 1fr; } }

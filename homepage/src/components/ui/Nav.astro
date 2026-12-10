@@ -6,7 +6,7 @@ import { NAV_LINKS, SITE } from "../../lib/site"
 ---
 <header class="nav-wrap">
   <nav class="nav" aria-label="Main">
-    <a class="nav-brand" href="/" aria-label="CodeCity home"><Logo size={24} /></a>
+    <a class="nav-brand" href="/" aria-label="Agentcity home"><Logo size={24} /></a>
 
     <ul class="nav-links">
       {NAV_LINKS.map((link) => (
@@ -33,7 +33,7 @@ import { NAV_LINKS, SITE } from "../../lib/site"
         <li><a class="heading-5" href={link.href}>{link.label}</a></li>
       ))}
       <li><a class="heading-5" href={SITE.repo} rel="noopener">GitHub</a></li>
-      <li><a class="heading-5 lime" href={SITE.releases} rel="noopener">Download CodeCity</a></li>
+      <li><a class="heading-5 lime" href={SITE.releases} rel="noopener">Download Agentcity</a></li>
     </ul>
   </div>
 </header>
@@ -74,7 +74,7 @@ import { NAV_LINKS, SITE } from "../../lib/site"
     transition: color var(--t-fade) var(--ease);
   }
   .nav-link:hover { color: var(--text-1); }
-  .nav-link[aria-current="true"] { color: var(--lime); }
+  .nav-link[aria-current="true"] { color: var(--lime-ink); }
 
   .nav-toggle {
     display: none;

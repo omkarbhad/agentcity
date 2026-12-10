@@ -60,9 +60,9 @@ export function SidebarFrameNav() {
 }
 
 /**
- * 's workspace frame for the sidebar pages: the sidebar runs to the top
- * of the window on the near-black frame (the macOS window buttons sit over its
- * top), and the page is a rounded inset card beside it.
+ * Workspace frame for the sidebar pages: the sidebar runs to the top of the
+ * window on the deep frame (the macOS window buttons sit over its top), and
+ * the page is a rounded inset card beside it.
  */
 export function WindowFrame({ children }: { children: ReactNode }) {
   // Collapsed rail width: the inset variant adds 16px, giving 92px on macOS

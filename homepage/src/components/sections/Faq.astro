@@ -24,8 +24,8 @@ import { FAQ } from "../../lib/faq"
 
 <style>
   .faq-list { max-width: 880px; }
-  .faq-list { border-top: 1px solid var(--surface-3); }
   .faq-item { border-bottom: 1px solid var(--surface-3); }
+  .faq-item:first-child { border-top: 1px solid var(--surface-3); }
   .faq-item summary {
     display: flex;
     justify-content: space-between;
@@ -36,7 +36,7 @@ import { FAQ } from "../../lib/faq"
     list-style: none;
   }
   .faq-item summary::-webkit-details-marker { display: none; }
-  .faq-icon { display: inline-flex; color: var(--lime); transition: transform var(--t-move) var(--ease); }
+  .faq-icon { display: inline-flex; color: var(--lime-ink); transition: transform var(--t-move) var(--ease); }
   .faq-item[open] .faq-icon { transform: rotate(45deg); }
   .faq-item p { padding-bottom: var(--s-300); max-width: 640px; }
 </style>

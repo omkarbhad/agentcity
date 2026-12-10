@@ -50,13 +50,16 @@ export function ProjectIcon({
   name,
   repoUrl,
   imageUrl,
+  allowGithubAvatar = true,
   className,
 }: {
   name: string
   /** Optional local path or GitHub repo URL used to auto-discover the repo's logo/favicon. */
   repoUrl?: string
-  /** Optional direct image URL (e.g. GitHub owner avatar for Trending repos). */
+  /** Optional direct image URL (e.g. GitHub owner avatar for Trending/Org repos). */
   imageUrl?: string
+  /** When false, skip falling back to the GitHub owner avatar and use the colored monogram placeholder instead. */
+  allowGithubAvatar?: boolean
   className?: string
 }) {
   const [failedUri, setFailedUri] = useState<string | null>(null)
@@ -67,7 +70,7 @@ export function ProjectIcon({
     staleTime: Infinity,
     gcTime: 1000 * 60 * 30,
   })
-  const ghAvatar = !isTauri() || isFetched ? getGithubOwnerAvatar(repoUrl) : null
+  const ghAvatar = allowGithubAvatar && (!isTauri() || isFetched) ? getGithubOwnerAvatar(repoUrl) : null
   const iconUri = imageUrl || discoveredUri || ghAvatar
   const imgFailed = Boolean(iconUri && failedUri === iconUri)
 
