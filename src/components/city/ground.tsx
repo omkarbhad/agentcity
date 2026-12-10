@@ -7,6 +7,8 @@ import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
 import { useSceneLook } from "@/lib/theme"
+import { useSettings } from "@/lib/settings"
+import { IslandGround } from "./island-ground"
 
 /**
  * Side of one grid square for a city of this size: about a fortieth of the city,
@@ -22,6 +24,32 @@ interface GroundProps {
   cityBounds?: CityBounds
   /** Camera far plane; the ground fades out well before it so its edge never shows. */
   farPlane: number
+  /** Disable animated water in on-demand thumbnail previews. */
+  staticPreview?: boolean
+}
+
+/**
+ * Ground dispatcher: renders the original infinite asphalt plane ("plain")
+ * or one of the three island terrain styles ("seawall", "organic", "plinth").
+ */
+export function Ground({ snapshot, cityBounds, farPlane, staticPreview }: GroundProps) {
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const islandLayout = useSettings((s) => s.islandLayout)
+
+  if (terrainStyle !== "plain") {
+    return (
+      <IslandGround
+        snapshot={snapshot}
+        cityBounds={cityBounds}
+        farPlane={farPlane}
+        terrainStyle={terrainStyle}
+        islandLayout={islandLayout}
+        staticPreview={staticPreview}
+      />
+    )
+  }
+
+  return <PlainGround snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} />
 }
 
 /**
@@ -29,7 +57,7 @@ interface GroundProps {
  * Past the city it fades into the fog colour, which is also the sky's horizon colour,
  * so the ground melts into the horizon instead of ending in a hard edge.
  */
-export function Ground({ snapshot, cityBounds, farPlane }: GroundProps) {
+function PlainGround({ snapshot, cityBounds, farPlane }: Omit<GroundProps, "staticPreview">) {
   const look = useSceneLook()
   const invalidate = useThree((s) => s.invalidate)
   const { center, fadeStart, fadeEnd, cell } = useMemo(() => {

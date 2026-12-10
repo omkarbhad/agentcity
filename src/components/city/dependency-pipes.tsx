@@ -1,166 +1,170 @@
 "use client"
 
-import { useRef, useMemo, useEffect, memo } from "react"
+import { useRef, useMemo, useEffect, useLayoutEffect, memo } from "react"
 import { useFrame } from "@react-three/fiber"
 import * as THREE from "three"
 import type { CitySnapshot, FileData } from "@/lib/types/city"
 import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { ISLAND_PLAZA_Y } from "./district-ground"
 import { useCityStore } from "./use-city-store"
-import { INCOMING_COLOR, OUTGOING_COLOR } from "@/lib/theme"
 
 interface DependencyPipesProps {
   snapshot: CitySnapshot
 }
 
-const MAX_PIPES = 32
-const ROAD_Y = 0.15
-const CORE_RADIUS = 0.09
-const GLOW_RADIUS = 0.22
-const CORE_OPACITY = 0.75
-const GLOW_OPACITY = 0.14
-const TRAVERSE_SPEED = 5
-const PARTICLES_PER_PIPE = 3
+const MAX_ARCS = 24
+const SEGMENTS = 28
+const RADIAL_SEGMENTS = 6
+const BASE_RADIUS = 0.052
 
-
-interface PipeData {
-  curve: THREE.CurvePath<THREE.Vector3>
+interface ArcData {
+  curve: THREE.QuadraticBezierCurve3
   color: string
   key: string
   distance: number
+  targetX: number
+  targetY: number
+  targetZ: number
 }
 
 /**
- * Validate that a number is finite (not NaN, Infinity, or -Infinity).
+ * Build a soaring rooftop-to-rooftop quadratic sky-arc between two buildings.
+ * When bidirectional, bows opposing directions laterally so both paths remain crisp.
  */
-function isFiniteNum(n: number): boolean {
-  return Number.isFinite(n)
-}
-
-/**
- * Build a right-angle road-following path between two buildings.
- * Returns null if any position is invalid.
- */
-function buildRoadCurve(
+function buildSkyArc(
   src: FileData,
   tgt: FileData,
-  srcHeight: number,
-  tgtHeight: number,
-  jitterIndex: number = 0
-): THREE.CurvePath<THREE.Vector3> | null {
+  srcY: number,
+  tgtY: number,
+  arcIdx: number,
+  lateralSign: number
+): { curve: THREE.QuadraticBezierCurve3; distance: number } | null {
   const sx = src.position.x
   const sz = src.position.z
   const tx = tgt.position.x
   const tz = tgt.position.z
 
-  // Validate all positions are finite
-  if (!isFiniteNum(sx) || !isFiniteNum(sz) || !isFiniteNum(tx) || !isFiniteNum(tz)) {
+  if (
+    !Number.isFinite(sx) ||
+    !Number.isFinite(sz) ||
+    !Number.isFinite(tx) ||
+    !Number.isFinite(tz) ||
+    !Number.isFinite(srcY) ||
+    !Number.isFinite(tgtY)
+  ) {
     return null
   }
-  if (!isFiniteNum(srcHeight) || !isFiniteNum(tgtHeight)) {
-    return null
+
+  const dx = tx - sx
+  const dz = tz - sz
+  const horizDist = Math.hypot(dx, dz)
+  if (horizDist < 0.05) return null
+
+  const nx = -dz / horizDist
+  const nz = dx / horizDist
+  const lateralOffset = lateralSign * Math.min(1.4, horizDist * 0.08)
+
+  const peakY =
+    Math.max(srcY, tgtY) +
+    Math.max(1.8, Math.min(13.5, horizDist * 0.24)) +
+    (arcIdx % 4) * 0.32
+  // Boost control-point Y slightly so the actual quadratic apex clears intermediate towers
+  const avgEndY = (srcY + tgtY) * 0.5
+  const controlY = avgEndY + (peakY - avgEndY) * 1.45
+
+  const start = new THREE.Vector3(sx, srcY, sz)
+  const mid = new THREE.Vector3((sx + tx) * 0.5 + nx * lateralOffset, controlY, (sz + tz) * 0.5 + nz * lateralOffset)
+  const end = new THREE.Vector3(tx, tgtY, tz)
+
+  return {
+    curve: new THREE.QuadraticBezierCurve3(start, mid, end),
+    distance: horizDist,
   }
-
-  const jitter = jitterIndex * 0.25
-  const roadY = ROAD_Y + jitter
-
-  const path = new THREE.CurvePath<THREE.Vector3>()
-
-  const p1 = new THREE.Vector3(sx, srcHeight * 0.3, sz)
-  const p2 = new THREE.Vector3(sx, roadY, sz)
-  const p3 = new THREE.Vector3(tx, roadY, sz)
-  const p4 = new THREE.Vector3(tx, roadY, tz)
-  const p5 = new THREE.Vector3(tx, tgtHeight * 0.3, tz)
-
-  const sameX = Math.abs(sx - tx) < 0.01
-  const sameZ = Math.abs(sz - tz) < 0.01
-
-  path.add(new THREE.LineCurve3(p1, p2))
-
-  if (sameX && sameZ) {
-    path.add(new THREE.LineCurve3(p2, p5))
-  } else if (sameX) {
-    path.add(new THREE.LineCurve3(p2, p4))
-    path.add(new THREE.LineCurve3(p4, p5))
-  } else if (sameZ) {
-    path.add(new THREE.LineCurve3(p2, p3))
-    path.add(new THREE.LineCurve3(p3, p5))
-  } else {
-    path.add(new THREE.LineCurve3(p2, p3))
-    path.add(new THREE.LineCurve3(p3, p4))
-    path.add(new THREE.LineCurve3(p4, p5))
-  }
-
-  return path
 }
 
-/**
- * Sample points along a curve into a flat Float32Array for tube cross-section.
- */
-function buildTubeVertices(
-  curve: THREE.CurvePath<THREE.Vector3>,
-  segments: number,
-  radius: number,
-  radialSegments: number
-): Float32Array | null {
-  const points: THREE.Vector3[] = []
-  for (let i = 0; i <= segments; i++) {
-    try {
-      const pt = curve.getPointAt(i / segments)
-      points.push(pt)
-    } catch {
-      return null
-    }
-  }
-
-  // Build tube via triangle strip around the path
-  const vertices: number[] = []
+/** Build a single merged tapered tube BufferGeometry with per-vertex `aColor` and curve `aProgress`. */
+function buildArcGeometry(arcs: ArcData[]): THREE.BufferGeometry {
+  const positions: number[] = []
+  const colors: number[] = []
+  const progress: number[] = []
   const up = new THREE.Vector3(0, 1, 0)
+  const tmpColor = new THREE.Color()
 
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[i]
-    const p1 = points[i + 1]
-    const tangent = new THREE.Vector3().subVectors(p1, p0).normalize()
-
-    // Handle degenerate tangent
-    if (tangent.lengthSq() < 0.0001) continue
-
-    const normal = new THREE.Vector3().crossVectors(tangent, up).normalize()
-    if (normal.lengthSq() < 0.0001) {
-      normal.set(1, 0, 0)
+  for (const arc of arcs) {
+    const pts: THREE.Vector3[] = []
+    for (let i = 0; i <= SEGMENTS; i++) {
+      pts.push(arc.curve.getPoint(i / SEGMENTS))
     }
-    const binormal = new THREE.Vector3().crossVectors(tangent, normal).normalize()
+    tmpColor.set(arc.color)
 
-    for (let j = 0; j < radialSegments; j++) {
-      const theta0 = (j / radialSegments) * Math.PI * 2
-      const theta1 = ((j + 1) / radialSegments) * Math.PI * 2
+    for (let i = 0; i < SEGMENTS; i++) {
+      const t0 = i / SEGMENTS
+      const t1 = (i + 1) / SEGMENTS
+      const p0 = pts[i]
+      const p1 = pts[i + 1]
+      const tangent = new THREE.Vector3().subVectors(p1, p0)
+      if (tangent.lengthSq() < 1e-8) continue
+      tangent.normalize()
 
-      const cos0 = Math.cos(theta0) * radius
-      const sin0 = Math.sin(theta0) * radius
-      const cos1 = Math.cos(theta1) * radius
-      const sin1 = Math.sin(theta1) * radius
+      const normal = new THREE.Vector3().crossVectors(tangent, up)
+      if (normal.lengthSq() < 1e-4) normal.set(1, 0, 0)
+      else normal.normalize()
+      const binormal = new THREE.Vector3().crossVectors(tangent, normal).normalize()
 
-      // Two triangles per quad
-      const a = p0.clone().addScaledVector(normal, cos0).addScaledVector(binormal, sin0)
-      const b = p0.clone().addScaledVector(normal, cos1).addScaledVector(binormal, sin1)
-      const c = p1.clone().addScaledVector(normal, cos0).addScaledVector(binormal, sin0)
-      const d = p1.clone().addScaledVector(normal, cos1).addScaledVector(binormal, sin1)
+      const r0 = BASE_RADIUS * (1.0 - 0.38 * Math.sin(t0 * Math.PI))
+      const r1 = BASE_RADIUS * (1.0 - 0.38 * Math.sin(t1 * Math.PI))
 
-      vertices.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z)
-      vertices.push(b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z)
+      for (let j = 0; j < RADIAL_SEGMENTS; j++) {
+        const th0 = (j / RADIAL_SEGMENTS) * Math.PI * 2
+        const th1 = ((j + 1) / RADIAL_SEGMENTS) * Math.PI * 2
+        const c0 = Math.cos(th0)
+        const s0 = Math.sin(th0)
+        const c1 = Math.cos(th1)
+        const s1 = Math.sin(th1)
+
+        const ax = p0.x + (normal.x * c0 + binormal.x * s0) * r0
+        const ay = p0.y + (normal.y * c0 + binormal.y * s0) * r0
+        const az = p0.z + (normal.z * c0 + binormal.z * s0) * r0
+
+        const bx = p0.x + (normal.x * c1 + binormal.x * s1) * r0
+        const by = p0.y + (normal.y * c1 + binormal.y * s1) * r0
+        const bz = p0.z + (normal.z * c1 + binormal.z * s1) * r0
+
+        const cx = p1.x + (normal.x * c0 + binormal.x * s0) * r1
+        const cy = p1.y + (normal.y * c0 + binormal.y * s0) * r1
+        const cz = p1.z + (normal.z * c0 + binormal.z * s0) * r1
+
+        const dx = p1.x + (normal.x * c1 + binormal.x * s1) * r1
+        const dy = p1.y + (normal.y * c1 + binormal.y * s1) * r1
+        const dz = p1.z + (normal.z * c1 + binormal.z * s1) * r1
+
+        positions.push(
+          ax, ay, az, cx, cy, cz, bx, by, bz,
+          bx, by, bz, cx, cy, cz, dx, dy, dz
+        )
+        progress.push(t0, t1, t0, t0, t1, t1)
+        for (let k = 0; k < 6; k++) {
+          colors.push(tmpColor.r, tmpColor.g, tmpColor.b)
+        }
+      }
     }
   }
 
-  return new Float32Array(vertices)
+  const geom = new THREE.BufferGeometry()
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
+  geom.setAttribute("aColor", new THREE.Float32BufferAttribute(colors, 3))
+  geom.setAttribute("aProgress", new THREE.Float32BufferAttribute(progress, 1))
+  return geom
 }
 
 export const DependencyPipes = memo(function DependencyPipes({ snapshot }: DependencyPipesProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const isLight = useResolvedTheme() === "light"
+  const beaconRef = useRef<THREE.InstancedMesh>(null)
 
-  const coreMeshRef = useRef<THREE.Mesh>(null)
-  const glowMeshRef = useRef<THREE.Mesh>(null)
-  const particlesRef = useRef<THREE.Points>(null)
-  const pointScratch = useMemo(() => new THREE.Vector3(), [])
-  const prevGeomRef = useRef<{ core: THREE.BufferGeometry | null; glow: THREE.BufferGeometry | null }>({ core: null, glow: null })
+  const baseY = terrainStyle !== "plain" ? ISLAND_PLAZA_Y : 0
 
   const fileMap = useMemo(() => {
     const map = new Map<string, FileData>()
@@ -168,208 +172,170 @@ export const DependencyPipes = memo(function DependencyPipes({ snapshot }: Depen
     return map
   }, [snapshot.files])
 
-  const pipes: PipeData[] = useMemo(() => {
+  const arcs: ArcData[] = useMemo(() => {
     if (!selectedFile) return []
     const src = fileMap.get(selectedFile)
     if (!src) return []
 
-    const result: PipeData[] = []
+    const outgoingColor = isLight ? "#e11d48" : "#fb7185"
+    const incomingColor = isLight ? "#0284c7" : "#38bdf8"
+
+    const importSet = new Set(src.imports)
+    const importedBySet = new Set(src.importedBy)
+    const result: ArcData[] = []
     const seen = new Set<string>()
-    const srcHeight = getBuildingHeight(src)
-    let jitterIdx = 0
+    const srcY = baseY + getBuildingHeight(src) + 0.12
+    let idx = 0
 
     for (const imp of src.imports) {
-      if (result.length >= MAX_PIPES) break
+      if (result.length >= MAX_ARCS) break
       if (seen.has(`out-${imp}`)) continue
       seen.add(`out-${imp}`)
       const target = fileMap.get(imp)
       if (!target) continue
 
-      const tgtHeight = getBuildingHeight(target)
-      const curve = buildRoadCurve(src, target, srcHeight, tgtHeight, jitterIdx++)
-      if (!curve) continue
-      const distance = Math.sqrt(
-        (src.position.x - target.position.x) ** 2 +
-        (src.position.z - target.position.z) ** 2
-      )
-      result.push({ key: `out-${imp}`, color: OUTGOING_COLOR, curve, distance })
+      const tgtY = baseY + getBuildingHeight(target) + 0.12
+      const isBidi = importedBySet.has(imp)
+      const built = buildSkyArc(src, target, srcY, tgtY, idx++, isBidi ? 1 : 0)
+      if (!built) continue
+      result.push({
+        key: `out-${imp}`,
+        color: outgoingColor,
+        curve: built.curve,
+        distance: built.distance,
+        targetX: target.position.x,
+        targetY: baseY + getBuildingHeight(target) + 0.05,
+        targetZ: target.position.z,
+      })
     }
 
     for (const dep of src.importedBy) {
-      if (result.length >= MAX_PIPES) break
+      if (result.length >= MAX_ARCS) break
       if (seen.has(`in-${dep}`)) continue
       seen.add(`in-${dep}`)
       const source = fileMap.get(dep)
       if (!source) continue
 
-      const depHeight = getBuildingHeight(source)
-      const curve = buildRoadCurve(source, src, depHeight, srcHeight, jitterIdx++)
-      if (!curve) continue
-      const distance = Math.sqrt(
-        (src.position.x - source.position.x) ** 2 +
-        (src.position.z - source.position.z) ** 2
-      )
-      result.push({ key: `in-${dep}`, color: INCOMING_COLOR, curve, distance })
+      const depY = baseY + getBuildingHeight(source) + 0.12
+      const isBidi = importSet.has(dep)
+      const built = buildSkyArc(source, src, depY, srcY, idx++, isBidi ? -1 : 0)
+      if (!built) continue
+      result.push({
+        key: `in-${dep}`,
+        color: incomingColor,
+        curve: built.curve,
+        distance: built.distance,
+        targetX: source.position.x,
+        targetY: baseY + getBuildingHeight(source) + 0.05,
+        targetZ: source.position.z,
+      })
     }
 
     result.sort((a, b) => a.distance - b.distance)
     return result
-  }, [selectedFile, fileMap])
+  }, [selectedFile, fileMap, baseY, isLight])
 
-  // Build merged tube geometries for all pipes
+  const arcGeometry = useMemo(() => {
+    if (arcs.length === 0) return null
+    return buildArcGeometry(arcs)
+  }, [arcs])
+
+  useEffect(() => () => arcGeometry?.dispose(), [arcGeometry])
+
+  const arcMaterial = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uTime: { value: 0 },
+          uIsLight: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aProgress;
+          varying vec3 vColor;
+          varying float vProgress;
+          void main() {
+            vColor = aColor;
+            vProgress = aProgress;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uIsLight;
+          varying vec3 vColor;
+          varying float vProgress;
+          void main() {
+            float endFade = smoothstep(0.0, 0.06, vProgress) * smoothstep(1.0, 0.94, vProgress);
+            float baseAlpha = mix(0.24, 0.34, uIsLight);
+            float phase = fract(vProgress * 2.0 - uTime * 0.55);
+            float comet = pow(max(smoothstep(0.55, 0.98, phase), 0.0), 2.4) * smoothstep(1.0, 0.98, phase);
+            float alpha = clamp(baseAlpha + comet * 0.85, 0.0, 0.96) * endFade;
+            if (alpha < 0.004) discard;
+            vec3 col = mix(vColor, vec3(1.0), comet * 0.72);
+            gl_FragColor = vec4(col, alpha);
+            #include <colorspace_fragment>
+          }
+        `,
+      }),
+    []
+  )
+
+  useEffect(() => () => arcMaterial.dispose(), [arcMaterial])
+
   useEffect(() => {
-    if (pipes.length === 0) {
-      // Clear previous geometries
-      if (coreMeshRef.current) {
-        if (prevGeomRef.current.core) prevGeomRef.current.core.dispose()
-        coreMeshRef.current.geometry = new THREE.BufferGeometry()
-        prevGeomRef.current.core = coreMeshRef.current.geometry
-      }
-      if (glowMeshRef.current) {
-        if (prevGeomRef.current.glow) prevGeomRef.current.glow.dispose()
-        glowMeshRef.current.geometry = new THREE.BufferGeometry()
-        prevGeomRef.current.glow = glowMeshRef.current.geometry
-      }
-      return
+    arcMaterial.uniforms.uIsLight.value = isLight ? 1 : 0
+    const nextBlending = isLight ? THREE.NormalBlending : THREE.AdditiveBlending
+    if (arcMaterial.blending !== nextBlending) {
+      arcMaterial.blending = nextBlending
+      arcMaterial.needsUpdate = true
     }
+  }, [arcMaterial, isLight])
 
-    const allCoreVerts: number[] = []
-    const allCoreColors: number[] = []
-    const allGlowVerts: number[] = []
-    const allGlowColors: number[] = []
+  useLayoutEffect(() => {
+    const mesh = beaconRef.current
+    if (!mesh || arcs.length === 0) return
+    const dummy = new THREE.Object3D()
+    const c = new THREE.Color()
+    arcs.forEach((arc, i) => {
+      dummy.position.set(arc.targetX, arc.targetY, arc.targetZ)
+      dummy.rotation.set(-Math.PI / 2, 0, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+      mesh.setColorAt(i, c.set(arc.color))
+    })
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+  }, [arcs])
 
-    for (const pipe of pipes) {
-      const coreVerts = buildTubeVertices(pipe.curve, 20, CORE_RADIUS, 5)
-      const glowVerts = buildTubeVertices(pipe.curve, 20, GLOW_RADIUS, 5)
-      if (!coreVerts || !glowVerts) continue
-
-      const color = new THREE.Color(pipe.color)
-      const vertCountCore = coreVerts.length / 3
-      for (let v = 0; v < vertCountCore; v++) {
-        allCoreVerts.push(coreVerts[v * 3], coreVerts[v * 3 + 1], coreVerts[v * 3 + 2])
-        allCoreColors.push(color.r, color.g, color.b)
-      }
-
-      const vertCountGlow = glowVerts.length / 3
-      for (let v = 0; v < vertCountGlow; v++) {
-        allGlowVerts.push(glowVerts[v * 3], glowVerts[v * 3 + 1], glowVerts[v * 3 + 2])
-        allGlowColors.push(color.r, color.g, color.b)
-      }
-    }
-
-    // Core geometry
-    if (coreMeshRef.current) {
-      const geom = new THREE.BufferGeometry()
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(allCoreVerts, 3))
-      geom.setAttribute("color", new THREE.Float32BufferAttribute(allCoreColors, 3))
-      if (prevGeomRef.current.core) prevGeomRef.current.core.dispose()
-      coreMeshRef.current.geometry = geom
-      prevGeomRef.current.core = geom
-    }
-
-    // Glow geometry
-    if (glowMeshRef.current) {
-      const geom = new THREE.BufferGeometry()
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(allGlowVerts, 3))
-      geom.setAttribute("color", new THREE.Float32BufferAttribute(allGlowColors, 3))
-      if (prevGeomRef.current.glow) prevGeomRef.current.glow.dispose()
-      glowMeshRef.current.geometry = geom
-      prevGeomRef.current.glow = geom
-    }
-
-    return () => {
-      if (prevGeomRef.current.core) { prevGeomRef.current.core.dispose(); prevGeomRef.current.core = null }
-      if (prevGeomRef.current.glow) { prevGeomRef.current.glow.dispose(); prevGeomRef.current.glow = null }
-    }
-  }, [pipes])
-
-  // Build particle positions + colors for flow animation
-  const particleData = useMemo(() => {
-    if (pipes.length === 0) return null
-    const totalParticles = pipes.length * PARTICLES_PER_PIPE
-    const positions = new Float32Array(totalParticles * 3)
-    const colors = new Float32Array(totalParticles * 3)
-    const offsets = new Float32Array(totalParticles) // per-particle offset
-
-    let idx = 0
-    for (let pi = 0; pi < pipes.length; pi++) {
-      const color = new THREE.Color(pipes[pi].color)
-      for (let p = 0; p < PARTICLES_PER_PIPE; p++) {
-        offsets[idx] = p / PARTICLES_PER_PIPE
-        colors[idx * 3] = color.r
-        colors[idx * 3 + 1] = color.g
-        colors[idx * 3 + 2] = color.b
-        idx++
-      }
-    }
-
-    return { positions, colors, offsets, count: totalParticles }
-  }, [pipes])
-
-  // Animate particles along their curves
   useFrame(({ clock }) => {
-    if (!particlesRef.current || !particleData || pipes.length === 0) return
-    const t = clock.elapsedTime
-    const posAttr = particlesRef.current.geometry.getAttribute("position") as THREE.BufferAttribute
-    if (!posAttr) return
-
-    let idx = 0
-    for (let pi = 0; pi < pipes.length; pi++) {
-      const curve = pipes[pi].curve
-      for (let p = 0; p < PARTICLES_PER_PIPE; p++) {
-        const param = ((t / TRAVERSE_SPEED) + particleData.offsets[idx]) % 1
-        try {
-          const point = curve.getPointAt(param, pointScratch)
-          posAttr.setXYZ(idx, point.x, point.y, point.z)
-        } catch {
-          posAttr.setXYZ(idx, 0, -1000, 0)
-        }
-        idx++
-      }
-    }
-    posAttr.needsUpdate = true
+    if (arcs.length === 0) return
+    arcMaterial.uniforms.uTime.value = clock.elapsedTime
   })
 
-  if (pipes.length === 0) return null
+  if (arcs.length === 0 || !arcGeometry) return null
 
   return (
     <group>
-      {/* Merged core tubes */}
-      <mesh ref={coreMeshRef}>
-        <bufferGeometry />
-        <meshBasicMaterial vertexColors transparent opacity={CORE_OPACITY} />
-      </mesh>
+      {/* Single-draw-call soaring rooftop Sky-Arcs with animated directional light comets */}
+      <mesh geometry={arcGeometry} material={arcMaterial} renderOrder={3} frustumCulled={false} />
 
-      {/* Merged glow tubes */}
-      <mesh ref={glowMeshRef}>
-        <bufferGeometry />
-        <meshBasicMaterial vertexColors transparent opacity={GLOW_OPACITY} depthWrite={false} />
-      </mesh>
-
-      {/* Flow particles as single Points */}
-      {/* Keyed by the selection: a fresh geometry (bounds, GPU buffers) per pipe set, the old one disposed on unmount */}
-      {particleData && (
-        <points ref={particlesRef} key={selectedFile ?? ""} frustumCulled={false}>
-          <bufferGeometry>
-            <bufferAttribute
-              attach="attributes-position"
-              args={[particleData.positions, 3]}
-            />
-            <bufferAttribute
-              attach="attributes-color"
-              args={[particleData.colors, 3]}
-            />
-          </bufferGeometry>
-          <pointsMaterial
-            vertexColors
-            size={0.3}
-            transparent
-            opacity={0.85}
-            sizeAttenuation
-            depthWrite={false}
-          />
-        </points>
-      )}
+      {/* Crisp rooftop target beacons on connected neighbor buildings */}
+      <instancedMesh
+        ref={beaconRef}
+        key={selectedFile ?? ""}
+        args={[undefined, undefined, arcs.length]}
+        renderOrder={3}
+        frustumCulled={false}
+      >
+        <ringGeometry args={[0.22, 0.36, 24]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.85} depthWrite={false} side={THREE.DoubleSide} />
+      </instancedMesh>
     </group>
   )
 })

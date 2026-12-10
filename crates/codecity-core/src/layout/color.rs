@@ -6,12 +6,15 @@
 
 use super::LayoutMode;
 
-/// District colours (Tailwind 400 range): twelve separate hues, warm and cool
-/// alternating so neighbouring districts never share a colour family. The frontend
-/// remaps snapshots made with the old neon palette (src/lib/district-colors.ts).
-const DISTRICT_COLORS: [&str; 12] = [
-    "#38bdf8", "#fb923c", "#34d399", "#f472b6", "#facc15", "#818cf8", "#f87171", "#2dd4bf",
-    "#a3e635", "#c084fc", "#f59e0b", "#94a3b8",
+/// Expanded 48-color 3-tier alternating-hue palette (keep in sync with
+/// src/lib/district-colors.ts DISTRICT_COLORS).
+const DISTRICT_COLORS: [&str; 48] = [
+    "#0ea5e9", "#f97316", "#10b981", "#ec4899", "#eab308", "#6366f1", "#ef4444", "#14b8a6",
+    "#84cc16", "#a855f7", "#f59e0b", "#2563eb", "#e11d48", "#22c55e", "#d946ef", "#06b6d4",
+    "#1d4ed8", "#c2410c", "#047857", "#be185d", "#a16207", "#4338ca", "#b91c1c", "#0f766e",
+    "#4d7c0f", "#7e22ce", "#b45309", "#0369a1", "#9f1239", "#15803d", "#a21caf", "#0e7490",
+    "#7dd3fc", "#fdba74", "#6ee7b7", "#f9a8d4", "#fde047", "#a5b4fc", "#fca5a5", "#5eead4",
+    "#bef264", "#d8b4fe", "#fcd34d", "#93c5fd", "#fda4af", "#86efac", "#f0abfc", "#67e8f9",
 ];
 
 const EXTENSION_COLORS: &[(&str, &str)] = &[

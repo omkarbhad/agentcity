@@ -1,6 +1,6 @@
 import type { FileData } from "@/lib/types/city"
 
-const MIN_BUILDING_HEIGHT = 0.3
+const MIN_BUILDING_HEIGHT = 0.72
 const MAX_BUILDING_HEIGHT = 30
 const HEIGHT_EXPONENT = 0.7
 const HEIGHT_DIVISOR = 11.6

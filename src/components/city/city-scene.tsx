@@ -12,10 +12,16 @@ import { InstancedBuildings, type BuildingLoadProgress } from "./instanced-build
 import { DependencyPipes } from "./dependency-pipes"
 import { CameraController } from "./camera-controller"
 import { SelectionMarker } from "./selection-marker"
-import { BuildingLabels } from "./building-labels"
+import {
+  BuildingLabelsProjector,
+  CityLabelsOverlay,
+  type LabelProjectionFrame,
+} from "./building-labels"
 import { NightSky, StreetLights } from "./city-atmosphere"
 import { SceneEnvironment } from "./scene-environment"
 import { useSceneLook } from "@/lib/theme"
+import { useSettings } from "@/lib/settings"
+import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
 import { useCityStore } from "./use-city-store"
 import { AgentWorkers } from "./agent-workers"
 import { useAgentActivity } from "./use-agent-activity"
@@ -113,13 +119,20 @@ function ContextLossHandler({ onLost }: { onLost: () => void }) {
 }
 
 /** Canvas-only scene — zustand store is global, no provider needed. */
-export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
+export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
   const look = useSceneLook()
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const islandLayout = useSettings((s) => s.islandLayout)
+  const snapshot = useMemo(
+    () => (terrainStyle !== "plain" ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
+    [rawSnapshot, terrainStyle, islandLayout]
+  )
   // Read here, outside the canvas: react-query's context does not reach inside it
   const agentMode = useCityStore((s) => s.agentMode)
   const agents = useAgentActivity()
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
+  const [labelFrame, setLabelFrame] = useState<LabelProjectionFrame>({ districts: [], files: [] })
   const [canvasKey, setCanvasKey] = useState(0)
   // Cap resolution at 1.5x for crisp Retina rendering without 4x fragment shader cost.
   const [dpr, setDpr] = useState<number | [number, number]>([1, 1.5])
@@ -172,7 +185,7 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
   const farPlane = Math.max(5000, cityMetrics.spread * 5)
 
   return (
-    <div ref={containerRef} style={{ width: "100%", height: "100%" }}>
+    <div ref={containerRef} className="relative" style={{ width: "100%", height: "100%" }}>
     <Canvas
       key={canvasKey}
       gl={{
@@ -199,12 +212,12 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
         <SceneEnvironment intensity={look.envIntensity} />
         <ClickCatcher />
 
-        <DistrictGround districts={groundDistricts} />
+        <DistrictGround districts={groundDistricts} files={snapshot.files} />
 
         <InstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
         {showSecondaryDetails && (
           <>
-            <BuildingLabels snapshot={snapshot} cityBounds={cityBounds} />
+            <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} onUpdate={setLabelFrame} />
             <SelectionMarker snapshot={snapshot} />
             <DependencyPipes snapshot={snapshot} />
             {agentMode && <AgentWorkers snapshot={snapshot} sessions={agents.sessions} uncommitted={agents.uncommitted} />}
@@ -213,13 +226,14 @@ export function CitySceneCanvas({ snapshot, onBuildingLoadProgress, paused = fal
         <CameraController snapshot={snapshot} cityBounds={cityBounds} />
         <CameraFarPlane far={farPlane} />
 
-        {/* Night atmosphere */}
+        {/* Sky atmosphere; dotted street lamps stay on Infinite plain mode only */}
         <NightSky centerX={cityBounds.centerX} centerZ={cityBounds.centerZ} radius={farPlane * 0.8} />
-        <StreetLights districts={snapshot.districts} />
+        {terrainStyle === "plain" && <StreetLights districts={snapshot.districts} />}
       </Suspense>
 
       <fogExp2 attach="fog" args={[look.fog, cityMetrics.fogDensity * look.fogScale]} />
     </Canvas>
+    {showSecondaryDetails && <CityLabelsOverlay frame={labelFrame} />}
     </div>
   )
 }

@@ -8,6 +8,8 @@ import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
 import { useCityStore } from "./use-city-store"
 import { useSceneLook } from "@/lib/theme"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { ISLAND_PLAZA_Y } from "./district-ground"
 import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
 
 /**
@@ -21,6 +23,8 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
   const selectedFile = useCityStore((s) => s.selectedFile)
   const spotRef = useRef<THREE.PointLight>(null)
   const look = useSceneLook()
+  const isLight = useResolvedTheme() === "light"
+  const baseY = useSettings((s) => s.terrainStyle) !== "plain" ? ISLAND_PLAZA_Y : 0
   const invalidate = useThree((s) => s.invalidate)
 
   const fileData = useMemo(() => {
@@ -32,7 +36,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
   const { shadowSize, center, lightDistance } = useMemo(() => {
     const bounds = cityBounds ?? (snapshot ? getCityBounds(snapshot.files) : null)
     const spread = Math.max(bounds?.spread ?? 80, 80)
-    const shadowSize = Math.min(320, spread * 0.6)
+    const shadowSize = Math.min(340, spread * 0.68)
     const tallest = snapshot ? snapshot.files.reduce((m, f) => Math.max(m, getBuildingHeight(f)), 0) : 40
     return {
       shadowSize,
@@ -59,9 +63,15 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
     if (!spotRef.current) return
     if (fileData) {
       const t = clock.elapsedTime
-      // Above the selected roof; intensity is candela with inverse-square falloff
-      spotRef.current.position.set(fileData.position.x, getBuildingHeight(fileData) + 6, fileData.position.z)
-      spotRef.current.intensity = 420 + Math.sin(t * 2) * 80
+      const h = getBuildingHeight(fileData)
+      // Focused spotlight pool hovering cleanly above the selected rooftop
+      spotRef.current.position.set(
+        fileData.position.x,
+        baseY + h + Math.min(4.5, Math.max(2.0, h * 0.3)),
+        fileData.position.z
+      )
+      const baseIntensity = isLight ? 75 : 150
+      spotRef.current.intensity = baseIntensity + Math.sin(t * 2.0) * 18
     } else {
       spotRef.current.intensity = 0
     }
@@ -89,7 +99,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
         shadow-camera-far={lightDistance * 2}
         shadow-bias={-0.0002}
         shadow-normalBias={0.02}
-        shadow-radius={3}
+        shadow-radius={2.5}
       />
 
       {/* Cool fill from the opposite side */}
@@ -101,9 +111,9 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
       {/* Selection spotlight */}
       <pointLight
         ref={spotRef}
-        color="#aaccff"
+        color={isLight ? "#fff6e5" : "#d8ecff"}
         intensity={0}
-        distance={40}
+        distance={16}
         decay={2}
       />
     </>

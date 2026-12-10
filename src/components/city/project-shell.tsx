@@ -21,6 +21,7 @@ import {
   PanelLeftIcon,
   PaletteIcon,
   RobotIcon,
+  GlobeIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
@@ -36,17 +37,24 @@ import { Button } from "@/components/base/buttons/button"
 import { Kbd } from "@/components/base/kbd/kbd"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
+import {
+  ISLAND_LAYOUTS,
+  TERRAIN_STYLES,
+  useSettings,
+  type IslandLayout,
+  type TerrainStyle,
+} from "@/lib/settings"
 import { useEditorStore } from "./use-editor-store"
 import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
 import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
-import { SettingsPanel } from "./settings-panel"
+import { SettingsPanel, type SettingsTab } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
-import { LogoMark } from "@/components/logo"
+import { AssistantMascot, LogoMark } from "@/components/logo"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -267,6 +275,99 @@ function ToolbarMenu<K extends string>({
   )
 }
 
+function TerrainToolbarMenu() {
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const setTerrainStyle = useSettings((s) => s.setTerrainStyle)
+  const islandLayout = useSettings((s) => s.islandLayout)
+  const setIslandLayout = useSettings((s) => s.setIslandLayout)
+  const showTrees = useSettings((s) => s.showTrees)
+  const setShowTrees = useSettings((s) => s.setShowTrees)
+  const current = TERRAIN_STYLES.find((t) => t.key === terrainStyle) ?? TERRAIN_STYLES[0]
+  const buttonLabel =
+    terrainStyle !== "plain" && islandLayout === "archipelago"
+      ? `${current.label} · Islands`
+      : current.label
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <Button
+          variant="quiet"
+          size="xs"
+          leadingIcon={GlobeIcon}
+          trailingIcon={ChevronDownIcon}
+          aria-label={`Terrain: ${buttonLabel}`}
+          title="City terrain & island layout"
+          className="h-7 rounded-lg px-2 data-[state=open]:bg-(--bg-on) data-[state=open]:text-(--cream)"
+        >
+          <span className="hidden @[520px]:inline">{buttonLabel}</span>
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="center" sideOffset={8} className={menuContent}>
+          <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">
+            City terrain
+          </DropdownMenu.Label>
+          <DropdownMenu.RadioGroup value={terrainStyle} onValueChange={(v) => setTerrainStyle(v as TerrainStyle)}>
+            {TERRAIN_STYLES.map((t) => (
+              <DropdownMenu.RadioItem key={t.key} value={t.key} className={menuItem}>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[13px] font-medium text-(--cream)">{t.label}</span>
+                  <span className="truncate text-[11.5px] text-(--muted)">{t.hint}</span>
+                </span>
+                <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
+                  <DropdownMenu.ItemIndicator>
+                    <AppIcon icon={CheckIcon} className="size-3.5" />
+                  </DropdownMenu.ItemIndicator>
+                </span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+          {terrainStyle !== "plain" && (
+            <>
+              <DropdownMenu.Separator className="my-1 h-px bg-(--border-light)" />
+              <DropdownMenu.Label className="px-2 pb-1 pt-1 text-[11px] font-medium text-(--muted)">
+                Island layout
+              </DropdownMenu.Label>
+              <DropdownMenu.RadioGroup value={islandLayout} onValueChange={(v) => setIslandLayout(v as IslandLayout)}>
+                {ISLAND_LAYOUTS.map((l) => (
+                  <DropdownMenu.RadioItem key={l.key} value={l.key} className={menuItem}>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="text-[13px] font-medium text-(--cream)">{l.label}</span>
+                      <span className="truncate text-[11.5px] text-(--muted)">{l.hint}</span>
+                    </span>
+                    <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
+                      <DropdownMenu.ItemIndicator>
+                        <AppIcon icon={CheckIcon} className="size-3.5" />
+                      </DropdownMenu.ItemIndicator>
+                    </span>
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+              <DropdownMenu.Separator className="my-1 h-px bg-(--border-light)" />
+              <DropdownMenu.CheckboxItem
+                checked={showTrees}
+                onCheckedChange={(checked) => setShowTrees(checked === true)}
+                className={menuItem}
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-[13px] font-medium text-(--cream)">Trees &amp; parks</span>
+                  <span className="truncate text-[11.5px] text-(--muted)">Pocket parks, street trees &amp; coastal pines</span>
+                </span>
+                <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
+                  <DropdownMenu.ItemIndicator>
+                    <AppIcon icon={CheckIcon} className="size-3.5" />
+                  </DropdownMenu.ItemIndicator>
+                </span>
+              </DropdownMenu.CheckboxItem>
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
 function CanvasToolbar() {
   const visualizationMode = useCityStore((s) => s.visualizationMode)
   const setMode = useCityStore((s) => s.setMode)
@@ -299,6 +400,7 @@ function CanvasToolbar() {
         <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
         <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
         <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
+        {viewDimension === "3d" && <TerrainToolbarMenu />}
       </div>
     </div>
   )
@@ -321,8 +423,27 @@ export function ProjectShell({
   const router = useRouter()
   const reserveLights = useReserveTrafficLights()
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  useEffect(() => {
+    const openSidebar = () => setSidebarOpen(true)
+    window.addEventListener("codecity:reveal-folder", openSidebar)
+    window.addEventListener("codecity:reveal-file", openSidebar)
+    return () => {
+      window.removeEventListener("codecity:reveal-folder", openSidebar)
+      window.removeEventListener("codecity:reveal-file", openSidebar)
+    }
+  }, [])
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance")
+  useEffect(() => {
+    const onOpenSettings = (event: Event) => {
+      const tab = (event as CustomEvent<SettingsTab | undefined>).detail
+      setSettingsTab(tab === "appearance" || tab === "explorer" || tab === "ai" ? tab : "appearance")
+      setSettingsOpen(true)
+    }
+    window.addEventListener("codecity:open-settings", onOpenSettings)
+    return () => window.removeEventListener("codecity:open-settings", onOpenSettings)
+  }, [])
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(250)
   const [secondaryWidth, setSecondaryWidth] = useState(280)
@@ -492,15 +613,19 @@ export function ProjectShell({
       <FileDialogs />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
 
-      {/* Settings Dialog (opened from bottom-left Settings button or ⌘,) */}
-      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="max-w-[420px] p-0">
-          <DialogHeader className="border-b border-(--border-pixel) px-4 py-3">
-            <DialogTitle className="text-[14px] font-medium">Settings</DialogTitle>
+      {/* BoardUI Settings Modal (opened from bottom-left Settings button, Cody, or ⌘,) */}
+      <Dialog
+        open={settingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open)
+          if (!open) setSettingsTab("appearance")
+        }}
+      >
+        <DialogContent className="max-w-[660px] overflow-hidden p-0">
+          <DialogHeader className="border-b border-separator-border px-4 py-3">
+            <DialogTitle className="text-[14px] font-semibold text-text-primary">Settings</DialogTitle>
           </DialogHeader>
-          <div className="max-h-[70vh] overflow-y-auto p-1">
-            <SettingsPanel />
-          </div>
+          <SettingsPanel initialTab={settingsTab} />
         </DialogContent>
       </Dialog>
 
@@ -609,7 +734,6 @@ export function ProjectShell({
           <Button
             variant="quiet"
             size="xs"
-            leadingIcon={RobotIcon}
             onClick={() => {
               setAssistantOpen((v) => {
                 const next = !v
@@ -618,14 +742,15 @@ export function ProjectShell({
               })
             }}
             aria-pressed={assistantOpen}
-            title="Atlas · CodeCity Assistant (⌘J)"
-            aria-label="Atlas Assistant"
+            title="Cody · Agentcity Assistant (⌘J)"
+            aria-label="Cody Assistant"
             className={cx(
-              "h-6 rounded-full px-2 text-[12px] font-medium",
+              "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
               assistantOpen && "bg-primary/12 text-(--cream) hover:bg-primary/16"
             )}
           >
-            <span className="hidden sm:inline">Atlas</span>
+            <AssistantMascot className="size-3.5 rounded-[4px]" />
+            <span className="hidden sm:inline">Cody</span>
           </Button>
           {canScan && (
             <Button
@@ -698,6 +823,7 @@ export function ProjectShell({
                 <AssistantPanel
                   projectId={projectId}
                   projectName={projectName}
+                  filePaths={snapshot.files.map((f) => f.path)}
                   expanded
                   onToggleExpand={() => setAssistantExpanded(false)}
                   onClose={() => {
@@ -719,6 +845,7 @@ export function ProjectShell({
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
+                filePaths={snapshot.files.map((f) => f.path)}
                 expanded={false}
                 onToggleExpand={() => setAssistantExpanded(true)}
                 onClose={() => setAssistantOpen(false)}
@@ -751,6 +878,10 @@ export function ProjectShell({
         workspaceName={projectName}
         recentPaths={recentSearchPaths}
         onSelectFile={handleSearchSelect}
+        onSelectFolder={(relPath) => {
+          setSidebarOpen(true)
+          window.dispatchEvent(new CustomEvent("codecity:reveal-folder", { detail: relPath }))
+        }}
       />
     </div>
   )

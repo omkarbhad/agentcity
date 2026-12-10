@@ -1,18 +1,26 @@
 "use client"
 
-import { memo, useMemo, useEffect } from "react"
+import { memo, useMemo, useEffect, useRef } from "react"
 import * as THREE from "three"
-import type { DistrictData, SubDistrictData } from "@/lib/types/city"
+import type { DistrictData, FileData, SubDistrictData } from "@/lib/types/city"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { getInternalFolderKey } from "@/lib/district-colors"
+import { getBuildingWidth } from "@/lib/visualization/building-dimensions"
+import {
+  buildLoftedGeometry,
+  buildRoundedHullContour,
+  scaleContour,
+  type Point2D,
+} from "@/lib/visualization/island-geometry"
+
+export const ISLAND_PLAZA_Y = 0.1
 
 const MAX_SUBDIST_DEPTH = 3
-/** The district outline sits a little outside its outermost buildings. */
-const BLOCK_MARGIN = 0.2
-/** Lines float just above the asphalt: any closer and they flicker at overview distances. */
-const LINE_Y = 0.03
+const BLOCK_MARGIN = 0.28
+const LINE_Y = 0.035
 
-/** Level 0 is the district outline; level n+1 is sub-folders nested n deep, fainter and a hair higher. */
 const LEVELS = Array.from({ length: MAX_SUBDIST_DEPTH + 1 }, (_, level) => ({
-  opacity: level === 0 ? 0.6 : Math.max(0.14, 0.32 - (level - 1) * 0.07),
+  opacity: level === 0 ? 0.65 : Math.max(0.14, 0.3 - (level - 1) * 0.07),
   y: LINE_Y + level * 0.01 + 0.01,
 }))
 
@@ -32,13 +40,795 @@ function pushRect(positions: number[], colors: number[], b: Bounds, y: number, c
   for (let i = 0; i < 8; i++) colors.push(color.r, color.g, color.b)
 }
 
+function seeded(n: number): number {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123
+  return s - Math.floor(s)
+}
+
+/** Merge multiple non-indexed BufferGeometries (with position + normal) into 1 draw call. */
+function mergeGeometries(parts: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  let totalFloats = 0
+  for (const g of parts) {
+    const pos = g.getAttribute("position")
+    if (pos) totalFloats += pos.count * 3
+  }
+  if (totalFloats === 0) return null
+
+  const positions = new Float32Array(totalFloats)
+  const normals = new Float32Array(totalFloats)
+  let offset = 0
+  for (const g of parts) {
+    const pos = g.getAttribute("position")
+    const norm = g.getAttribute("normal")
+    if (!pos || !norm) continue
+    positions.set(pos.array as Float32Array, offset)
+    normals.set(norm.array as Float32Array, offset)
+    offset += pos.count * 3
+  }
+  const merged = new THREE.BufferGeometry()
+  merged.setAttribute("position", new THREE.BufferAttribute(positions, 3))
+  merged.setAttribute("normal", new THREE.BufferAttribute(normals, 3))
+  return merged
+}
+
+interface RoadSegment {
+  mx: number
+  mz: number
+  length: number
+  angle: number
+}
+
+interface TreePlacement {
+  x: number
+  z: number
+  r: number
+  h: number
+  ry: number
+  aspect: number
+  shade: number
+  species: 0 | 1
+}
+
+interface ShrubPlacement {
+  x: number
+  z: number
+  r: number
+  h: number
+  ry: number
+  shade: number
+}
+
+interface ParkPocket {
+  x: number
+  z: number
+  rx: number
+  rz: number
+  ry: number
+}
+
+function distToSeg(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const abx = bx - ax
+  const abz = bz - az
+  const len2 = abx * abx + abz * abz
+  const t = len2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * abx + (pz - az) * abz) / len2)) : 0
+  return Math.hypot(px - (ax + abx * t), pz - (az + abz * t))
+}
+
+function usePlazaMaterial() {
+  const isLight = useResolvedTheme() === "light"
+
+  const material = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.05 })
+    const uniforms = {
+      uGrainCol: { value: new THREE.Color() },
+    }
+    m.userData.plaza = uniforms
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms)
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vPlazaXZ;\nvarying vec3 vPlazaNormal;")
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvPlazaXZ = (modelMatrix * vec4(transformed, 1.0)).xz;\nvPlazaNormal = normalize(mat3(modelMatrix) * objectNormal);"
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+varying vec2 vPlazaXZ;
+varying vec3 vPlazaNormal;
+uniform vec3 uGrainCol;
+float ccPlHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float ccPlNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ccPlHash(i), ccPlHash(i + vec2(1.0, 0.0)), f.x),
+             mix(ccPlHash(i + vec2(0.0, 1.0)), ccPlHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float ccPlFbm(vec2 p) {
+  const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float v = 0.56 * ccPlNoise(p);
+  p = rot * p * 2.05 + vec2(4.7, 9.1);
+  v += 0.30 * ccPlNoise(p);
+  p = rot * p * 2.15 + vec2(11.3, 2.4);
+  v += 0.14 * ccPlNoise(p);
+  return v;
+}`
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+float plGrain = ccPlFbm(vPlazaXZ * 0.48);
+diffuseColor.rgb = mix(diffuseColor.rgb, uGrainCol, (plGrain - 0.5) * 0.44);
+
+// Staggered running-bond stone pavers fading cleanly before Nyquist limit at far distance
+float isTop = smoothstep(0.82, 0.96, vPlazaNormal.y);
+vec2 pUv = vPlazaXZ * 1.45;
+float rowId = floor(pUv.y);
+pUv.x += mod(rowId, 2.0) * 0.5;
+vec2 pId = floor(pUv);
+vec2 pFr = fract(pUv);
+vec2 pFw = max(fwidth(pUv), vec2(1e-4));
+float farFade = 1.0 - smoothstep(0.14, 0.36, max(pFw.x, pFw.y));
+float slabTone = (ccPlHash(pId) - 0.5) * 0.09 * farFade * isTop;
+float lineX = smoothstep(0.0, pFw.x * 1.5, pFr.x) * smoothstep(1.0, 1.0 - pFw.x * 1.5, pFr.x);
+float lineY = smoothstep(0.0, pFw.y * 1.5, pFr.y) * smoothstep(1.0, 1.0 - pFw.y * 1.5, pFr.y);
+float joint = (1.0 - lineX * lineY) * 0.14 * farFade * isTop;
+diffuseColor.rgb *= (1.0 + slabTone - joint);
+
+float isSide = 1.0 - smoothstep(0.75, 0.92, vPlazaNormal.y);
+diffuseColor.rgb *= mix(1.0, 0.72, isSide);`
+        )
+    }
+    m.customProgramCacheKey = () => "codecity-plaza-stone-v3"
+    return m
+  }, [])
+
+  useEffect(() => () => material.dispose(), [material])
+
+  useEffect(() => {
+    material.color.set(isLight ? "#e8e4dc" : "#2b3549")
+    material.userData.plaza.uGrainCol.value.set(isLight ? "#d1cabf" : "#1f2839")
+  }, [material, isLight])
+
+  return material
+}
+
+function useParkLawnMaterial() {
+  const isLight = useResolvedTheme() === "light"
+
+  const material = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.02 })
+    const uniforms = {
+      uTuftCol: { value: new THREE.Color() },
+    }
+    m.userData.lawn = uniforms
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms)
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vLawnWorldXZ;\nvarying vec2 vLawnLocalXZ;")
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+vLawnLocalXZ = transformed.xz;
+#ifdef USE_INSTANCING
+  vLawnWorldXZ = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xz;
+#else
+  vLawnWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;
+#endif`
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+varying vec2 vLawnWorldXZ;
+varying vec2 vLawnLocalXZ;
+uniform vec3 uTuftCol;
+float ccPkHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float ccPkNoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ccPkHash(i), ccPkHash(i + vec2(1.0, 0.0)), f.x),
+             mix(ccPkHash(i + vec2(0.0, 1.0)), ccPkHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float ccPkFbm(vec2 p) {
+  const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+  float v = 0.58 * ccPkNoise(p);
+  p = rot * p * 2.07 + vec2(3.1, 7.4);
+  v += 0.28 * ccPkNoise(p);
+  p = rot * p * 2.13 + vec2(9.2, 1.8);
+  v += 0.14 * ccPkNoise(p);
+  return v;
+}`
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+float meadow = ccPkFbm(vLawnWorldXZ * 1.45);
+diffuseColor.rgb = mix(diffuseColor.rgb, uTuftCol, (meadow - 0.45) * 0.55);
+float edgeShade = 1.0 - smoothstep(0.65, 1.06, length(vLawnLocalXZ)) * 0.20;
+diffuseColor.rgb *= edgeShade;`
+        )
+    }
+    m.customProgramCacheKey = () => "codecity-park-lawn-v1"
+    return m
+  }, [])
+
+  useEffect(() => () => material.dispose(), [material])
+
+  useEffect(() => {
+    material.color.set(isLight ? "#5a8e4e" : "#224633")
+    material.userData.lawn.uTuftCol.value.set(isLight ? "#7bb062" : "#356648")
+  }, [material, isLight])
+
+  return material
+}
+
+function useRoadDashMaterial() {
+  const isLight = useResolvedTheme() === "light"
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: {
+          uColor: { value: new THREE.Color("#e2e8f0") },
+        },
+        vertexShader: /* glsl */ `
+          varying float vLocalX;
+          void main() {
+            vLocalX = position.x;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          varying float vLocalX;
+          void main() {
+            float dash = smoothstep(0.42, 0.48, fract(vLocalX * 0.75));
+            if (dash < 0.05) discard;
+            gl_FragColor = vec4(uColor, dash * 0.72);
+            #include <colorspace_fragment>
+          }
+        `,
+      }),
+    []
+  )
+  useEffect(() => () => material.dispose(), [material])
+  useEffect(() => {
+    material.uniforms.uColor.value.set(isLight ? "#e2e8f0" : "#4b5a75")
+  }, [material, isLight])
+  return material
+}
+
 /**
- * Outlines of every district and its sub-folders. No slab under a district: buildings
- * stand on the asphalt, and a thin line in the district colour marks where it ends.
- * All outlines of one nesting level share a single draw call.
+ * Replaces sharp colored rectangular folder slabs with organic architectural urban neighborhoods:
+ * - Tight rounded bevelled travertine/basalt courtyard plazas with running-bond pavers
+ * - Orthogonal Minimum-Spanning-Tree urban avenues with dashed center lines and junction pads
+ * - Organic landscaped meadow pocket-parks & multi-species tree groves (broadleaf, pine, shrubs)
  */
-export const DistrictGround = memo(function DistrictGround({ districts }: { districts: DistrictData[] }) {
+function UrbanNeighborhoods({
+  districts,
+  files,
+}: {
+  districts: DistrictData[]
+  files: Pick<FileData, "path" | "district" | "subFolder" | "position" | "width" | "functions">[]
+}) {
+  const isLight = useResolvedTheme() === "light"
+  const showTrees = useSettings((s) => s.showTrees)
+  const parkRimRef = useRef<THREE.InstancedMesh>(null)
+  const parkLawnRef = useRef<THREE.InstancedMesh>(null)
+  const trunkRef = useRef<THREE.InstancedMesh>(null)
+  const broadleafRef = useRef<THREE.InstancedMesh>(null)
+  const pineRef = useRef<THREE.InstancedMesh>(null)
+  const shrubRef = useRef<THREE.InstancedMesh>(null)
+  const plazaMaterial = usePlazaMaterial()
+  const lawnMaterial = useParkLawnMaterial()
+  const dashMaterial = useRoadDashMaterial()
+
+  const { plazaGeo, roads, intersections, parks, trees, broadleafTrees, pineTrees, shrubs } = useMemo(() => {
+    const plazaParts: THREE.BufferGeometry[] = []
+    const roads: RoadSegment[] = []
+    const roadLines: { ax: number; az: number; bx: number; bz: number }[] = []
+    const intersections: Point2D[] = []
+    const parkCandidates: { x: number; z: number; r: number; seed: number }[] = []
+
+    const byDistrict = new Map<string, Map<string, typeof files>>()
+    const filesByDist = new Map<string, typeof files>()
+    for (const f of files) {
+      let dm = byDistrict.get(f.district)
+      if (!dm) {
+        dm = new Map()
+        byDistrict.set(f.district, dm)
+      }
+      const key = getInternalFolderKey(f)
+      let list = dm.get(key)
+      if (!list) {
+        list = []
+        dm.set(key, list)
+      }
+      list.push(f)
+
+      let df = filesByDist.get(f.district)
+      if (!df) {
+        df = []
+        filesByDist.set(f.district, df)
+      }
+      df.push(f)
+    }
+
+    const districtMap = new Map(districts.map((d) => [d.name, d]))
+    let seedIdx = 1
+
+    const pushRoadSeg = (pA: Point2D, pB: Point2D) => {
+      const d = Math.hypot(pB.x - pA.x, pB.z - pA.z)
+      if (d < 0.8) return
+      roads.push({
+        mx: (pA.x + pB.x) * 0.5,
+        mz: (pA.z + pB.z) * 0.5,
+        length: d,
+        angle: Math.atan2(pB.z - pA.z, pB.x - pA.x),
+      })
+      roadLines.push({ ax: pA.x, az: pA.z, bx: pB.x, bz: pB.z })
+    }
+
+    const minClearanceToBuildings = (px: number, pz: number, distFiles: typeof files) => {
+      let minD = Infinity
+      for (const f of distFiles) {
+        const d = Math.hypot(px - f.position.x, pz - f.position.z) - getBuildingWidth(f) * 0.5
+        if (d < minD) minD = d
+      }
+      return minD
+    }
+
+    for (const [distName, subMap] of byDistrict) {
+      const distData = districtMap.get(distName)
+      if (!distData) continue
+      const distFiles = filesByDist.get(distName) ?? []
+      const centroids: Point2D[] = []
+
+      for (const [, subFiles] of subMap) {
+        if (subFiles.length === 0) continue
+
+        let cx = 0
+        let cz = 0
+        for (const f of subFiles) {
+          cx += f.position.x
+          cz += f.position.z
+        }
+        cx /= subFiles.length
+        cz /= subFiles.length
+        const center = { x: cx, z: cz }
+        centroids.push(center)
+
+        const pts: Point2D[] = []
+        for (const f of subFiles) {
+          const half = getBuildingWidth(f) * 0.5
+          pts.push(
+            { x: f.position.x - half, z: f.position.z - half },
+            { x: f.position.x + half, z: f.position.z - half },
+            { x: f.position.x + half, z: f.position.z + half },
+            { x: f.position.x - half, z: f.position.z + half }
+          )
+        }
+
+        const topContour = buildRoundedHullContour(pts, 0.34, 0.42)
+        if (topContour.length < 3) continue
+        const curbBaseContour = scaleContour(topContour, center, 1.022)
+        const geo = buildLoftedGeometry(
+          [
+            { contour: topContour, y: ISLAND_PLAZA_Y },
+            { contour: curbBaseContour, y: 0.03 },
+            { contour: curbBaseContour, y: 0.0 },
+          ],
+          true
+        )
+        plazaParts.push(geo)
+
+        const step = Math.max(4, Math.floor(topContour.length / 4))
+        for (let k = 0; k < topContour.length; k += step) {
+          const s = seedIdx * 31 + k * 13
+          if (seeded(s + 2) < 0.25) continue
+          const pt = topContour[k]
+          const dx = pt.x - cx
+          const dz = pt.z - cz
+          const len = Math.hypot(dx, dz) || 1
+          parkCandidates.push({
+            x: pt.x + (dx / len) * 0.55,
+            z: pt.z + (dz / len) * 0.55,
+            r: 0.45 + seeded(s + 5) * 0.35,
+            seed: s,
+          })
+        }
+        seedIdx++
+      }
+
+      const b = distData.bounds
+      if (b.width > 4 && b.depth > 4) {
+        const pad = 0.7
+        const spacing = 2.8
+        for (let gx = b.x + pad; gx <= b.x + b.width - pad; gx += spacing) {
+          for (let gz = b.z + pad; gz <= b.z + b.depth - pad; gz += spacing) {
+            const s = Math.round(gx * 73 + gz * 139) + distName.length * 17
+            if (seeded(s) < 0.35) continue
+            parkCandidates.push({
+              x: gx + (seeded(s + 1) - 0.5) * 1.1,
+              z: gz + (seeded(s + 3) - 0.5) * 1.1,
+              r: 0.55 + seeded(s + 5) * 0.55,
+              seed: s,
+            })
+          }
+        }
+      }
+
+      if (centroids.length >= 2) {
+        const inTree = new Set<number>([0])
+        while (inTree.size < centroids.length) {
+          let bestA = -1
+          let bestB = -1
+          let bestD = Infinity
+          for (const a of inTree) {
+            for (let bIdx = 0; bIdx < centroids.length; bIdx++) {
+              if (inTree.has(bIdx)) continue
+              const d = Math.hypot(centroids[bIdx].x - centroids[a].x, centroids[bIdx].z - centroids[a].z)
+              if (d < bestD) {
+                bestD = d
+                bestA = a
+                bestB = bIdx
+              }
+            }
+          }
+          if (bestA === -1 || bestB === -1) break
+          inTree.add(bestB)
+          const pA = centroids[bestA]
+          const pB = centroids[bestB]
+          if (bestD > 1.5) {
+            if (Math.abs(pB.x - pA.x) > 1.2 && Math.abs(pB.z - pA.z) > 1.2) {
+              const e1 = { x: pB.x, z: pA.z }
+              const e2 = { x: pA.x, z: pB.z }
+              const elbow =
+                minClearanceToBuildings(e1.x, e1.z, distFiles) >= minClearanceToBuildings(e2.x, e2.z, distFiles)
+                  ? e1
+                  : e2
+              pushRoadSeg(pA, elbow)
+              pushRoadSeg(elbow, pB)
+              intersections.push(elbow)
+            } else {
+              pushRoadSeg(pA, pB)
+            }
+          }
+        }
+      }
+    }
+
+    const plazaGeo = mergeGeometries(plazaParts)
+    plazaParts.forEach((g) => g.dispose())
+
+    const parks: ParkPocket[] = []
+    const trees: TreePlacement[] = []
+    const shrubs: ShrubPlacement[] = []
+
+    for (const pc of parkCandidates) {
+      if (parks.length >= 90) break
+
+      let clear = true
+      for (const f of files) {
+        const minDist = getBuildingWidth(f) * 0.5 + pc.r * 0.95 + 0.35
+        const dx = pc.x - f.position.x
+        const dz = pc.z - f.position.z
+        if (dx * dx + dz * dz < minDist * minDist) {
+          clear = false
+          break
+        }
+      }
+      if (!clear) continue
+
+      for (const rl of roadLines) {
+        if (distToSeg(pc.x, pc.z, rl.ax, rl.az, rl.bx, rl.bz) < pc.r * 0.8 + 0.72) {
+          clear = false
+          break
+        }
+      }
+      if (!clear) continue
+
+      for (const ex of parks) {
+        const minSep = Math.max(1.8, Math.max(ex.rx, ex.rz) + pc.r + 0.55)
+        if (Math.hypot(pc.x - ex.x, pc.z - ex.z) < minSep) {
+          clear = false
+          break
+        }
+      }
+      if (!clear) continue
+
+      const aspectRatio = 0.78 + seeded(pc.seed + 7) * 0.45
+      const pocket: ParkPocket = {
+        x: pc.x,
+        z: pc.z,
+        rx: pc.r,
+        rz: pc.r * aspectRatio,
+        ry: seeded(pc.seed + 9) * Math.PI,
+      }
+      parks.push(pocket)
+
+      const count = pc.r > 0.78 ? (seeded(pc.seed + 11) > 0.45 ? 3 : 2) : 1
+      for (let ti = 0; ti < count; ti++) {
+        const ts = pc.seed + ti * 29 + 13
+        const ang = (ti / Math.max(1, count)) * Math.PI * 2 + seeded(ts) * 1.4
+        const off = count === 1 ? 0 : pc.r * (0.28 + seeded(ts + 1) * 0.25)
+        const tx = pc.x + Math.cos(ang) * off
+        const tz = pc.z + Math.sin(ang) * off
+        const tr = 0.2 + seeded(ts + 3) * 0.14
+
+        let treeClear = true
+        for (const f of files) {
+          const md = getBuildingWidth(f) * 0.5 + tr + 0.55
+          const dx = tx - f.position.x
+          const dz = tz - f.position.z
+          if (dx * dx + dz * dz < md * md) {
+            treeClear = false
+            break
+          }
+        }
+        if (!treeClear) continue
+        for (const rl of roadLines) {
+          if (distToSeg(tx, tz, rl.ax, rl.az, rl.bx, rl.bz) < 0.85) {
+            treeClear = false
+            break
+          }
+        }
+        if (!treeClear) continue
+
+        trees.push({
+          x: tx,
+          z: tz,
+          r: tr,
+          h: 0.58 + seeded(ts + 5) * 0.58,
+          ry: seeded(ts + 7) * Math.PI * 2,
+          aspect: 0.82 + seeded(ts + 9) * 0.52,
+          shade: Math.floor(seeded(ts + 11) * 3) % 3,
+          species: seeded(ts + 17) > 0.42 ? 0 : 1,
+        })
+      }
+
+      // Add a low rounded garden shrub near larger pocket parks
+      if (pc.r > 0.72) {
+        const ss = pc.seed + 83
+        const sang = seeded(ss) * Math.PI * 2
+        const sx = pc.x + Math.cos(sang) * pc.r * 0.55
+        const sz = pc.z + Math.sin(sang) * pc.r * 0.55
+        const sr = 0.16 + seeded(ss + 1) * 0.1
+        let shrubClear = true
+        for (const f of files) {
+          const md = getBuildingWidth(f) * 0.5 + sr + 0.45
+          if ((sx - f.position.x) ** 2 + (sz - f.position.z) ** 2 < md * md) {
+            shrubClear = false
+            break
+          }
+        }
+        if (shrubClear) {
+          for (const rl of roadLines) {
+            if (distToSeg(sx, sz, rl.ax, rl.az, rl.bx, rl.bz) < 0.78) {
+              shrubClear = false
+              break
+            }
+          }
+        }
+        if (shrubClear) {
+          shrubs.push({
+            x: sx,
+            z: sz,
+            r: sr,
+            h: 0.14 + seeded(ss + 3) * 0.08,
+            ry: seeded(ss + 5) * Math.PI * 2,
+            shade: Math.floor(seeded(ss + 7) * 3) % 3,
+          })
+        }
+      }
+    }
+
+    const broadleafTrees = trees.filter((t) => t.species === 0)
+    const pineTrees = trees.filter((t) => t.species === 1)
+
+    return { plazaGeo, roads, intersections, parks, trees, broadleafTrees, pineTrees, shrubs }
+  }, [districts, files])
+
+  useEffect(() => () => plazaGeo?.dispose(), [plazaGeo])
+
+  useEffect(() => {
+    if (!showTrees) return
+    const dummy = new THREE.Object3D()
+
+    const rim = parkRimRef.current
+    const lawn = parkLawnRef.current
+    if (parks.length > 0) {
+      if (rim) {
+        parks.forEach((p, i) => {
+          dummy.position.set(p.x, 0.022, p.z)
+          dummy.scale.set(p.rx * 1.08, 1, p.rz * 1.08)
+          dummy.rotation.set(0, p.ry, 0)
+          dummy.updateMatrix()
+          rim.setMatrixAt(i, dummy.matrix)
+        })
+        rim.instanceMatrix.needsUpdate = true
+      }
+      if (lawn) {
+        parks.forEach((p, i) => {
+          dummy.position.set(p.x, 0.036, p.z)
+          dummy.scale.set(p.rx, 1, p.rz)
+          dummy.rotation.set(0, p.ry, 0)
+          dummy.updateMatrix()
+          lawn.setMatrixAt(i, dummy.matrix)
+        })
+        lawn.instanceMatrix.needsUpdate = true
+      }
+    }
+
+    const shades = (isLight ? ["#3a6b41", "#4b834e", "#619956"] : ["#1d4b36", "#265c41", "#326c4b"]).map(
+      (hex) => new THREE.Color(hex)
+    )
+
+    const trunk = trunkRef.current
+    if (trunk && trees.length > 0) {
+      trees.forEach((t, i) => {
+        const trunkH = t.h * (t.species === 1 ? 0.34 : 0.42)
+        dummy.position.set(t.x, 0.07 + trunkH * 0.5, t.z)
+        dummy.scale.set(t.r, trunkH, t.r)
+        dummy.rotation.set(0, t.ry, 0)
+        dummy.updateMatrix()
+        trunk.setMatrixAt(i, dummy.matrix)
+      })
+      trunk.instanceMatrix.needsUpdate = true
+    }
+
+    const broadleaf = broadleafRef.current
+    if (broadleaf && broadleafTrees.length > 0) {
+      broadleafTrees.forEach((t, i) => {
+        const canopyY = 0.07 + t.h * 0.65
+        dummy.position.set(t.x, canopyY, t.z)
+        dummy.scale.set(t.r * 1.12, t.h * 0.45 * t.aspect, t.r * 1.12)
+        dummy.rotation.set(0, t.ry, 0)
+        dummy.updateMatrix()
+        broadleaf.setMatrixAt(i, dummy.matrix)
+        broadleaf.setColorAt(i, shades[t.shade % shades.length])
+      })
+      broadleaf.instanceMatrix.needsUpdate = true
+      if (broadleaf.instanceColor) broadleaf.instanceColor.needsUpdate = true
+    }
+
+    const pine = pineRef.current
+    if (pine && pineTrees.length > 0) {
+      pineTrees.forEach((t, i) => {
+        const coneH = t.h * 0.72
+        dummy.position.set(t.x, 0.07 + t.h * 0.3 + coneH * 0.5, t.z)
+        dummy.scale.set(t.r * 1.05, coneH, t.r * 1.05)
+        dummy.rotation.set(0, t.ry, 0)
+        dummy.updateMatrix()
+        pine.setMatrixAt(i, dummy.matrix)
+        pine.setColorAt(i, shades[t.shade % shades.length])
+      })
+      pine.instanceMatrix.needsUpdate = true
+      if (pine.instanceColor) pine.instanceColor.needsUpdate = true
+    }
+
+    const shrub = shrubRef.current
+    if (shrub && shrubs.length > 0) {
+      shrubs.forEach((s, i) => {
+        dummy.position.set(s.x, 0.068 + s.h * 0.45, s.z)
+        dummy.scale.set(s.r, s.h, s.r * 0.88)
+        dummy.rotation.set(0, s.ry, 0)
+        dummy.updateMatrix()
+        shrub.setMatrixAt(i, dummy.matrix)
+        shrub.setColorAt(i, shades[s.shade % shades.length])
+      })
+      shrub.instanceMatrix.needsUpdate = true
+      if (shrub.instanceColor) shrub.instanceColor.needsUpdate = true
+    }
+  }, [parks, trees, broadleafTrees, pineTrees, shrubs, isLight, showTrees])
+
+  const roadColor = isLight ? "#4e5a6b" : "#0d131e"
+  const curbColor = isLight ? "#b8c1cf" : "#273247"
+  const rimColor = isLight ? "#cbc6bc" : "#2b364c"
+  const trunkColor = isLight ? "#6b5443" : "#3a2f2a"
+
+  return (
+    <group>
+      {/* Merged rounded bevelled architectural courtyard stone plazas (1 draw call) */}
+      {plazaGeo && (
+        <mesh geometry={plazaGeo} material={plazaMaterial} receiveShadow castShadow />
+      )}
+
+      {/* Orthogonal urban boulevards with curbs and anti-aliased dashed lane stripes */}
+      {roads.map((r, i) => (
+        <group key={i} position={[r.mx, 0.022, r.mz]} rotation={[0, -r.angle, 0]}>
+          <mesh receiveShadow>
+            <boxGeometry args={[r.length, 0.022, 1.18]} />
+            <meshStandardMaterial color={roadColor} roughness={0.92} metalness={0.04} />
+          </mesh>
+          <mesh position={[0, 0.008, 0.62]}>
+            <boxGeometry args={[r.length, 0.018, 0.07]} />
+            <meshStandardMaterial color={curbColor} roughness={0.86} metalness={0.05} />
+          </mesh>
+          <mesh position={[0, 0.008, -0.62]}>
+            <boxGeometry args={[r.length, 0.018, 0.07]} />
+            <meshStandardMaterial color={curbColor} roughness={0.86} metalness={0.05} />
+          </mesh>
+          <mesh position={[0, 0.014, 0]} material={dashMaterial}>
+            <boxGeometry args={[r.length * 0.92, 0.006, 0.07]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Flush circular asphalt elbow junction pads */}
+      {intersections.map((pt, i) => (
+        <mesh key={`jct-${i}`} position={[pt.x, 0.022, pt.z]} receiveShadow>
+          <cylinderGeometry args={[0.6, 0.6, 0.022, 12]} />
+          <meshStandardMaterial color={roadColor} roughness={0.92} metalness={0.04} />
+        </mesh>
+      ))}
+
+      {/* Organic landscaped meadow pocket-park lawns + stone garden rims */}
+      {showTrees && parks.length > 0 && (
+        <>
+          <instancedMesh ref={parkRimRef} args={[undefined, undefined, parks.length]} receiveShadow>
+            <cylinderGeometry args={[1, 1.04, 0.04, 14]} />
+            <meshStandardMaterial color={rimColor} roughness={0.86} metalness={0.05} />
+          </instancedMesh>
+          <instancedMesh
+            ref={parkLawnRef}
+            args={[undefined, undefined, parks.length]}
+            material={lawnMaterial}
+            receiveShadow
+          >
+            <cylinderGeometry args={[1, 1.08, 0.065, 14]} />
+          </instancedMesh>
+        </>
+      )}
+
+      {/* Multi-species architectural tree groves (broadleaf + cypress/pine + garden shrubs) */}
+      {showTrees && trees.length > 0 && (
+        <instancedMesh ref={trunkRef} args={[undefined, undefined, trees.length]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.14, 0.2, 1, 6]} />
+          <meshStandardMaterial color={trunkColor} roughness={0.94} metalness={0.02} />
+        </instancedMesh>
+      )}
+      {showTrees && broadleafTrees.length > 0 && (
+        <instancedMesh ref={broadleafRef} args={[undefined, undefined, broadleafTrees.length]} castShadow receiveShadow>
+          <dodecahedronGeometry args={[1, 1]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.88} metalness={0.02} flatShading />
+        </instancedMesh>
+      )}
+      {showTrees && pineTrees.length > 0 && (
+        <instancedMesh ref={pineRef} args={[undefined, undefined, pineTrees.length]} castShadow receiveShadow>
+          <coneGeometry args={[0.85, 1, 6]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.88} metalness={0.02} flatShading />
+        </instancedMesh>
+      )}
+      {showTrees && shrubs.length > 0 && (
+        <instancedMesh ref={shrubRef} args={[undefined, undefined, shrubs.length]} castShadow receiveShadow>
+          <dodecahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial color="#ffffff" roughness={0.9} metalness={0.02} flatShading />
+        </instancedMesh>
+      )}
+    </group>
+  )
+}
+
+/**
+ * District & sub-folder grounding:
+ * - In Island / Archipelago modes: uses rounded stone sidewalk plazas, connecting urban boulevards,
+ *   and pocket-park street trees wrapping real building footprints (zero ugly floor rectangles).
+ * - In Infinite ("plain") mode: keeps the original crisp perimeter outlines.
+ */
+export const DistrictGround = memo(function DistrictGround({
+  districts,
+  files,
+}: {
+  districts: DistrictData[]
+  files?: Pick<FileData, "path" | "district" | "subFolder" | "position" | "width" | "functions">[]
+}) {
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const isIsland = terrainStyle !== "plain"
+
   const geometries = useMemo(() => {
+    if (isIsland) return []
     const levels = LEVELS.map(() => ({ positions: [] as number[], colors: [] as number[] }))
     const color = new THREE.Color()
 
@@ -58,7 +848,8 @@ export const DistrictGround = memo(function DistrictGround({ districts }: { dist
         width: d.bounds.width + BLOCK_MARGIN * 2,
         depth: d.bounds.depth + BLOCK_MARGIN * 2,
       }
-      pushRect(levels[0].positions, levels[0].colors, block, LEVELS[0].y, color.set(d.color))
+      color.set(d.color)
+      pushRect(levels[0].positions, levels[0].colors, block, LEVELS[0].y, color)
       if (d.subDistricts?.length) walk(d.subDistricts, 0)
     }
 
@@ -69,9 +860,14 @@ export const DistrictGround = memo(function DistrictGround({ districts }: { dist
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3))
       return geometry
     })
-  }, [districts])
+  }, [districts, isIsland])
 
   useEffect(() => () => geometries.forEach((g) => g?.dispose()), [geometries])
+
+  if (isIsland) {
+    if (!files?.length) return null
+    return <UrbanNeighborhoods districts={districts} files={files} />
+  }
 
   return (
     <group>

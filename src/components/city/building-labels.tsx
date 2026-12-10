@@ -1,50 +1,107 @@
 "use client"
 
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useFrame, useThree } from "@react-three/fiber"
-import { Html } from "@react-three/drei"
 import { Matrix4, Vector3 } from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
+import { useResolvedTheme } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { FileIcon } from "./file-icons"
 
-/** Labels on screen at once; the biggest, nearest buildings win. */
-const MAX_VISIBLE_LABELS = 12
-/** Label box in screen pixels, used to keep labels from overlapping. */
-const LABEL_HEIGHT_PX = 22
-const LABEL_CHAR_PX = 7
-const LABEL_CHROME_PX = 34 // icon, gap and padding
+const UUID_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const DATA_FILE_RE = /\.(json|lock|txt|csv|log|snap|map)$/i
+const CODE_FILE_RE = /\.(tsx?|jsx?|rs|py|go|java|kt|swift|cpp|cc|c|h|cs|rb|php|sh|mjs|cjs|vue|svelte)$/i
+
+const LANG_ABBR: Record<string, string> = {
+  TypeScript: "TS",
+  JavaScript: "JS",
+  Rust: "RS",
+  Python: "PY",
+  Go: "GO",
+  Java: "JAVA",
+  Kotlin: "KT",
+  Swift: "SWIFT",
+  "C++": "C++",
+  C: "C",
+  "C#": "C#",
+  Ruby: "RB",
+  PHP: "PHP",
+  Shell: "SH",
+  Markdown: "MD",
+  HTML: "HTML",
+  Markup: "HTML",
+  CSS: "CSS",
+  JSON: "JSON",
+  TOML: "TOML",
+  YAML: "YAML",
+  SQL: "SQL",
+}
+
+const MAX_VISIBLE_LABELS = 11
+const LABEL_HEIGHT_PX = 24
+const LABEL_CHAR_PX = 7.2
+const LABEL_CHROME_PX = 36
 const LABEL_MAX_CHARS = 24
 const LABEL_GAP_PX = 14
-/** The floating view toolbar covers the top of the canvas. */
 const TOOLBAR_CLEARANCE_PX = 60
-/** How often (in frames) the visible set is recomputed. */
-const RECOMPUTE_EVERY = 8
-
-interface BuildingLabelsProps {
-  snapshot: CitySnapshot
-  cityBounds?: CityBounds
-}
-
-function arraysEqual(a: number[], b: number[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
 
 function shorten(name: string): string {
   return name.length > LABEL_MAX_CHARS ? `${name.slice(0, LABEL_MAX_CHARS - 1)}…` : name
 }
 
+export interface ProjectedDistrictBadge {
+  key: string
+  display: string
+  metaText: string
+  color: string
+  sx: number
+  sy: number
+}
+
+export interface ProjectedFileLabel {
+  index: number
+  fileName: string
+  label: string
+  path: string
+  selected: boolean
+  hovered: boolean
+  sx: number
+  sy: number
+}
+
+export interface LabelProjectionFrame {
+  districts: ProjectedDistrictBadge[]
+  files: ProjectedFileLabel[]
+}
+
+interface DistrictAnchor {
+  key: string
+  display: string
+  metaText: string
+  color: string
+  x: number
+  y: number
+  z: number
+  estWidthPx: number
+}
+
 /**
- * File-name tags over the city, drawn as HTML so they stay a constant, readable
- * size at any zoom. Candidates are every building on screen, ranked by size over
- * distance; a tag that would overlap one already placed is skipped.
+ * Lives inside the R3F <Canvas> and projects both district waterfront badges and
+ * code-first landmark file tags into 2D screen coordinates every camera move,
+ * pushing them to a normal React overlay outside <Canvas>.
+ * Zero nested React roots = zero React 19 unmount warnings.
  */
-export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
+export function BuildingLabelsProjector({
+  snapshot,
+  onUpdate,
+}: {
+  snapshot: CitySnapshot
+  cityBounds?: CityBounds
+  onUpdate: (frame: LabelProjectionFrame) => void
+}) {
   const hoveredIndex = useCityStore((s) => s.hoveredIndex)
   const selectedIndex = useCityStore((s) => s.selectedIndex)
   const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
@@ -54,16 +111,89 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
   const { camera, size } = useThree()
   const scratch = useMemo(() => new Vector3(), [])
 
-  const indicesRef = useRef<number[]>([])
-  const [, setVersion] = useState(0)
-  const frame = useRef(0)
-  // What the last placement was computed for; while none of it changes, the placement still holds
-  const last = useRef({ view: new Matrix4(), projection: new Matrix4(), width: 0, height: 0, visible: null as boolean[] | null, selectedIndex: null as number | null, hoveredIndex: null as number | null })
+  const last = useRef({
+    view: new Matrix4(),
+    projection: new Matrix4(),
+    width: 0,
+    height: 0,
+    visible: null as boolean[] | null,
+    selectedIndex: null as number | null,
+    hoveredIndex: null as number | null,
+    snapshotRef: null as CitySnapshot | null,
+    shown: true,
+  })
 
   const fileNames = useMemo(() => snapshot.files.map((f) => f.path.split("/").pop() ?? f.path), [snapshot.files])
   const labels = useMemo(() => fileNames.map(shorten), [fileNames])
   const heights = useMemo(() => snapshot.files.map((f) => getBuildingHeight(f)), [snapshot.files])
-  // Same rules as the buildings' visibility mask, so no label floats over a building that search hid
+
+  const districtAnchors = useMemo<DistrictAnchor[]>(() => {
+    const valid = snapshot.districts.filter((d) => d.bounds.width >= 3 && d.bounds.depth >= 3)
+    if (valid.length === 0) return []
+
+    const counts = new Map<string, number>()
+    const langCounts = new Map<string, Map<string, number>>()
+    for (const f of snapshot.files) {
+      counts.set(f.district, (counts.get(f.district) ?? 0) + 1)
+      if (f.language && f.language !== "Other") {
+        let lm = langCounts.get(f.district)
+        if (!lm) {
+          lm = new Map()
+          langCounts.set(f.district, lm)
+        }
+        lm.set(f.language, (lm.get(f.language) ?? 0) + 1)
+      }
+    }
+
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (const d of valid) {
+      minX = Math.min(minX, d.bounds.x)
+      maxX = Math.max(maxX, d.bounds.x + d.bounds.width)
+      minZ = Math.min(minZ, d.bounds.z)
+      maxZ = Math.max(maxZ, d.bounds.z + d.bounds.depth)
+    }
+    const gcx = (minX + maxX) * 0.5
+    const gcz = (minZ + maxZ) * 0.5
+
+    return valid.map((d) => {
+      const count = counts.get(d.name) ?? 0
+      let topLang = ""
+      let topN = 0
+      const lm = langCounts.get(d.name)
+      if (lm) {
+        for (const [lang, n] of lm) {
+          if (n > topN) {
+            topN = n
+            topLang = lang
+          }
+        }
+      }
+      const langTag = LANG_ABBR[topLang] ?? (topLang ? topLang.slice(0, 4).toUpperCase() : "")
+      const display = d.name === "(root)" ? "root" : d.name
+      const metaText = ""
+
+      const dcx = d.bounds.x + d.bounds.width * 0.5
+      const dcz = d.bounds.z + d.bounds.depth * 0.5
+
+      // Front-row islands: front shoreline center.
+      // Back-row core islands: left core on outer-left shoreline; right core on front-right shoreline.
+      let px = dcx
+      let pz = d.bounds.z + d.bounds.depth + 2.3
+      if (dcz < gcz - 4 && valid.length > 2) {
+        if (dcx >= gcx) {
+          px = d.bounds.x + d.bounds.width * 0.82
+          pz = d.bounds.z + d.bounds.depth + 2.4
+        } else {
+          px = d.bounds.x - 1.8
+          pz = d.bounds.z + d.bounds.depth * 0.85
+        }
+      }
+
+      const estWidthPx = display.length * 7.2 + 38
+      return { key: d.name, display, metaText, color: d.color, x: px, y: 0.9, z: pz, estWidthPx }
+    })
+  }, [snapshot.districts, snapshot.files])
+
   const visible = useMemo(() => {
     const q = searchQuery.toLowerCase()
     return snapshot.files.map((f) => {
@@ -73,19 +203,23 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
     })
   }, [snapshot.files, hiddenPaths, hiddenExtensions, searchQuery])
 
+  useEffect(() => {
+    return () => onUpdate({ districts: [], files: [] })
+  }, [onUpdate])
+
   useFrame(() => {
+    const prev = last.current
     if (!showBuildingLabels) {
-      last.current.visible = null // recompute as soon as labels come back
-      if (indicesRef.current.length) {
-        indicesRef.current = []
-        setVersion((v) => v + 1)
+      if (prev.shown) {
+        prev.shown = false
+        onUpdate({ districts: [], files: [] })
       }
       return
     }
-    if (frame.current++ % RECOMPUTE_EVERY !== 0) return
 
-    const prev = last.current
     if (
+      prev.shown &&
+      prev.snapshotRef === snapshot &&
       prev.visible === visible &&
       prev.selectedIndex === selectedIndex &&
       prev.hoveredIndex === hoveredIndex &&
@@ -93,7 +227,12 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
       prev.height === size.height &&
       prev.view.equals(camera.matrixWorld) &&
       prev.projection.equals(camera.projectionMatrix)
-    ) return
+    ) {
+      return
+    }
+
+    prev.shown = true
+    prev.snapshotRef = snapshot
     prev.visible = visible
     prev.selectedIndex = selectedIndex
     prev.hoveredIndex = hoveredIndex
@@ -102,12 +241,39 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
     prev.view.copy(camera.matrixWorld)
     prev.projection.copy(camera.projectionMatrix)
 
-    // Rank every on-screen building: taller and nearer first.
-    const scored: { index: number; score: number; x: number; y: number }[] = []
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
+    const outDistricts: ProjectedDistrictBadge[] = []
+
+    // 1. Place all on-screen district waterfront badges first so file labels avoid them
+    for (const db of districtAnchors) {
+      scratch.set(db.x, db.y, db.z).project(camera)
+      if (scratch.z > 1 || scratch.x < -0.98 || scratch.x > 0.98 || scratch.y < -0.98 || scratch.y > 0.98) continue
+      const sx = (scratch.x * 0.5 + 0.5) * size.width
+      const sy = (-scratch.y * 0.5 + 0.5) * size.height
+      const halfW = db.estWidthPx * 0.5 + 6
+      const halfH = 13
+      const box = { x0: sx - halfW, x1: sx + halfW, y0: sy - halfH, y1: sy + halfH }
+      const offscreen = box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4
+      if (offscreen) continue
+      if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
+      placed.push(box)
+      outDistricts.push({
+        key: db.key,
+        display: db.display,
+        metaText: db.metaText,
+        color: db.color,
+        sx,
+        sy,
+      })
+    }
+
+    // 2. Rank every on-screen building: favour real source code hubs over UUID logs & data blobs
+    const scored: { index: number; district: string; score: number; x: number; y: number }[] = []
     const cam = camera.position
     for (let i = 0; i < snapshot.files.length; i++) {
       if (!visible[i]) continue
       const f = snapshot.files[i]
+      const name = fileNames[i]
       const top = heights[i] + 0.4
       scratch.set(f.position.x, top, f.position.z).project(camera)
       if (scratch.z > 1 || scratch.x < -1.05 || scratch.x > 1.05 || scratch.y < -1.05 || scratch.y > 1.1) continue
@@ -115,75 +281,118 @@ export function BuildingLabels({ snapshot }: BuildingLabelsProps) {
       const dy = top - cam.y
       const dz = f.position.z - cam.z
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
+      const hubFactor = 1 + Math.min(3.5, (f.inDegree ?? 0) * 0.04 + (f.functions?.length ?? 0) * 0.03)
+      const kindWeight = UUID_FILE_RE.test(name)
+        ? 0.08
+        : DATA_FILE_RE.test(name)
+          ? 0.28
+          : CODE_FILE_RE.test(name)
+            ? 1.45
+            : 0.9
       scored.push({
         index: i,
-        score: (heights[i] + 1) / dist,
+        district: f.district,
+        score: ((heights[i] + 1) * hubFactor * kindWeight) / dist,
         x: (scratch.x * 0.5 + 0.5) * size.width,
         y: (-scratch.y * 0.5 + 0.5) * size.height,
       })
     }
     scored.sort((a, b) => b.score - a.score)
 
-    // Selected and hovered always get a tag; the rest fill in without overlapping.
-    const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
-    const next: number[] = []
+    const outFiles: ProjectedFileLabel[] = []
+    const claimedIndices = new Set<number>()
     const claim = (s: { index: number; x: number; y: number }, force: boolean) => {
       const half = (labels[s.index].length * LABEL_CHAR_PX + LABEL_CHROME_PX) / 2 + LABEL_GAP_PX
       const box = { x0: s.x - half, x1: s.x + half, y0: s.y - LABEL_HEIGHT_PX - LABEL_GAP_PX, y1: s.y + LABEL_GAP_PX }
-      // Skip tags that would be cut off at the canvas edge or sit under the floating toolbar.
       const offscreen = box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4
-      if (!force && (offscreen || placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0))) return
+      if (!force && (offscreen || placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0))) return false
       placed.push(box)
-      next.push(s.index)
+      claimedIndices.add(s.index)
+      outFiles.push({
+        index: s.index,
+        fileName: fileNames[s.index],
+        label: labels[s.index],
+        path: snapshot.files[s.index].path,
+        selected: s.index === selectedIndex,
+        hovered: s.index === hoveredIndex,
+        sx: s.x,
+        sy: s.y,
+      })
+      return true
     }
+
     for (const pin of [selectedIndex, hoveredIndex]) {
       const s = pin === null ? undefined : scored.find((c) => c.index === pin)
-      if (s && !next.includes(s.index)) claim(s, true)
+      if (s && !claimedIndices.has(s.index)) claim(s, true)
+    }
+    const seenDistricts = new Set<string>()
+    for (const s of scored) {
+      if (outFiles.length >= MAX_VISIBLE_LABELS) break
+      if (seenDistricts.has(s.district) || claimedIndices.has(s.index)) continue
+      if (claim(s, false)) seenDistricts.add(s.district)
     }
     for (const s of scored) {
-      if (next.length >= MAX_VISIBLE_LABELS) break
-      if (!next.includes(s.index)) claim(s, false)
+      if (outFiles.length >= MAX_VISIBLE_LABELS) break
+      if (!claimedIndices.has(s.index)) claim(s, false)
     }
 
-    if (!arraysEqual(indicesRef.current, next)) {
-      indicesRef.current = next
-      setVersion((v) => v + 1)
-    }
+    onUpdate({ districts: outDistricts, files: outFiles })
   })
 
-  if (!showBuildingLabels) return null
+  return null
+}
+
+/**
+ * Pure React 2D overlay sitting above the WebGL canvas. Renders projected district
+ * waterfront badges and code landmark file tags with zero nested React roots.
+ */
+export function CityLabelsOverlay({ frame }: { frame: LabelProjectionFrame }) {
+  const isLight = useResolvedTheme() === "light"
 
   return (
-    <group>
-      {indicesRef.current.map((i) => {
-        const file = snapshot.files[i]
-        if (!file) return null
-        const selected = i === selectedIndex
-        const hovered = i === hoveredIndex
-        return (
-          <Html
-            key={i}
-            position={[file.position.x, heights[i] + 0.4, file.position.z]}
-            zIndexRange={selected || hovered ? [12, 12] : [10, 0]}
-            style={{ pointerEvents: "none" }}
+    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
+      {frame.districts.map((db) => (
+        <div
+          key={`dist:${db.key}`}
+          className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none tracking-[-0.01em] shadow-sm backdrop-blur-md"
+          style={{
+            transform: `translate3d(${db.sx.toFixed(1)}px, ${db.sy.toFixed(1)}px, 0) translate(-50%, -50%)`,
+            backgroundColor: isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(10, 14, 22, 0.84)",
+            borderColor: isLight ? "rgba(15, 23, 42, 0.24)" : "rgba(255, 255, 255, 0.15)",
+            color: isLight ? "#0f172a" : "#f1f5f9",
+          }}
+        >
+          <svg
+            viewBox="0 0 16 16"
+            className="size-3 shrink-0"
+            fill={isLight ? "#eab308" : "#f5b82e"}
+            aria-hidden="true"
           >
-            {/* Anchored at its bottom centre, just above the roof */}
-            <div
-              className={`flex w-max -translate-x-1/2 -translate-y-[calc(100%+4px)] items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none transition-colors ${
-                selected
-                  ? "cc-label-selected bg-(--lime) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
-                  : hovered
-                    ? "bg-(--cream) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
-                    : "bg-[color-mix(in_srgb,var(--bg-deep)_72%,transparent)] text-(--cream-dark) ring-1 ring-[color-mix(in_srgb,var(--cream)_10%,transparent)]"
-              }`}
-              title={file.path}
-            >
-              <FileIcon name={fileNames[i]} className="!size-3.5" />
-              {labels[i]}
-            </div>
-          </Html>
-        )
-      })}
-    </group>
+            <path d="M1.75 2.5A1.25 1.25 0 0 0 .5 3.75v8.5c0 .69.56 1.25 1.25 1.25h12.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H7.64l-1.2-1.5A1.25 1.25 0 0 0 5.46 2.5H1.75Z" />
+          </svg>
+          {db.display}
+        </div>
+      ))}
+
+      {frame.files.map((fl) => (
+        <div
+          key={`file:${fl.index}`}
+          className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none transition-colors ${
+            fl.selected
+              ? "cc-label-selected z-20 bg-(--lime) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+              : fl.hovered
+                ? "z-20 bg-(--cream) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+                : "bg-[color-mix(in_srgb,var(--bg-deep)_74%,transparent)] text-(--cream-dark) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
+          }`}
+          style={{
+            transform: `translate3d(${fl.sx.toFixed(1)}px, ${fl.sy.toFixed(1)}px, 0) translate(-50%, calc(-100% - 4px))`,
+          }}
+          title={fl.path}
+        >
+          <FileIcon name={fl.fileName} className="!size-3.5" />
+          {fl.label}
+        </div>
+      ))}
+    </div>
   )
 }

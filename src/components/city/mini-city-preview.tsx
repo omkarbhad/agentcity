@@ -13,6 +13,8 @@ import { Ground } from "./ground"
 import { getCityBox, getOverview } from "./camera-controller"
 import { InstancedBuildings } from "./instanced-buildings"
 import { useSceneLook } from "@/lib/theme"
+import { useSettings } from "@/lib/settings"
+import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
 
 interface MiniCityPreviewProps {
   snapshot: CitySnapshot
@@ -43,7 +45,13 @@ function MiniCameraFit({ snapshot, cityBounds }: { snapshot: CitySnapshot; cityB
   return null
 }
 
-function MiniCityPreviewInner({ snapshot, className }: MiniCityPreviewProps) {
+function MiniCityPreviewInner({ snapshot: rawSnapshot, className }: MiniCityPreviewProps) {
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const islandLayout = useSettings((s) => s.islandLayout)
+  const snapshot = useMemo(
+    () => (terrainStyle !== "plain" ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
+    [rawSnapshot, terrainStyle, islandLayout]
+  )
   const cityBounds = useMemo(() => getCityBounds(snapshot.files), [snapshot.files])
 
   // Only keep a WebGL context while the card is on (or near) screen: browsers
@@ -80,8 +88,8 @@ function MiniCityPreviewInner({ snapshot, className }: MiniCityPreviewProps) {
             <MiniCameraFit snapshot={snapshot} cityBounds={cityBounds} />
             {/* The city's own lights and ground (shadows stay off for thumbnails) */}
             <Lighting snapshot={snapshot} cityBounds={cityBounds} />
-            <Ground snapshot={snapshot} cityBounds={cityBounds} farPlane={5000} />
-            <DistrictGround districts={snapshot.districts} />
+            <Ground snapshot={snapshot} cityBounds={cityBounds} farPlane={5000} staticPreview />
+            <DistrictGround districts={snapshot.districts} files={snapshot.files} />
             <InstancedBuildings snapshot={snapshot} staticPreview />
           </Suspense>
         </Canvas>

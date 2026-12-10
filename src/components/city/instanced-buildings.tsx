@@ -8,10 +8,19 @@ import { useCityStore, isPathHidden } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { getBuildingColor, clamp, easeOutQuint } from "@/lib/visualization/color-utils"
 import { getBuildingHeight, getBuildingWidth } from "@/lib/visualization/building-dimensions"
-import { useSceneLook } from "@/lib/theme"
+import { useSceneLook, UNKNOWN_COLOR } from "@/lib/theme"
+import { buildIslandFolderColorMap, getInternalFolderKey } from "@/lib/district-colors"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { ISLAND_PLAZA_Y } from "./district-ground"
 import { isTypingTarget } from "@/lib/keyboard"
-import { createBuildingDepthMaterial, createBuildingGeometry, createBuildingMaterial } from "./building-material"
-import { UNKNOWN_COLOR } from "@/lib/theme"
+import { createBuildingMaterial } from "./building-material"
+import {
+  ARCHETYPE_COUNT,
+  createArchetypeGeometries,
+  getArchetypeRoofWidth,
+  pickBuildingArchetype,
+  type BuildingArchetype,
+} from "@/lib/visualization/building-archetypes"
 
 interface InstancedBuildingsProps {
   snapshot: CitySnapshot
@@ -31,8 +40,8 @@ export interface BuildingLoadProgress {
 }
 
 const CLICK_THRESHOLD_PX = 6
-const PODIUM_HEIGHT = 0.3
-const DIMMED_LIGHT = 0.12
+const PODIUM_HEIGHT = 0.24
+const DIMMED_LIGHT = 0.02
 const SELECTED_LIGHT = 1.25
 const PROGRESSIVE_THRESHOLD = 1200
 const LARGE_CITY_THRESHOLD = 15000
@@ -43,13 +52,7 @@ const MOVEMENT_IDLE_MS = 220
 const MOVING_CHUNK_DELAY_MS = 650
 const snapshotLoadProgress = new Map<string, number>()
 const NO_PATHS = new Set<string>()
-
-/** Width of the top roof: towers tall enough for a setback have a narrower crown (see building-material.ts). */
-const SPIRE_COUNT = 5
-
-function getRoofWidth(dim: { height: number; width: number; depth: number }): number {
-  return Math.min(dim.width, dim.depth) * (dim.height >= 6 ? 0.78 : 1)
-}
+const SPIRE_COUNT = 10
 
 function getTopFolder(path: string): string {
   const slashIndex = path.indexOf("/")
@@ -94,21 +97,28 @@ function getSnapshotLoadKey(snapshot: CitySnapshot): string {
   return `${snapshot.files.length}:${snapshot.stats.totalLines}:${firstPath}:${lastPath}`
 }
 
+/** Deterministic 90-degree orientation so slanted & L-shaped buildings face varied streets. */
+function getBuildingRotationY(file: CitySnapshot["files"][number], arch: BuildingArchetype): number {
+  if (arch !== 2 && arch !== 3) return 0
+  let hash = 0
+  for (let i = 0; i < file.path.length; i++) {
+    hash = (hash * 31 + file.path.charCodeAt(i)) | 0
+  }
+  return (Math.abs(hash) % 4) * (Math.PI / 2)
+}
+
 export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = false }: InstancedBuildingsProps) {
   const invalidate = useThree((s) => s.invalidate)
-  const meshRef = useRef<THREE.InstancedMesh>(null)
+  const meshRefs = useRef<(THREE.InstancedMesh | null)[]>(Array(ARCHETYPE_COUNT).fill(null))
   const platformRef = useRef<THREE.InstancedMesh>(null)
   const antennaCylRef = useRef<THREE.InstancedMesh>(null)
   const antennaTipRef = useRef<THREE.InstancedMesh>(null)
   const beaconMatRef = useRef<THREE.MeshBasicMaterial>(null)
-  const domeRef = useRef<THREE.InstancedMesh>(null)
-  const roofUnitRef = useRef<THREE.InstancedMesh>(null)
   const spireRef = useRef<THREE.InstancedMesh>(null)
   const needleRef = useRef<THREE.InstancedMesh>(null)
   const roofDecorRef = useRef<THREE.Group>(null)
 
-  // Track pointer for click vs drag detection
-  const pointerDownPos = useRef<{ x: number; y: number; instanceId: number | undefined } | null>(null)
+  const pointerDownPos = useRef<{ x: number; y: number; fileIndex: number | undefined } | null>(null)
   const lastMovementAtRef = useRef(0)
   const lastChunkLoadedAtRef = useRef(0)
 
@@ -121,27 +131,25 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     ? Math.max(firstChunkCount, snapshotLoadProgress.get(loadKey) ?? firstChunkCount)
     : folderChunks.length
   const [loadedChunkCount, setLoadedChunkCount] = useState(initialChunkCount)
+
   const loadedFileIndices = useMemo(() => {
     if (!shouldLoadProgressively) return snapshot.files.map((_, index) => index)
-
     const indices: number[] = []
     for (let i = 0; i < Math.min(loadedChunkCount, folderChunks.length); i++) {
       indices.push(...folderChunks[i])
     }
     return indices
   }, [folderChunks, loadedChunkCount, shouldLoadProgressively])
+
   const loadedIndices = useMemo(() => new Set(loadedFileIndices), [loadedFileIndices])
-  const fileIndexToInstanceIndex = useMemo(() => {
-    const map = new Map<number, number>()
-    loadedFileIndices.forEach((fileIndex, instanceIndex) => map.set(fileIndex, instanceIndex))
-    return map
-  }, [loadedFileIndices])
   const loadedFileCount = loadedFileIndices.length
+
   const fileIndexByPath = useMemo(() => {
     const map = new Map<string, number>()
     snapshot.files.forEach((file, index) => map.set(file.path, index))
     return map
   }, [snapshot.files])
+
   const loadedDistricts = useMemo(() => {
     const districts = new Set<string>()
     loadedIndices.forEach((index) => {
@@ -150,6 +158,7 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     })
     return Array.from(districts)
   }, [loadedIndices, snapshot.files])
+
   const loadedGroundDistricts = useMemo(() => {
     const loaded = new Set<string>()
     for (const district of snapshot.districts) {
@@ -163,30 +172,58 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     return Array.from(loaded)
   }, [fileIndexByPath, loadedIndices, snapshot.districts])
 
-  // Facade material + geometry (per-instance aLit = window light level)
+  const getDimensions = useCallback((f: CitySnapshot["files"][number]) => {
+    const height = getBuildingHeight(f)
+    const base = getBuildingWidth(f) * 0.9
+    const h = Math.sin(f.path.length * 17.3 + f.lines * 0.37) * 0.5 + 0.5
+    const aspect = height >= 2.6 ? 0.9 + h * 0.2 : 0.95 + h * 0.1
+    const width = base * Math.min(1.06, aspect)
+    const depth = base * Math.min(1.06, 1 / aspect)
+    return { height, width, depth }
+  }, [])
+
+  // Assign each loaded file to one of the 5 sculpted 3D building archetypes
+  const { archetypeBuckets, fileSlotMap, fileArchMap } = useMemo(() => {
+    const buckets: number[][] = Array.from({ length: ARCHETYPE_COUNT }, () => [])
+    const slotMap = new Map<number, { arch: BuildingArchetype; slot: number }>()
+    const archMap = new Map<number, BuildingArchetype>()
+
+    for (const fileIndex of loadedFileIndices) {
+      const file = snapshot.files[fileIndex]
+      const height = getBuildingHeight(file)
+      const arch = pickBuildingArchetype(file, height)
+      const slot = buckets[arch].length
+      buckets[arch].push(fileIndex)
+      slotMap.set(fileIndex, { arch, slot })
+      archMap.set(fileIndex, arch)
+    }
+
+    return { archetypeBuckets: buckets, fileSlotMap: slotMap, fileArchMap: archMap }
+  }, [loadedFileIndices, snapshot.files])
+
+  // Shared architectural PBR facade material + 5 sculpted archetype geometries
   const buildingMaterial = useMemo(() => createBuildingMaterial(), [])
   const look = useSceneLook()
+  const isLightTheme = useResolvedTheme() === "light"
   useEffect(() => {
     const glow = buildingMaterial.userData.windowGlow as { value: number } | undefined
     if (glow) glow.value = look.windowGlow
+    const dayMode = buildingMaterial.userData.dayMode as { value: number } | undefined
+    if (dayMode) dayMode.value = isLightTheme ? 1.0 : 0.0
     invalidate()
-  }, [buildingMaterial, look.windowGlow, invalidate])
-  const buildingDepthMaterial = useMemo(() => createBuildingDepthMaterial(), [])
-  useEffect(() => () => buildingDepthMaterial.dispose(), [buildingDepthMaterial])
-  const buildingGeometry = useMemo(() => createBuildingGeometry(count), [count])
+  }, [buildingMaterial, look.windowGlow, isLightTheme, invalidate])
+
+  const archetypeGeometries = useMemo(() => createArchetypeGeometries(Math.max(1, count)), [count])
   useEffect(() => () => buildingMaterial.dispose(), [buildingMaterial])
-  useEffect(() => () => buildingGeometry.dispose(), [buildingGeometry])
+  useEffect(() => () => archetypeGeometries.forEach((g) => g.dispose()), [archetypeGeometries])
 
-  // PERF: Reusable Object3D for matrix computation — avoids per-frame heap allocation
   const _dummy = useRef(new THREE.Object3D())
-
   const growStartTime = useRef<number | null>(null)
   const growComplete = useRef(false)
-  const GROW_DURATION = Math.min(3.0, 1.2 + count * 0.003)
-  const GROW_STAGGER = Math.min(1.0, 0.3 + count * 0.002)
+  const GROW_DURATION = Math.min(2.6, 1.0 + count * 0.0025)
+  const GROW_STAGGER = Math.min(0.9, 0.25 + count * 0.0018)
   const enableGrowAnimation = !staticPreview && count <= PROGRESSIVE_THRESHOLD
 
-  // A thumbnail shows the plain city: the open project's selection and filters are not its own
   const selectedFile = useCityStore((s) => (staticPreview ? null : s.selectedFile))
   const selectedIndex = useCityStore((s) => (staticPreview ? null : s.selectedIndex))
   const hoveredIndex = useCityStore((s) => (staticPreview ? null : s.hoveredIndex))
@@ -195,6 +232,7 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
   const hiddenExtensions = useCityStore((s) => (staticPreview ? NO_PATHS : s.hiddenExtensions))
   const hiddenPaths = useCityStore((s) => (staticPreview ? NO_PATHS : s.hiddenPaths))
   const selectFile = useCityStore((s) => s.selectFile)
+  const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
 
   const districtColorMap = useMemo(() => {
@@ -205,23 +243,19 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
 
   useEffect(() => {
     if (!shouldLoadProgressively) return
-
     const markMovement = () => {
       lastMovementAtRef.current = performance.now()
     }
-
     function handleKeyDown(e: KeyboardEvent) {
       const key = e.key.toLowerCase()
       if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
         markMovement()
       }
     }
-
     window.addEventListener("wheel", markMovement, { passive: true })
     window.addEventListener("pointerdown", markMovement, { passive: true })
     window.addEventListener("pointermove", markMovement, { passive: true })
     window.addEventListener("keydown", handleKeyDown)
-
     return () => {
       window.removeEventListener("wheel", markMovement)
       window.removeEventListener("pointerdown", markMovement)
@@ -258,21 +292,15 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
         scheduleNextChunk(MOVING_CHUNK_DELAY_MS - (now - lastChunkLoadedAtRef.current))
         return
       }
-
       nextChunkCount = Math.min(nextChunkCount + 1, folderChunks.length)
       lastChunkLoadedAtRef.current = now
       snapshotLoadProgress.set(loadKey, nextChunkCount)
       setLoadedChunkCount(nextChunkCount)
-      if (nextChunkCount < folderChunks.length) {
-        scheduleNextChunk()
-      }
+      if (nextChunkCount < folderChunks.length) scheduleNextChunk()
     }
 
     snapshotLoadProgress.set(loadKey, startChunkCount)
-
-    if (shouldLoadProgressively && startChunkCount < folderChunks.length) {
-      scheduleNextChunk()
-    }
+    if (shouldLoadProgressively && startChunkCount < folderChunks.length) scheduleNextChunk()
 
     return () => {
       cancelled = true
@@ -282,12 +310,10 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
 
   useEffect(() => {
     if (!onLoadProgress) return
-
     if (!shouldLoadProgressively) {
       onLoadProgress(null)
       return
     }
-
     onLoadProgress({
       loadedChunks: loadedChunkCount,
       totalChunks: folderChunks.length,
@@ -299,8 +325,8 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     })
   }, [count, folderChunks.length, loadedChunkCount, loadedDistricts, loadedFileCount, loadedGroundDistricts, onLoadProgress, shouldLoadProgressively])
 
-  // Build a map from (districtName::subFolderName) → sub-district color
-  // so buildings match their sub-district ground color exactly
+  const islandFolderColorMap = useMemo(() => buildIslandFolderColorMap(snapshot), [snapshot])
+
   const subDistrictColorMap = useMemo(() => {
     const map = new Map<string, string>()
     function walk(subs: import("@/lib/types/city").SubDistrictData[], districtName: string) {
@@ -317,10 +343,16 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
 
   const getBuildingBaseColor = useCallback(
     (file: CitySnapshot["files"][number]) => {
+      const folderKey = getInternalFolderKey(file)
       const sf = file.subFolder ?? "_root"
-      return subDistrictColorMap.get(`${file.district}::${sf}`) ?? districtColorMap.get(file.district) ?? UNKNOWN_COLOR
+      return (
+        islandFolderColorMap.get(`${file.district}::${folderKey}`) ??
+        subDistrictColorMap.get(`${file.district}::${sf}`) ??
+        districtColorMap.get(file.district) ??
+        UNKNOWN_COLOR
+      )
     },
-    [districtColorMap, subDistrictColorMap]
+    [islandFolderColorMap, districtColorMap, subDistrictColorMap]
   )
 
   const growDelays = useMemo(() => {
@@ -332,46 +364,39 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     })
   }, [enableGrowAnimation, snapshot.files, snapshot.districts])
 
-  const getDimensions = useCallback(
-    (f: CitySnapshot["files"][number]) => {
-      const height = getBuildingHeight(f)
-      const width = getBuildingWidth(f)
-      return { height, width, depth: width }
-    },
-    []
-  )
-
-  // The five tallest towers get a pointed spire; they skip the antenna mast.
+  // Spires crown the top core code hubs (beveled & cylindrical skyscrapers only)
   const spires = useMemo(() => {
+    const isDataBlob = (path: string) => /\.(json|lock|txt|csv|log|snap)$/i.test(path)
     return snapshot.files
-      .map((f, i) => ({ i, h: getBuildingHeight(f) }))
-      .filter((b) => b.h >= 6)
-      .sort((a, b) => b.h - a.h)
+      .map((f, i) => {
+        const h = getBuildingHeight(f)
+        const arch = pickBuildingArchetype(f, h)
+        const hubBoost = (f.inDegree ?? 0) * 0.12 + (f.functions?.length ?? 0) * 0.08
+        const penalty = isDataBlob(f.path) ? 0.35 : 1
+        return { i, h, arch, score: (h + hubBoost) * penalty }
+      })
+      .filter((b) => b.h >= 6.8 && (b.arch === 0 || b.arch === 1))
+      .sort((a, b) => b.score - a.score)
       .slice(0, SPIRE_COUNT)
       .map((b) => b.i)
   }, [snapshot.files])
 
-  // LOD gating: skip expensive decorations for very large codebases
   const enableDecorations = count < 1500
-
   const decorationData = useMemo(() => {
-    if (!enableDecorations) return { platforms: [], antennas: [], domes: [], roofUnits: [] }
-
+    if (!enableDecorations) return { platforms: [], antennas: [] }
     const platforms: number[] = []
     const antennas: number[] = []
-    const domes: number[] = []
-    const roofUnits: number[] = []
     const spireSet = new Set(spires)
-
     for (let i = 0; i < count; i++) {
       const file = snapshot.files[i]
-      if (file.lines > 200) platforms.push(i)
-      if (file.complexity > 20 && !spireSet.has(i)) antennas.push(i)
-      if (file.isReactComponent) domes.push(i)
-      if (file.types.length > 3) roofUnits.push(i)
+      const h = getBuildingHeight(file)
+      const arch = pickBuildingArchetype(file, h)
+      if (file.lines > 160 || (file.inDegree ?? 0) >= 10) platforms.push(i)
+      if ((file.complexity > 22 || (file.inDegree ?? 0) >= 25) && !spireSet.has(i) && (arch === 0 || arch === 1)) {
+        antennas.push(i)
+      }
     }
-
-    return { platforms, antennas, domes, roofUnits }
+    return { platforms, antennas }
   }, [snapshot.files, count, enableDecorations, spires])
 
   const visibleMask = useMemo(() => {
@@ -404,27 +429,21 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     return related
   }, [selectedFile, snapshot.files])
 
-  // Escape / Tab keyboard
   useEffect(() => {
     if (staticPreview) return
     function handleKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isTypingTarget(e)) return
       const target = e.target as HTMLElement | null
-      // Escape belongs to an open dialog or menu first; otherwise it clears the selection.
       if (e.key === "Escape" && selectedFile) {
         if (target?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
         selectFile(null, null)
         return
       }
-
-      // Tab steps through buildings only when focus is on the page or the canvas,
-      // so it keeps moving through panels, toolbars and dialogs as usual.
       const onCity = !target || target === document.body || target.tagName === "CANVAS"
       if (e.key === "Tab" && selectedFile && onCity) {
         e.preventDefault()
         const currentFile = snapshot.files.find((f) => f.path === selectedFile)
         if (!currentFile) return
-
         const districtFiles = snapshot.files
           .map((f, i) => ({ file: f, index: i }))
           .filter(({ file, index }) => {
@@ -432,13 +451,10 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
             if (visibleMask && !visibleMask[index]) return false
             return true
           })
-
         if (districtFiles.length <= 1) return
-
         const currentIdx = districtFiles.findIndex((d) => d.file.path === selectedFile)
         const direction = e.shiftKey ? -1 : 1
-        const nextIdx = (currentIdx + direction + districtFiles.length) % districtFiles.length
-        const next = districtFiles[nextIdx]
+        const next = districtFiles[(currentIdx + direction + districtFiles.length) % districtFiles.length]
         selectFile(next.file.path, next.index)
       }
     }
@@ -446,55 +462,40 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [selectedFile, selectFile, snapshot.files, visibleMask, staticPreview])
 
-  // Place every instance. Selection does not move anything, so it stays out of here (colours are below).
+  const matrixVersion = useRef(0)
+
+  // Place every instance across all 5 sculpted archetype meshes
   useLayoutEffect(() => {
-    if (!meshRef.current) return
-
     const dummy = new THREE.Object3D()
-    meshRef.current.count = loadedFileIndices.length
 
-    for (let instanceIndex = 0; instanceIndex < loadedFileIndices.length; instanceIndex++) {
-      const i = loadedFileIndices[instanceIndex]
-      const file = snapshot.files[i]
-      const dim = getDimensions(file)
+    for (let arch = 0; arch < ARCHETYPE_COUNT; arch++) {
+      const mesh = meshRefs.current[arch]
+      if (!mesh) continue
+      const bucket = archetypeBuckets[arch]
+      mesh.count = bucket.length
 
-      if (visibleMask && !visibleMask[i]) {
-        dummy.position.set(0, -1000, 0)
-        dummy.scale.set(0, 0, 0)
-      } else {
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
-        dummy.scale.set(dim.width, dim.height, dim.depth)
-      }
-
-      dummy.updateMatrix()
-      meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-    }
-
-    meshRef.current.instanceMatrix.needsUpdate = true
-    matrixVersion.current++
-    // InstancedMesh raycasting caches a bounding sphere; refresh it so later-loaded districts stay clickable
-    meshRef.current.computeBoundingSphere()
-
-    // Update platforms
-    if (platformRef.current) {
-      for (let pi = 0; pi < decorationData.platforms.length; pi++) {
-        const i = decorationData.platforms[pi]
+      for (let slot = 0; slot < bucket.length; slot++) {
+        const i = bucket[slot]
         const file = snapshot.files[i]
         const dim = getDimensions(file)
 
-        if ((loadedIndices && !loadedIndices.has(i)) || (visibleMask && !visibleMask[i])) {
+        if (visibleMask && !visibleMask[i]) {
           dummy.position.set(0, -1000, 0)
+          dummy.rotation.set(0, 0, 0)
           dummy.scale.set(0, 0, 0)
         } else {
-          dummy.position.set(file.position.x, PODIUM_HEIGHT / 2, file.position.z)
-          dummy.scale.set(dim.width + 0.5, PODIUM_HEIGHT, dim.depth + 0.5)
+          dummy.position.set(file.position.x, dim.height / 2, file.position.z)
+          dummy.rotation.set(0, getBuildingRotationY(file, arch as BuildingArchetype), 0)
+          dummy.scale.set(dim.width, dim.height, dim.depth)
         }
-
         dummy.updateMatrix()
-        platformRef.current.setMatrixAt(pi, dummy.matrix)
+        mesh.setMatrixAt(slot, dummy.matrix)
       }
-      platformRef.current.instanceMatrix.needsUpdate = true
+      mesh.instanceMatrix.needsUpdate = true
+      if (bucket.length > 0) mesh.computeBoundingSphere()
     }
+
+    matrixVersion.current++
 
     const isHidden = (i: number) => (loadedIndices && !loadedIndices.has(i)) || (visibleMask && !visibleMask[i])
     const hide = () => {
@@ -504,7 +505,26 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
       dummy.updateMatrix()
     }
 
-    // Spires: a four-sided pyramid in the tower's colour, topped with a steel needle
+    // Subtle stone plinths anchoring tall/hub buildings
+    if (platformRef.current) {
+      for (let pi = 0; pi < decorationData.platforms.length; pi++) {
+        const i = decorationData.platforms[pi]
+        const file = snapshot.files[i]
+        const dim = getDimensions(file)
+        if (isHidden(i)) {
+          hide()
+        } else {
+          dummy.position.set(file.position.x, PODIUM_HEIGHT / 2, file.position.z)
+          dummy.rotation.set(0, 0, 0)
+          dummy.scale.set(dim.width + 0.36, PODIUM_HEIGHT, dim.depth + 0.36)
+          dummy.updateMatrix()
+        }
+        platformRef.current.setMatrixAt(pi, dummy.matrix)
+      }
+      platformRef.current.instanceMatrix.needsUpdate = true
+    }
+
+    // Spires on top architectural hubs
     if (spireRef.current && needleRef.current) {
       for (let si = 0; si < spires.length; si++) {
         const i = spires[si]
@@ -516,17 +536,17 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
           continue
         }
         const dim = getDimensions(file)
-        const roof = getRoofWidth(dim)
-        const spireH = clamp(dim.height * 0.22, 2.2, 7)
-        const needleH = spireH * 0.45
-        dummy.position.set(file.position.x, dim.height + spireH / 2, file.position.z)
-        // Unit cone has radius 1 at the base; a quarter turn puts its corners on the roof's corners
+        const arch = fileArchMap.get(i) ?? 0
+        const roof = getArchetypeRoofWidth(dim, arch)
+        const spireH = clamp(dim.height * 0.18, 1.8, 5.5)
+        const needleH = spireH * 0.5
+        dummy.position.set(file.position.x, dim.height + spireH / 2 - 0.04, file.position.z)
         dummy.rotation.set(0, Math.PI / 4, 0)
-        dummy.scale.set(roof * 0.5 * Math.SQRT2 * 0.92, spireH, roof * 0.5 * Math.SQRT2 * 0.92)
+        dummy.scale.set(roof * 0.48, spireH, roof * 0.48)
         dummy.updateMatrix()
         spireRef.current.setMatrixAt(si, dummy.matrix)
 
-        dummy.position.set(file.position.x, dim.height + spireH + needleH / 2 - 0.1, file.position.z)
+        dummy.position.set(file.position.x, dim.height + spireH + needleH / 2 - 0.12, file.position.z)
         dummy.rotation.set(0, 0, 0)
         dummy.scale.set(1, needleH, 1)
         dummy.updateMatrix()
@@ -536,7 +556,7 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
       needleRef.current.instanceMatrix.needsUpdate = true
     }
 
-    // Antennas: a steel mast sized to the tower, set to the back corner of the roof
+    // Antennas on high-complexity hubs
     if (antennaCylRef.current && antennaTipRef.current) {
       for (let ai = 0; ai < decorationData.antennas.length; ai++) {
         const i = decorationData.antennas[ai]
@@ -548,14 +568,17 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
           continue
         }
         const dim = getDimensions(file)
-        const roof = getRoofWidth(dim)
-        const mastH = clamp(dim.height * 0.14, 0.9, 2.6)
-        const x = file.position.x + roof * 0.27
-        const z = file.position.z - roof * 0.27
+        const arch = fileArchMap.get(i) ?? 0
+        const roof = getArchetypeRoofWidth(dim, arch)
+        const mastH = clamp(dim.height * 0.13, 0.9, 2.4)
+        const x = file.position.x + roof * 0.2
+        const z = file.position.z - roof * 0.2
         dummy.position.set(x, dim.height + mastH / 2, z)
+        dummy.rotation.set(0, 0, 0)
         dummy.scale.set(1, mastH, 1)
         dummy.updateMatrix()
         antennaCylRef.current.setMatrixAt(ai, dummy.matrix)
+
         dummy.position.set(x, dim.height + mastH, z)
         dummy.scale.set(1, 1, 1)
         dummy.updateMatrix()
@@ -565,189 +588,133 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
       antennaTipRef.current.instanceMatrix.needsUpdate = true
     }
 
-    // Domes: a glass skylight in the middle of the roof
-    if (domeRef.current) {
-      for (let di = 0; di < decorationData.domes.length; di++) {
-        const i = decorationData.domes[di]
-        const file = snapshot.files[i]
-        if (isHidden(i)) {
-          hide()
-        } else {
-          const dim = getDimensions(file)
-          const r = getRoofWidth(dim) * 0.17
-          dummy.position.set(file.position.x, dim.height, file.position.z)
-          dummy.rotation.set(0, 0, 0)
-          dummy.scale.set(r, r * 0.6, r)
-          dummy.updateMatrix()
-        }
-        domeRef.current.setMatrixAt(di, dummy.matrix)
-      }
-      domeRef.current.instanceMatrix.needsUpdate = true
-    }
-
-    // Roof plant: two mechanical units on the front corner of the roof
-    if (roofUnitRef.current) {
-      for (let ri = 0; ri < decorationData.roofUnits.length; ri++) {
-        const i = decorationData.roofUnits[ri]
-        const file = snapshot.files[i]
-        if (isHidden(i)) {
-          hide()
-          roofUnitRef.current.setMatrixAt(ri * 2, dummy.matrix)
-          roofUnitRef.current.setMatrixAt(ri * 2 + 1, dummy.matrix)
-          continue
-        }
-        const dim = getDimensions(file)
-        const roof = getRoofWidth(dim)
-        const units: [number, number, number, number, number][] = [
-          // x offset, z offset, width, height, depth (in roof widths, height in world units)
-          [-0.2, 0.22, 0.34, 0.2, 0.22],
-          [0.2, 0.25, 0.16, 0.13, 0.16],
-        ]
-        units.forEach(([ox, oz, w, h, d], k) => {
-          dummy.position.set(file.position.x + ox * roof, dim.height + h / 2, file.position.z + oz * roof)
-          dummy.rotation.set(0, 0, 0)
-          dummy.scale.set(w * roof, h, d * roof)
-          dummy.updateMatrix()
-          roofUnitRef.current!.setMatrixAt(ri * 2 + k, dummy.matrix)
-        })
-      }
-      roofUnitRef.current.instanceMatrix.needsUpdate = true
-    }
     invalidate()
-  }, [spires, snapshot.files, getDimensions, visibleMask, decorationData, loadedIndices, loadedFileIndices, buildingGeometry, invalidate])
+  }, [spires, snapshot.files, getDimensions, visibleMask, decorationData, loadedIndices, archetypeBuckets, fileArchMap, invalidate])
 
-  // Colours and window lights: the colour mode, and dimming around the selection
+  // Colours and window lights across all 5 archetype meshes
   useLayoutEffect(() => {
-    if (!meshRef.current) return
-
     const _color = new THREE.Color()
-    const litAttr = buildingGeometry.getAttribute("aLit") as THREE.InstancedBufferAttribute
     const isDimmed = (path: string) => !!(relatedFiles && !relatedFiles.has(path))
 
-    for (let instanceIndex = 0; instanceIndex < loadedFileIndices.length; instanceIndex++) {
-      const file = snapshot.files[loadedFileIndices[instanceIndex]]
-      const dimmed = isDimmed(file.path)
-      getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), dimmed, _color)
-      meshRef.current.setColorAt(instanceIndex, _color)
-      // Window lights: off for unrelated buildings, brighter for the selection
-      litAttr.setX(instanceIndex, dimmed ? DIMMED_LIGHT : file.path === selectedFile ? SELECTED_LIGHT : 1)
-    }
-    litAttr.needsUpdate = true
-    if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true
+    for (let arch = 0; arch < ARCHETYPE_COUNT; arch++) {
+      const mesh = meshRefs.current[arch]
+      const geom = archetypeGeometries[arch]
+      if (!mesh || !geom) continue
+      const bucket = archetypeBuckets[arch]
+      const litAttr = geom.getAttribute("aLit") as THREE.InstancedBufferAttribute
 
-    // Podium follows the active color mode, a shade darker than the tower
+      for (let slot = 0; slot < bucket.length; slot++) {
+        const file = snapshot.files[bucket[slot]]
+        const dimmed = isDimmed(file.path)
+        getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), dimmed, _color)
+        mesh.setColorAt(slot, _color)
+        litAttr.setX(slot, dimmed ? DIMMED_LIGHT : file.path === selectedFile ? SELECTED_LIGHT : 1)
+      }
+      litAttr.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    }
+
     if (platformRef.current) {
+      const stone = new THREE.Color(isLightTheme ? "#cfd6e2" : "#1f2533")
       for (let pi = 0; pi < decorationData.platforms.length; pi++) {
         const file = snapshot.files[decorationData.platforms[pi]]
         getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), isDimmed(file.path), _color)
-        _color.multiplyScalar(0.5)
+        _color.lerp(stone, isLightTheme ? 0.78 : 0.74)
         platformRef.current.setColorAt(pi, _color)
       }
       if (platformRef.current.instanceColor) platformRef.current.instanceColor.needsUpdate = true
     }
 
     if (spireRef.current) {
+      const metal = new THREE.Color(isLightTheme ? "#dce3ee" : "#94a3b8")
       for (let si = 0; si < spires.length; si++) {
         const file = snapshot.files[spires[si]]
         getBuildingColor(file, visualizationMode, getBuildingBaseColor(file), isDimmed(file.path), _color)
+        _color.lerp(metal, 0.45)
         spireRef.current.setColorAt(si, _color)
       }
       if (spireRef.current.instanceColor) spireRef.current.instanceColor.needsUpdate = true
     }
-    invalidate()
-  }, [spires, snapshot.files, getBuildingBaseColor, visualizationMode, decorationData, relatedFiles, loadedFileIndices, buildingGeometry, selectedFile, invalidate])
 
-  // Track previous selected/hovered indices for smooth scale reset
+    invalidate()
+  }, [spires, snapshot.files, getBuildingBaseColor, visualizationMode, decorationData, relatedFiles, archetypeBuckets, archetypeGeometries, selectedFile, isLightTheme, invalidate])
+
   const prevSelectedIndex = useRef<number | null>(null)
   const prevHoveredIndex = useRef<number | null>(null)
-  const matrixVersion = useRef(0)
   const appliedMatrixVersion = useRef(0)
   const loadedFileSet = useMemo(() => new Set(loadedFileIndices), [loadedFileIndices])
 
-  // Animate: grow-in + selection/hover
   useFrame(({ clock }) => {
-    if (!meshRef.current) return
     const t = clock.elapsedTime
     const dummy = _dummy.current
 
-    // Aircraft-warning beacons: a short flash every 1.6 s
     if (beaconMatRef.current) {
       const flash = Math.pow(Math.max(0, Math.sin(t * 3.9)), 6)
       beaconMatRef.current.color.setRGB(0.45 + 0.55 * flash, 0.08 + 0.2 * flash, 0.06 + 0.14 * flash)
     }
 
-    if (!enableGrowAnimation && !growComplete.current) {
-      growComplete.current = true
-    }
-    // Roof pieces sit at full height, so they wait for the towers to finish rising
+    if (!enableGrowAnimation && !growComplete.current) growComplete.current = true
     if (roofDecorRef.current) roofDecorRef.current.visible = growComplete.current
 
     if (enableGrowAnimation && !growComplete.current) {
       if (growStartTime.current === null) growStartTime.current = t
-
       const elapsed = t - growStartTime.current
       let allDone = true
 
       for (const i of loadedFileIndices) {
         if (visibleMask && !visibleMask[i]) continue
-
+        const loc = fileSlotMap.get(i)
+        if (!loc) continue
+        const mesh = meshRefs.current[loc.arch]
+        if (!mesh) continue
         const file = snapshot.files[i]
         const dim = getDimensions(file)
         const delay = growDelays[i]
-        const localT = Math.max(0, elapsed - delay) / GROW_DURATION
-        const progress = Math.min(1, easeOutQuint(localT))
-
+        const progress = Math.min(1, easeOutQuint(Math.max(0, elapsed - delay) / GROW_DURATION))
         if (progress < 1) allDone = false
 
         const scaledHeight = dim.height * progress
         dummy.position.set(file.position.x, scaledHeight / 2, file.position.z)
+        dummy.rotation.set(0, getBuildingRotationY(file, loc.arch), 0)
         dummy.scale.set(dim.width, Math.max(0.01, scaledHeight), dim.depth)
         dummy.updateMatrix()
-        const instanceIndex = fileIndexToInstanceIndex.get(i)
-        if (instanceIndex !== undefined) meshRef.current!.setMatrixAt(instanceIndex, dummy.matrix)
+        mesh.setMatrixAt(loc.slot, dummy.matrix)
       }
 
-      meshRef.current.instanceMatrix.needsUpdate = true
-      if (allDone) {
-        growComplete.current = true
-        meshRef.current.computeBoundingSphere()
+      for (let arch = 0; arch < ARCHETYPE_COUNT; arch++) {
+        const mesh = meshRefs.current[arch]
+        if (mesh && archetypeBuckets[arch].length > 0) {
+          mesh.instanceMatrix.needsUpdate = true
+          if (allDone) mesh.computeBoundingSphere()
+        }
       }
+      if (allDone) growComplete.current = true
       return
     }
 
-    // Reset scale for previously selected/hovered buildings that are no longer active
-    let needsUpdate = false
+    const dirtyMeshes = new Set<number>()
+    const setBuildingScale = (fileIdx: number, scale: number) => {
+      const file = snapshot.files[fileIdx]
+      const loc = fileSlotMap.get(fileIdx)
+      if (!file || !loc || (visibleMask && !visibleMask[fileIdx])) return
+      const mesh = meshRefs.current[loc.arch]
+      if (!mesh) return
+      const dim = getDimensions(file)
+      dummy.position.set(file.position.x, (dim.height * scale) / 2, file.position.z)
+      dummy.rotation.set(0, getBuildingRotationY(file, loc.arch), 0)
+      dummy.scale.set(dim.width * scale, dim.height * scale, dim.depth * scale)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(loc.slot, dummy.matrix)
+      dirtyMeshes.add(loc.arch)
+    }
+
     const prevSel = prevSelectedIndex.current
     const prevHov = prevHoveredIndex.current
-
-    if (prevSel !== null && prevSel !== selectedIndex && prevSel !== hoveredIndex) {
-      const file = snapshot.files[prevSel]
-      const dim = file ? getDimensions(file) : undefined
-      const instanceIndex = fileIndexToInstanceIndex.get(prevSel)
-      if (file && dim && instanceIndex !== undefined && !(visibleMask && !visibleMask[prevSel])) {
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
-        dummy.scale.set(dim.width, dim.height, dim.depth)
-        dummy.updateMatrix()
-        meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-        needsUpdate = true
-      }
-    }
-
+    if (prevSel !== null && prevSel !== selectedIndex && prevSel !== hoveredIndex) setBuildingScale(prevSel, 1)
     if (prevHov !== null && prevHov !== hoveredIndex && prevHov !== selectedIndex && prevHov !== prevSel) {
-      const file = snapshot.files[prevHov]
-      const dim = file ? getDimensions(file) : undefined
-      const instanceIndex = fileIndexToInstanceIndex.get(prevHov)
-      if (file && dim && instanceIndex !== undefined && !(visibleMask && !visibleMask[prevHov])) {
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
-        dummy.scale.set(dim.width, dim.height, dim.depth)
-        dummy.updateMatrix()
-        meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-        needsUpdate = true
-      }
+      setBuildingScale(prevHov, 1)
     }
 
-    // Scales are static, so only rewrite them when the selection/hover changed or the
-    // layout effect rewrote every matrix (which resets them to 1)
     const changed =
       prevSel !== selectedIndex || prevHov !== hoveredIndex || appliedMatrixVersion.current !== matrixVersion.current
     prevSelectedIndex.current = selectedIndex
@@ -757,124 +724,114 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
     if (changed && (selectedIndex !== null || hoveredIndex !== null)) {
       for (const i of [selectedIndex, hoveredIndex]) {
         if (i === null || !loadedFileSet.has(i)) continue
-        if (visibleMask && !visibleMask[i]) continue
-
-        const isSelected = i === selectedIndex
-        const isHovered = i === hoveredIndex
-
-        const file = snapshot.files[i]
-        const dim = getDimensions(file)
-
-        let scale = 1
-        if (isSelected) {
-          // Static, not pulsing: a changing height would reshuffle the facade's window grid every frame
-          scale = 1.12
-        } else if (isHovered) {
-          scale = 1.06
-        }
-
-        // Grow from the ground: centre at half the scaled height, so the base stays at y=0
-        dummy.position.set(file.position.x, (dim.height * scale) / 2, file.position.z)
-        dummy.scale.set(dim.width * scale, dim.height * scale, dim.depth * scale)
-        dummy.updateMatrix()
-        const instanceIndex = fileIndexToInstanceIndex.get(i)
-        if (instanceIndex !== undefined) {
-          meshRef.current!.setMatrixAt(instanceIndex, dummy.matrix)
-          needsUpdate = true
-        }
+        setBuildingScale(i, i === selectedIndex ? 1.1 : 1.05)
       }
     }
 
-    if (needsUpdate) {
-      meshRef.current.instanceMatrix.needsUpdate = true
-    }
+    dirtyMeshes.forEach((arch) => {
+      const mesh = meshRefs.current[arch]
+      if (mesh) mesh.instanceMatrix.needsUpdate = true
+    })
   })
 
-  // Pointer events with click vs drag detection
-  const handlePointerDown = useCallback(
-    (e: ThreeEvent<PointerEvent>) => {
-      e.stopPropagation()
-      pointerDownPos.current = {
-        x: e.nativeEvent.clientX,
-        y: e.nativeEvent.clientY,
-        instanceId: e.instanceId,
+  const resolveFileIndex = useCallback(
+    (arch: number, instanceId: number | undefined): number | undefined => {
+      if (instanceId === undefined) return undefined
+      const bucket = archetypeBuckets[arch]
+      if (!bucket || instanceId < 0 || instanceId >= bucket.length) return undefined
+      return bucket[instanceId]
+    },
+    [archetypeBuckets]
+  )
+
+  const makeHandlers = useCallback(
+    (arch: number) => {
+      if (staticPreview) return {}
+      return {
+        onPointerDown: (e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation()
+          pointerDownPos.current = {
+            x: e.nativeEvent.clientX,
+            y: e.nativeEvent.clientY,
+            fileIndex: resolveFileIndex(arch, e.instanceId),
+          }
+        },
+        onPointerUp: (e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation()
+          if (!pointerDownPos.current) return
+          const dx = e.nativeEvent.clientX - pointerDownPos.current.x
+          const dy = e.nativeEvent.clientY - pointerDownPos.current.y
+          const dist = Math.sqrt(dx * dx + dy * dy)
+          const fileIndex = pointerDownPos.current.fileIndex
+          pointerDownPos.current = null
+          if (dist < CLICK_THRESHOLD_PX && fileIndex !== undefined) {
+            if (visibleMask && !visibleMask[fileIndex]) return
+            const file = snapshot.files[fileIndex]
+            if (fileIndex === selectedIndex && e.nativeEvent.detail < 2) {
+              selectFile(null, null)
+            } else {
+              selectFile(file.path, fileIndex)
+            }
+          }
+        },
+        onDoubleClick: (e: ThreeEvent<MouseEvent>) => {
+          e.stopPropagation()
+          const fileIndex = resolveFileIndex(arch, e.instanceId)
+          if (fileIndex !== undefined) {
+            if (visibleMask && !visibleMask[fileIndex]) return
+            const file = snapshot.files[fileIndex]
+            selectFile(file.path, fileIndex)
+            openCodeViewer(file.path)
+          }
+        },
+        onPointerMove: (e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation()
+          const fileIndex = resolveFileIndex(arch, e.instanceId)
+          if (fileIndex !== undefined) {
+            if (visibleMask && !visibleMask[fileIndex]) return
+            const file = snapshot.files[fileIndex]
+            hoverFile(file.path, fileIndex)
+            document.body.style.cursor = "pointer"
+          }
+        },
+        onPointerOut: (e: ThreeEvent<PointerEvent>) => {
+          e.stopPropagation()
+          hoverFile(null, null)
+          document.body.style.cursor = "auto"
+        },
       }
     },
-    []
+    [staticPreview, resolveFileIndex, visibleMask, snapshot.files, selectedIndex, selectFile, openCodeViewer, hoverFile]
   )
 
-  const handlePointerUp = useCallback(
-    (e: ThreeEvent<PointerEvent>) => {
-      e.stopPropagation()
-      if (!pointerDownPos.current) return
-
-      const dx = e.nativeEvent.clientX - pointerDownPos.current.x
-      const dy = e.nativeEvent.clientY - pointerDownPos.current.y
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      const instanceId = pointerDownPos.current.instanceId
-      pointerDownPos.current = null
-
-      // Only treat as click if pointer didn't move much (not a drag/pan)
-      if (dist < CLICK_THRESHOLD_PX && instanceId !== undefined && instanceId < loadedFileIndices.length) {
-        const fileIndex = loadedFileIndices[instanceId]
-        if (visibleMask && !visibleMask[fileIndex]) return
-        const file = snapshot.files[fileIndex]
-        if (fileIndex === selectedIndex) {
-          selectFile(null, null)
-        } else {
-          selectFile(file.path, fileIndex)
-        }
-      }
-    },
-    [snapshot.files, loadedFileIndices, selectFile, selectedIndex, visibleMask]
-  )
-
-  const handlePointerMove = useCallback(
-    (e: ThreeEvent<PointerEvent>) => {
-      e.stopPropagation()
-      if (e.instanceId !== undefined && e.instanceId < loadedFileIndices.length) {
-        const fileIndex = loadedFileIndices[e.instanceId]
-        if (visibleMask && !visibleMask[fileIndex]) return
-        const file = snapshot.files[fileIndex]
-        hoverFile(file.path, fileIndex)
-        document.body.style.cursor = "pointer"
-      }
-    },
-    [snapshot.files, loadedFileIndices, hoverFile, visibleMask]
-  )
-
-  const handlePointerOut = useCallback(
-    (e: ThreeEvent<PointerEvent>) => {
-      e.stopPropagation()
-      hoverFile(null, null)
-      document.body.style.cursor = "auto"
-    },
-    [hoverFile]
-  )
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const baseY = terrainStyle !== "plain" ? ISLAND_PLAZA_Y : 0
 
   return (
-    <group>
-      <instancedMesh
-        ref={meshRef}
-        args={[buildingGeometry, buildingMaterial, count]}
-        customDepthMaterial={buildingDepthMaterial}
-        castShadow
-        receiveShadow
-        onPointerDown={staticPreview ? undefined : handlePointerDown}
-        onPointerUp={staticPreview ? undefined : handlePointerUp}
-        onPointerMove={staticPreview ? undefined : handlePointerMove}
-        onPointerOut={staticPreview ? undefined : handlePointerOut}
-        frustumCulled={false}
-      />
+    <group position={[0, baseY, 0]}>
+      {archetypeGeometries.map((geometry, arch) => (
+        <instancedMesh
+          key={arch}
+          ref={(el) => {
+            meshRefs.current[arch] = el
+          }}
+          args={[geometry, buildingMaterial, Math.max(1, count)]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+          {...makeHandlers(arch)}
+        />
+      ))}
 
       {decorationData.platforms.length > 0 && (
         <instancedMesh
           ref={platformRef}
           args={[undefined, undefined, decorationData.platforms.length]}
+          receiveShadow
           frustumCulled={false}
         >
           <boxGeometry args={[1, 1, 1]} />
-          <meshStandardMaterial roughness={0.85} metalness={0.1} />
+          <meshStandardMaterial roughness={0.84} metalness={0.08} />
         </instancedMesh>
       )}
 
@@ -882,12 +839,12 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
         {spires.length > 0 && (
           <>
             <instancedMesh ref={spireRef} args={[undefined, undefined, spires.length]} castShadow receiveShadow frustumCulled={false}>
-              <coneGeometry args={[1, 1, 4, 1]} />
-              <meshStandardMaterial roughness={0.35} metalness={0.45} flatShading />
+              <coneGeometry args={[1, 1, 8, 1]} />
+              <meshStandardMaterial roughness={0.28} metalness={0.55} flatShading />
             </instancedMesh>
             <instancedMesh ref={needleRef} args={[undefined, undefined, spires.length]} castShadow frustumCulled={false}>
-              <cylinderGeometry args={[0.012, 0.05, 1, 6]} />
-              <meshStandardMaterial color="#c9d0d8" roughness={0.3} metalness={0.8} />
+              <cylinderGeometry args={[0.012, 0.045, 1, 6]} />
+              <meshStandardMaterial color="#d2d9e4" roughness={0.25} metalness={0.85} />
             </instancedMesh>
           </>
         )}
@@ -900,8 +857,8 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
               castShadow
               frustumCulled={false}
             >
-              <cylinderGeometry args={[0.016, 0.045, 1, 6]} />
-              <meshStandardMaterial color="#9ba3ad" roughness={0.45} metalness={0.7} />
+              <cylinderGeometry args={[0.015, 0.04, 1, 6]} />
+              <meshStandardMaterial color="#9ba3ad" roughness={0.4} metalness={0.75} />
             </instancedMesh>
             <instancedMesh
               ref={antennaTipRef}
@@ -912,39 +869,6 @@ export function InstancedBuildings({ snapshot, onLoadProgress, staticPreview = f
               <meshBasicMaterial ref={beaconMatRef} color="#ff3b30" toneMapped={false} />
             </instancedMesh>
           </>
-        )}
-
-        {decorationData.domes.length > 0 && (
-          <instancedMesh
-            ref={domeRef}
-            args={[undefined, undefined, decorationData.domes.length]}
-            castShadow
-            frustumCulled={false}
-          >
-            <sphereGeometry args={[1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2]} />
-            <meshStandardMaterial
-              color="#b9d4ff"
-              transparent
-              opacity={0.7}
-              metalness={0.5}
-              roughness={0.12}
-              emissive="#6a9cff"
-              emissiveIntensity={0.18}
-            />
-          </instancedMesh>
-        )}
-
-        {decorationData.roofUnits.length > 0 && (
-          <instancedMesh
-            ref={roofUnitRef}
-            args={[undefined, undefined, decorationData.roofUnits.length * 2]}
-            castShadow
-            receiveShadow
-            frustumCulled={false}
-          >
-            <boxGeometry args={[1, 1, 1]} />
-            <meshStandardMaterial color="#d3d8de" roughness={0.6} metalness={0.35} />
-          </instancedMesh>
         )}
       </group>
     </group>

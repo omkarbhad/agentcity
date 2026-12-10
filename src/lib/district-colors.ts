@@ -6,8 +6,18 @@
 const OLD = ["#00e5ff", "#00e676", "#448aff", "#ffea00", "#b388ff", "#ff9100", "#ff4081", "#1de9b6", "#aeea00", "#ff1744", "#8c9eff", "#ffc400"]
 /** Calm palette used before the current one, also in palette order. */
 const CALM = ["#38bdf8", "#34d399", "#60a5fa", "#fbbf24", "#a78bfa", "#fb923c", "#f472b6", "#2dd4bf", "#a3e635", "#fb7185", "#818cf8", "#facc15"]
-/** Current palette, same order (keep in sync with color.rs DISTRICT_COLORS). */
-export const DISTRICT_COLORS = ["#38bdf8", "#fb923c", "#34d399", "#f472b6", "#facc15", "#818cf8", "#f87171", "#2dd4bf", "#a3e635", "#c084fc", "#f59e0b", "#94a3b8"]
+/** Expanded 48-color 3-tier alternating-hue palette (keep in sync with color.rs DISTRICT_COLORS). */
+export const DISTRICT_COLORS = [
+  // Tier 1: Vivid primaries & secondaries (0..15)
+  "#0ea5e9", "#f97316", "#10b981", "#ec4899", "#eab308", "#6366f1", "#ef4444", "#14b8a6",
+  "#84cc16", "#a855f7", "#f59e0b", "#2563eb", "#e11d48", "#22c55e", "#d946ef", "#06b6d4",
+  // Tier 2: Deep rich jewel tones (16..31)
+  "#1d4ed8", "#c2410c", "#047857", "#be185d", "#a16207", "#4338ca", "#b91c1c", "#0f766e",
+  "#4d7c0f", "#7e22ce", "#b45309", "#0369a1", "#9f1239", "#15803d", "#a21caf", "#0e7490",
+  // Tier 3: Bright high-value luminous accents (32..47)
+  "#7dd3fc", "#fdba74", "#6ee7b7", "#f9a8d4", "#fde047", "#a5b4fc", "#fca5a5", "#5eead4",
+  "#bef264", "#d8b4fe", "#fcd34d", "#93c5fd", "#fda4af", "#86efac", "#f0abfc", "#67e8f9",
+]
 
 const NEON_REMAP = new Map(OLD.map((c, i) => [c, DISTRICT_COLORS[i]]))
 const CALM_REMAP = new Map(CALM.map((c, i) => [c, DISTRICT_COLORS[i]]))
@@ -73,4 +83,160 @@ export function recolorSnapshot<T>(snapshot: T): T {
     district.subDistricts?.forEach((sub) => shift(sub, old, next))
   })
   return snapshot
+}
+
+/** Return a vivid deterministic hex from the 48-color 3-tier palette, with 4-tier golden-angle HSL fallback. */
+export function getFolderPaletteColor(index: number): string {
+  if (index >= 0 && index < DISTRICT_COLORS.length) {
+    return DISTRICT_COLORS[index]
+  }
+  const i = Math.abs(index)
+  const h = (i * 0.61803398875) % 1
+  const sTiers = [0.88, 0.76, 0.92, 0.7]
+  const lTiers = [0.38, 0.52, 0.64, 0.74]
+  const s = sTiers[i % sTiers.length]
+  const l = lTiers[(i >> 2) % lTiers.length]
+  return toHex([h, s, l])
+}
+
+const colorMetricsCache = new Map<string, { r: number; g: number; b: number; h: number; l: number }>()
+
+function getColorMetrics(hex: string) {
+  const cached = colorMetricsCache.get(hex)
+  if (cached) return cached
+  const n = parseInt(hex.replace("#", ""), 16)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  const [h, , l] = toHsl(hex)
+  const m = { r, g, b, h, l }
+  colorMetricsCache.set(hex, m)
+  return m
+}
+
+/** Perceptual color distance mixing redmean RGB, circular hue separation, and lightness contrast. */
+export function colorDistanceSq(aHex: string, bHex: string): number {
+  const a = getColorMetrics(aHex)
+  const b = getColorMetrics(bHex)
+  const rmean = (a.r + b.r) * 0.5
+  const dr = a.r - b.r
+  const dg = a.g - b.g
+  const db = a.b - b.b
+  const rgbSq = (2 + rmean) * dr * dr + 4 * dg * dg + (3 - rmean) * db * db
+  const rawDh = Math.abs(a.h - b.h)
+  const dh = Math.min(rawDh, 1 - rawDh) * 2
+  const dl = a.l - b.l
+  return rgbSq + 2.8 * dh * dh + 2.2 * dl * dl
+}
+
+/** Resolve every file's full real folder path so folders at every nesting depth get unique colors. */
+export function getInternalFolderKey(file: { path: string; district: string; subFolder?: string }): string {
+  const parts = file.path.split("/")
+  if (parts.length <= 1) return "(root)"
+  return parts.slice(0, -1).join("/")
+}
+
+/** Assign maximally contrasting colors from the 48-color palette to internal folders per island. */
+export function buildIslandFolderColorMap(snapshot: {
+  districts: { name: string; color: string }[]
+  files: { path: string; district: string; subFolder?: string; position?: { x: number; z: number } }[]
+}): Map<string, string> {
+  const map = new Map<string, string>()
+  const foldersByDistrict = new Map<
+    string,
+    Map<string, { count: number; sumX: number; sumZ: number; posCount: number }>
+  >()
+
+  for (const f of snapshot.files) {
+    let inner = foldersByDistrict.get(f.district)
+    if (!inner) {
+      inner = new Map()
+      foldersByDistrict.set(f.district, inner)
+    }
+    const key = getInternalFolderKey(f)
+    let entry = inner.get(key)
+    if (!entry) {
+      entry = { count: 0, sumX: 0, sumZ: 0, posCount: 0 }
+      inner.set(key, entry)
+    }
+    entry.count++
+    if (f.position) {
+      entry.sumX += f.position.x
+      entry.sumZ += f.position.z
+      entry.posCount++
+    }
+  }
+
+  const globalUsedCounts = new Map<string, number>()
+
+  snapshot.districts.forEach((district, dIdx) => {
+    const inner = foldersByDistrict.get(district.name)
+    if (!inner || inner.size === 0) return
+
+    const sortedFolders = Array.from(inner.entries())
+      .map(([folderKey, stats]) => ({
+        folderKey,
+        count: stats.count,
+        cx: stats.posCount > 0 ? stats.sumX / stats.posCount : 0,
+        cz: stats.posCount > 0 ? stats.sumZ / stats.posCount : 0,
+      }))
+      .sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count
+        return a.folderKey.localeCompare(b.folderKey)
+      })
+
+    const usedOnIsland = new Set<string>()
+    const assignedOnIsland: { cx: number; cz: number; color: string }[] = []
+    const candidateCount = Math.max(DISTRICT_COLORS.length + 48, sortedFolders.length * 2 + 24)
+
+    sortedFolders.forEach((folder, k) => {
+      let chosen: string
+      if (k === 0) {
+        chosen = getFolderPaletteColor(dIdx)
+      } else {
+        // Find up to 6 nearest already-colored spatial neighbor folders on the same island
+        const nearestNeighbors = assignedOnIsland
+          .map((item) => ({
+            color: item.color,
+            distSq: (item.cx - folder.cx) ** 2 + (item.cz - folder.cz) ** 2,
+          }))
+          .sort((a, b) => a.distSq - b.distSq)
+          .slice(0, 6)
+
+        let bestCandidate = ""
+        let bestScore = -Infinity
+
+        for (let ci = 0; ci < candidateCount; ci++) {
+          const cand = getFolderPaletteColor(ci)
+          const candLow = cand.toLowerCase()
+          if (usedOnIsland.has(candLow)) continue
+
+          let minNeighborDist = Infinity
+          nearestNeighbors.forEach((nb, nIdx) => {
+            const weight = nIdx < 2 ? 1.0 : 1.12
+            const d = colorDistanceSq(cand, nb.color) * weight
+            if (d < minNeighborDist) minNeighborDist = d
+          })
+          if (!Number.isFinite(minNeighborDist)) minNeighborDist = 10
+
+          const globalUse = globalUsedCounts.get(candLow) ?? 0
+          const score = minNeighborDist - 0.35 * globalUse
+          if (score > bestScore) {
+            bestScore = score
+            bestCandidate = cand
+          }
+        }
+
+        chosen = bestCandidate || getFolderPaletteColor(k + snapshot.districts.length)
+      }
+
+      const low = chosen.toLowerCase()
+      usedOnIsland.add(low)
+      globalUsedCounts.set(low, (globalUsedCounts.get(low) ?? 0) + 1)
+      assignedOnIsland.push({ cx: folder.cx, cz: folder.cz, color: chosen })
+      map.set(`${district.name}::${folder.folderKey}`, chosen)
+    })
+  })
+
+  return map
 }

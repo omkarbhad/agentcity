@@ -95,9 +95,33 @@ export const APPEARANCES: { key: Appearance; label: string }[] = [
   { key: "light", label: "Light" },
 ]
 
+/** 3D city terrain / environment style. */
+export type TerrainStyle = "plain" | "seawall" | "organic" | "plinth"
+
+export const TERRAIN_STYLES: { key: TerrainStyle; label: string; hint: string }[] = [
+  { key: "plain", label: "Infinite", hint: "Original endless asphalt grid" },
+  { key: "seawall", label: "Harbor", hint: "Architectural concrete seawall & promenade" },
+  { key: "organic", label: "Coastal", hint: "Organic shore, sandy slope & turquoise shallows" },
+  { key: "plinth", label: "Diorama", hint: "Sculpted cliff plinth rising from deep water" },
+]
+
+/** Whether island styles wrap the city in one landmass or separate district clusters. */
+export type IslandLayout = "single" | "archipelago"
+
+export const ISLAND_LAYOUTS: { key: IslandLayout; label: string; hint: string }[] = [
+  { key: "single", label: "Single Island", hint: "One landmass hugging the entire city" },
+  { key: "archipelago", label: "Archipelago", hint: "Separate district islands linked by bridges" },
+]
+
 interface SettingsState {
   appearance: Appearance
   setAppearance: (appearance: Appearance) => void
+  terrainStyle: TerrainStyle
+  setTerrainStyle: (style: TerrainStyle) => void
+  islandLayout: IslandLayout
+  setIslandLayout: (layout: IslandLayout) => void
+  showTrees: boolean
+  setShowTrees: (on: boolean) => void
   fileIconTheme: FileIconTheme
   indentGuides: boolean
   uiFont: UiFont
@@ -114,6 +138,12 @@ export const useSettings = create<SettingsState>()(
     (set) => ({
       appearance: "system",
       setAppearance: (appearance) => set({ appearance }),
+      terrainStyle: "seawall",
+      setTerrainStyle: (terrainStyle) => set({ terrainStyle }),
+      islandLayout: "archipelago",
+      setIslandLayout: (islandLayout) => set({ islandLayout }),
+      showTrees: true,
+      setShowTrees: (showTrees) => set({ showTrees }),
       fileIconTheme: "material",
       indentGuides: true,
       uiFont: "instrument",
@@ -125,18 +155,41 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "codecity-settings",
-      version: 4,
+      version: 7,
       migrate: (persisted, version) => {
         const state = (persisted as Partial<SettingsState> | null) ?? {}
-        if (version < 4) {
+        const base =
+          version < 4
+            ? {
+                ...state,
+                fileIconTheme: "material" as FileIconTheme,
+                uiFont: state.uiFont ?? ("instrument" as UiFont),
+                monoFont: state.monoFont ?? ("jetbrains" as MonoFont),
+              }
+            : state
+        const withTerrain =
+          version < 5
+            ? {
+                ...base,
+                terrainStyle: base.terrainStyle ?? ("seawall" as TerrainStyle),
+                islandLayout: base.islandLayout ?? ("archipelago" as IslandLayout),
+              }
+            : base
+        const withTrees =
+          version < 6
+            ? {
+                ...withTerrain,
+                showTrees: withTerrain.showTrees ?? true,
+              }
+            : withTerrain
+        if (version < 7) {
           return {
-            ...state,
-            fileIconTheme: "material" as FileIconTheme,
-            uiFont: state.uiFont ?? ("instrument" as UiFont),
-            monoFont: state.monoFont ?? ("jetbrains" as MonoFont),
+            ...withTrees,
+            islandLayout: "archipelago" as IslandLayout,
+            showTrees: withTrees.showTrees ?? true,
           }
         }
-        return state
+        return withTrees
       },
     }
   )
