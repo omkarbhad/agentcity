@@ -208,7 +208,7 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
           <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0">
             <div className="font-medium">Invalid JSON</div>
-            <div className="mt-0.5 font-mono text-[12px] opacity-90">{parsed?.error ?? "Unable to parse JSON."}</div>
+            <div className="mt-0.5 text-[12px] opacity-90">{parsed?.error ?? "Unable to parse JSON."}</div>
           </div>
         </div>
         <pre className="overflow-x-auto rounded-[10px] border border-(--border-pixel) bg-(--bg-deep) p-4 font-mono text-[12.5px] leading-[1.65] text-(--cream-dark)">
@@ -431,7 +431,7 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-(--bg-deep)/30">
           {/* Selected path & copy bar */}
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) px-3">
-            <span className="min-w-0 truncate font-mono text-[11.5px] text-(--cream)" title={effectiveSelectedPath}>
+            <span className="min-w-0 truncate text-[12px] font-medium text-(--cream)" title={effectiveSelectedPath}>
               {effectiveSelectedPath}
             </span>
             <div className="flex shrink-0 items-center gap-1">
@@ -471,7 +471,7 @@ export function JsonViewer({ source, editable = false, onChange }: JsonViewerPro
               inspectorRows.length === 0 ? (
                 <p className="p-4 text-[12.5px] text-(--muted)">Empty {selectedType}.</p>
               ) : (
-                <table className="w-full border-collapse font-mono text-[12px]">
+                <table className="w-full border-collapse text-[12px]">
                   <thead className="sticky top-0 bg-(--bg-card)">
                     <tr className="border-b border-(--border-pixel) text-left text-[11px] font-semibold text-(--muted)">
                       <th className="w-[38%] border-r border-(--border-pixel) px-3 py-1.5">Name</th>

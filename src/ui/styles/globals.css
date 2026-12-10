@@ -7,13 +7,12 @@
 @source "../";
 
 /* ============================================================
-   CodeCity Design System — shell
+   CodeCity Design System — Desktop shell
    ============================================================
-   Matches the workspace: a near-black window frame, the
-   page as a rounded card on #121212, 1px hairlines, no card
-   shadows, neutral grey selection fills, pill segments, the
-   6/10/16px corner scale. Instrument Sans for the UI, DM Mono
-   for code. Lime stays as CodeCity's brand accent.
+   Sculpted desktop workspace: a deep window frame, the page as
+   a rounded card on #121212, 1px hairlines, no card shadows,
+   neutral grey selection fills, pill segments, the 6/10/16px
+   corner scale. Instrument Sans for the UI, DM Mono for code.
    (Legacy token names like --cream are kept so every component
    picks up the new values without renaming.)
    ============================================================ */
@@ -42,8 +41,8 @@
   --cream:        #fafafa;   /* neutral-50  — text-primary */
   --cream-dark:   #a3a3a3;   /* neutral-400 */
   --warm:         #e5e5e5;   /* neutral-200 */
-  --muted:        #969696;   /* neutral-400 — text-secondary (WCAG AA on dark) */
-  --dim:          #525252;   /* neutral-600 — text-tertiary */
+  --muted:        #a3a3a3;   /* neutral-400 — text-secondary (WCAG AA on dark) */
+  --dim:          #8f8f98;   /* neutral-400-muted — text-tertiary (WCAG AA on dark) */
   --very-dim:     #404040;   /* neutral-700 */
 
   --fg-1: var(--cream);
@@ -87,7 +86,7 @@
   --shadow-accent: none;
 
   /* ── Radii ─────────────────────────────────────────────── */
-  /* 's corner scale: 6 items and chips, 10 fields, nav rows and
+  /* Corner scale: 6 items and chips, 10 fields, nav rows and
      controls, 16 cards, panels and dialogs; pills for segments. */
   --r-sm: 6px;
   --r:    10px;
@@ -328,7 +327,7 @@
 .btn-press {
   transition: transform 100ms ease, box-shadow 100ms ease, background-color 120ms, border-color 120ms;
 }
-/* (no hover lift: buttons only press, as in ) */
+/* (no hover lift: buttons only press) */
 .btn-press:active { transform: translateY(1px); box-shadow: none !important; }
 
 /* Framed surface */
@@ -807,13 +806,13 @@
   opacity: 1 !important;
 }
 
-/* ── inspired Agent GUI (Worked-for bento card, 3×3 pixel mark, tool track, bookmarks) ── */
-.cc-agent {
+/* ── Atlas Agent GUI (Worked-for bento card, 3×3 pixel mark, tool track, bookmarks) ── */
+.cc-agent-panel {
   --cc-tool-repo: #60a5fa;
   --cc-tool-search: #a78bfa;
   --cc-tool-file: #34d399;
   --cc-tool-command: #f59e0b;
-  /* Compact BoardUI/type ramp for OpenUI <Renderer> prose inside turns */
+  /* Compact BoardUI type ramp for OpenUI <Renderer> prose inside agent turns */
   --openui-text-body-lg: 400 13.5px/1.6 var(--font-sans);
   --openui-text-body-default: 400 13px/1.6 var(--font-sans);
   --openui-text-body-sm: 400 12.5px/1.55 var(--font-sans);
@@ -1218,10 +1217,15 @@
 .cc-github-md .cc-gh-img {
   display: inline-block;
   max-width: 100%;
-  height: auto;
   vertical-align: middle;
   border-style: none;
   border-radius: 6px;
+}
+.cc-github-md .cc-gh-img:not([height]) {
+  height: auto;
+}
+.cc-github-md .cc-gh-img[height]:not([width]) {
+  width: auto;
 }
 .cc-github-md p > a + a,
 .cc-github-md p > .cc-gh-img + .cc-gh-img {
@@ -1401,28 +1405,9 @@
   background: transparent;
 }
 
-/* Smooth GPU-composited isometric skyline pulse for PageLoader */
-@keyframes cc-tower-rise {
-  0%, 100% {
-    transform: translateY(0px) scaleY(1);
-    opacity: 0.92;
-  }
-  50% {
-    transform: translateY(-5px) scaleY(1.12);
-    opacity: 1;
-  }
-}
-
-.cc-tower {
-  transform-box: fill-box;
-  transform-origin: center bottom;
-  animation: cc-tower-rise 1.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cc-tower {
-    animation: none;
-  }
+/* Disable decorative pulsing dot inside third-party OpenUI chart skeletons */
+.openui-skeleton-pie-chart-legend-dot {
+  animation: none !important;
 }
 
 /* ── BoardUI Table (.bui-table) ── */
@@ -1484,4 +1469,179 @@
 .bui-table.bui-table-sm tbody td {
   height: 38px;
   padding: 0 14px;
+}
+
+/* ── EPUB Reader prose (.epub-prose) ── */
+.epub-prose {
+  color: var(--cream);
+  line-height: 1.72;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  hyphens: auto;
+}
+
+.epub-prose h1,
+.epub-prose h2,
+.epub-prose h3,
+.epub-prose h4 {
+  color: var(--md-heading, var(--cream));
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.epub-prose h1 {
+  font-size: 1.65em;
+  margin: 0 0 0.85em;
+}
+
+.epub-prose h2 {
+  font-size: 1.32em;
+  margin: 1.35em 0 0.6em;
+}
+
+.epub-prose h3 {
+  font-size: 1.12em;
+  margin: 1.15em 0 0.45em;
+}
+
+.epub-prose h4 {
+  font-size: 1em;
+  margin: 1em 0 0.35em;
+}
+
+.epub-prose p {
+  margin: 0 0 0.9em;
+}
+
+.epub-prose blockquote {
+  margin: 1em 0;
+  padding: 0.25em 0 0.25em 1em;
+  border-left: 2.5px solid var(--border-light);
+  color: var(--cream-dark);
+  font-style: italic;
+}
+
+.epub-prose aside {
+  margin: 1.15em 0;
+  padding: 0.85em 1.05em;
+  border-radius: 10px;
+  border: 1px solid var(--border-pixel);
+  background: var(--bg-card);
+  font-size: 0.93em;
+  break-inside: avoid;
+}
+
+.epub-prose aside > :last-child {
+  margin-bottom: 0;
+}
+
+.epub-prose ul,
+.epub-prose ol {
+  margin: 0.7em 0 1em;
+  padding-left: 1.45em;
+}
+
+.epub-prose li {
+  margin: 0.25em 0;
+}
+
+.epub-prose pre {
+  margin: 0.9em 0;
+  padding: 0.75em 0.9em;
+  border-radius: 8px;
+  border: 1px solid var(--border-pixel);
+  background: var(--bg-card);
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  line-height: 1.55;
+  overflow-x: auto;
+  break-inside: avoid;
+}
+
+.epub-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-card);
+  padding: 0.1em 0.32em;
+  border-radius: 4px;
+}
+
+.epub-prose pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.epub-prose a {
+  color: var(--lime-ink, var(--primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.epub-prose img,
+.epub-prose svg {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: 70vh;
+  margin: 0.8em auto;
+  display: block;
+  border-radius: 6px;
+  break-inside: avoid;
+}
+
+.dark .epub-prose figure img {
+  background: rgba(255, 255, 255, 0.95);
+  padding: 6px;
+  border-radius: 8px;
+}
+
+.epub-prose figure {
+  margin: 1em 0;
+  text-align: center;
+  break-inside: avoid;
+}
+
+.epub-prose figcaption {
+  margin-top: 0.45em;
+  font-size: 0.84em;
+  color: var(--muted);
+}
+
+.epub-prose hr {
+  border: none;
+  border-top: 1px solid var(--border-pixel);
+  margin: 1.5em auto;
+  width: 40%;
+}
+
+.epub-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 0.88em;
+  break-inside: avoid;
+}
+
+.epub-prose th,
+.epub-prose td {
+  border: 1px solid var(--border-pixel);
+  padding: 0.4em 0.6em;
+  text-align: left;
+}
+
+.epub-prose th {
+  background: var(--bg-card);
+  font-weight: 600;
+}
+
+.epub-book-sheet .epub-prose img,
+.epub-book-sheet .epub-prose svg {
+  max-height: var(--epub-page-h, 62vh);
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
 }

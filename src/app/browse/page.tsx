@@ -12,17 +12,15 @@ import {
   Building2Icon,
   CheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
   FolderOpenIcon,
-  MoreIcon,
   PanelLeftIcon,
   SearchIcon,
   SettingsIcon,
+  Trash2Icon,
   TriangleAlertIcon,
-  XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import {
@@ -36,8 +34,15 @@ import {
 import { editorSyntax } from "@/components/city/editor-pane"
 import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
 import { ArchiveViewer } from "@/components/city/archive-viewer"
+import { DiffViewer } from "@/components/city/diff-viewer"
 import { DocViewer } from "@/components/city/doc-viewer"
-import { FileIcon } from "@/components/city/file-icons"
+import { EpubViewer } from "@/components/city/epub-viewer"
+import { FontViewer } from "@/components/city/font-viewer"
+import { HarViewer } from "@/components/city/har-viewer"
+import { HexViewer } from "@/components/city/hex-viewer"
+import { LogViewer } from "@/components/city/log-viewer"
+import { Model3DViewer } from "@/components/city/model-3d-viewer"
+import { TensorViewer } from "@/components/city/tensor-viewer"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
 import { MarkdownPreview } from "@/components/city/markdown-preview"
@@ -51,11 +56,13 @@ import { TableViewer } from "@/components/city/table-viewer"
 import { ViewerBarProvider } from "@/components/city/viewer-bar"
 import { WebpageViewer } from "@/components/city/webpage-viewer"
 import { SearchModal } from "@/components/city/search-modal"
-import { SettingsPanel } from "@/components/city/settings-panel"
-import { LogoMark } from "@/components/logo"
+import { SettingsPanel, type SettingsTab } from "@/components/city/settings-panel"
 import { ProjectIcon } from "@/components/project-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
+import { Input } from "@/components/base/input/input"
+import { BrowseFileTree } from "@/components/city/browse-file-tree"
+import { BrowsePlacesSidebar } from "@/components/city/browse-places-sidebar"
 import { ChromeTabs } from "@/components/city/chrome-tabs"
 import { FolderExplorer } from "@/components/city/folder-explorer"
 import { PathBar } from "@/components/city/path-bar"
@@ -76,6 +83,9 @@ import {
   enqueueAnalysis,
   estimateFolderSize,
   openLocalFileInViewer,
+  renameLocalPath,
+  trashLocalPaths,
+  writeLocalFile,
   type BrowseEntry,
   type BrowseShortcut,
   type FolderEstimate,
@@ -96,6 +106,8 @@ interface OpenFileTab {
   loading: boolean
   error: string | null
   content: string
+  savedContent: string
+  saving?: boolean
   stat: FileStat | null
 }
 
@@ -134,9 +146,22 @@ export default function BrowseWorkspacePage() {
   const queryClient = useQueryClient()
   const reserveLights = useReserveTrafficLights()
 
-  const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [sidebarWidth, setSidebarWidth] = useState(260)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarMode, setSidebarMode] = useState<"places" | "tree">("places")
+  const [sidebarWidth, setSidebarWidth] = useState(232)
+  const [pinnedFolders, setPinnedFolders] = useState<string[]>([])
+  const [recentFolders, setRecentFolders] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance")
+  useEffect(() => {
+    const onOpenSettings = (event: Event) => {
+      const tab = (event as CustomEvent<SettingsTab | undefined>).detail
+      setSettingsTab(tab === "appearance" || tab === "explorer" || tab === "ai" ? tab : "appearance")
+      setSettingsOpen(true)
+    }
+    window.addEventListener("codecity:open-settings", onOpenSettings)
+    return () => window.removeEventListener("codecity:open-settings", onOpenSettings)
+  }, [])
   const [searchOpen, setSearchOpen] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
@@ -157,13 +182,65 @@ export default function BrowseWorkspacePage() {
   // Open file tabs in the center universal viewer
   const [tabs, setTabs] = useState<OpenFileTab[]>([])
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
+  const [pinnedPaths, setPinnedPaths] = useState<string[]>([])
   const [previewByPath, setPreviewByPath] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("codecity:browse-pinned-tabs")
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) setPinnedPaths(parsed.filter((p): p is string => typeof p === "string"))
+      }
+      const rawPins = localStorage.getItem("codecity:browse-pinned-folders")
+      if (rawPins) {
+        const parsed = JSON.parse(rawPins)
+        if (Array.isArray(parsed)) setPinnedFolders(parsed.filter((p): p is string => typeof p === "string"))
+      }
+      const rawRecents = localStorage.getItem("codecity:browse-recent-folders")
+      if (rawRecents) {
+        const parsed = JSON.parse(rawRecents)
+        if (Array.isArray(parsed)) setRecentFolders(parsed.filter((p): p is string => typeof p === "string"))
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [])
+
+  const recordRecentFolder = useCallback((dirPath: string) => {
+    if (!dirPath) return
+    setRecentFolders((prev) => {
+      const next = [dirPath, ...prev.filter((p) => p !== dirPath)].slice(0, 8)
+      try {
+        localStorage.setItem("codecity:browse-recent-folders", JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }, [])
+
+  const togglePinFolder = useCallback((dirPath: string) => {
+    setPinnedFolders((prev) => {
+      const next = prev.includes(dirPath) ? prev.filter((p) => p !== dirPath) : [...prev, dirPath]
+      try {
+        localStorage.setItem("codecity:browse-pinned-folders", JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }, [])
 
   // Create City + large-folder warning state
   const [checkingPath, setCheckingPath] = useState<string | null>(null)
   const [pendingWarning, setPendingWarning] = useState<FolderEstimate | null>(null)
   const [enqueueing, setEnqueueing] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+
+  // Move to Trash confirmation state
+  const [pendingTrash, setPendingTrash] = useState<string[] | null>(null)
+  const [trashing, setTrashing] = useState(false)
 
   const loadRoot = useCallback(async (dir?: string) => {
     setRootLoading(true)
@@ -225,6 +302,7 @@ export default function BrowseWorkspacePage() {
 
   const openFile = useCallback(async (filePath: string) => {
     setSidebarOpen(true)
+    setSidebarMode("tree")
     setActiveTabPath(filePath)
     const name = baseName(filePath)
     const kind = getFileKind(name)
@@ -243,6 +321,7 @@ export default function BrowseWorkspacePage() {
         loading: true,
         error: null,
         content: "",
+        savedContent: "",
         stat: null,
       }
       return [nextTab, ...prev.filter((t) => t.path !== filePath)]
@@ -257,7 +336,7 @@ export default function BrowseWorkspacePage() {
       setTabs((prev) =>
         prev.map((t) =>
           t.path === filePath
-            ? { ...t, loading: false, error: null, content, stat }
+            ? { ...t, loading: false, error: null, content, savedContent: content, stat }
             : t
         )
       )
@@ -271,19 +350,135 @@ export default function BrowseWorkspacePage() {
     }
   }, [])
 
+  const switchFile = useCallback(
+    async (filePath: string) => {
+      setSidebarOpen(true)
+      setSidebarMode("tree")
+      const prevActive = activeTabPath
+      setActiveTabPath(filePath)
+      const name = baseName(filePath)
+      const kind = getFileKind(name)
+      setPreviewByPath((prev) => (filePath in prev ? prev : { ...prev, [filePath]: hasPreviewMode(kind) }))
+
+      let alreadyLoaded = false
+      setTabs((prev) => {
+        const existing = prev.find((t) => t.path === filePath)
+        if (existing && !existing.error) {
+          alreadyLoaded = true
+          return prev
+        }
+        const nextTab: OpenFileTab = {
+          path: filePath,
+          name,
+          loading: true,
+          error: null,
+          content: "",
+          savedContent: "",
+          stat: null,
+        }
+        const prevTab = prevActive ? prev.find((t) => t.path === prevActive) : null
+        const prevDirty = Boolean(prevTab && !prevTab.loading && !prevTab.error && prevTab.content !== prevTab.savedContent)
+        const canReplace = Boolean(prevActive && !pinnedPaths.includes(prevActive) && !prevDirty)
+        if (canReplace) {
+          const idx = prev.findIndex((t) => t.path === prevActive)
+          if (idx >= 0) {
+            const copy = prev.filter((t) => t.path !== filePath)
+            const targetIdx = copy.findIndex((t) => t.path === prevActive)
+            if (targetIdx >= 0) {
+              copy[targetIdx] = nextTab
+              return copy
+            }
+          }
+        }
+        return [nextTab, ...prev.filter((t) => t.path !== filePath)]
+      })
+      if (alreadyLoaded) return
+
+      try {
+        const canonical = (await openLocalFileInViewer(filePath)) ?? filePath
+        const stat = await statOpenedFile(canonical).catch(() => null)
+        const shouldReadText = !isMediaKind(kind) && !isStructuredBinaryKind(kind) && !(stat && stat.isBinary)
+        const content = shouldReadText ? await readOpenedFile(canonical) : ""
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === filePath
+              ? { ...t, loading: false, error: null, content, savedContent: content, stat }
+              : t
+          )
+        )
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.path === filePath ? { ...t, loading: false, error: message } : t
+          )
+        )
+      }
+    },
+    [activeTabPath, pinnedPaths],
+  )
+
+  const editTabContent = useCallback((filePath: string, nextContent: string) => {
+    setTabs((prev) =>
+      prev.map((t) => (t.path === filePath ? { ...t, content: nextContent } : t))
+    )
+  }, [])
+
+  const saveTab = useCallback(async (filePath: string) => {
+    const target = tabs.find((t) => t.path === filePath)
+    if (!target || target.loading || target.error || target.saving) return
+    if (target.content === target.savedContent) return
+    const diskPath = target.stat?.absolutePath ?? target.path
+    setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, saving: true } : t)))
+    setActionError(null)
+    try {
+      await writeLocalFile(diskPath, target.content)
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.path === filePath ? { ...t, savedContent: target.content, saving: false } : t
+        )
+      )
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not save file")
+      setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, saving: false } : t)))
+    }
+  }, [tabs])
+
   const activateTab = useCallback((path: string) => {
     setActiveTabPath(path)
   }, [])
 
-  const closeAllTabs = useCallback(() => {
-    setTabs([])
-    setActiveTabPath(null)
+  const togglePinTab = useCallback((path: string) => {
+    setPinnedPaths((prev) => {
+      const next = prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
+      try {
+        localStorage.setItem("codecity:browse-pinned-tabs", JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
   }, [])
 
-  const closeOtherTabs = useCallback((path: string) => {
-    setTabs((prev) => prev.filter((t) => t.path === path))
-    setActiveTabPath(path)
-  }, [])
+  const closeAllTabs = useCallback(() => {
+    setTabs((prev) => {
+      const pinned = new Set(pinnedPaths)
+      const kept = prev.filter((t) => pinned.has(t.path))
+      // If only pinned tabs remain, close them all; otherwise keep pinned tabs open.
+      const next = kept.length === prev.length ? [] : kept
+      setActiveTabPath((curr) => (curr && next.some((t) => t.path === curr) ? curr : next[0]?.path ?? null))
+      return next
+    })
+  }, [pinnedPaths])
+
+  const closeOtherTabs = useCallback(
+    (path: string) => {
+      const pinned = new Set(pinnedPaths)
+      setTabs((prev) => prev.filter((t) => t.path === path || pinned.has(t.path)))
+      setActiveTabPath(path)
+    },
+    [pinnedPaths],
+  )
 
   /** Opens every folder from the root down to `dirPath` in the sidebar and scrolls to it. */
   const revealFolder = useCallback(
@@ -399,6 +594,15 @@ export default function BrowseWorkspacePage() {
     [startCityAnalysis]
   )
 
+  useEffect(() => {
+    if (activeFolder) recordRecentFolder(activeFolder)
+  }, [activeFolder, recordRecentFolder])
+
+  // Switch sidebar to Places automatically when returning to FolderExplorer (no open tab)
+  useEffect(() => {
+    setSidebarMode(activeTabPath ? "tree" : "places")
+  }, [activeTabPath])
+
   const openSearch = useCallback(() => {
     setSearchOpen(true)
   }, [])
@@ -411,6 +615,11 @@ export default function BrowseWorkspacePage() {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
+        if (key === "s" && activeTabPath) {
+          e.preventDefault()
+          void saveTab(activeTabPath)
+          return
+        }
         if (key === "b") { e.preventDefault(); setSidebarOpen((v) => !v); return }
         if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
@@ -424,7 +633,7 @@ export default function BrowseWorkspacePage() {
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [openSearch])
+  }, [openSearch, activeTabPath, saveTab])
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activeTabPath) ?? null,
@@ -470,6 +679,160 @@ export default function BrowseWorkspacePage() {
     [rootPath, openFile],
   )
 
+  const [pendingRename, setPendingRename] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState("")
+  const [renaming, setRenaming] = useState(false)
+  const [renameError, setRenameError] = useState<string | null>(null)
+
+  const requestRename = useCallback((targetPath: string) => {
+    setPendingRename(targetPath)
+    setRenameValue(baseName(targetPath))
+    setRenameError(null)
+  }, [])
+
+  const handleConfirmRename = useCallback(async () => {
+    if (!pendingRename || renaming) return
+    const nextName = renameValue.trim()
+    if (!nextName) return
+    const oldPath = pendingRename
+    const oldClean = oldPath.replace(/\/+$/, "")
+    setRenaming(true)
+    setRenameError(null)
+    try {
+      const newPath = await renameLocalPath(oldPath, nextName)
+      const newClean = newPath.replace(/\/+$/, "")
+      if (newClean === oldClean) {
+        setPendingRename(null)
+        return
+      }
+      const remapPath = (p: string) => {
+        if (p === oldClean) return newClean
+        if (p.startsWith(`${oldClean}/`)) return `${newClean}${p.slice(oldClean.length)}`
+        return p
+      }
+
+      // Re-register any open file tabs at their new paths
+      setTabs((prev) =>
+        prev.map((t) => {
+          const nextP = remapPath(t.path)
+          if (nextP === t.path) return t
+          void openLocalFileInViewer(nextP).catch(() => {})
+          return {
+            ...t,
+            path: nextP,
+            name: baseName(nextP),
+            stat: t.stat ? { ...t.stat, absolutePath: remapPath(t.stat.absolutePath) } : t.stat,
+          }
+        })
+      )
+      setActiveTabPath((curr) => (curr ? remapPath(curr) : curr))
+      setPinnedPaths((prev) => {
+        const next = prev.map(remapPath)
+        try {
+          localStorage.setItem("codecity:browse-pinned-tabs", JSON.stringify(next))
+        } catch {}
+        return next
+      })
+      setPinnedFolders((prev) => {
+        const next = prev.map(remapPath)
+        try {
+          localStorage.setItem("codecity:browse-pinned-folders", JSON.stringify(next))
+        } catch {}
+        return next
+      })
+      setRecentFolders((prev) => {
+        const next = prev.map(remapPath)
+        try {
+          localStorage.setItem("codecity:browse-recent-folders", JSON.stringify(next))
+        } catch {}
+        return next
+      })
+      setPreviewByPath((prev) => {
+        const next: Record<string, boolean> = {}
+        for (const [k, v] of Object.entries(prev)) next[remapPath(k)] = v
+        return next
+      })
+      setExpandedDirs((prev) => new Set([...prev].map(remapPath)))
+      if (activeFolder) setActiveFolder(remapPath(activeFolder))
+
+      // Refresh parent directory listing and remap cached child folders
+      const slash = oldClean.lastIndexOf("/")
+      const parentDir = slash > 0 ? oldClean.slice(0, slash) : "/"
+      const refreshed = await browseLocalDir(parentDir).catch(() => null)
+      setChildrenByDir((prev) => {
+        const next: Record<string, BrowseEntry[]> = {}
+        for (const [dir, list] of Object.entries(prev)) {
+          const mappedDir = remapPath(dir)
+          next[mappedDir] = list.map((e) => {
+            const mp = remapPath(e.path)
+            return mp === e.path ? e : { ...e, path: mp, name: baseName(mp) }
+          })
+        }
+        if (refreshed) next[parentDir] = refreshed.entries
+        return next
+      })
+
+      setPendingRename(null)
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : "Could not rename item")
+    } finally {
+      setRenaming(false)
+    }
+  }, [pendingRename, renameValue, renaming, activeFolder])
+
+  const handleConfirmTrash = useCallback(async () => {
+    if (!pendingTrash || pendingTrash.length === 0 || trashing) return
+    const targets = pendingTrash
+    setTrashing(true)
+    setActionError(null)
+    try {
+      const trashed = await trashLocalPaths(targets)
+      const trashedSet = new Set(trashed)
+      const isTrashed = (p: string) =>
+        trashedSet.has(p) || trashed.some((t) => p.startsWith(`${t.replace(/\/+$/, "")}/`))
+
+      // Close any open tabs that were trashed or lived inside a trashed folder
+      setTabs((prev) => {
+        const next = prev.filter((t) => !isTrashed(t.path))
+        setActiveTabPath((curr) => {
+          if (!curr || !isTrashed(curr)) return curr
+          return next[0]?.path ?? null
+        })
+        return next
+      })
+
+      // Refresh affected parent directories in childrenByDir
+      const parents = new Set<string>()
+      for (const p of trashed) {
+        const clean = p.replace(/\/+$/, "")
+        const idx = clean.lastIndexOf("/")
+        if (idx > 0) parents.add(clean.slice(0, idx))
+      }
+      const updates: Record<string, BrowseEntry[]> = {}
+      for (const parent of parents) {
+        const res = await browseLocalDir(parent).catch(() => null)
+        if (res) updates[parent] = res.entries
+      }
+      setChildrenByDir((prev) => {
+        const next: Record<string, BrowseEntry[]> = {}
+        for (const [dir, list] of Object.entries(prev)) {
+          if (isTrashed(dir)) continue
+          next[dir] = updates[dir] ?? list.filter((e) => !isTrashed(e.path))
+        }
+        return { ...next, ...updates }
+      })
+      if (activeFolder && isTrashed(activeFolder)) {
+        setActiveFolder(rootPath)
+      }
+      setPendingTrash(null)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not move to Trash")
+      setPendingTrash(null)
+    } finally {
+      setTrashing(false)
+    }
+  }, [pendingTrash, trashing, activeFolder, rootPath])
+
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault()
     const startX = e.clientX
@@ -485,136 +848,114 @@ export default function BrowseWorkspacePage() {
     window.addEventListener("pointerup", onUp)
   }
 
-  const renderDirRows = (dirPath: string, depth: number): React.ReactNode => {
-    const entries = childrenByDir[dirPath] ?? []
-    const visible = showHidden ? entries : entries.filter((e) => !e.isHidden)
-
-    return visible.map((entry) => {
-      const indent = depth * 14 + 8
-      if (entry.isDir) {
-        const expanded = expandedDirs.has(entry.path)
-        const loading = loadingDirs.has(entry.path)
-        const isTarget = activeFolder === entry.path
-        return (
-          <div key={entry.path}>
-            <div
-              role="treeitem"
-              aria-expanded={expanded}
-              data-dir-path={entry.path}
-              tabIndex={0}
-              onClick={() => void toggleFolder(entry.path)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault()
-                  void toggleFolder(entry.path)
-                }
-              }}
-              style={{ paddingLeft: indent }}
-              title={entry.path}
-              className={cn(
-                "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1.5 text-[12px] transition-colors",
-                isTarget && !activeTabPath
-                  ? "bg-(--bg-on) text-(--cream)"
-                  : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
-              )}
-            >
-              <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
-                <AppIcon icon={expanded ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
-              </span>
-              <FileIcon name={entry.name} folder expanded={expanded} className="mr-1.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-              {loading && <span className="mr-1 text-[10px] text-(--muted)">…</span>}
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <BuiButton
-                    variant="quiet"
-                    size="xs"
-                    iconOnly
-                    leadingIcon={MoreIcon}
-                    onClick={(e) => e.stopPropagation()}
-                    aria-label={`Actions for ${entry.name}`}
-                    className="ml-1 size-5 p-0 text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                  />
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    align="end"
-                    sideOffset={4}
-                    onClick={(e) => e.stopPropagation()}
-                    className="z-50 min-w-[175px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-                  >
-                    <DropdownMenu.Item
-                      onSelect={() => void handleCreateCity(entry.path)}
-                      className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
-                    >
-                      <AppIcon icon={Building2Icon} className="size-3.5 text-primary" />
-                      Create City from folder
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Item
-                      onSelect={() => void loadRoot(entry.path)}
-                      className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                    >
-                      <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
-                      Open as root folder
-                    </DropdownMenu.Item>
-                    <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-                    <DropdownMenu.Item
-                      onSelect={() => void navigator.clipboard.writeText(entry.path)}
-                      className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                    >
-                      Copy path
-                    </DropdownMenu.Item>
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
-            </div>
-            {expanded && renderDirRows(entry.path, depth + 1)}
-          </div>
-        )
-      }
-
-      const isActive = activeTabPath === entry.path
-      return (
-        <div
-          key={entry.path}
-          role="treeitem"
-          aria-selected={isActive}
-          tabIndex={0}
-          onClick={() => void openFile(entry.path)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault()
-              void openFile(entry.path)
-            }
-          }}
-          style={{ paddingLeft: indent }}
-          title={entry.path}
-          className={cn(
-            "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] transition-colors",
-            isActive
-              ? "bg-(--bg-on) text-(--cream) shadow-[inset_0_0_0_1px_var(--border-light)]"
-              : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
-          )}
-        >
-          <span className="w-4 shrink-0" aria-hidden="true" />
-          <FileIcon name={entry.name} className="mr-1.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-        </div>
-      )
-    })
-  }
-
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
-      {/* Settings Dialog */}
-      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <DialogContent className="max-w-[420px] p-0">
-          <DialogHeader className="border-b border-(--border-pixel) px-4 py-3">
-            <DialogTitle className="text-[14px] font-medium">Settings</DialogTitle>
+      {/* Rename dialog */}
+      <Dialog
+        open={pendingRename !== null}
+        onOpenChange={(open) => {
+          if (!open && !renaming) setPendingRename(null)
+        }}
+      >
+        <DialogContent className="max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px]">Rename</DialogTitle>
+            <DialogDescription className="pt-0.5 text-[12.5px] text-(--muted)">
+              Enter a new name for <span className="text-(--cream-dark)">{pendingRename ? baseName(pendingRename) :""}</span>.
+            </DialogDescription>
           </DialogHeader>
-          <div className="max-h-[70vh] overflow-y-auto p-1">
-            <SettingsPanel />
-          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void handleConfirmRename()
+            }}
+            className="space-y-3"
+          >
+            <Input
+              autoFocus
+              value={renameValue}
+              onChange={setRenameValue}
+              aria-label="New name"
+
+              placeholder="new-name"
+            />
+            {renameError && (
+              <p className="rounded-lg bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[12.5px] text-(--sev-high)">
+                {renameError}
+              </p>
+            )}
+            <DialogFooter className="gap-2 pt-1">
+              <BuiButton type="button" variant="secondary" size="small" disabled={renaming} onClick={() => setPendingRename(null)}>
+                Cancel
+              </BuiButton>
+              <BuiButton type="submit" variant="primary" size="small" disabled={renaming || !renameValue.trim()}>
+                {renaming ? "Renaming…" : "Rename"}
+              </BuiButton>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Move to Trash confirmation dialog */}
+      <Dialog
+        open={pendingTrash !== null}
+        onOpenChange={(open) => {
+          if (!open && !trashing) setPendingTrash(null)
+        }}
+      >
+        <DialogContent className="max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[15px]">
+              <AppIcon icon={Trash2Icon} className="size-4 text-(--sev-high)" />
+              {pendingTrash && pendingTrash.length === 1
+                ? `Move ${baseName(pendingTrash[0])} to the Trash?`
+                : `Move ${pendingTrash?.length ?? 0} items to the Trash?`}
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-[13px] leading-relaxed">
+              You can restore {pendingTrash && pendingTrash.length === 1 ? "it" : "them"} from the Trash.
+            </DialogDescription>
+          </DialogHeader>
+          {pendingTrash && pendingTrash.length > 0 && (
+            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[11.5px] text-(--cream-dark)">
+              {pendingTrash.slice(0, 8).map((p) => (
+                <div key={p} className="truncate" title={p}>
+                  {p}
+                </div>
+              ))}
+              {pendingTrash.length > 8 && (
+                <div className="text-(--muted)">+{pendingTrash.length - 8} more</div>
+              )}
+            </div>
+          )}
+          <DialogFooter className="gap-2 pt-2">
+            <BuiButton variant="secondary" size="small" disabled={trashing} onClick={() => setPendingTrash(null)}>
+              Cancel
+            </BuiButton>
+            <BuiButton
+              variant="danger"
+              size="small"
+              disabled={trashing}
+              onClick={() => void handleConfirmTrash()}
+            >
+              {trashing ? "Moving…" : "Move to Trash"}
+            </BuiButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* BoardUI Settings Modal */}
+      <Dialog
+        open={settingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open)
+          if (!open) setSettingsTab("appearance")
+        }}
+      >
+        <DialogContent className="max-w-[660px] overflow-hidden p-0">
+          <DialogHeader className="border-b border-separator-border px-4 py-3">
+            <DialogTitle className="text-[14px] font-semibold text-text-primary">Settings</DialogTitle>
+          </DialogHeader>
+          <SettingsPanel initialTab={settingsTab} />
         </DialogContent>
       </Dialog>
 
@@ -633,7 +974,7 @@ export default function BrowseWorkspacePage() {
           </DialogHeader>
           {pendingWarning && (
             <div className="rounded-lg border border-(--border-pixel) bg-(--bg-card) px-3 py-2.5 text-[12px]">
-              <div className="truncate font-mono text-(--cream)" title={pendingWarning.path}>
+              <div className="truncate text-(--cream)" title={pendingWarning.path}>
                 {pendingWarning.path}
               </div>
               <div className="mt-1 flex items-center gap-3 text-(--muted)">
@@ -665,7 +1006,7 @@ export default function BrowseWorkspacePage() {
       {/* Unified macOS titlebar matching ProjectShell */}
       <header
         data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) pr-2.5"
+        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) py-1.5 pr-2.5"
         style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
         <div className="flex shrink-0 items-center gap-0.5">
@@ -753,12 +1094,20 @@ export default function BrowseWorkspacePage() {
 
         {/* Open file tabs in the titlebar */}
         <ChromeTabs
-          items={tabs.map((t) => ({ id: t.path, name: t.name, title: t.path, loading: t.loading }))}
+          items={tabs.map((t) => ({
+            id: t.path,
+            name: t.name,
+            title: t.path,
+            pinned: pinnedPaths.includes(t.path),
+            dirty: !t.loading && !t.error && t.content !== t.savedContent,
+            loading: t.loading,
+          }))}
           activeId={activeTabPath}
           onActivate={activateTab}
           onClose={closeTab}
           onCloseOthers={closeOtherTabs}
           onCloseAll={closeAllTabs}
+          onTogglePin={togglePinTab}
           leading={
             tabs.length > 0 ? (
               <>
@@ -807,81 +1156,60 @@ export default function BrowseWorkspacePage() {
           <>
             <div style={{ width: sidebarWidth }} className="flex shrink-0 flex-col gap-2 overflow-hidden">
               <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
-                <div role="tree" aria-label="Local files" className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1.5">
-                  {rootLoading && (
-                    <p className="px-3.5 py-6 text-[12px] text-(--muted)">Loading folder…</p>
-                  )}
-                  {rootError && (
-                    <p className="px-3.5 py-6 text-[12px] text-(--sev-high)">{rootError}</p>
-                  )}
-                  {!rootLoading && !rootError && rootPath && (
-                    <div>
-                      <div
-                        role="treeitem"
-                        aria-expanded={expandedDirs.has(rootPath)}
-                        tabIndex={0}
-                        onClick={() => void toggleFolder(rootPath)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault()
-                            void toggleFolder(rootPath)
-                          }
-                        }}
-                        style={{ paddingLeft: 8 }}
-                        title={rootPath}
-                        className={cn(
-                          "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1.5 text-[12px] transition-colors",
-                          activeFolder === rootPath && !activeTabPath
-                            ? "bg-(--bg-on) text-(--cream)"
-                            : "text-(--cream) hover:bg-(--bg-raised)"
-                        )}
-                      >
-                        <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
-                          <AppIcon icon={expandedDirs.has(rootPath) ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
-                        </span>
-                        <FileIcon name={rootLabel} folder expanded={expandedDirs.has(rootPath)} className="mr-1.5 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-semibold">{rootLabel}</span>
-                        <DropdownMenu.Root>
-                          <DropdownMenu.Trigger asChild>
-                            <BuiButton
-                              variant="quiet"
-                              size="xs"
-                              iconOnly
-                              leadingIcon={MoreIcon}
-                              onClick={(e) => e.stopPropagation()}
-                              aria-label={`Actions for ${rootLabel}`}
-                              className="ml-1 size-5 p-0 text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                            />
-                          </DropdownMenu.Trigger>
-                          <DropdownMenu.Portal>
-                            <DropdownMenu.Content
-                              align="end"
-                              sideOffset={4}
-                              onClick={(e) => e.stopPropagation()}
-                              className="z-50 min-w-[175px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-                            >
-                              <DropdownMenu.Item
-                                onSelect={() => void handleCreateCity(rootPath)}
-                                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
-                              >
-                                <AppIcon icon={Building2Icon} className="size-3.5 text-primary" />
-                                Create City from folder
-                              </DropdownMenu.Item>
-                              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-                              <DropdownMenu.Item
-                                onSelect={() => void navigator.clipboard.writeText(rootPath)}
-                                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                              >
-                                Copy path
-                              </DropdownMenu.Item>
-                            </DropdownMenu.Content>
-                          </DropdownMenu.Portal>
-                        </DropdownMenu.Root>
-                      </div>
-                      {expandedDirs.has(rootPath) && renderDirRows(rootPath, 1)}
-                    </div>
-                  )}
+                <div className="flex shrink-0 items-center justify-center border-b border-(--border-pixel) p-1.5">
+                  <SegmentedControl
+                    aria-label="Sidebar view"
+                    variant="solid"
+                    selectedKeys={new Set([sidebarMode])}
+                    onSelectionChange={(keys) => {
+                      const first = [...keys][0]
+                      if (first === "places" || first === "tree") setSidebarMode(first)
+                    }}
+                    className="w-full"
+                  >
+                    <SegmentedControlItem id="places" className="h-6 flex-1 justify-center text-[11.5px]">
+                      Places
+                    </SegmentedControlItem>
+                    <SegmentedControlItem id="tree" className="h-6 flex-1 justify-center text-[11.5px]">
+                      Files
+                    </SegmentedControlItem>
+                  </SegmentedControl>
                 </div>
+
+                {sidebarMode === "places" ? (
+                  <BrowsePlacesSidebar
+                    currentPath={cityTargetFolder}
+                    shortcuts={shortcuts}
+                    pinnedFolders={pinnedFolders}
+                    recentFolders={recentFolders}
+                    onOpenFolder={(dirPath) => {
+                      setActiveTabPath(null)
+                      void loadRoot(dirPath)
+                    }}
+                    onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+                    onTogglePinFolder={togglePinFolder}
+                  />
+                ) : (
+                  <BrowseFileTree
+                    rootPath={rootPath}
+                    rootLabel={rootLabel}
+                    loading={rootLoading}
+                    error={rootError}
+                    childrenByDir={childrenByDir}
+                    expandedDirs={expandedDirs}
+                    loadingDirs={loadingDirs}
+                    activeFolder={activeFolder}
+                    activeTabPath={activeTabPath}
+                    showHidden={showHidden}
+                    onToggleFolder={(dirPath) => void toggleFolder(dirPath)}
+                    onOpenFile={(filePath) => void openFile(filePath)}
+                    onSwitchFile={(filePath) => void switchFile(filePath)}
+                    onOpenRoot={(dirPath) => void loadRoot(dirPath)}
+                    onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+                    onRequestRename={requestRename}
+                    onRequestTrash={(paths) => setPendingTrash(paths)}
+                  />
+                )}
               </aside>
 
               {/* Separate bottom Settings capsule */}
@@ -940,9 +1268,23 @@ export default function BrowseWorkspacePage() {
                       const segs = activeBreadcrumbs.slice(0, -1).slice(0, index + 1)
                       const target = index < 0 ? base : `${base}/${segs.join("/")}`
                       if (target) {
+                        setSidebarOpen(true)
                         setActiveTabPath(null)
                         void revealFolder(target)
                       }
+                    }}
+                    onFileClick={() => {
+                      setSidebarOpen(true)
+                      const parent = activeTab.path.slice(0, activeTab.path.lastIndexOf("/")) || "/"
+                      void revealFolder(parent).then(() => {
+                        window.setTimeout(() => {
+                          const row = document.querySelector<HTMLElement>(
+                            `[data-file-path="${CSS.escape(activeTab.path)}"]`
+                          )
+                          row?.scrollIntoView({ block: "center", behavior: "smooth" })
+                          row?.focus({ preventScroll: true })
+                        }, 90)
+                      })
                     }}
                     onSubmitPath={goToTypedPath}
                   />
@@ -951,6 +1293,26 @@ export default function BrowseWorkspacePage() {
                 <div ref={setViewerBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
 
                 <CopyPathButton path={activeTab.path} />
+
+                {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && (
+                  activeTab.content !== activeTab.savedContent ? (
+                    <BuiButton
+                      variant="primary"
+                      size="xs"
+                      disabled={activeTab.saving}
+                      onClick={() => void saveTab(activeTab.path)}
+                      title="Save file (⌘S)"
+                      className="h-6.5 shrink-0 px-2.5 text-[11.5px]"
+                    >
+                      {activeTab.saving ? "Saving…" : "Save"}
+                    </BuiButton>
+                  ) : (
+                    <span className="hidden shrink-0 items-center gap-1 px-1 text-[11px] text-(--muted) @[760px]/vbar:inline-flex">
+                      <AppIcon icon={CheckIcon} className="size-3 text-(--sev-ok)" />
+                      Saved
+                    </span>
+                  )
+                )}
 
                 {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && activeTab.content.trim().length > 0 && (
                   <SpeakButton text={activeTab.content} fileKey={activeTab.path} />
@@ -1002,6 +1364,16 @@ export default function BrowseWorkspacePage() {
                     <ArchiveViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
                   ) : activeKind === "document" ? (
                     <DocViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
+                  ) : activeKind === "epub" ? (
+                    <EpubViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
+                  ) : activeKind === "tensor" ? (
+                    <TensorViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
+                  ) : activeKind === "model3d" ? (
+                    <Model3DViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} size={activeTab.stat?.size} />
+                  ) : activeKind === "font" ? (
+                    <FontViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} size={activeTab.stat?.size} />
+                  ) : activeKind === "hex" ? (
+                    <HexViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} />
                   ) : activeKind === "pdf" && activeTab.stat ? (
                     <PdfViewer
                       name={activeTab.name}
@@ -1034,6 +1406,12 @@ export default function BrowseWorkspacePage() {
                     />
                   ) : activePreview && activeKind === "table" ? (
                     <TableViewer source={activeTab.content} fileName={activeTab.name} />
+                  ) : activePreview && activeKind === "diff" ? (
+                    <DiffViewer source={activeTab.content} fileName={activeTab.name} />
+                  ) : activePreview && activeKind === "log" ? (
+                    <LogViewer source={activeTab.content} fileName={activeTab.name} />
+                  ) : activePreview && activeKind === "har" ? (
+                    <HarViewer source={activeTab.content} fileName={activeTab.name} />
                   ) : activePreview && (activeKind === "markdown" || activeKind === "mdx") ? (
                     <MarkdownPreview source={activeTab.content} mdx={activeKind === "mdx"} absolutePath={activeTab.path} />
                   ) : activePreview && activeKind === "mermaid" ? (
@@ -1043,7 +1421,11 @@ export default function BrowseWorkspacePage() {
                       <JsonlViewer source={activeTab.content} />
                     </div>
                   ) : activePreview && activeKind === "json" ? (
-                    <JsonViewer source={activeTab.content} editable={false} />
+                    <JsonViewer
+                      source={activeTab.content}
+                      editable
+                      onChange={(val) => editTabContent(activeTab.path, val)}
+                    />
                   ) : activePreview && (activeKind === "webpage" || activeKind === "svg") ? (
                     <WebpageViewer source={activeTab.content} isSvg={activeKind === "svg"} />
                   ) : (
@@ -1052,10 +1434,10 @@ export default function BrowseWorkspacePage() {
                       height="100%"
                       className="h-full"
                       theme="none"
-                      editable={false}
-                      readOnly
+                      editable
                       extensions={cmExtensions}
                       basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+                      onChange={(val) => editTabContent(activeTab.path, val)}
                     />
                   )
                 )}
@@ -1084,6 +1466,10 @@ export default function BrowseWorkspacePage() {
               }}
               onOpenFile={(filePath) => void openFile(filePath)}
               onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+              onRequestRename={requestRename}
+              onRequestTrash={(paths) => setPendingTrash(paths)}
+              onTogglePinFolder={togglePinFolder}
+              pinnedFolders={pinnedFolders}
               onSubmitPath={goToTypedPath}
               checkingCityPath={checkingPath}
             />
@@ -1098,6 +1484,13 @@ export default function BrowseWorkspacePage() {
         workspaceName={rootLabel}
         recentPaths={recentSearchPaths}
         onSelectFile={handleSearchSelect}
+        onSelectFolder={(relPath) => {
+          const fullFolder = rootPath
+            ? `${rootPath.replace(/\/$/, "")}/${relPath}`
+            : relPath
+          setActiveTabPath(null)
+          void revealFolder(fullFolder)
+        }}
       />
     </div>
   )

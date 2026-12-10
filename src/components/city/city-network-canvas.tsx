@@ -127,12 +127,15 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const selectFile = useCityStore((s) => s.selectFile)
+  const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
 
   const selectFileRef = useRef(selectFile)
+  const openCodeViewerRef = useRef(openCodeViewer)
   const hoverFileRef = useRef(hoverFile)
   selectFileRef.current = selectFile
+  openCodeViewerRef.current = openCodeViewer
   hoverFileRef.current = hoverFile
 
   // Network analysis comes pre-baked from the Rust analyzer. The frontend never
@@ -590,6 +593,15 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       const path = dataset.nodeIdToPath.get(id) ?? id
       const idx = pathIndex.get(path)
       selectFileRef.current(path, idx ?? null)
+    })
+
+    network.on("doubleClick", (params: { nodes: string[] }) => {
+      const id = params.nodes[0]
+      if (!id) return
+      const path = dataset.nodeIdToPath.get(id) ?? id
+      const idx = pathIndex.get(path)
+      selectFileRef.current(path, idx ?? null)
+      openCodeViewerRef.current(path)
     })
 
     network.on("hoverNode", (params: { node: string }) => {

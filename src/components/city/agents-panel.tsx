@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import type { CitySnapshot } from "@/lib/types/city"
 import { Switch } from "@/components/base/switch/switch"
 import { Counter } from "@/components/base/badges/counter"
+import { StatusDot } from "@/components/base/badges/status-dot"
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -124,7 +125,7 @@ export function AgentsPanel({ snapshot }: { snapshot: CitySnapshot }) {
               return (
                 <section key={`${session.agent}-${session.id}`} className="pb-3">
                   <div className="flex items-center gap-2 px-2.5 pb-1 pt-2">
-                    <span className={`size-2 shrink-0 rounded-full ${session.active ? "motion-safe:animate-pulse" : "opacity-50"}`} style={{ backgroundColor: agent.color }} />
+                    <StatusDot color={session.active ? "green" : "yellow"} halo={session.active} />
                     <span className="text-[13px] font-medium text-(--cream)">{agent.name}</span>
                     <span className="min-w-0 flex-1 truncate text-[12px] text-(--muted)">
                       {session.active ? (current ? `working on ${current}` : "working") : idleLabel(session.idleSeconds)}

@@ -237,7 +237,7 @@ function ElapsedTimer() {
   }, []);
 
   return localize((
-    <span className="font-mono text-caption-1-regular text-text-tertiary tabular-nums">
+    <span className="text-caption-1-regular text-text-tertiary tabular-nums">
       {elapsed.toFixed(1)}s
     </span>
   ));

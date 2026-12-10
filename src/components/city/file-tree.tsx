@@ -19,7 +19,7 @@ import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { FileIcon } from "./file-icons"
-import { FileContextMenu, FileRowActionsMenu } from "./editor-pane"
+import { FileContextMenu, FileRowActionsMenu, useFileCapabilities } from "./editor-pane"
 import { useEditorStore, type FileGroup } from "./use-editor-store"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
@@ -294,7 +294,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
     return (
       <FileContextMenu path={node.path} isFile>
       <div
-        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] transition-colors duration-100 ${
+        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] outline-none transition-colors duration-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring ${
           isMultiChecked
             ? "bg-primary/12 text-(--cream)"
             : isRowActive
@@ -313,6 +313,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         data-file-path={node.path}
         data-selected-file={isRowActive ? "true" : undefined}
         onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true })
           if (e.metaKey || e.ctrlKey || e.shiftKey || multiSelectMode) {
             e.preventDefault()
             onMultiSelectClick(node.path, e.shiftKey)
@@ -366,7 +367,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
     <div>
       <FileContextMenu path={node.path} isFile={false}>
       <div
-        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] transition-colors duration-100 ${
+        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] outline-none transition-colors duration-100 focus:bg-(--bg-raised) focus:text-(--cream) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring ${
           isMultiChecked
             ? "bg-primary/12 text-(--cream)"
             : isHidden
@@ -383,6 +384,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         title={node.path}
         data-folder-path={node.path}
         onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true })
           if (e.metaKey || e.ctrlKey || e.shiftKey) {
             e.preventDefault()
             onMultiSelectClick(node.path, e.shiftKey)
@@ -393,9 +395,6 @@ const TreeNodeItem = memo(function TreeNodeItem({
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return
           if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault()
-            toggleFolder(node.path)
-          } else if ((e.key === "ArrowRight" && !isExpanded) || (e.key === "ArrowLeft" && isExpanded)) {
             e.preventDefault()
             toggleFolder(node.path)
           }
@@ -414,7 +413,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         />
         <span className={`min-w-0 flex-1 truncate font-medium ${isHidden ? "line-through" : ""}`}>{node.name}</span>
         {node.fileCount > 0 && (
-          <span className="ml-1 shrink-0 font-mono text-[10.5px] tabular-nums text-(--muted)">
+          <span className="ml-1 shrink-0 text-[10.5px] tabular-nums text-(--muted)">
             {node.fileCount}
           </span>
         )}
@@ -464,6 +463,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const fileGroups = useEditorStore((s) => s.groupsByRepo[s.repoUrl] ?? EMPTY_GROUPS)
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
+  const { editable } = useFileCapabilities()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [lazyEntries, setLazyEntries] = useState<OpenedTreeEntry[]>([])
   const loadedDirsRef = useRef<Set<string>>(new Set())
@@ -530,11 +530,17 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     return () => window.clearTimeout(timeoutId)
   }, [selectedFile])
 
-  // Path bar folder clicks: expand that folder (and its ancestors) and scroll it into view.
+  // Path bar folder & file clicks: expand ancestors and scroll the target row into view.
   useEffect(() => {
-    const onReveal = (event: Event) => {
+    const onRevealFolder = (event: Event) => {
       const folder = (event as CustomEvent<string>).detail
-      if (typeof folder !== "string" || !folder) return
+      if (typeof folder !== "string") return
+      if (!folder) {
+        setRootExpanded(true)
+        window.setTimeout(() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" }), 60)
+        return
+      }
+      setRootExpanded(true)
       setExpandedFolders((prev) => {
         const next = new Set(prev)
         for (const p of getAncestorPaths(`${folder}/_`)) next.add(p)
@@ -545,10 +551,29 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         const row = scrollRef.current?.querySelector<HTMLElement>(`[data-folder-path="${CSS.escape(folder)}"]`)
         row?.scrollIntoView({ block: "center", behavior: "smooth" })
         row?.focus({ preventScroll: true })
-      }, 60)
+      }, 90)
     }
-    window.addEventListener("codecity:reveal-folder", onReveal)
-    return () => window.removeEventListener("codecity:reveal-folder", onReveal)
+    const onRevealFile = (event: Event) => {
+      const filePath = (event as CustomEvent<string>).detail
+      if (typeof filePath !== "string" || !filePath) return
+      setRootExpanded(true)
+      setExpandedFolders((prev) => {
+        const next = new Set(prev)
+        for (const p of getAncestorPaths(filePath)) next.add(p)
+        return next
+      })
+      window.setTimeout(() => {
+        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-file-path="${CSS.escape(filePath)}"]`)
+        row?.scrollIntoView({ block: "center", behavior: "smooth" })
+        row?.focus({ preventScroll: true })
+      }, 90)
+    }
+    window.addEventListener("codecity:reveal-folder", onRevealFolder)
+    window.addEventListener("codecity:reveal-file", onRevealFile)
+    return () => {
+      window.removeEventListener("codecity:reveal-folder", onRevealFolder)
+      window.removeEventListener("codecity:reveal-file", onRevealFile)
+    }
   }, [])
 
   // Auto-expand all folders when searching, and report the first matching file for Enter-to-open
@@ -660,6 +685,147 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     return [...multiSelected].filter((p) => fileSet.has(p))
   }, [multiSelected, visibleFlat])
 
+  const activateFileFromCursor = useCallback(
+    (filePath: string) => {
+      const cityState = useCityStore.getState()
+      const idx = selectableFiles.get(filePath)
+      const hidden = isStorePathHidden(filePath, cityState.hiddenPaths)
+      if (idx !== undefined && !hidden) {
+        cityState.selectFile(filePath, idx)
+      }
+      const editorState = useEditorStore.getState()
+      if (editorState.active !== null) {
+        editorState.switchTo(filePath)
+      }
+    },
+    [selectableFiles]
+  )
+
+  const handleTreeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (target && target.closest('input, textarea, select, [contenteditable="true"], [role="menu"]')) return
+
+      const key = e.key
+      if (key === "F2" && editable) {
+        const container = scrollRef.current
+        const activeEl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]')
+        const itemPath = activeEl?.dataset.filePath ?? activeEl?.dataset.folderPath
+        if (container && activeEl && container.contains(activeEl) && itemPath) {
+          e.preventDefault()
+          e.stopPropagation()
+          requestDialog({ kind: "rename", path: itemPath })
+        }
+        return
+      }
+      if (
+        key !== "ArrowDown" &&
+        key !== "ArrowUp" &&
+        key !== "ArrowRight" &&
+        key !== "ArrowLeft" &&
+        key !== "Home" &&
+        key !== "End"
+      ) {
+        return
+      }
+
+      const container = scrollRef.current
+      if (!container) return
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('[role="treeitem"]'))
+      if (rows.length === 0) return
+
+      e.preventDefault()
+      e.stopPropagation()
+
+      const activeEl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]')
+      let currentIdx = activeEl ? rows.indexOf(activeEl) : -1
+      if (currentIdx === -1) {
+        const selectedRow = container.querySelector<HTMLElement>('[data-selected-file="true"]')
+        currentIdx = selectedRow ? rows.indexOf(selectedRow) : 0
+      }
+      const currentRow = rows[currentIdx]
+
+      const focusRow = (row: HTMLElement | undefined) => {
+        if (!row) return
+        row.focus({ preventScroll: true })
+        row.scrollIntoView({ block: "nearest", behavior: "auto" })
+        const filePath = row.dataset.filePath
+        if (filePath) {
+          if (e.shiftKey && (multiSelectMode || multiSelected.size > 0)) {
+            handleMultiSelectClick(filePath, true)
+          } else if (!multiSelectMode) {
+            activateFileFromCursor(filePath)
+          }
+        }
+      }
+
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        const delta = key === "ArrowDown" ? 1 : -1
+        const nextIdx = Math.max(0, Math.min(rows.length - 1, currentIdx + delta))
+        if (nextIdx !== currentIdx || document.activeElement !== rows[nextIdx]) {
+          focusRow(rows[nextIdx])
+        }
+        return
+      }
+
+      if (key === "Home") {
+        focusRow(rows[0])
+        return
+      }
+
+      if (key === "End") {
+        focusRow(rows[rows.length - 1])
+        return
+      }
+
+      if (key === "ArrowRight") {
+        if (!currentRow) return
+        const folderPath = currentRow.dataset.folderPath
+        const isRoot = currentRow.dataset.rootFolder === "true"
+        const expanded = currentRow.getAttribute("aria-expanded") === "true"
+        if (isRoot) {
+          if (!expanded) setRootExpanded(true)
+          else if (currentIdx + 1 < rows.length) focusRow(rows[currentIdx + 1])
+        } else if (folderPath) {
+          if (!expanded) toggleFolder(folderPath)
+          else if (currentIdx + 1 < rows.length) focusRow(rows[currentIdx + 1])
+        }
+        return
+      }
+
+      if (key === "ArrowLeft") {
+        if (!currentRow) return
+        const folderPath = currentRow.dataset.folderPath
+        const isRoot = currentRow.dataset.rootFolder === "true"
+        const expanded = currentRow.getAttribute("aria-expanded") === "true"
+        if (isRoot) {
+          if (expanded) setRootExpanded(false)
+          return
+        }
+        if (folderPath && expanded) {
+          toggleFolder(folderPath)
+          return
+        }
+        const itemPath = folderPath ?? currentRow.dataset.filePath
+        if (itemPath) {
+          const slash = itemPath.lastIndexOf("/")
+          if (slash > 0) {
+            const parentPath = itemPath.slice(0, slash)
+            const parentRow = container.querySelector<HTMLElement>(`[data-folder-path="${CSS.escape(parentPath)}"]`)
+            if (parentRow) {
+              focusRow(parentRow)
+              return
+            }
+          }
+          const rootRow = container.querySelector<HTMLElement>('[data-root-folder="true"]')
+          if (rootRow) focusRow(rootRow)
+        }
+      }
+    },
+    [activateFileFromCursor, editable, handleMultiSelectClick, multiSelectMode, multiSelected.size, requestDialog, toggleFolder]
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {isFiltering && tree.children.length > 0 && (
@@ -667,7 +833,14 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           <span className="tabular-nums text-(--cream-dark)">{tree.fileCount}</span> {tree.fileCount === 1 ? "match" : "matches"}
         </div>
       )}
-      <div ref={scrollRef} role="tree" aria-label="Project files" aria-multiselectable="true" className="no-scrollbar flex-1 overflow-y-auto overscroll-contain py-1.5">
+      <div
+        ref={scrollRef}
+        role="tree"
+        aria-label="Project files"
+        aria-multiselectable="true"
+        onKeyDown={handleTreeKeyDown}
+        className="no-scrollbar flex-1 overflow-y-auto overscroll-contain py-1.5"
+      >
         {isFiltering && tree.children.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
             <AppIcon icon={FileSearchIcon} className="size-5 text-(--dim)" />
@@ -814,15 +987,19 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           <div
             role="treeitem"
             aria-expanded={rootExpanded}
+            data-root-folder="true"
             tabIndex={0}
-            onClick={() => setRootExpanded((v) => !v)}
+            onClick={(e) => {
+              e.currentTarget.focus({ preventScroll: true })
+              setRootExpanded((v) => !v)
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault()
                 setRootExpanded((v) => !v)
               }
             }}
-            className="group mx-1.5 mb-0.5 flex h-7 cursor-pointer select-none items-center rounded-md px-2 text-[12px] text-(--cream) transition-colors hover:bg-(--bg-raised)"
+            className="group mx-1.5 mb-0.5 flex h-7 cursor-pointer select-none items-center rounded-md px-2 text-[12px] text-(--cream) outline-none transition-colors hover:bg-(--bg-raised) focus:bg-(--bg-raised) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
           >
             <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
               <AppIcon icon={rootExpanded ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
@@ -935,6 +1112,25 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                 >
                   Open
                 </Button>
+                {editable && (
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    iconOnly
+                    leadingIcon={Trash2Icon}
+                    onClick={() => {
+                      if (selectedFilePaths.length === 1) {
+                        requestDialog({ kind: "delete", path: selectedFilePaths[0] })
+                      } else {
+                        requestDialog({ kind: "deleteMany", paths: selectedFilePaths })
+                      }
+                      setMultiSelected(new Set())
+                      setMultiSelectMode(false)
+                    }}
+                    title={`Move ${selectedFilePaths.length} selected ${selectedFilePaths.length === 1 ? "file" : "files"} to Trash`}
+                    aria-label="Move selected files to Trash"
+                  />
+                )}
               </>
             )}
             <Button

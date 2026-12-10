@@ -296,7 +296,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
         >
           <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
         </BuiButton>
-        <span className="min-w-[40px] text-center font-mono text-[11px] tabular-nums text-(--cream-dark)">
+        <span className="min-w-[40px] text-center text-[11px] tabular-nums text-(--cream-dark)">
           {activePos >= 0 ? `#${activeRecord!.index + 1}` : "—"}
         </span>
         <BuiButton
@@ -368,25 +368,25 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           Empty JSONL file
         </div>
       ) : mode === "table" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full border-collapse text-left text-[12px]">
-              <thead className="sticky top-0 z-10 border-b border-(--border-pixel) bg-(--bg-deep) text-[11px] font-medium text-(--muted)">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+          <div className="min-h-0 flex-1 overflow-auto rounded-[14px] border border-separator-border bg-background-primary-default scroll-thin">
+            <table className="bui-table text-left text-[12px]">
+              <thead>
                 <tr>
-                  <th className="w-12 px-3 py-2 font-mono">#</th>
-                  <th className="w-14 px-2 py-2 font-mono">Line</th>
+                  <th className="w-12">#</th>
+                  <th className="w-16">Line</th>
                   {parsed.columns.length > 0 ? (
                     parsed.columns.map((col) => (
-                      <th key={col} className="max-w-[220px] truncate px-2.5 py-2 font-mono">
+                      <th key={col} className="max-w-[220px] truncate">
                         {col}
                       </th>
                     ))
                   ) : (
-                    <th className="px-2.5 py-2">Value</th>
+                    <th>Value</th>
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-(--border-pixel)">
+              <tbody>
                 {visibleRows.map((rec) => {
                   const selected = activeRecord?.index === rec.index
                   const obj =
@@ -396,19 +396,17 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                   return (
                     <tr
                       key={rec.index}
+                      data-selected={selected ? "true" : undefined}
                       onClick={() => {
                         setSelectedIdx(rec.index)
                         setMode("split")
                       }}
-                      className={cn(
-                        "cursor-pointer transition-colors",
-                        selected ? "bg-(--bg-on)" : "hover:bg-(--bg-raised)/60"
-                      )}
+                      className="cursor-pointer"
                     >
-                      <td className="px-3 py-1.5 font-mono text-[11px] tabular-nums text-(--muted)">
+                      <td className="text-[11.5px] tabular-nums text-text-tertiary">
                         {rec.index + 1}
                       </td>
-                      <td className="px-2 py-1.5 font-mono text-[11px] tabular-nums text-(--dim)">
+                      <td className="text-[11.5px] tabular-nums text-text-tertiary">
                         {rec.lineNumber}
                       </td>
                       {parsed.columns.length > 0 ? (
@@ -416,15 +414,15 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                           <td
                             key={col}
                             className={cn(
-                              "max-w-[240px] truncate px-2.5 py-1.5 font-mono text-[11.5px]",
-                              rec.error ? "text-(--sev-med)" : obj ? cellColorClass(obj[col]) : "text-(--dim)"
+                              "max-w-[240px] truncate text-[12px]",
+                              rec.error ? "text-(--sev-med)" : obj ? cellColorClass(obj[col]) : "text-text-tertiary"
                             )}
                           >
                             {rec.error ? "Invalid JSON" : obj ? formatCell(obj[col]) : "—"}
                           </td>
                         ))
                       ) : (
-                        <td className="max-w-[400px] truncate px-2.5 py-1.5 font-mono text-[11.5px] text-(--cream-dark)">
+                        <td className="max-w-[400px] truncate text-[12px] text-text-secondary">
                           {rec.summary}
                         </td>
                       )}
@@ -434,14 +432,15 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
               </tbody>
             </table>
             {filtered.length > visibleLimit && (
-              <div className="flex justify-center border-t border-(--border-pixel) p-2">
-                <button
+              <div className="flex justify-center border-t border-separator-border p-2">
+                <BuiButton
                   type="button"
+                  variant="secondary"
+                  size="xs"
                   onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                  className="rounded-md border border-(--border-light) bg-(--bg-card) px-3 py-1 text-[11.5px] text-(--cream-dark) hover:text-(--cream)"
                 >
                   Load more ({(filtered.length - visibleLimit).toLocaleString()} remaining)
-                </button>
+                </BuiButton>
               </div>
             )}
           </div>
@@ -467,13 +466,13 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-semibold tabular-nums text-(--cream)">
+                        <span className="text-[11px] font-semibold tabular-nums text-(--cream)">
                           #{rec.index + 1}
                         </span>
                         {rec.badge && (
                           <span
                             className={cn(
-                              "max-w-[110px] truncate rounded border px-1.5 py-px font-mono text-[9.5px] font-medium",
+                              "max-w-[110px] truncate rounded border px-1.5 py-px text-[10px] font-medium",
                               badgeClasses(rec.badge.tone)
                             )}
                           >
@@ -481,7 +480,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-(--dim)">
+                      <span className="shrink-0 text-[10.5px] tabular-nums text-(--dim)">
                         L{rec.lineNumber}
                       </span>
                     </div>
@@ -491,7 +490,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                         {rec.error}
                       </span>
                     ) : (
-                      <span className="truncate font-mono text-[11px] text-(--syn-property)">
+                      <span className="truncate text-[11.5px] text-(--syn-property)">
                         {rec.summary}
                       </span>
                     )}
@@ -499,13 +498,17 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                 )
               })}
               {filtered.length > visibleLimit && (
-                <button
-                  type="button"
-                  onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                  className="mt-1 w-full rounded-md border border-(--border-pixel) bg-(--bg-card) py-1.5 text-[11px] text-(--cream-dark) hover:border-(--border-light) hover:text-(--cream)"
-                >
-                  Load more ({(filtered.length - visibleLimit).toLocaleString()} left)
-                </button>
+                <div className="mt-1 flex justify-center">
+                  <BuiButton
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
+                    className="w-full"
+                  >
+                    Load more ({(filtered.length - visibleLimit).toLocaleString()} left)
+                  </BuiButton>
+                </div>
               )}
             </div>
           </div>
@@ -514,14 +517,14 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {activeRecord ? (
               activeRecord.error ? (
-                <div className="flex flex-1 flex-col gap-3 overflow-auto p-4">
+                <div className="flex flex-1 flex-col gap-3 overflow-auto p-4 scroll-thin">
                   <div className="flex items-center gap-2 rounded-lg border border-(--sev-med)/30 bg-(--sev-med)/10 px-3 py-2 text-[12px] text-(--sev-med)">
                     <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
                     <span>
                       Line {activeRecord.lineNumber}: {activeRecord.error}
                     </span>
                   </div>
-                  <pre className="overflow-auto rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[12px] leading-relaxed text-(--cream)">
+                  <pre className="overflow-auto rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[12px] leading-relaxed text-(--cream) scroll-thin">
                     {activeRecord.raw}
                   </pre>
                 </div>

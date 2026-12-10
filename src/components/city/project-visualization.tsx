@@ -286,7 +286,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   }, [setMode, toggleBuildingLabels])
 
   return (
-    <div role="application" aria-label={`CodeCity 3D visualization of ${projectName}`}>
+    <div role="application" aria-label={`Agentcity 3D visualization of ${projectName}`}>
       <div className="sr-only" role="status" aria-live="polite">
         Interactive 3D city visualization. Use the file tree on the left to browse files.
         Press Escape to deselect the current file. Press R to reset camera. WASD to pan.

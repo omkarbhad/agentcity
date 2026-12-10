@@ -105,7 +105,8 @@ export function getBuildingColor(
   }
 
   if (isDimmed) {
-    c.multiplyScalar(0.3)
+    c.getHSL(_hsl)
+    c.setHSL(_hsl.h, _hsl.s * 0.18, Math.min(_hsl.l * 0.22, 0.14))
   }
 
   return c

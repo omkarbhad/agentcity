@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ProjectVisualization } from "@/components/city/project-visualization"
 import { TriangleAlertIcon, ChevronLeftIcon, FolderOpenIcon, RefreshCwIcon } from "@/components/ui/icons"
-import { PageLoader } from "@/components/ui/loader"
+import { CityLoadingSkeleton } from "@/components/ui/loader"
 import type { CitySnapshot } from "@/lib/types/city"
 import {
   checkProjectStatus,
@@ -38,7 +38,7 @@ type RefreshState = {
 
 export default function ProjectPage() {
   return (
-    <Suspense fallback={<PageLoader text="Loading city..." />}>
+    <Suspense fallback={<CityLoadingSkeleton />}>
       <ProjectContent />
     </Suspense>
   )
@@ -337,7 +337,7 @@ function ProjectContent() {
   )
 
   if (loading) {
-    return <PageLoader text="Loading city..." />
+    return <CityLoadingSkeleton projectName={projectName || undefined} />
   }
 
   if (error) {

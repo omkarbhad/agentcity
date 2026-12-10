@@ -21,7 +21,7 @@ export default function AgentDemoPage() {
       <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-(--border-pixel) bg-(--bg-deep) px-3">
         <div className="flex items-center gap-2">
           <LogoMark className="size-5 rounded-[5px]" />
-          <span className="text-[13px] font-semibold text-(--cream)">CodeCity Agent UI Demo</span>
+          <span className="text-[13px] font-semibold text-(--cream)">Agentcity UI Demo</span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -90,7 +90,7 @@ export default function AgentDemoPage() {
             <AssistantPanel
               key={`${unconfigured ? "setup" : "ready"}`}
               projectId="demo-project"
-              projectName="omkarbhad/codecity"
+              projectName="omkarbhad/agentcity"
               expanded={expanded}
               onToggleExpand={() => setExpanded((v) => !v)}
               onClose={() => setClosed(true)}

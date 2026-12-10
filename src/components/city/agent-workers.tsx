@@ -222,7 +222,7 @@ function Worker({ color, name, fileName, site }: { color: string; name: string; 
           className="flex w-max -translate-x-1/2 -translate-y-full items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-2 pr-2.5 text-[12px] font-medium leading-none text-[#14130f] shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
           style={{ backgroundColor: color }}
         >
-          <span className="size-1.5 rounded-full bg-[#14130f] motion-safe:animate-pulse" />
+          <span className="size-1.5 rounded-full bg-[#14130f]" />
           {name}
           <span className="font-normal opacity-75">{fileName}</span>
         </div>

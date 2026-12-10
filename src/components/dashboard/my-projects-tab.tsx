@@ -1,12 +1,36 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import Link from "next/link"
-import { PlusIcon, CircleAlertIcon, TriangleAlertIcon, Building2Icon, Trash2Icon, GithubIcon, LayoutGridIcon, ListIcon, RefreshCwIcon, CircleStopIcon, SquareIcon, CheckIcon } from "@/components/ui/icons"
+import {
+  PlusIcon,
+  CircleAlertIcon,
+  TriangleAlertIcon,
+  Building2Icon,
+  Trash2Icon,
+  GithubIcon,
+  LayoutGridIcon,
+  ListIcon,
+  RefreshCwIcon,
+  CircleStopIcon,
+  SquareIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderPlusIcon,
+  PencilIcon,
+} from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Counter } from "@/components/base/badges/counter"
 import { IconButton } from "@/components/base/buttons/icon-button"
 import { CloseButton } from "@/components/base/buttons/close-button"
+import {
+  ContextMenu,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/base/context-menu/context-menu"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { ProgressBar } from "@/components/base/progress/progress"
 import {
@@ -18,12 +42,14 @@ import {
   invalidateCityThumbnail,
   loadCityThumbnail,
 } from "@/lib/city-thumbnail"
+import { useCityGroups, type CityGroup } from "@/lib/city-groups"
 import { LIGHT_THEME, usePalette } from "@/lib/theme"
 import { deleteProject as deleteProjectTauri, refreshAnalysis, getProject, cancelProject } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ProjectIcon } from "@/components/project-icon"
 import { fetchProjects, type Project } from "@/lib/projects"
 import { EmptyState } from "@/components/ui/empty-state"
+import { CityGroupDialog } from "./city-group-dialog"
 
 function getProjectLabel(project: Project) {
   const source = project.repoUrl || project.name
@@ -253,6 +279,10 @@ function ProjectCard({
   retrying,
   queryClient,
   view,
+  allGroups,
+  projectGroups,
+  onToggleGroup,
+  onCreateGroupForProject,
 }: {
   project: Project
   isQueued: boolean
@@ -262,6 +292,10 @@ function ProjectCard({
   retrying: boolean
   queryClient: ReturnType<typeof useQueryClient>
   view: "grid" | "list"
+  allGroups: CityGroup[]
+  projectGroups: CityGroup[]
+  onToggleGroup: (groupId: string, projectId: string) => void
+  onCreateGroupForProject: (projectId: string) => void
 }) {
   const palette = usePalette()
   const thumbTheme = palette === LIGHT_THEME ? "light" : "dark"
@@ -307,6 +341,20 @@ function ProjectCard({
       <AppIcon icon={GithubIcon} className="size-3.5" />
     </a>
   )
+  const groupButton = (
+    <IconButton
+      icon={FolderPlusIcon}
+      size="small"
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onCreateGroupForProject(project.id)
+      }}
+      title="Add to a new city group"
+      aria-label={`Add ${repo} to a city group`}
+      className={cardAction}
+    />
+  )
   const href = `/project?id=${encodeURIComponent(project.id)}`
   const statusWord = isActive ? "Building" : isQueued ? "Queued" : isFailed ? "Failed" : isStopped ? "Stopped" : null
 
@@ -325,37 +373,85 @@ function ProjectCard({
       ? "Queued, waiting for the active job to finish"
       : null
 
+  const contextMenu = (
+    <ContextMenu
+      aria-label={`${repo} actions`}
+      onAction={(key) => {
+        const k = String(key)
+        if (k === "new-group") {
+          onCreateGroupForProject(project.id)
+        } else if (k.startsWith("toggle-group:")) {
+          onToggleGroup(k.slice("toggle-group:".length), project.id)
+        } else if (k === "delete") {
+          onDelete(project.id)
+        }
+      }}
+    >
+      {allGroups.map((g) => {
+        const inGroup = g.projectIds.includes(project.id)
+        return (
+          <ContextMenuItem key={g.id} id={`toggle-group:${g.id}`}>
+            <span className="flex items-center gap-2">
+              <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
+              <span className="truncate">{inGroup ? `Remove from ${g.name}` : `Add to ${g.name}`}</span>
+            </span>
+          </ContextMenuItem>
+        )
+      })}
+      <ContextMenuItem id="new-group">New city group…</ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem id="delete" variant="danger">Remove city</ContextMenuItem>
+    </ContextMenu>
+  )
+
   if (view === "list") {
     return (
-      <div className={`group/row relative grid min-h-12 grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] items-center gap-3 border-b border-(--border-pixel) px-3.5 py-2 transition-colors last:border-b-0 hover:bg-(--bg-card) ${isQueued ? "opacity-70" : ""}`}>
-        {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 rounded-[inherit]" />}
-        <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
-          <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-5 shrink-0" />
-          <div className="min-w-0 truncate">
-            <span className="text-(--muted)">{owner}/</span>
-            <span className="font-medium text-(--cream)">{repo}</span>
+      <ContextMenuTrigger>
+        <div className={`group/row relative grid min-h-12 grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] items-center gap-3 border-b border-(--border-pixel) px-3.5 py-2 transition-colors last:border-b-0 hover:bg-(--bg-card) ${isQueued ? "opacity-70" : ""}`}>
+          {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 rounded-[inherit]" />}
+          <div className="flex min-w-0 items-center gap-2 text-[13.5px]">
+            <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-5 shrink-0" />
+            <div className="min-w-0 truncate">
+              <span className="text-(--muted)">{owner}/</span>
+              <span className="font-medium text-(--cream)">{repo}</span>
+            </div>
+            {projectGroups.length > 0 && (
+              <div className="flex shrink-0 items-center gap-1">
+                {projectGroups.slice(0, 3).map((g) => (
+                  <span
+                    key={g.id}
+                    title={g.name}
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: g.color }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <span className={`text-[12px] ${isFailed ? "text-(--sev-high)" : isActive ? "text-primary" : "text-(--muted)"}`}>
+            {isActive ? `${currentProgress}%` : statusWord ?? "Ready"}
+          </span>
+          <span className="text-[12px] tabular-nums text-(--cream-dark)">{isCompleted ? formatNumber(project.fileCount ?? 0) : ""}</span>
+          <span className="text-[12px] tabular-nums text-(--cream-dark)">{isCompleted ? formatNumber(project.lineCount ?? 0) : ""}</span>
+          <span className="text-[12px] text-(--muted)">{timeAgo(project.createdAt)}</span>
+          <div className="relative z-10 flex min-w-[76px] justify-end gap-1.5">
+            {retryButton}
+            {stopButton}
+            {groupButton}
+            {githubLink}
+            <DeleteButton projectId={project.id} onDelete={onDelete} />
           </div>
         </div>
-        <span className={`text-[12px] ${isFailed ? "text-(--sev-high)" : isActive ? "text-primary" : "text-(--muted)"}`}>
-          {isActive ? `${currentProgress}%` : statusWord ?? "Ready"}
-        </span>
-        <span className="text-[12px] tabular-nums text-(--cream-dark)">{isCompleted ? formatNumber(project.fileCount ?? 0) : ""}</span>
-        <span className="text-[12px] tabular-nums text-(--cream-dark)">{isCompleted ? formatNumber(project.lineCount ?? 0) : ""}</span>
-        <span className="text-[12px] text-(--muted)">{timeAgo(project.createdAt)}</span>
-        <div className="relative z-10 flex min-w-[76px] justify-end gap-1.5">
-          {retryButton}
-          {stopButton}
-          {githubLink}
-          <DeleteButton projectId={project.id} onDelete={onDelete} />
-        </div>
-      </div>
+        {contextMenu}
+      </ContextMenuTrigger>
     )
   }
 
   // Grid card: the picture of the city, its name, one line of facts. A finished
   // city opens when the card is clicked; the other actions show on hover.
   return (
-    <div ref={cardRef} className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
+    <ContextMenuTrigger>
+      <div ref={cardRef} className={`group/card relative flex flex-col gap-2.5 ${isQueued ? "opacity-70" : ""}`}>
       {isCompleted && <Link href={href} aria-label={`Open ${repo}`} className="absolute inset-0 z-10 rounded-[16px]" />}
 
       <div
@@ -421,6 +517,7 @@ function ProjectCard({
         <div className={`absolute right-2 top-2 z-20 flex items-center gap-1.5 transition-opacity duration-150 ${isCompleted ? "opacity-0 focus-within:opacity-100 group-hover/card:opacity-100" : ""}`}>
           {retryButton}
           {stopButton}
+          {groupButton}
           {githubLink}
           <DeleteButton projectId={project.id} onDelete={onDelete} />
         </div>
@@ -429,10 +526,24 @@ function ProjectCard({
       <div className="flex min-w-0 items-start gap-2.5 px-1">
         <ProjectIcon name={repo} repoUrl={project.repoUrl} className="mt-0.5 size-6 shrink-0 rounded-[6px]" />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[14px] leading-tight tracking-[-0.01em]">
-            <span className="text-(--muted)">{owner}/</span>
-            <span className="font-medium text-(--cream)">{repo}</span>
-          </h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="min-w-0 flex-1 truncate text-[14px] leading-tight tracking-[-0.01em]">
+              <span className="text-(--muted)">{owner}/</span>
+              <span className="font-medium text-(--cream)">{repo}</span>
+            </h3>
+            {projectGroups.length > 0 && (
+              <div className="flex shrink-0 items-center gap-1">
+                {projectGroups.slice(0, 3).map((g) => (
+                  <span
+                    key={g.id}
+                    title={g.name}
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: g.color }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
           {/* One line of facts, spaced apart rather than punctuated */}
         <p className="mt-1 flex items-center gap-2.5 truncate text-[12px] tabular-nums text-(--muted)">
           {isCompleted && (
@@ -452,13 +563,32 @@ function ProjectCard({
         </p>
         </div>
       </div>
-    </div>
+      </div>
+      {contextMenu}
+    </ContextMenuTrigger>
   )
 }
 
 export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
   const queryClient = useQueryClient()
   const [view, setView] = useState<"grid" | "list">("grid")
+  const [selectedGroupId, setSelectedGroupId] = useState<string>("all")
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+  const [editingGroup, setEditingGroup] = useState<CityGroup | null>(null)
+  const [initialGroupProjects, setInitialGroupProjects] = useState<string[] | undefined>()
+
+  const groups = useCityGroups((s) => s.groups)
+  const hydrateGroups = useCityGroups((s) => s.hydrate)
+  const createGroup = useCityGroups((s) => s.createGroup)
+  const updateGroup = useCityGroups((s) => s.updateGroup)
+  const deleteGroup = useCityGroups((s) => s.deleteGroup)
+  const toggleProjectInGroup = useCityGroups((s) => s.toggleProjectInGroup)
+  const toggleCollapsed = useCityGroups((s) => s.toggleCollapsed)
+  const pruneDeletedProject = useCityGroups((s) => s.pruneDeletedProject)
+
+  useEffect(() => {
+    hydrateGroups()
+  }, [hydrateGroups])
 
   const { data: projects = [], isLoading, isError, refetch } = useQuery<Project[]>({
     queryKey: ["projects"],
@@ -476,6 +606,18 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
   const [actionError, setActionError] = useState<string | null>(null)
   const [retryingIds, setRetryingIds] = useState<Set<string>>(() => new Set())
 
+  const projectGroupsMap = useMemo(() => {
+    const map = new Map<string, CityGroup[]>()
+    for (const g of groups) {
+      for (const pid of g.projectIds) {
+        const list = map.get(pid)
+        if (list) list.push(g)
+        else map.set(pid, [g])
+      }
+    }
+    return map
+  }, [groups])
+
   function errorText(err: unknown, fallback: string) {
     return err instanceof Error && err.message ? err.message : fallback
   }
@@ -489,6 +631,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
       )
       queryClient.removeQueries({ queryKey: ["project-snapshot", id] })
       invalidateCityThumbnail(id)
+      pruneDeletedProject(id)
     } catch (err) {
       setActionError(`Could not remove city: ${errorText(err, "unknown error")}`)
     }
@@ -582,6 +725,18 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
   // Cities being built come first, then the rest, in one grid
   const ordered = [...processingProjects, ...settledProjects]
 
+  const openNewGroupDialog = (seedProjectId?: string) => {
+    setEditingGroup(null)
+    setInitialGroupProjects(seedProjectId ? [seedProjectId] : [])
+    setGroupDialogOpen(true)
+  }
+
+  const openEditGroupDialog = (group: CityGroup) => {
+    setEditingGroup(group)
+    setInitialGroupProjects(undefined)
+    setGroupDialogOpen(true)
+  }
+
   function renderProject(project: Project) {
     return (
       <ProjectCard
@@ -597,17 +752,53 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         retrying={retryingIds.has(project.id)}
         queryClient={queryClient}
         view={view}
+        allGroups={groups}
+        projectGroups={projectGroupsMap.get(project.id) ?? []}
+        onToggleGroup={toggleProjectInGroup}
+        onCreateGroupForProject={openNewGroupDialog}
       />
     )
   }
 
+  function renderCollection(list: Project[]) {
+    if (view === "grid") {
+      return (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-x-5 gap-y-7">
+          {list.map(renderProject)}
+        </div>
+      )
+    }
+    return (
+      <div className="overflow-x-auto rounded-[14px] border border-(--border-pixel) scroll-thin">
+        <div className="min-w-[640px]">
+          <div className="grid grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] gap-3 border-b border-(--border-pixel) px-3.5 py-2.5 text-[11.5px] font-medium leading-none text-(--muted)">
+            <span>City</span>
+            <span>Status</span>
+            <span>Files</span>
+            <span>Lines</span>
+            <span>Added</span>
+            <span className="min-w-[76px]" />
+          </div>
+          {list.map(renderProject)}
+        </div>
+      </div>
+    )
+  }
+
+  const groupedIds = new Set(groups.flatMap((g) => g.projectIds))
+  const ungroupedProjects = ordered.filter((p) => !groupedIds.has(p.id))
+  const activeGroup = selectedGroupId !== "all" && selectedGroupId !== "ungrouped"
+    ? groups.find((g) => g.id === selectedGroupId) ?? null
+    : null
+
   return (
     <div className="space-y-5">
       {/* How many, how much code, then the view switch and the way to add one */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2.5">
         <p className="flex min-w-0 flex-1 items-center gap-3 truncate text-[13px] text-(--muted)">
           <span>{projects.length === 1 ? "1 city" : `${projects.length} cities`}</span>
           {totalLines > 0 && <span>{formatNumber(totalLines)} lines of code</span>}
+          {groups.length > 0 && <span>{groups.length} {groups.length === 1 ? "group" : "groups"}</span>}
           {processingProjects.length > 0 && <span className="text-primary">{processingProjects.length} building</span>}
         </p>
         <SegmentedControl
@@ -626,11 +817,69 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
             <AppIcon icon={ListIcon} className="size-3.5" active={view === "list"} />
           </SegmentedControlItem>
         </SegmentedControl>
+        <BuiButton variant="secondary" size="small" onClick={() => openNewGroupDialog()}>
+          <AppIcon icon={FolderPlusIcon} className="size-3.5" />
+          New group
+        </BuiButton>
         <BuiButton variant="primary" size="small" onClick={() => onCreateCity?.()}>
           <AppIcon icon={PlusIcon} className="size-3.5" />
           New city
         </BuiButton>
       </div>
+
+      {/* Group filter bar */}
+      {groups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSelectedGroupId("all")}
+            className={`inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+              selectedGroupId === "all"
+                ? "border-(--border-light) bg-(--bg-raised) text-(--cream)"
+                : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
+            }`}
+          >
+            All cities
+            <Counter color="neutral">{ordered.length}</Counter>
+          </button>
+
+          {groups.map((g) => {
+            const count = ordered.filter((p) => g.projectIds.includes(p.id)).length
+            const active = selectedGroupId === g.id
+            return (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => setSelectedGroupId(active ? "all" : g.id)}
+                className={`inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                  active
+                    ? "border-(--border-light) bg-(--bg-raised) text-(--cream)"
+                    : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
+                }`}
+              >
+                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
+                <span>{g.name}</span>
+                <Counter color="neutral">{count}</Counter>
+              </button>
+            )
+          })}
+
+          {ungroupedProjects.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedGroupId(selectedGroupId === "ungrouped" ? "all" : "ungrouped")}
+              className={`inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors ${
+                selectedGroupId === "ungrouped"
+                  ? "border-(--border-light) bg-(--bg-raised) text-(--cream)"
+                  : "border-(--border-pixel) bg-(--bg) text-(--muted) hover:border-(--border-light) hover:text-(--cream)"
+              }`}
+            >
+              Ungrouped
+              <Counter color="neutral">{ungroupedProjects.length}</Counter>
+            </button>
+          )}
+        </div>
+      )}
 
       {actionError && (
         <div role="alert" className="flex items-start gap-2 rounded-[12px] bg-[color-mix(in_srgb,var(--sev-high)_8%,transparent)] px-3 py-2.5 text-[12.5px] leading-[1.4] text-(--sev-high)">
@@ -640,25 +889,138 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
         </div>
       )}
 
-      {view === "grid" ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-x-5 gap-y-7">
-          {ordered.map(renderProject)}
+      {/* Clustered view when groups exist and "All" is selected, or filtered view */}
+      {activeGroup ? (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-2 border-b border-(--border-pixel) pb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full" style={{ backgroundColor: activeGroup.color }} />
+              <h2 className="text-[14px] font-semibold text-(--cream)">{activeGroup.name}</h2>
+              <Counter color="neutral">
+                {ordered.filter((p) => activeGroup.projectIds.includes(p.id)).length}
+              </Counter>
+            </div>
+            <div className="flex items-center gap-1">
+              <BuiButton variant="quiet" size="xs" onClick={() => openEditGroupDialog(activeGroup)}>
+                <AppIcon icon={PencilIcon} className="size-3" />
+                Edit group
+              </BuiButton>
+              <BuiButton
+                variant="quiet"
+                size="xs"
+                onClick={() => {
+                  deleteGroup(activeGroup.id)
+                  setSelectedGroupId("all")
+                }}
+                className="text-(--muted) hover:text-(--sev-high)"
+              >
+                <AppIcon icon={Trash2Icon} className="size-3" />
+                Delete
+              </BuiButton>
+            </div>
+          </div>
+          {ordered.filter((p) => activeGroup.projectIds.includes(p.id)).length === 0 ? (
+            <EmptyState
+              icon={<AppIcon icon={FolderPlusIcon} />}
+              title={`No cities in "${activeGroup.name}" yet`}
+              description="Edit this group or right-click any city card to cluster it here."
+              action={
+                <BuiButton variant="secondary" size="small" onClick={() => openEditGroupDialog(activeGroup)}>
+                  Add cities
+                </BuiButton>
+              }
+            />
+          ) : (
+            renderCollection(ordered.filter((p) => activeGroup.projectIds.includes(p.id)))
+          )}
+        </section>
+      ) : selectedGroupId === "ungrouped" ? (
+        renderCollection(ungroupedProjects)
+      ) : groups.length > 0 ? (
+        <div className="space-y-7">
+          {groups.map((g) => {
+            const groupProjects = ordered.filter((p) => g.projectIds.includes(p.id))
+            const isCollapsed = Boolean(g.collapsed)
+            return (
+              <section key={g.id} className="space-y-3.5">
+                <div className="group/gh flex items-center justify-between gap-2 border-b border-(--border-pixel)/80 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleCollapsed(g.id)}
+                    className="flex cursor-pointer items-center gap-2 text-left"
+                  >
+                    <AppIcon
+                      icon={isCollapsed ? ChevronRightIcon : ChevronDownIcon}
+                      className="size-3.5 text-(--muted)"
+                    />
+                    <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
+                    <h2 className="text-[13.5px] font-semibold text-(--cream)">{g.name}</h2>
+                    <Counter color="neutral">{groupProjects.length}</Counter>
+                  </button>
+                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/gh:opacity-100 focus-within:opacity-100">
+                    <IconButton
+                      icon={PencilIcon}
+                      size="small"
+                      onClick={() => openEditGroupDialog(g)}
+                      title={`Edit ${g.name}`}
+                      aria-label={`Edit ${g.name}`}
+                      className="size-6.5 border-transparent bg-transparent text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+                    />
+                    <IconButton
+                      icon={Trash2Icon}
+                      size="small"
+                      onClick={() => deleteGroup(g.id)}
+                      title={`Delete ${g.name}`}
+                      aria-label={`Delete ${g.name}`}
+                      className="size-6.5 border-transparent bg-transparent text-(--muted) hover:bg-(--bg-raised) hover:text-(--sev-high)"
+                    />
+                  </div>
+                </div>
+                {!isCollapsed &&
+                  (groupProjects.length === 0 ? (
+                    <p className="text-[12px] text-(--muted)">
+                      No cities in this group yet — right-click any city or click{" "}
+                      <button
+                        type="button"
+                        onClick={() => openEditGroupDialog(g)}
+                        className="cursor-pointer font-medium text-(--cream) underline underline-offset-2"
+                      >
+                        Edit
+                      </button>{" "}
+                      to add some.
+                    </p>
+                  ) : (
+                    renderCollection(groupProjects)
+                  ))}
+              </section>
+            )
+          })}
+
+          {ungroupedProjects.length > 0 && (
+            <section className="space-y-3.5">
+              <div className="flex items-center gap-2 border-b border-(--border-pixel)/80 pb-2">
+                <h2 className="text-[13px] font-medium text-(--muted)">Other cities</h2>
+                <Counter color="neutral">{ungroupedProjects.length}</Counter>
+              </div>
+              {renderCollection(ungroupedProjects)}
+            </section>
+          )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-[14px] border border-(--border-pixel) scroll-thin">
-          <div className="min-w-[640px]">
-            <div className="grid grid-cols-[minmax(0,1.6fr)_88px_72px_72px_88px_auto] gap-3 border-b border-(--border-pixel) px-3.5 py-2.5 text-[11.5px] font-medium leading-none text-(--muted)">
-              <span>City</span>
-              <span>Status</span>
-              <span>Files</span>
-              <span>Lines</span>
-              <span>Added</span>
-              <span className="min-w-[76px]" />
-            </div>
-            {ordered.map(renderProject)}
-          </div>
-        </div>
+        renderCollection(ordered)
       )}
+
+      <CityGroupDialog
+        open={groupDialogOpen}
+        onOpenChange={setGroupDialogOpen}
+        projects={ordered}
+        editingGroup={editingGroup}
+        initialProjectIds={initialGroupProjects}
+        onSave={({ id, name, color, projectIds }) => {
+          if (id) updateGroup(id, { name, color, projectIds })
+          else createGroup(name, color, projectIds)
+        }}
+      />
     </div>
   )
 }

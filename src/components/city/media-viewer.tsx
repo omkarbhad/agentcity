@@ -6,6 +6,7 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { mediaFileUrl } from "@/lib/media-url"
 import { cn } from "@codecity/ui/lib/utils"
 import { Button } from "@/components/base/buttons/button"
+import { HexViewer } from "./hex-viewer"
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -38,6 +39,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
   const [duration, setDuration] = useState<number | null>(null)
   const [zoom, setZoom] = useState(1)
+  const [inspectHex, setInspectHex] = useState(false)
   const [checkerboard, setCheckerboard] = useState(false)
   const [rate, setRate] = useState(1)
   const [copiedPath, setCopiedPath] = useState(false)
@@ -137,7 +139,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
                     if (audioRef.current) audioRef.current.playbackRate = s
                   }}
                   className={cn(
-                    "font-mono text-[11px]",
+"text-[11px]",
                     rate === s
                       ? "bg-(--bg-raised) font-medium text-(--cream)"
                       : "font-normal text-(--muted) hover:bg-(--bg-deep) hover:text-(--cream)"
@@ -219,7 +221,7 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
               aria-label="Zoom out"
               className={ctrl}
             />
-            <span className="min-w-[40px] text-center font-mono text-[11px] text-(--cream-dark)">{Math.round(zoom * 100)}%</span>
+            <span className="min-w-[40px] text-center text-[11px] text-(--cream-dark)">{Math.round(zoom * 100)}%</span>
             <Button
               variant="quiet"
               size="xs"
@@ -246,7 +248,11 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
     )
   }
 
-  // Binary fallback card
+  // Binary fallback card (with 1-click Hex + ASCII inspector)
+  if (inspectHex) {
+    return <HexViewer path={absolutePath} fileName={name} />
+  }
+
   return (
     <div className="flex h-full w-full items-center justify-center bg-(--bg) p-8">
       <div className="flex max-w-md flex-col items-center rounded-[14px] border border-(--border-pixel) bg-(--bg-card) px-8 py-7 text-center">
@@ -260,15 +266,25 @@ export function MediaViewer({ kind, name, absolutePath, size, mime }: MediaViewe
         <p className="mt-2 text-[12px] text-(--dim)">
           This file format isn&apos;t plain text and cannot be displayed as source code.
         </p>
-        <Button
-          variant="secondary"
-          size="small"
-          onClick={copyPath}
-          className="mt-4 h-7 px-3 text-[12px] font-normal text-(--cream-dark)"
-        >
-          <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-          {copiedPath ? "Path copied" : "Copy path"}
-        </Button>
+        <div className="mt-4 flex items-center gap-2">
+          <Button
+            variant="primary"
+            size="small"
+            onClick={() => setInspectHex(true)}
+            className="h-7 px-3 text-[12px]"
+          >
+            Inspect Hex
+          </Button>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={copyPath}
+            className="h-7 px-3 text-[12px] font-normal text-(--cream-dark)"
+          >
+            <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+            {copiedPath ? "Path copied" : "Copy path"}
+          </Button>
+        </div>
       </div>
     </div>
   )

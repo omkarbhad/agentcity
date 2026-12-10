@@ -92,7 +92,7 @@ export function DocViewer({
           </Chip>
         )}
         {data && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--muted)">
+          <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
             {formatBytes(data.fileSize)}
           </span>
         )}
@@ -194,7 +194,7 @@ export function DocViewer({
               <table className="w-full border-collapse text-left text-[12px]">
                 <thead className="sticky top-0 z-10 bg-(--bg-card) text-[11px] font-semibold text-(--cream-dark)">
                   <tr className="border-b border-(--border-pixel)">
-                    <th className="w-10 border-r border-(--border-pixel)/60 px-2.5 py-2 text-right font-mono text-(--dim)">#</th>
+                    <th className="w-10 border-r border-(--border-pixel)/60 px-2.5 py-2 text-right text-(--dim)">#</th>
                     {sheet.rows[0].map((col, idx) => (
                       <th
                         key={idx}
@@ -205,7 +205,7 @@ export function DocViewer({
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-(--border-pixel)/50 font-mono text-[11.5px]">
+                <tbody className="divide-y divide-(--border-pixel)/50 text-[11.5px]">
                   {sheet.rows.slice(1).map((row, rIdx) => (
                     <tr key={rIdx} className="hover:bg-(--bg-card)/60">
                       <td className="border-r border-(--border-pixel)/50 px-2.5 py-1.5 text-right tabular-nums text-(--dim)">

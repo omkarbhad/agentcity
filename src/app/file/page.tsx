@@ -23,12 +23,35 @@ import {
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
+import {
+  ContextMenu,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/base/context-menu/context-menu"
+import { Input } from "@/components/base/input/input"
 import { SearchField } from "@/components/base/search-field/search-field"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@codecity/ui/components/dialog"
 import { PageLoader } from "@/components/ui/loader"
 import { editorSyntax } from "@/components/city/editor-pane"
 import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
 import { ArchiveViewer } from "@/components/city/archive-viewer"
+import { DiffViewer } from "@/components/city/diff-viewer"
 import { DocViewer } from "@/components/city/doc-viewer"
+import { EpubViewer } from "@/components/city/epub-viewer"
+import { FontViewer } from "@/components/city/font-viewer"
+import { HarViewer } from "@/components/city/har-viewer"
+import { HexViewer } from "@/components/city/hex-viewer"
+import { LogViewer } from "@/components/city/log-viewer"
+import { Model3DViewer } from "@/components/city/model-3d-viewer"
+import { TensorViewer } from "@/components/city/tensor-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
@@ -57,6 +80,7 @@ import {
   type FileStat,
   type OpenedFileTree,
 } from "@/lib/opened-files"
+import { openLocalFileInViewer, renameLocalPath, writeLocalFile } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 
 const viewerTheme = EditorView.theme({
@@ -175,6 +199,9 @@ function FileViewer() {
   const reserveLights = useReserveTrafficLights()
 
   const [content, setContent] = useState<string | null>(null)
+  const [savedContent, setSavedContent] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [stat, setStat] = useState<FileStat | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState(true)
@@ -196,6 +223,8 @@ function FileViewer() {
   useEffect(() => {
     let live = true
     setContent(null)
+    setSavedContent(null)
+    setSaveError(null)
     setStat(null)
     setError(null)
     if (!path) return
@@ -210,7 +239,11 @@ function FileViewer() {
     }
 
     readOpenedFile(path)
-      .then((text) => live && setContent(text))
+      .then((text) => {
+        if (!live) return
+        setContent(text)
+        setSavedContent(text)
+      })
       .catch((e: unknown) => {
         if (!live) return
         const msg = e instanceof Error ? e.message : String(e)
@@ -366,12 +399,86 @@ function FileViewer() {
     [tree, path, router]
   )
 
+  const [pendingRename, setPendingRename] = useState<{ fullPath: string; name: string } | null>(null)
+  const [renameValue, setRenameValue] = useState("")
+  const [renaming, setRenaming] = useState(false)
+  const [renameError, setRenameError] = useState<string | null>(null)
+
+  const requestRename = useCallback((relPath: string, itemName: string) => {
+    if (!tree) return
+    setPendingRename({ fullPath: joinPath(tree.root, relPath), name: itemName })
+    setRenameValue(itemName)
+    setRenameError(null)
+  }, [tree])
+
+  const confirmRename = useCallback(async () => {
+    if (!pendingRename || renaming) return
+    const nextName = renameValue.trim()
+    if (!nextName) return
+    const oldClean = pendingRename.fullPath.replace(/\/+$/, "")
+    setRenaming(true)
+    setRenameError(null)
+    try {
+      const newPath = await renameLocalPath(pendingRename.fullPath, nextName)
+      const newClean = newPath.replace(/\/+$/, "")
+      setPendingRename(null)
+      if (newClean === oldClean) return
+
+      const nextActive =
+        path === oldClean
+          ? newClean
+          : path.startsWith(`${oldClean}/`)
+            ? `${newClean}${path.slice(oldClean.length)}`
+            : path
+      if (nextActive !== path) {
+        await openLocalFileInViewer(nextActive).catch(() => {})
+        router.replace(fileViewerHref(nextActive))
+      } else {
+        const refreshed = await getOpenedFileTree(path).catch(() => null)
+        if (refreshed) setTree(refreshed)
+      }
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : "Could not rename item")
+    } finally {
+      setRenaming(false)
+    }
+  }, [pendingRename, renameValue, renaming, path, router])
+
   const copyLocation = useCallback(() => {
     if (!tree) return
     void navigator.clipboard.writeText(tree.root)
     setCopiedLocation(true)
     setTimeout(() => setCopiedLocation(false), 1500)
   }, [tree])
+
+  const isEditableText = !isMedia && !isStructured && !isBinaryFallback && content !== null && !error
+  const isDirty = isEditableText && content !== savedContent
+
+  const saveCurrentFile = useCallback(async () => {
+    if (!path || !isEditableText || !isDirty || saving || content === null) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await writeLocalFile(stat?.absolutePath ?? path, content)
+      setSavedContent(content)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Could not save file")
+    } finally {
+      setSaving(false)
+    }
+  }, [path, isEditableText, isDirty, saving, content, stat?.absolutePath])
+
+  useEffect(() => {
+    if (!isEditableText) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault()
+        void saveCurrentFile()
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [isEditableText, saveCurrentFile])
 
   const activeRelative = tree?.activeRelative ?? ""
   const activeFolderParts = activeRelative ? activeRelative.split("/").slice(0, -1) : []
@@ -380,24 +487,44 @@ function FileViewer() {
     nodes.map((node) => {
       if (!node.isFile) {
         const isOpen = filter.trim().length > 0 || expanded.has(node.path)
+        const fullDirPath = tree ? joinPath(tree.root, node.path) : node.path
         return (
           <div key={node.path}>
-            <button
-              type="button"
-              onClick={() => toggleDir(node)}
-              className="group flex h-7 w-full items-center gap-1.5 rounded-[7px] px-2 text-left text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-card) hover:text-(--cream)"
-              title={node.path}
-            >
-              <AppIcon
-                icon={isOpen ? ChevronDownIcon : ChevronRightIcon}
-                className="size-3 shrink-0 text-(--dim) transition-colors group-hover:text-(--muted)"
-              />
-              <FileIcon name={node.name} folder expanded={isOpen} className="!size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              {loadingDirs.has(node.path) && (
-                <span className="text-[10px] text-(--dim)">…</span>
-              )}
-            </button>
+            <ContextMenuTrigger>
+              <button
+                type="button"
+                onClick={() => toggleDir(node)}
+                onKeyDown={(e) => {
+                  if (e.key === "F2") {
+                    e.preventDefault()
+                    requestRename(node.path, node.name)
+                  }
+                }}
+                className="group flex h-7 w-full items-center gap-1.5 rounded-[7px] px-2 text-left text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-card) hover:text-(--cream)"
+                title={node.path}
+              >
+                <AppIcon
+                  icon={isOpen ? ChevronDownIcon : ChevronRightIcon}
+                  className="size-3 shrink-0 text-(--dim) transition-colors group-hover:text-(--muted)"
+                />
+                <FileIcon name={node.name} folder expanded={isOpen} className="!size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{node.name}</span>
+                {loadingDirs.has(node.path) && (
+                  <span className="text-[10px] text-(--dim)">…</span>
+                )}
+              </button>
+              <ContextMenu
+                aria-label={`${node.name} actions`}
+                onAction={(key) => {
+                  if (key === "rename") requestRename(node.path, node.name)
+                  else if (key === "copy") void navigator.clipboard.writeText(fullDirPath)
+                }}
+              >
+                <ContextMenuItem id="rename" shortcut="F2">Rename…</ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+              </ContextMenu>
+            </ContextMenuTrigger>
             {isOpen && node.children.length > 0 && (
               <div className="ml-[13px] border-l border-[color-mix(in_srgb,var(--border-pixel)_85%,transparent)] pl-1.5">
                 {renderNodes(node.children, depth + 1)}
@@ -408,28 +535,93 @@ function FileViewer() {
       }
 
       const isActive = node.path === activeRelative
+      const fullFilePath = tree ? joinPath(tree.root, node.path) : node.path
       return (
-        <button
-          key={node.path}
-          ref={isActive ? activeItemRef : null}
-          type="button"
-          onClick={() => openTreeFile(node.path)}
-          className={cn(
-            "relative flex h-7 w-full items-center gap-2 rounded-[7px] pr-2 pl-5.5 text-left text-[12.5px] transition-colors",
-            isActive
-              ? "bg-(--bg-raised) font-medium text-(--cream)"
-              : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-          )}
-          title={node.path}
-        >
-          <FileIcon name={node.name} className="!size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        </button>
+        <ContextMenuTrigger key={node.path}>
+          <button
+            ref={isActive ? activeItemRef : null}
+            type="button"
+            onClick={() => openTreeFile(node.path)}
+            onKeyDown={(e) => {
+              if (e.key === "F2") {
+                e.preventDefault()
+                requestRename(node.path, node.name)
+              }
+            }}
+            className={cn(
+              "relative flex h-7 w-full items-center gap-2 rounded-[7px] pr-2 pl-5.5 text-left text-[12.5px] transition-colors",
+              isActive
+                ? "bg-(--bg-raised) font-medium text-(--cream)"
+                : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
+            )}
+            title={node.path}
+          >
+            <FileIcon name={node.name} className="!size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          </button>
+          <ContextMenu
+            aria-label={`${node.name} actions`}
+            onAction={(key) => {
+              if (key === "open") openTreeFile(node.path)
+              else if (key === "rename") requestRename(node.path, node.name)
+              else if (key === "copy") void navigator.clipboard.writeText(fullFilePath)
+            }}
+          >
+            <ContextMenuItem id="open">Open</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem id="rename" shortcut="F2">Rename…</ContextMenuItem>
+            <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+          </ContextMenu>
+        </ContextMenuTrigger>
       )
     })
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-background">
+      <Dialog
+        open={pendingRename !== null}
+        onOpenChange={(open) => {
+          if (!open && !renaming) setPendingRename(null)
+        }}
+      >
+        <DialogContent className="max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle className="text-[15px]">Rename</DialogTitle>
+            <DialogDescription className="pt-0.5 text-[12.5px] text-(--muted)">
+              Enter a new name for <span className="text-(--cream-dark)">{pendingRename?.name ??""}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void confirmRename()
+            }}
+            className="space-y-3"
+          >
+            <Input
+              autoFocus
+              value={renameValue}
+              onChange={setRenameValue}
+              aria-label="New name"
+
+              placeholder="new-name"
+            />
+            {renameError && (
+              <p className="rounded-lg bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[12.5px] text-(--sev-high)">
+                {renameError}
+              </p>
+            )}
+            <DialogFooter className="gap-2 pt-1">
+              <Button type="button" variant="secondary" size="small" disabled={renaming} onClick={() => setPendingRename(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="small" disabled={renaming || !renameValue.trim()}>
+                {renaming ? "Renaming…" : "Rename"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <header
         data-tauri-drag-region
         className={cn(
@@ -516,6 +708,30 @@ function FileViewer() {
             </SegmentedControlItem>
           </SegmentedControl>
         )}
+        {isEditableText && (
+          isDirty ? (
+            <Button
+              variant="primary"
+              size="xs"
+              disabled={saving}
+              onClick={() => void saveCurrentFile()}
+              title="Save file (⌘S)"
+              className="h-6.5 shrink-0 px-2.5 text-[11.5px]"
+            >
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1 px-1 text-[11px] text-(--muted)">
+              <AppIcon icon={CheckIcon} className="size-3 text-(--sev-ok)" />
+              Saved
+            </span>
+          )
+        )}
+        {saveError && (
+          <span className="max-w-[180px] truncate text-[11px] text-(--sev-high)" title={saveError}>
+            {saveError}
+          </span>
+        )}
         <ThemeToggle />
         <Button
           variant="quiet"
@@ -575,7 +791,7 @@ function FileViewer() {
                   </div>
                   {tree && (
                     <div
-                      className="mt-0.5 truncate font-mono text-[11px] text-(--muted)"
+                      className="mt-0.5 truncate text-[11px] text-(--muted)"
                       title={tree.root}
                     >
                       {shortenLocation(tree.root)}
@@ -620,7 +836,7 @@ function FileViewer() {
                 <span>
                   {filter ? `${matchCount.toLocaleString()} / ${totalFiles.toLocaleString()} files` : `${totalFiles.toLocaleString()} files`}
                 </span>
-                {ext && <span className="font-mono text-[10.5px] text-(--dim)">{ext}</span>}
+                {ext && <span className="text-[10.5px] text-(--dim)">{ext}</span>}
               </div>
             )}
           </aside>
@@ -643,6 +859,16 @@ function FileViewer() {
             <ArchiveViewer path={stat?.absolutePath ?? path} />
           ) : kind === "document" ? (
             <DocViewer path={stat?.absolutePath ?? path} displayPath={path} />
+          ) : kind === "epub" ? (
+            <EpubViewer path={stat?.absolutePath ?? path} displayPath={path} />
+          ) : kind === "tensor" ? (
+            <TensorViewer path={stat?.absolutePath ?? path} displayPath={path} />
+          ) : kind === "model3d" ? (
+            <Model3DViewer path={stat?.absolutePath ?? path} fileName={name} size={stat?.size} />
+          ) : kind === "font" ? (
+            <FontViewer path={stat?.absolutePath ?? path} fileName={name} size={stat?.size} />
+          ) : kind === "hex" ? (
+            <HexViewer path={stat?.absolutePath ?? path} fileName={name} />
           ) : kind === "pdf" ? (
             stat ? (
               <PdfViewer name={name} absolutePath={stat.absolutePath} displayPath={path} size={stat.size} />
@@ -668,6 +894,12 @@ function FileViewer() {
             />
           ) : kind === "table" && preview ? (
             <TableViewer source={content} fileName={name} />
+          ) : kind === "diff" && preview ? (
+            <DiffViewer source={content} fileName={name} />
+          ) : kind === "log" && preview ? (
+            <LogViewer source={content} fileName={name} />
+          ) : kind === "har" && preview ? (
+            <HarViewer source={content} fileName={name} />
           ) : (kind === "markdown" || kind === "mdx") && preview ? (
             <MarkdownPreview source={content} mdx={kind === "mdx"} absolutePath={path} />
           ) : kind === "mermaid" && preview ? (
@@ -677,19 +909,19 @@ function FileViewer() {
               <JsonlViewer source={content} />
             </div>
           ) : kind === "json" && preview ? (
-            <JsonViewer source={content} />
+            <JsonViewer source={content} editable onChange={setContent} />
           ) : (kind === "webpage" || kind === "svg") && preview ? (
             <WebpageViewer source={content} isSvg={kind === "svg"} />
           ) : (
             <CodeMirror
               value={content}
-              readOnly
-              editable={false}
+              editable
               theme="none"
               height="100%"
               className="h-full"
               extensions={extensions}
-              basicSetup={{ foldGutter: false, highlightActiveLine: false }}
+              basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+              onChange={setContent}
             />
           )}
         </main>

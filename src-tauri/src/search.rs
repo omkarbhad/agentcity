@@ -92,6 +92,7 @@ pub struct ContentSearchHit {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceSearchResult {
+    pub folders: Vec<FileSearchHit>,
     pub files: Vec<FileSearchHit>,
     pub content: Vec<ContentSearchHit>,
     pub scanned_files: usize,
@@ -120,6 +121,7 @@ pub fn search_workspace(
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return WorkspaceSearchResult {
+            folders: Vec::new(),
             files: Vec::new(),
             content: Vec::new(),
             scanned_files: 0,
@@ -143,6 +145,7 @@ pub fn search_workspace(
     let max_files = max_files.clamp(1, 200);
     let max_content = max_content.clamp(1, 200);
 
+    let mut folder_hits: Vec<FileSearchHit> = Vec::new();
     let mut file_hits: Vec<FileSearchHit> = Vec::new();
     let mut content_candidates: Vec<ContentCandidate> = Vec::new();
     let mut term_doc_freq: HashMap<usize, usize> = HashMap::new();
@@ -172,7 +175,35 @@ pub fn search_workspace(
     let mut read_buf = Vec::with_capacity(64 * 1024);
 
     for entry in builder.build().flatten() {
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+        let is_file = entry.file_type().is_some_and(|ft| ft.is_file());
+        if is_dir {
+            if want_files && entry.depth() > 0 {
+                if let Ok(rel) = entry.path().strip_prefix(root) {
+                    let rel_posix = to_posix(rel);
+                    if !rel_posix.is_empty() {
+                        let name = rel
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&rel_posix)
+                            .to_string();
+                        let dir = rel.parent().map(to_posix).unwrap_or_default();
+                        if let Some(score) =
+                            score_path(&rel_posix, &name, &query_cmp, &term_refs, case_sensitive)
+                        {
+                            folder_hits.push(FileSearchHit {
+                                path: rel_posix,
+                                name,
+                                dir,
+                                score,
+                            });
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if !is_file {
             continue;
         }
         scanned_files += 1;
@@ -237,6 +268,19 @@ pub fn search_workspace(
         }
     }
 
+    // ── Rerank folder hits ──
+    let max_folders = max_files.min(25);
+    if folder_hits.len() > max_folders {
+        truncated = true;
+    }
+    folder_hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.path.len().cmp(&b.path.len()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    folder_hits.truncate(max_folders);
+
     // ── Rerank file hits ──
     if file_hits.len() > max_files {
         truncated = true;
@@ -300,6 +344,7 @@ pub fn search_workspace(
     let content: Vec<ContentSearchHit> = ranked_content.into_iter().map(|(_, h)| h).collect();
 
     WorkspaceSearchResult {
+        folders: folder_hits,
         files: file_hits,
         content,
         scanned_files,

@@ -11,7 +11,15 @@ export type FileKind =
   | "sqlite"
   | "archive"
   | "pdf"
+  | "epub"
   | "document"
+  | "tensor"
+  | "model3d"
+  | "font"
+  | "hex"
+  | "diff"
+  | "log"
+  | "har"
   | "webpage"
   | "svg"
   | "video"
@@ -53,6 +61,41 @@ export function getFileKind(path: string): FileKind {
       return "sqlite"
     case "pdf":
       return "pdf"
+    case "epub":
+      return "epub"
+    case "safetensors":
+    case "gguf":
+    case "npy":
+    case "npz":
+    case "parquet":
+      return "tensor"
+    case "glb":
+    case "gltf":
+    case "obj":
+    case "stl":
+    case "ply":
+      return "model3d"
+    case "ttf":
+    case "otf":
+    case "woff":
+    case "woff2":
+      return "font"
+    case "diff":
+    case "patch":
+      return "diff"
+    case "log":
+      return "log"
+    case "har":
+      return "har"
+    case "wasm":
+    case "bin":
+    case "dat":
+    case "dylib":
+    case "so":
+    case "o":
+    case "exe":
+    case "dll":
+      return "hex"
     case "docx":
     case "xlsx":
     case "pptx":
@@ -64,7 +107,6 @@ export function getFileKind(path: string): FileKind {
     case "gz":
     case "jar":
     case "whl":
-    case "epub":
     case "apk":
       return "archive"
     case "html":
@@ -104,8 +146,19 @@ export function isMediaKind(kind: FileKind): kind is "video" | "audio" | "image"
   return kind === "video" || kind === "audio" || kind === "image" || kind === "pdf"
 }
 
-export function isStructuredBinaryKind(kind: FileKind): kind is "sqlite" | "archive" | "document" {
-  return kind === "sqlite" || kind === "archive" || kind === "document"
+export function isStructuredBinaryKind(
+  kind: FileKind,
+): kind is "sqlite" | "archive" | "document" | "epub" | "tensor" | "model3d" | "font" | "hex" {
+  return (
+    kind === "sqlite" ||
+    kind === "archive" ||
+    kind === "document" ||
+    kind === "epub" ||
+    kind === "tensor" ||
+    kind === "model3d" ||
+    kind === "font" ||
+    kind === "hex"
+  )
 }
 
 export function hasPreviewMode(kind: FileKind): boolean {
@@ -117,6 +170,9 @@ export function hasPreviewMode(kind: FileKind): boolean {
     kind === "json" ||
     kind === "jsonl" ||
     kind === "table" ||
+    kind === "diff" ||
+    kind === "log" ||
+    kind === "har" ||
     kind === "webpage" ||
     kind === "svg"
   )

@@ -53,6 +53,7 @@ export type FileDialog =
   | { kind: "create"; path: string }
   | { kind: "rename"; path: string }
   | { kind: "delete"; path: string }
+  | { kind: "deleteMany"; paths: string[] }
   | { kind: "unsaved"; path: string }
   | { kind: "group"; paths: string[] }
 
@@ -73,6 +74,8 @@ interface EditorState {
   groupsByRepo: Record<string, FileGroup[]>
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
+  /** Switch the active file tab in-place (for keyboard tree navigation) without flooding tabs. */
+  switchTo: (path: string) => void
   activate: (path: string | null) => void
   close: (path: string) => void
   /** Close every tab except `path`, pinned tabs, and unsaved tabs. */
@@ -205,6 +208,41 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }))
       load(path)
     },
+    switchTo: (path) => {
+      const s = get()
+      const pinned = s.pinnedByRepo[s.repoUrl] ?? []
+      const existing = s.tabs.find((t) => t.path === path)
+      if (existing) {
+        set({
+          active: path,
+          tabs: orderTabs(s.tabs, pinned, path),
+        })
+        return
+      }
+      const activeIdx = s.active ? s.tabs.findIndex((t) => t.path === s.active) : -1
+      const activeTab = activeIdx >= 0 ? s.tabs[activeIdx] : null
+      const canReplace = Boolean(activeTab && !pinned.includes(activeTab.path) && !isDirty(activeTab))
+      const nextTab: EditorTab = { path, content: "", saved: "", loading: true, error: null, revealFunction: null }
+      if (canReplace) {
+        set((curr) => {
+          const idx = curr.active ? curr.tabs.findIndex((t) => t.path === curr.active) : -1
+          const nextTabs =
+            idx >= 0
+              ? curr.tabs.map((t, i) => (i === idx ? nextTab : t))
+              : [...curr.tabs, nextTab]
+          return {
+            active: path,
+            tabs: orderTabs(nextTabs, pinned, path),
+          }
+        })
+      } else {
+        set((curr) => ({
+          active: path,
+          tabs: orderTabs([...curr.tabs, nextTab], pinned, path),
+        }))
+      }
+      load(path)
+    },
     activate: (path) =>
       set((s) => {
         if (!path) return { active: null }
@@ -278,11 +316,38 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const repoUrl = get().repoUrl
       await renameFile(repoUrl, from, to)
       if (get().repoUrl !== repoUrl) return
-      // A tab already open on the target path is replaced, so paths (tab keys) stay unique.
-      set((s) => ({
-        active: s.active === from || s.active === to ? to : s.active,
-        tabs: s.tabs.filter((t) => t.path !== to).map((t) => (t.path === from ? { ...t, path: to } : t)),
-      }))
+      const remap = (p: string) =>
+        p === from ? to : p.startsWith(`${from}/`) ? `${to}${p.slice(from.length)}` : p
+      // Remap exact paths and any open files inside a renamed folder.
+      set((s) => {
+        const seen = new Set<string>()
+        const tabs: EditorTab[] = []
+        for (const t of s.tabs) {
+          const nextPath = remap(t.path)
+          if (seen.has(nextPath)) continue
+          seen.add(nextPath)
+          tabs.push(nextPath === t.path ? t : { ...t, path: nextPath })
+        }
+        const pinned = s.pinnedByRepo[repoUrl]
+        const nextPinnedByRepo = pinned
+          ? { ...s.pinnedByRepo, [repoUrl]: [...new Set(pinned.map(remap))] }
+          : s.pinnedByRepo
+        if (pinned) saveStorage(PINNED_STORAGE_KEY, nextPinnedByRepo)
+        const groups = s.groupsByRepo[repoUrl]
+        const nextGroupsByRepo = groups
+          ? {
+              ...s.groupsByRepo,
+              [repoUrl]: groups.map((g) => ({ ...g, paths: [...new Set(g.paths.map(remap))] })),
+            }
+          : s.groupsByRepo
+        if (groups) saveStorage(GROUPS_STORAGE_KEY, nextGroupsByRepo)
+        return {
+          active: s.active ? remap(s.active) : null,
+          tabs,
+          pinnedByRepo: nextPinnedByRepo,
+          groupsByRepo: nextGroupsByRepo,
+        }
+      })
     },
     togglePin: (path) => {
       const s = get()

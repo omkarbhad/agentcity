@@ -253,8 +253,20 @@ export async function deleteFile(repoUrl: string, filePath: string): Promise<voi
   await rpc<null>("files.delete", { repoUrl, filePath })
 }
 
+export async function trashLocalPaths(paths: string[]): Promise<string[]> {
+  return rpc<string[]>("files.trashLocal", { paths })
+}
+
 export async function renameFile(repoUrl: string, fromPath: string, toPath: string): Promise<void> {
   await rpc<null>("files.rename", { repoUrl, fromPath, toPath })
+}
+
+export async function renameLocalPath(path: string, newName: string): Promise<string> {
+  return rpc<string>("files.renameLocal", { path, newName })
+}
+
+export async function writeLocalFile(path: string, content: string): Promise<void> {
+  await rpc<null>("files.writeLocal", { path, content })
 }
 
 // ── Projects ──
@@ -542,6 +554,107 @@ export async function inspectDocumentFile(params: {
   return rpc<DocumentInspectResult>("files.inspectDocument", params)
 }
 
+export interface EpubTocItem {
+  label: string
+  href: string
+  fragment: string | null
+  chapterIndex: number | null
+  depth: number
+}
+
+export interface EpubChapterMeta {
+  index: number
+  id: string
+  href: string
+  title: string
+  size: number
+}
+
+export interface EpubInspectResult {
+  title: string
+  author: string | null
+  publisher: string | null
+  language: string | null
+  description: string | null
+  fileSize: number
+  coverDataUrl: string | null
+  chapters: EpubChapterMeta[]
+  toc: EpubTocItem[]
+}
+
+export interface EpubChapterContent {
+  href: string
+  title: string | null
+  html: string
+  plainText: string
+  wordCount: number
+}
+
+export async function inspectEpubFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<EpubInspectResult> {
+  return rpc<EpubInspectResult>("files.inspectEpub", params)
+}
+
+export async function readEpubChapter(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  chapterHref: string
+}): Promise<EpubChapterContent> {
+  return rpc<EpubChapterContent>("files.readEpubChapter", params)
+}
+
+export interface TensorEntry {
+  name: string
+  dtype: string
+  shape: number[]
+  elements: number
+  byteSize: number
+}
+
+export interface TensorMetaPair {
+  key: string
+  value: string
+}
+
+export interface TensorInspectResult {
+  format: string
+  fileSize: number
+  tensorCount: number
+  totalParams: number
+  truncated: boolean
+  metadata: TensorMetaPair[]
+  tensors: TensorEntry[]
+}
+
+export async function inspectTensorFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+}): Promise<TensorInspectResult> {
+  return rpc<TensorInspectResult>("files.inspectTensor", params)
+}
+
+export interface HexInspectResult {
+  fileSize: number
+  offset: number
+  bytes: number[]
+  magicLabel: string | null
+}
+
+export async function inspectHexFile(params: {
+  repoUrl?: string
+  filePath?: string
+  path?: string
+  offset?: number
+  length?: number
+}): Promise<HexInspectResult> {
+  return rpc<HexInspectResult>("files.inspectHex", params)
+}
+
 export async function readBinaryFileBase64(params: {
   repoUrl?: string
   filePath?: string
@@ -571,6 +684,7 @@ export interface ContentSearchHit {
 }
 
 export interface WorkspaceSearchResult {
+  folders?: FileSearchHit[]
   files: FileSearchHit[]
   content: ContentSearchHit[]
   scannedFiles: number

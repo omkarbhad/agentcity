@@ -159,7 +159,7 @@ function AnalyzeContent() {
                   {error ? "Stopped" : `${percent}%`}
                 </Chip>
               </div>
-              <p className="mt-0.5 truncate font-mono text-[11.5px] text-(--muted)">{label}</p>
+              <p className="mt-0.5 truncate text-[11.5px] text-(--muted)">{label}</p>
             </div>
           </header>
 
@@ -190,7 +190,7 @@ function AnalyzeContent() {
                     showTimer={false}
                     className="min-w-0 flex-1 [&>span]:truncate [&>span]:text-[12.5px]"
                   />
-                  <span className="shrink-0 font-mono text-[13px] font-semibold tabular-nums text-(--cream)">
+                  <span className="shrink-0 text-[13px] font-semibold tabular-nums text-(--cream)">
                     {percent}%
                   </span>
                 </div>
@@ -201,7 +201,7 @@ function AnalyzeContent() {
                   size="sm"
                 />
                 {discovered > 0 && (
-                  <p className="font-mono text-[11px] tabular-nums text-(--muted)">
+                  <p className="text-[11px] tabular-nums text-(--muted)">
                     {parsed.toLocaleString()} / {discovered.toLocaleString()} files parsed
                   </p>
                 )}
@@ -240,10 +240,10 @@ function AnalyzeContent() {
                       </span>
                       <span className="flex-1 truncate">{stage.label}</span>
                       {state === "done" && (
-                        <span className="font-mono text-[10.5px] text-(--dim)">Done</span>
+                        <span className="text-[10.5px] text-(--dim)">Done</span>
                       )}
                       {state === "current" && (
-                        <span className="font-mono text-[10.5px] text-primary">Running</span>
+                        <span className="text-[10.5px] text-primary">Running</span>
                       )}
                     </li>
                   )

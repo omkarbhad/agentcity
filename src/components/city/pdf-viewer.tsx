@@ -79,7 +79,7 @@ function PdfPageCanvas({
         ref={canvasRef}
         className="max-w-full rounded-[6px] border border-(--border-pixel) bg-white shadow-(--shadow-lg)"
       />
-      <span className="mt-1.5 font-mono text-[10.5px] tabular-nums text-(--muted)">
+      <span className="mt-1.5 text-[10.5px] tabular-nums text-(--muted)">
         Page {pageNumber}
       </span>
     </div>
@@ -169,12 +169,12 @@ export function PdfViewer({
           PDF
         </Chip>
         {numPages > 0 && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--muted)">
+          <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
             {numPages} {numPages === 1 ? "pg" : "pgs"}
           </span>
         )}
         {size !== undefined && (
-          <span className="hidden shrink-0 font-mono text-[11px] tabular-nums text-(--muted) sm:inline">
+          <span className="hidden shrink-0 text-[11px] tabular-nums text-(--muted) sm:inline">
             · {formatBytes(size)}
           </span>
         )}
@@ -191,7 +191,7 @@ export function PdfViewer({
         >
           <AppIcon icon={MinusIcon} className="size-3.5" />
         </BuiButton>
-        <span className="min-w-[38px] text-center font-mono text-[11px] tabular-nums text-(--cream-dark)">
+        <span className="min-w-[38px] text-center text-[11px] tabular-nums text-(--cream-dark)">
           {Math.round(scale * 100)}%
         </span>
         <BuiButton

@@ -18,6 +18,8 @@ interface PathBarProps {
   fullPath: string
   /** `-1` is the root; otherwise the index into `folders`. */
   onFolderClick?: (index: number) => void
+  /** Click the current file segment (e.g. to reveal it in the sidebar). */
+  onFileClick?: () => void
   /** Go to a typed path. Resolve to an error message to keep the field open. */
   onSubmitPath?: (path: string) => Promise<string | null> | string | null
   className?: string
@@ -28,7 +30,7 @@ interface PathBarProps {
  * pencil (or double-click the bar) to type a path in BoardUI's Input. Scrolls
  * sideways with the wheel, no visible scrollbar.
  */
-export function PathBar({ rootLabel, folders, fileName, fullPath, onFolderClick, onSubmitPath, className }: PathBarProps) {
+export function PathBar({ rootLabel, folders, fileName, fullPath, onFolderClick, onFileClick, onSubmitPath, className }: PathBarProps) {
   const navRef = useRef<HTMLElement>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(fullPath)
@@ -84,7 +86,7 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, onFolderClick,
         isInvalid={Boolean(error)}
         placeholder="Type a path and press Enter"
         className={cx("min-w-[220px] flex-1", className)}
-        fieldClassName="h-6.5 rounded-lg bg-background-secondary-default/50 px-2 font-mono text-[11.5px] ring-1 ring-separator-border shadow-none focus-within:bg-background-primary-default focus-within:ring-1 focus-within:ring-border-button-default"
+        fieldClassName="h-6.5 rounded-lg bg-background-secondary-default/50 px-2 text-[11.5px] ring-1 ring-separator-border shadow-none focus-within:bg-background-primary-default focus-within:ring-1 focus-within:ring-border-button-default"
       />
     )
   }
@@ -98,7 +100,7 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, onFolderClick,
             {folder}
           </BreadcrumbItem>
         ))}
-        <BreadcrumbItem current>
+        <BreadcrumbItem current onClick={onFileClick}>
           <FileIcon name={fileName} className="!size-3.5 shrink-0" />
           {fileName}
         </BreadcrumbItem>

@@ -57,7 +57,7 @@ function ReposContent() {
 function ReposHeader() {
   return (
     <header data-tauri-drag-region className="flex shrink-0 items-center px-5 pt-5">
-      <h1 className="text-[20px] font-medium tracking-[-0.015em] text-(--cream)">GitHub repos</h1>
+      <h1 className="text-[20px] font-medium tracking-[-0.015em] text-(--cream)">GitHub</h1>
     </header>
   )
 }

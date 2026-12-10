@@ -16,13 +16,14 @@ import {
   NotePencilIcon,
   PulseIcon,
   RefreshCwIcon,
+  SettingsIcon,
   SparkleIcon,
   StopIcon,
   Trash2Icon,
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { LogoMark } from "@/components/logo"
+import { AssistantMascot } from "@/components/logo"
 import { Loader } from "@/components/ui/loader"
 import { Chip } from "@/components/base/badges/chip"
 import { StatusDot } from "@/components/base/badges/status-dot"
@@ -33,6 +34,8 @@ import { Input, inputFieldClassName } from "@/components/base/input/input"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { cx } from "@/utils/cx"
 import { AssistantTrace } from "./assistant-trace"
+import { ChatInput } from "./chat-input"
+import type { ChatCommand } from "./chat-suggestions"
 import {
   AgentTurn,
   type AgentToolStep,
@@ -315,9 +318,34 @@ function messagesToTurns(raw: unknown[]): AgentTurnData[] {
   return turns
 }
 
+const CHAT_COMMANDS: ChatCommand[] = [
+  {
+    name: "overview",
+    hint: "Architecture map and diagram",
+    prompt: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
+  },
+  {
+    name: "hubs",
+    hint: "Most complex and most imported files",
+    prompt: "Find the highest-complexity and most-imported hub files in this codebase and explain why they matter.",
+  },
+  {
+    name: "startup",
+    hint: "What runs when the app starts",
+    prompt: "Trace the startup flow across the main application entrypoints with a step-by-step diagram.",
+  },
+  {
+    name: "explain",
+    hint: "The attached or selected files",
+    prompt: "Explain how the referenced files work, their key symbols, and what depends on them.",
+  },
+]
+
 export interface AssistantPanelProps {
   projectId?: string
   projectName: string
+  /** Relative file paths in the project, offered after `@` in the message box. */
+  filePaths?: string[]
   expanded: boolean
   onToggleExpand: () => void
   onClose: () => void
@@ -330,6 +358,7 @@ export interface AssistantPanelProps {
 export function AssistantPanel({
   projectId,
   projectName,
+  filePaths = [],
   expanded,
   onToggleExpand,
   onClose,
@@ -352,12 +381,15 @@ export function AssistantPanel({
   const [saving, setSaving] = useState(false)
   const [configError, setConfigError] = useState<string | null>(null)
 
-  // style conversation & thread state
+  // Conversation & thread state
   const [threads, setThreads] = useState<ThreadItem[]>([])
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
   const [turns, setTurns] = useState<AgentTurnData[]>([])
   const [input, setInput] = useState("")
+  const [attachedFiles, setAttachedFiles] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
+  const selectedCityFile = useCityStore((s) => s.selectedFile)
+
   const [follows, setFollows] = useState(true)
   const [overflows, setOverflows] = useState(false)
 
@@ -1022,7 +1054,7 @@ export function AssistantPanel({
               value={baseUrlInput}
               onChange={setBaseUrlInput}
               placeholder="http://127.0.0.1:8080/v1"
-              inputClassName="font-mono text-[12px]"
+              inputClassName="text-[12px]"
             />
           </div>
 
@@ -1042,23 +1074,23 @@ export function AssistantPanel({
               </BuiButton>
             </div>
             {discoveredModels.length > 0 ? (
-              <select
-                value={modelInput}
-                onChange={(e) => setModelInput(e.target.value)}
-                className={cx(
-                  inputFieldClassName(
-                    { isFocusWithin: false, isHovered: false, isDisabled: false, isInvalid: false },
-                    "small",
-                  ),
-                  "font-mono text-[12px] text-text-primary outline-none focus:ring-border-button-active",
-                )}
-              >
-                {discoveredModels.map((m) => (
-                  <option key={m} value={m}>
+              <div className="flex flex-wrap gap-1">
+                {discoveredModels.slice(0, 8).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setModelInput(m)}
+                    className={cx(
+"cursor-pointer rounded-md border px-2 py-0.5 text-[11px] transition-colors",
+                      modelInput === m
+                        ? "border-primary/60 bg-primary/10 text-text-primary"
+                        : "border-separator-border bg-background-secondary-default/60 text-text-secondary hover:text-text-primary",
+                    )}
+                  >
                     {m}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
             ) : (
               <Input
                 size="small"
@@ -1066,7 +1098,7 @@ export function AssistantPanel({
                 value={modelInput}
                 onChange={setModelInput}
                 placeholder={activePreset.model ?? "qwen2.5-coder"}
-                inputClassName="font-mono text-[12px]"
+                inputClassName="text-[12px]"
               />
             )}
           </div>
@@ -1094,7 +1126,7 @@ export function AssistantPanel({
                     ? "Saved in keychain (paste to replace)…"
                     : activePreset.keyPlaceholder
                 }
-                inputClassName="font-mono text-[12px]"
+                inputClassName="text-[12px]"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleSaveConfig()
                 }}
@@ -1113,7 +1145,7 @@ export function AssistantPanel({
         </div>
       ) : (
         <div className="space-y-2.5">
-          <div className="rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 py-2 font-mono text-[11px] text-(--cream-dark)">
+          <div className="rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 py-2 text-[11px] text-(--cream-dark)">
             pnpm dlx @openuidev/cli@latest generate-api-key
           </div>
           <Input
@@ -1123,7 +1155,7 @@ export function AssistantPanel({
             value={apiKeyInput}
             onChange={setApiKeyInput}
             placeholder={status?.hasGatewayKey ? "Saved in keychain (paste to replace)…" : "Paste THESYS_API_KEY…"}
-            inputClassName="font-mono text-[12px]"
+            inputClassName="text-[12px]"
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleSaveConfig()
             }}
@@ -1267,55 +1299,36 @@ export function AssistantPanel({
     </div>
   )
 
+  const openAiSettings = useCallback(() => {
+    window.dispatchEvent(new CustomEvent("codecity:open-settings", { detail: "ai" }))
+  }, [])
+
+  // Sync immediately when Cody AI model/provider settings are updated in Settings Modal.
+  useEffect(() => {
+    if (demoMode || !isTauri()) return
+    const onAiConfigChanged = () => {
+      void getOpenUiStatus()
+        .then((s) => {
+          setStatus(s)
+          if (s.model) setSelectedModel(s.model)
+          else if (s.models[0]) setSelectedModel(s.models[0].id)
+        })
+        .catch(() => {})
+    }
+    window.addEventListener("codecity:ai-config-changed", onAiConfigChanged)
+    return () => window.removeEventListener("codecity:ai-config-changed", onAiConfigChanged)
+  }, [demoMode])
+
   return (
     <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
-      <div className="cc-agent relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-        {/* Clean unified 40px header — identity + model on left, grouped actions on right */}
-        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
+      <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+        {/* Clean unified 40px header — transparent Cody mascot on left, quiet actions on right */}
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-(--bg) px-3">
           <div className="flex min-w-0 items-center gap-2">
-            <LogoMark className="size-4.5 shrink-0 rounded-[5px]" />
-            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-(--cream)">
-              Atlas
+            <AssistantMascot className="size-5 shrink-0" />
+            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
+              Cody
             </span>
-            {configured &&
-              (status?.provider === "gateway" && status.models.length > 0 ? (
-                <select
-                  aria-label="Model"
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="h-6 max-w-[132px] truncate rounded-full border border-border-button-default bg-background-primary-default px-2 text-[11px] font-medium text-text-secondary outline-none hover:border-border-button-hover"
-                >
-                  {status.models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <BuiButton
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => {
-                    setTraceOpen(false)
-                    setThreadsOpen(false)
-                    setConfigOpen((v) => !v)
-                  }}
-                  title={
-                    status?.provider === "demo"
-                      ? "Built-in Demo · click to switch model"
-                      : `${status?.baseUrl ?? ""} · ${status?.model ?? ""} · click to switch`
-                  }
-                  className={cx(
-                    "max-w-[136px] rounded-full px-2 text-[11px]",
-                    configOpen && "border-primary/50 bg-primary/10 text-text-primary",
-                  )}
-                >
-                  <StatusDot color="green" className="shrink-0" />
-                  <span className="truncate font-mono text-[10.5px]">
-                    {status?.provider === "demo" ? "Demo" : status?.model || "Model"}
-                  </span>
-                </BuiButton>
-              ))}
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
@@ -1349,24 +1362,35 @@ export function AssistantPanel({
             )}
 
             {desktop && (
-              <BuiButton
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={PulseIcon}
-                onClick={() => {
-                  setConfigOpen(false)
-                  setThreadsOpen(false)
-                  setTraceOpen((v) => !v)
-                }}
-                title="Trace: timings per round and tool"
-                aria-label="Trace"
-                aria-pressed={traceOpen}
-                className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
-              />
+              <>
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={PulseIcon}
+                  onClick={() => {
+                    setConfigOpen(false)
+                    setThreadsOpen(false)
+                    setTraceOpen((v) => !v)
+                  }}
+                  title="Trace: timings per round and tool"
+                  aria-label="Trace"
+                  aria-pressed={traceOpen}
+                  className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+                />
+                <BuiButton
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={SettingsIcon}
+                  onClick={openAiSettings}
+                  title="Cody model settings"
+                  aria-label="Cody model settings"
+                />
+              </>
             )}
 
-            <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
+            <span className="mx-1 h-3.5 w-px bg-separator-border" aria-hidden="true" />
 
             <BuiButton
               variant="quiet"
@@ -1383,8 +1407,8 @@ export function AssistantPanel({
               iconOnly
               leadingIcon={XIcon}
               onClick={onClose}
-              title="Close Atlas (⌘J)"
-              aria-label="Close Atlas"
+              title="Close Cody (⌘J)"
+              aria-label="Close Cody"
             />
           </div>
         </header>
@@ -1432,7 +1456,7 @@ export function AssistantPanel({
             </div>
             <h3 className="mt-3 text-[13.5px] font-semibold text-(--cream)">Desktop App Required</h3>
             <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
-              CodeCity Assistant runs through the native desktop backend so your endpoints and keys stay local.
+              Agentcity Assistant runs through the native desktop backend so your endpoints and keys stay local.
             </p>
           </div>
         ) : status === null ? (
@@ -1443,7 +1467,7 @@ export function AssistantPanel({
           <div className="scroll-thin flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
             <div className="w-full max-w-[360px] rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 shadow-(--shadow-sm)">
               <div className="mb-3.5 flex items-center gap-2.5">
-                <LogoMark className="size-8 shrink-0 rounded-[8px]" />
+                <AssistantMascot className="size-8 shrink-0 rounded-[8px]" />
                 <div className="min-w-0">
                   <h3 className="text-[14px] font-semibold text-(--cream)">Connect Assistant</h3>
                   <p className="text-[11.5px] text-(--muted)">Choose a local agent, cloud model, or offline demo</p>
@@ -1474,7 +1498,7 @@ export function AssistantPanel({
               </>
             )}
 
-            {/* conversation stage */}
+            {/* Conversation stage */}
             <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
               <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div
@@ -1497,7 +1521,7 @@ export function AssistantPanel({
                 >
                   {turns.length === 0 ? (
                     <div className="mx-auto flex h-full max-w-[540px] flex-col items-center justify-center py-6 text-center">
-                      <LogoMark className="size-10 rounded-[10px] shadow-sm" />
+                      <AssistantMascot className="size-10 rounded-[10px] shadow-sm" />
                       <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-(--cream)">
                         {projectName}
                       </h2>
@@ -1545,7 +1569,7 @@ export function AssistantPanel({
                   )}
                 </div>
 
-                {/* right-edge scroll bookmarks */}
+                {/* Right-edge scroll bookmarks */}
                 {turns.length > 1 && (
                   <nav className="cc-bookmarks" aria-label="Scroll bookmarks">
                     {turns.map((t, i) => (
@@ -1583,58 +1607,35 @@ export function AssistantPanel({
                 )}
               </div>
 
-              {/* composer dock */}
-              <div className="shrink-0 border-t border-(--border-pixel) bg-(--bg) p-2.5">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    void sendMessage(input)
-                  }}
-                  className={cx(
-                    "mx-auto flex items-end gap-2 rounded-2lg border border-border-button-default bg-background-secondary-default px-3 py-2 transition-colors focus-within:border-border-button-active",
-                    expanded ? "max-w-[740px]" : "w-full",
-                  )}
-                >
-                  <textarea
+              {/* Message box */}
+              <div className="shrink-0 bg-(--bg) px-2.5 pt-2 pb-2.5">
+                <div className={cx("mx-auto", expanded ? "max-w-[740px]" : "w-full")}>
+                  <ChatInput
                     ref={textareaRef}
-                    rows={1}
                     value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault()
-                        void sendMessage(input)
-                      }
+                    onChange={setInput}
+                    onSend={() => {
+                      const focus = attachedFiles.map((f) => `- ${f}`).join("\n")
+                      setAttachedFiles([])
+                      void sendMessage(focus ? `${input}\n\nFocus files:\n${focus}` : input)
                     }}
-                    placeholder={`Ask about ${projectName}…`}
-                    aria-label="Message Assistant"
-                    className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent text-[13px] leading-[1.5] text-text-primary outline-none placeholder:text-text-tertiary"
+                    busy={busy}
+                    onStop={stopActiveRun}
+                    placeholder={`Ask Cody about ${projectName}…`}
+                    files={filePaths}
+                    commands={CHAT_COMMANDS}
+                    attached={attachedFiles}
+                    onAttachedChange={setAttachedFiles}
+                    currentFile={selectedCityFile}
+                    contextPercent={Math.min(
+                      99,
+                      Math.round(
+                        (turns.reduce((acc, t) => acc + t.question.length + t.content.length, input.length) / 4 / 32000) *
+                          100,
+                      ),
+                    )}
                   />
-                  {busy ? (
-                    <BuiButton
-                      variant="primary"
-                      size="xs"
-                      iconOnly
-                      leadingIcon={StopIcon}
-                      onClick={stopActiveRun}
-                      title="Stop generating"
-                      aria-label="Stop generating"
-                      className="size-7 shrink-0 rounded-lg"
-                    />
-                  ) : (
-                    <BuiButton
-                      type="submit"
-                      variant="primary"
-                      size="xs"
-                      iconOnly
-                      leadingIcon={ArrowUpIcon}
-                      disabled={!input.trim()}
-                      title="Send message"
-                      aria-label="Send message"
-                      className="size-7 shrink-0 rounded-lg"
-                    />
-                  )}
-                </form>
+                </div>
               </div>
             </div>
           </div>

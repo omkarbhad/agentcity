@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import {
+  BookOpen,
   BracketsCurly,
   Code,
   Database,
@@ -216,6 +217,8 @@ function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { 
       return { icon: Table, color: "#34d399" }
     case "pdf":
       return { icon: FilePdf, color: "#f87171" }
+    case "epub":
+      return { icon: BookOpen, color: "#34d399" }
     case "docx":
     case "pptx":
     case "odt":
@@ -227,7 +230,6 @@ function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { 
     case "tgz":
     case "jar":
     case "whl":
-    case "epub":
     case "apk":
       return { icon: FileArchive, color: "#fbbf24" }
     case "sh":
@@ -239,7 +241,29 @@ function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { 
     case "sql":
     case "db":
     case "sqlite":
+    case "parquet":
       return { icon: Database, color: "#38bdf8" }
+    case "safetensors":
+    case "gguf":
+    case "npy":
+    case "npz":
+    case "glb":
+    case "gltf":
+    case "stl":
+    case "obj":
+    case "ply":
+      return { icon: Package, color: "#f97316" }
+    case "ttf":
+    case "otf":
+    case "woff":
+    case "woff2":
+      return { icon: FileText, color: "#a78bfa" }
+    case "diff":
+    case "patch":
+      return { icon: GitBranch, color: "#34d399" }
+    case "log":
+    case "har":
+      return { icon: TerminalWindow, color: "#fbbf24" }
     case "mp4":
     case "webm":
     case "mov":

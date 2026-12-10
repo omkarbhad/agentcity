@@ -45,6 +45,8 @@ export interface SearchModalProps {
   recentPaths?: string[]
   /** Called when a file or content match is selected (`line` is 1-based). */
   onSelectFile: (relativePath: string, line?: number) => void
+  /** Called when a folder match is selected. */
+  onSelectFolder?: (relativePath: string) => void
 }
 
 function splitPath(relPath: string): { name: string; dir: string } {
@@ -61,6 +63,7 @@ export function SearchModal({
   workspaceName,
   recentPaths = [],
   onSelectFile,
+  onSelectFolder,
 }: SearchModalProps) {
   const [query, setQuery] = useState("")
   const [mode, setMode] = useState<WorkspaceSearchMode>("all")
@@ -128,43 +131,55 @@ export function SearchModal({
   }, [isOpen, query, mode, caseSensitive, repoUrl, rootPath])
 
   const trimmedQuery = query.trim()
+  const folders: FileSearchHit[] = trimmedQuery ? (result?.folders ?? []) : []
   const files: FileSearchHit[] = trimmedQuery ? (result?.files ?? []) : []
   const content: ContentSearchHit[] = trimmedQuery ? (result?.content ?? []) : []
 
   const actionMap = useMemo(() => {
-    const map = new Map<string, { path: string; line?: number }>()
+    const map = new Map<string, { kind: "file" | "folder"; path: string; line?: number }>()
     uniqueRecent.forEach((p, idx) => {
-      map.set(`recent:${idx}:${p}`, { path: p })
+      map.set(`recent:${idx}:${p}`, { kind: "file", path: p })
+    })
+    folders.forEach((f, idx) => {
+      map.set(`folder:${idx}:${f.path}`, { kind: "folder", path: f.path })
     })
     files.forEach((f, idx) => {
-      map.set(`file:${idx}:${f.path}`, { path: f.path })
+      map.set(`file:${idx}:${f.path}`, { kind: "file", path: f.path })
     })
     content.forEach((c, idx) => {
       map.set(`content:${idx}:${c.path}:${c.line}`, {
+        kind: "file",
         path: c.path,
         line: c.line,
       })
     })
     return map
-  }, [uniqueRecent, files, content])
+  }, [uniqueRecent, folders, files, content])
 
   const handleAction = useCallback(
     (key: Key) => {
       const target = actionMap.get(String(key))
       if (!target) return
-      onSelectFile(target.path, target.line)
+      if (target.kind === "folder") {
+        onSelectFolder?.(target.path)
+      } else {
+        onSelectFile(target.path, target.line)
+      }
     },
-    [actionMap, onSelectFile],
+    [actionMap, onSelectFile, onSelectFolder],
   )
 
   const placeholder = workspaceName
-    ? `Search files & content in ${workspaceName}…`
-    : "Search files & content…"
+    ? `Search folders, files & content in ${workspaceName}…`
+    : "Search folders, files & content…"
 
   const statsText = useMemo(() => {
     if (!trimmedQuery || !result) return null
     const parts: string[] = []
-    if (mode !== "content") parts.push(`${result.files.length} files`)
+    if (mode !== "content") {
+      if ((result.folders?.length ?? 0) > 0) parts.push(`${result.folders?.length} folders`)
+      parts.push(`${result.files.length} files`)
+    }
     if (mode !== "files") parts.push(`${result.content.length} matches`)
     parts.push(`${result.elapsedMs}ms`)
     return parts.join(" · ")
@@ -207,7 +222,7 @@ export function SearchModal({
           title={caseSensitive ? "Case-sensitive (on)" : "Case-sensitive (off)"}
           aria-pressed={caseSensitive}
           className={cx(
-            "flex h-6 items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-medium transition-colors",
+            "flex h-6 items-center justify-center rounded-md border px-1.5 text-[11px] font-medium transition-colors",
             caseSensitive
               ? "border-primary/40 bg-primary/12 text-primary"
               : "border-transparent text-text-tertiary hover:bg-background-tertiary-default hover:text-text-primary",
@@ -217,7 +232,7 @@ export function SearchModal({
         </button>
       </div>
       {statsText ? (
-        <span className="truncate font-mono text-[10.5px] tabular-nums text-text-tertiary">
+        <span className="truncate text-[11px] tabular-nums text-text-tertiary">
           {statsText}
           {result?.truncated ? "+" : ""}
         </span>
@@ -305,11 +320,34 @@ export function SearchModal({
         </CommandPaletteSection>
       ) : null}
 
-      {files.length > 0 ? (
+      {folders.length > 0 ? (
         <CommandPaletteSection
           title={
             <span className="flex items-center gap-1.5">
               <AppIcon icon={FolderIcon} className="size-3.5" />
+              Folders ({folders.length})
+            </span>
+          }
+        >
+          {folders.map((hit, idx) => (
+            <CommandPaletteItem
+              key={`folder:${idx}:${hit.path}`}
+              id={`folder:${idx}:${hit.path}`}
+              textValue={hit.path}
+              leading={<FileIcon name={hit.name} folder className="size-4 shrink-0" />}
+              description={hit.dir || undefined}
+            >
+              <span className="truncate">{hit.name}</span>
+            </CommandPaletteItem>
+          ))}
+        </CommandPaletteSection>
+      ) : null}
+
+      {files.length > 0 ? (
+        <CommandPaletteSection
+          title={
+            <span className="flex items-center gap-1.5">
+              <AppIcon icon={FileCodeIcon} className="size-3.5" />
               Files ({files.length})
             </span>
           }
@@ -350,7 +388,7 @@ export function SearchModal({
                   <span className="truncate text-[12.5px] font-medium text-text-primary">
                     {hit.name}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-primary">
+                  <span className="shrink-0 text-[11px] tabular-nums text-primary">
                     :{hit.line}
                   </span>
                   {hit.dir ? (
@@ -359,7 +397,7 @@ export function SearchModal({
                     </span>
                   ) : null}
                 </div>
-                <div className="truncate font-mono text-[11.5px] leading-snug text-text-secondary">
+                <div className="truncate text-[11.5px] leading-snug text-text-secondary">
                   <span>{hit.before}</span>
                   {hit.matched ? (
                     <mark className="rounded-[3px] bg-primary/18 px-0.5 text-text-primary">

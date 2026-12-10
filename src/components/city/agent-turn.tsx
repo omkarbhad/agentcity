@@ -18,8 +18,10 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { Chip } from "@/components/base/badges/chip"
 import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
 import { library } from "@/lib/openui"
+import { cx } from "@/utils/cx"
 import { MarkdownPreview } from "./markdown-preview"
 import { MermaidStreamingProvider } from "./mermaid-diagram"
+import { useEditorStore } from "./use-editor-store"
 
 export interface AgentToolStep {
   id: string
@@ -68,17 +70,25 @@ function getToolMeta(name: string) {
   )
 }
 
-function ToolIcon({ kind }: { kind: ToolKind }) {
-  switch (kind) {
-    case "repo":
-      return <AppIcon icon={GitBranchIcon} className="size-3.5 shrink-0" />
-    case "search":
-      return <AppIcon icon={SearchIcon} className="size-3.5 shrink-0" />
-    case "file":
-      return <AppIcon icon={FileTextIcon} className="size-3.5 shrink-0" />
-    default:
-      return <AppIcon icon={TerminalIcon} className="size-3.5 shrink-0" />
+const TOOL_ICONS: Record<ToolKind, typeof SearchIcon> = {
+  repo: GitBranchIcon,
+  search: SearchIcon,
+  file: FileTextIcon,
+  command: TerminalIcon,
+}
+
+function extractFileArg(raw?: string): string | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const candidate = parsed.path ?? parsed.file
+    if (typeof candidate === "string" && candidate.trim().length > 0 && !candidate.includes("\n")) {
+      return candidate.trim()
+    }
+  } catch {
+    // ignore
   }
+  return null
 }
 
 function summarizeArgs(raw?: string): string | undefined {
@@ -269,6 +279,41 @@ function trimDuplicateTrailingHeading(markdownBefore: string, openUiCode: string
   return markdownBefore.trim()
 }
 
+interface OpenUiCandidate {
+  startLine: number
+  endLine: number // exclusive
+  code: string
+  /** Number of component/root assignment lines inside this candidate. */
+  stmtCount: number
+  hasRoot: boolean
+}
+
+function scoreOpenUiBlock(blockLines: string[]): { stmtCount: number; hasRoot: boolean } {
+  let stmtCount = 0
+  let hasRoot = false
+  for (const l of blockLines) {
+    if (ROOT_LINE_RE.test(l)) {
+      hasRoot = true
+      stmtCount++
+    } else if (COMP_ASSIGN_RE.test(l)) {
+      stmtCount++
+    }
+  }
+  return { stmtCount, hasRoot }
+}
+
+/**
+ * Strip an abandoned 1-line `root = ...` fenced stub from prose before the real
+ * OpenUI block (models sometimes emit a false-start snippet before writing the
+ * full OpenUI output).
+ */
+function stripStubOpenUiFences(markdown: string): string {
+  return markdown
+    .replace(/```(?:openui(?:-lang)?)?\s*\n\s*root\s*=\s*[^\n]+\n```/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
 export function splitOpenUiResponse(text: string): {
   markdownBefore: string
   openUiCode: string
@@ -279,6 +324,8 @@ export function splitOpenUiResponse(text: string): {
   }
 
   const lines = text.split("\n")
+  const candidates: OpenUiCandidate[] = []
+
   let inFence = false
   let fenceChar = ""
   let fenceLen = 0
@@ -307,13 +354,16 @@ export function splitOpenUiResponse(text: string): {
           fenceInfo === "" &&
           (ROOT_LINE_RE.test(firstNonEmpty) || COMP_ASSIGN_RE.test(firstNonEmpty))
         if (isExplicitOpenUi || isUnlabeledOpenUi) {
-          const openUiCode = ensureRootStatement(innerLines.join("\n"))
-          const markdownBefore = trimDuplicateTrailingHeading(
-            lines.slice(0, fenceStart).join("\n"),
-            openUiCode
-          )
-          const markdownAfter = lines.slice(i + 1).join("\n").trim()
-          return { markdownBefore, openUiCode, markdownAfter }
+          const { stmtCount, hasRoot } = scoreOpenUiBlock(innerLines)
+          if (stmtCount > 0) {
+            candidates.push({
+              startLine: fenceStart,
+              endLine: i + 1,
+              code: ensureRootStatement(innerLines.join("\n")),
+              stmtCount,
+              hasRoot,
+            })
+          }
         }
         inFence = false
         continue
@@ -346,14 +396,56 @@ export function splitOpenUiResponse(text: string): {
         }
         depth = Math.max(0, depth + deltaBracketDepth(cur))
       }
-      const openUiCode = ensureRootStatement(lines.slice(i, endIdx).join("\n"))
-      const markdownBefore = trimDuplicateTrailingHeading(lines.slice(0, i).join("\n"), openUiCode)
-      const markdownAfter = lines.slice(endIdx).join("\n").trim()
-      return { markdownBefore, openUiCode, markdownAfter }
+      const blockLines = lines.slice(i, endIdx)
+      const { stmtCount, hasRoot } = scoreOpenUiBlock(blockLines)
+      if (stmtCount > 0) {
+        candidates.push({
+          startLine: i,
+          endLine: endIdx,
+          code: ensureRootStatement(blockLines.join("\n")),
+          stmtCount,
+          hasRoot,
+        })
+      }
+      i = endIdx - 1
     }
   }
 
-  return { markdownBefore: "", openUiCode: "", markdownAfter: "" }
+  // Handle an unclosed OpenUI code fence while streaming.
+  if (inFence && fenceStart >= 0) {
+    const innerLines = lines.slice(fenceStart + 1)
+    const firstNonEmpty = innerLines.find((l) => l.trim().length > 0) ?? ""
+    const isExplicitOpenUi = fenceInfo === "openui" || fenceInfo === "openui-lang"
+    const isUnlabeledOpenUi =
+      fenceInfo === "" &&
+      (ROOT_LINE_RE.test(firstNonEmpty) || COMP_ASSIGN_RE.test(firstNonEmpty))
+    if (isExplicitOpenUi || isUnlabeledOpenUi) {
+      const { stmtCount, hasRoot } = scoreOpenUiBlock(innerLines)
+      if (stmtCount > 0) {
+        candidates.push({
+          startLine: fenceStart,
+          endLine: lines.length,
+          code: ensureRootStatement(innerLines.join("\n")),
+          stmtCount,
+          hasRoot,
+        })
+      }
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { markdownBefore: "", openUiCode: "", markdownAfter: "" }
+  }
+
+  // Pick the richest OpenUI program (most component/root assignments; ties prefer the later complete block).
+  const best = candidates.reduce((acc, cur) =>
+    cur.stmtCount >= acc.stmtCount ? cur : acc
+  )
+
+  const rawBefore = stripStubOpenUiFences(lines.slice(0, best.startLine).join("\n"))
+  const markdownBefore = trimDuplicateTrailingHeading(rawBefore, best.code)
+  const markdownAfter = lines.slice(best.endLine).join("\n").trim()
+  return { markdownBefore, openUiCode: best.code, markdownAfter }
 }
 
 function CopyAnswerButton({ text }: { text: string }) {
@@ -391,74 +483,71 @@ function CopyAnswerButton({ text }: { text: string }) {
   )
 }
 
+function ToolOutput({ title, note, text }: { title: string; note?: string | null; text: string }) {
+  return (
+    <div>
+      <div className="mb-1 flex justify-between text-[11px] text-text-tertiary">
+        <span>{title}</span>
+        {note && <span className="tabular-nums">{note}</span>}
+      </div>
+      <pre className="max-h-48 overflow-auto rounded-md bg-background-secondary-default p-2 font-mono text-[11px] leading-relaxed text-text-secondary scroll-thin">
+        {formatJsonPretty(text)}
+      </pre>
+    </div>
+  )
+}
+
+/** One tool call: what it did, the file or query it used, and its input and output on demand. */
 function ToolStepRow({ step }: { step: AgentToolStep }) {
-  const [expanded, setExpanded] = useState(false)
+  const [open, setOpen] = useState(false)
   const meta = getToolMeta(step.name)
-  const obj = summarizeArgs(step.args)
-  const isLive = step.status === "running"
-  const isErr = step.status === "error"
-  const hasDetail = Boolean((step.args && step.args !== "{}") || step.output)
-  const dur = formatMs(step.durationMs)
+  const filePath = extractFileArg(step.args)
+  const subject = filePath ? filePath.slice(filePath.lastIndexOf("/") + 1) : summarizeArgs(step.args)
+  const args = step.args && step.args !== "{}" ? step.args : undefined
+  const hasDetail = Boolean(args || step.output)
   const size = formatBytes(step.outputBytes)
+  const running = step.status === "running"
 
   return (
-    <li className="list-none">
-      <div
-        role={hasDetail ? "button" : undefined}
-        tabIndex={hasDetail ? 0 : undefined}
-        aria-expanded={hasDetail ? expanded : undefined}
-        onClick={() => hasDetail && setExpanded((v) => !v)}
-        onKeyDown={(e) => {
-          if (hasDetail && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault()
-            setExpanded((v) => !v)
-          }
-        }}
-        className={`cc-step cc-tool-${meta.kind}${isLive ? " is-live" : ""}${isErr ? " is-failed" : ""}${hasDetail ? " cursor-pointer" : ""}`}
-      >
-        <ToolIcon kind={meta.kind} />
-        <span className="cc-step-verb">{isLive ? meta.running : meta.done}</span>
-        {obj && (
-          <code className="cc-step-code" title={obj}>
-            {obj}
-          </code>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {dur && <span className="font-mono text-[10.5px] tabular-nums text-(--muted)">{dur}</span>}
-          {!dur && size && <span className="font-mono text-[10.5px] tabular-nums text-(--muted)">{size}</span>}
-          {isErr && <small className="cc-step-failed">failed</small>}
+    <li>
+      <div className={cx("cc-step", `cc-tool-${meta.kind}`, running && "is-live")}>
+        <AppIcon icon={TOOL_ICONS[meta.kind]} />
+        <span className="cc-step-verb">{running ? meta.running : meta.done}</span>
+        {subject &&
+          (filePath ? (
+            <button
+              type="button"
+              title={`Open ${filePath}`}
+              className="cc-step-code cursor-pointer hover:text-text-primary"
+              onClick={() => useEditorStore.getState().open(filePath)}
+            >
+              {subject}
+            </button>
+          ) : (
+            <code className="cc-step-code" title={subject}>
+              {subject}
+            </code>
+          ))}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-text-tertiary">
+          {step.status === "error" && <small className="cc-step-failed">failed</small>}
+          {formatMs(step.durationMs) ?? size}
           {hasDetail && (
-            <AppIcon
-              icon={expanded ? ChevronDownIcon : ChevronRightIcon}
-              className="size-3 text-(--muted)"
-            />
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`${open ? "Hide" : "Show"} details for ${meta.done}`}
+              className="rounded-sm p-0.5 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              onClick={() => setOpen((v) => !v)}
+            >
+              <AppIcon icon={open ? ChevronDownIcon : ChevronRightIcon} />
+            </button>
           )}
         </span>
       </div>
-
-      {expanded && hasDetail && (
-        <div className="mt-1 ml-2 space-y-1.5 rounded-[8px] border border-(--border-pixel) bg-(--bg) p-2.5 text-[11px]">
-          {step.args && step.args !== "{}" && (
-            <div>
-              <div className="mb-1 font-mono text-[10px] uppercase tracking-wider text-(--muted)">
-                Arguments
-              </div>
-              <pre className="max-h-36 overflow-auto rounded-md bg-(--bg-card) p-2 font-mono text-[11px] leading-relaxed text-(--cream-dark) scroll-thin">
-                {formatJsonPretty(step.args)}
-              </pre>
-            </div>
-          )}
-          {step.output && (
-            <div>
-              <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-(--muted)">
-                <span>Result</span>
-                {size && <span className="tabular-nums">{size}</span>}
-              </div>
-              <pre className="max-h-48 overflow-auto rounded-md bg-(--bg-card) p-2 font-mono text-[11px] leading-relaxed text-(--cream-dark) scroll-thin">
-                {formatJsonPretty(step.output)}
-              </pre>
-            </div>
-          )}
+      {open && (
+        <div className="my-1 ml-2 space-y-2 rounded-lg border border-separator-border bg-background-primary-default p-2.5">
+          {args && <ToolOutput title="Input" text={args} />}
+          {step.output && <ToolOutput title="Output" note={size} text={step.output} />}
         </div>
       )}
     </li>
@@ -615,7 +704,7 @@ export const AgentTurn = memo(function AgentTurn({
           <footer className="cc-turn-foot" role="group" aria-label="Answer actions">
             <CopyAnswerButton text={turn.content} />
             {turn.elapsedMs != null && (
-              <span className="ml-auto font-mono text-[11px] tabular-nums text-(--muted)">
+              <span className="ml-auto text-[11px] tabular-nums text-(--muted)">
                 {workedFor(turn.elapsedMs)}
               </span>
             )}

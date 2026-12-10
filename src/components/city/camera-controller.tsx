@@ -209,8 +209,14 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   // "R" key resets camera, WASD/arrows for panning — registered once
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      // Typing in a search field or the code editor must not steer the camera
-      if (e.defaultPrevented || isTypingTarget(e)) return
+      // Typing in a search field, code editor, or navigating the file tree must not steer the camera
+      if (
+        e.defaultPrevented ||
+        isTypingTarget(e) ||
+        (e.target instanceof Element && e.target.closest('[role="tree"]'))
+      ) {
+        return
+      }
 
       const moveKeys = ["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"]
       if (moveKeys.includes(e.key.toLowerCase())) {

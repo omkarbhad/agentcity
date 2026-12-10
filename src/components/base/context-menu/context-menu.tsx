@@ -68,8 +68,8 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 
 const PANEL = [
-  "z-110 flex min-w-52 max-w-[calc(100vw-32px)] flex-col overflow-hidden outline-none",
-  "rounded-[14px] border border-border-button-default bg-background-primary-default shadow-dropdown",
+  "z-110 flex min-w-44 max-w-[calc(100vw-32px)] flex-col overflow-hidden outline-none",
+  "rounded-[11px] border border-border-button-default bg-background-primary-default shadow-dropdown",
   "origin-(--trigger-anchor-point) transition-[opacity,scale,filter] duration-150 ease-out",
   "data-[entering]:opacity-0 data-[exiting]:opacity-0",
   "motion-safe:data-[entering]:scale-95 motion-safe:data-[entering]:blur-[2px]",
@@ -258,7 +258,7 @@ function MenuList<T extends object>({ children, ...props }: Omit<AriaMenuProps<T
       <AriaMenu
         {...props}
         onScroll={fade.onScroll}
-        className="flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain p-1 outline-none [scrollbar-width:thin]"
+        className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1 outline-none [scrollbar-width:thin]"
       >
         {children}
       </AriaMenu>
@@ -333,7 +333,7 @@ export function ContextMenuItem({ icon: Icon, shortcut, variant = "default", cla
       className={({ isFocused, isOpen, isDisabled }) =>
         cx(
           MENU_ITEM,
-          "px-2 py-1.5 text-body-medium",
+          "h-7 rounded-[7px] px-2.5 py-0 text-[12.5px] font-normal leading-none",
           variant === "danger" && "text-text-destructive",
           (isFocused || isOpen) && MENU_ITEM_ACTIVE,
           isDisabled && "cursor-not-allowed text-text-disabled",
@@ -346,14 +346,14 @@ export function ContextMenuItem({ icon: Icon, shortcut, variant = "default", cla
           {Icon ? (
             <Icon
               aria-hidden
-              className={cx("size-5 shrink-0", variant === "danger" || isDisabled ? "text-current" : "text-foreground-icon-secondary")}
+              className={cx("size-3.5 shrink-0", variant === "danger" || isDisabled ? "text-current" : "text-foreground-icon-secondary")}
             />
           ) : null}
           <span className="min-w-0 flex-1 truncate">{children}</span>
-          {isSelected ? <RiCheckLine aria-hidden className="size-4 shrink-0 text-accent-500" /> : null}
-          {shortcut ? <kbd className="shrink-0 ps-3 font-sans text-body-regular text-text-tertiary">{shortcut}</kbd> : null}
+          {isSelected ? <RiCheckLine aria-hidden className="size-3.5 shrink-0 text-accent-500" /> : null}
+          {shortcut ? <kbd className="shrink-0 ps-3 font-sans text-[11px] text-text-tertiary">{shortcut}</kbd> : null}
           {hasSubmenu ? (
-            <RiArrowRightSLine aria-hidden className="-me-1 size-5 shrink-0 text-foreground-icon-secondary rtl:-scale-x-100" />
+            <RiArrowRightSLine aria-hidden className="-me-1 size-4 shrink-0 text-foreground-icon-secondary rtl:-scale-x-100" />
           ) : null}
         </>
       )}

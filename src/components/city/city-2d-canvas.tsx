@@ -105,6 +105,7 @@ export function City2DCanvas({ snapshot }: Props) {
   const search = searchQuery.toLowerCase()
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
+  const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
 
   // Build O(1) path → index lookup
@@ -312,6 +313,16 @@ export function City2DCanvas({ snapshot }: Props) {
     [pathIndex, selectFile],
   )
 
+  const handleNodeDoubleClick = useCallback<NodeMouseHandler>(
+    (_event, node) => {
+      if (node.type !== "file") return
+      const idx = pathIndex.get(node.id)
+      selectFile(node.id, idx ?? null)
+      openCodeViewer(node.id)
+    },
+    [pathIndex, selectFile, openCodeViewer],
+  )
+
   const handlePaneClick = useCallback(() => selectFile(null, null), [selectFile])
 
   // Lightweight throttled hover via DOM event delegation — avoids React re-renders.
@@ -432,6 +443,7 @@ export function City2DCanvas({ snapshot }: Props) {
         edges={edges}
         nodeTypes={nodeTypes}
         onNodeClick={handleNodeClick}
+        onNodeDoubleClick={handleNodeDoubleClick}
         onPaneClick={handlePaneClick}
         fitView
         fitViewOptions={FIT_VIEW}
@@ -502,7 +514,7 @@ const CITY2D_STYLES = `
   z-index: 5;
 }
 .city2d.city2d-has-selection.city2d-dim .city2d-node {
-  opacity: 0.22;
+  opacity: 0.1;
 }
 .city2d-district {
   width: 100%;

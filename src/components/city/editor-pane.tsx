@@ -24,7 +24,15 @@ import { LogoMark } from "@/components/logo"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { ArchiveViewer } from "./archive-viewer"
+import { DiffViewer } from "./diff-viewer"
 import { DocViewer } from "./doc-viewer"
+import { EpubViewer } from "./epub-viewer"
+import { FontViewer } from "./font-viewer"
+import { HarViewer } from "./har-viewer"
+import { HexViewer } from "./hex-viewer"
+import { LogViewer } from "./log-viewer"
+import { Model3DViewer } from "./model-3d-viewer"
+import { TensorViewer } from "./tensor-viewer"
 import { FileIcon } from "./file-icons"
 import { JsonViewer } from "./json-viewer"
 import { JsonlViewer } from "./jsonl-viewer"
@@ -116,7 +124,7 @@ export function useEditorBridge(onFilesChanged?: () => void) {
 }
 
 /** Whether files in this project can be edited (local folders only). */
-function useFileCapabilities() {
+export function useFileCapabilities() {
   const repoUrl = useCityStore((s) => s.repoUrl)
   const { data } = useQuery({
     queryKey: ["file-capabilities", repoUrl],
@@ -298,8 +306,11 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
             fileName={baseName(tab.path)}
             fullPath={tab.path}
             onFolderClick={(index) => {
-              if (index < 0) return
-              window.dispatchEvent(new CustomEvent("codecity:reveal-folder", { detail: folders.slice(0, index + 1).join("/") }))
+              const target = index < 0 ? "" : folders.slice(0, index + 1).join("/")
+              window.dispatchEvent(new CustomEvent("codecity:reveal-folder", { detail: target }))
+            }}
+            onFileClick={() => {
+              window.dispatchEvent(new CustomEvent("codecity:reveal-file", { detail: tab.path }))
             }}
             onSubmitPath={(value) => {
               const rel = value.replace(/^\.?\/+/, "").replace(/\/+$/, "")
@@ -445,6 +456,16 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           <ArchiveViewer repoUrl={repoUrl} filePath={tab.path} />
         ) : kind === "document" ? (
           <DocViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
+        ) : kind === "epub" ? (
+          <EpubViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
+        ) : kind === "tensor" ? (
+          <TensorViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
+        ) : kind === "model3d" ? (
+          <Model3DViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} size={tab.stat?.size} />
+        ) : kind === "font" ? (
+          <FontViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} size={tab.stat?.size} />
+        ) : kind === "hex" ? (
+          <HexViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} />
         ) : kind === "pdf" && tab.stat ? (
           <PdfViewer
             name={baseName(tab.path)}
@@ -480,6 +501,12 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           />
         ) : preview && kind === "table" ? (
           <TableViewer source={tab.content} fileName={baseName(tab.path)} />
+        ) : preview && kind === "diff" ? (
+          <DiffViewer source={tab.content} fileName={baseName(tab.path)} />
+        ) : preview && kind === "log" ? (
+          <LogViewer source={tab.content} fileName={baseName(tab.path)} />
+        ) : preview && kind === "har" ? (
+          <HarViewer source={tab.content} fileName={baseName(tab.path)} />
         ) : preview && (kind === "markdown" || kind === "mdx") ? (
           <MarkdownPreview
             source={tab.content}
@@ -587,7 +614,7 @@ export function FileDialogs() {
                   >
                     <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
                     <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
-                    <span className="font-mono text-[11px] text-(--muted)">{g.paths.length}</span>
+                    <span className="text-[11px] text-(--muted)">{g.paths.length}</span>
                   </Button>
                 ))}
               </div>
@@ -622,12 +649,18 @@ export function FileDialogs() {
     )
   }
 
-  const copy = {
-    create: { title: "New file", description: "Path inside the project, e.g. src/utils/format.ts. Missing folders are created." },
-    rename: { title: "Rename or move", description: "New path inside the project." },
-    delete: { title: `Move ${baseName(dialog.path)} to the Trash?`, description: "You can restore it from the Trash." },
-    unsaved: { title: `Save changes to ${baseName(dialog.path)}?`, description: "Your changes will be lost if you don't save them." },
-  }[dialog.kind]
+  const copy =
+    dialog.kind === "deleteMany"
+      ? {
+          title: `Move ${dialog.paths.length} ${dialog.paths.length === 1 ? "file" : "files"} to the Trash?`,
+          description: "You can restore them from the Trash.",
+        }
+      : {
+          create: { title: "New file", description: "Path inside the project, e.g. src/utils/format.ts. Missing folders are created." },
+          rename: { title: "Rename or move", description: "New path inside the project." },
+          delete: { title: `Move ${baseName(dialog.path)} to the Trash?`, description: "You can restore it from the Trash." },
+          unsaved: { title: `Save changes to ${baseName(dialog.path)}?`, description: "Your changes will be lost if you don't save them." },
+        }[dialog.kind]
 
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
@@ -642,12 +675,17 @@ export function FileDialogs() {
             if (dialog.kind === "create" && cleanPath && !cleanPath.endsWith("/")) void run(() => create(cleanPath), true)
             if (dialog.kind === "rename" && cleanPath && cleanPath !== dialog.path) void run(() => rename(dialog.path, cleanPath), true)
             if (dialog.kind === "delete") void run(() => remove(dialog.path), true)
+            if (dialog.kind === "deleteMany") {
+              void run(async () => {
+                for (const p of dialog.paths) await remove(p)
+              }, true)
+            }
             if (dialog.kind === "unsaved") void run(async () => { await save(dialog.path); close(dialog.path) }, false)
           }}
           className="space-y-4"
         >
           {(dialog.kind === "create" || dialog.kind === "rename") && (
-            <Input autoFocus value={value} onChange={setValue} aria-label="File path" inputClassName="font-mono" placeholder="src/new-file.ts" />
+            <Input autoFocus value={value} onChange={setValue} aria-label="File path" placeholder="src/new-file.ts" />
           )}
           {error && <p className="rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[13px] text-(--sev-high)">{error}</p>}
           <DialogFooter className="gap-2">
@@ -660,7 +698,7 @@ export function FileDialogs() {
             ) : (
               <>
                 <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
-                <Button type="submit" variant={dialog.kind === "delete" ? "danger" : "primary"} disabled={busy || ((dialog.kind === "create" || dialog.kind === "rename") && !cleanPath)}>
+                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} disabled={busy || ((dialog.kind === "create" || dialog.kind === "rename") && !cleanPath)}>
                   {dialog.kind === "create" ? "Create" : dialog.kind === "rename" ? "Rename" : "Move to Trash"}
                 </Button>
               </>
@@ -722,15 +760,15 @@ function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
       <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
         New file{folder ? " here" : ""}…
       </ContextMenu.Item>
+      {path && (
+        <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
+          Rename…
+        </ContextMenu.Item>
+      )}
       {isFile && (
-        <>
-          <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
-            Rename…
-          </ContextMenu.Item>
-          <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} disabled={!editable} onSelect={() => requestDialog({ kind: "delete", path })}>
-            Move to Trash…
-          </ContextMenu.Item>
-        </>
+        <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} disabled={!editable} onSelect={() => requestDialog({ kind: "delete", path })}>
+          Move to Trash…
+        </ContextMenu.Item>
       )}
       <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
       <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
@@ -798,7 +836,7 @@ function FileRowDropdownItems({
       <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
         New file{folder ? " here" : ""}…
       </DropdownMenu.Item>
-      {isFile && (
+      {path && (
         <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
           Rename…
         </DropdownMenu.Item>

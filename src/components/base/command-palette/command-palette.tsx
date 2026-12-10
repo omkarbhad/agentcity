@@ -257,27 +257,82 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!isOpen) return;
-    // Prevent WKWebView from interpreting Backspace as browser history Back
-    // when focus temporarily rests on a scope tab or menu item inside the modal.
-    const onBackspace = (event: KeyboardEvent) => {
-      if (event.key !== "Backspace") return;
+    // Keep Cmd/Ctrl+A scoped to the search input, and prevent WKWebView from
+    // interpreting Backspace as browser history Back while respecting text
+    // selection, Cmd+Backspace (clear line), and Option+Backspace (delete word).
+    const onKeyDown = (event: KeyboardEvent) => {
+      const input = inputRef.current;
+      if (!input) return;
       const target = event.target as HTMLElement | null;
-      const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
-      if (inInput) return;
+      const inInput = target === input || target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        event.stopPropagation();
+        input.focus();
+        input.setSelectionRange(0, input.value.length);
+        return;
+      }
+
+      if (event.key !== "Backspace") return;
+
+      // If focus is inside the search input, let native editing run EXCEPT when
+      // a non-empty selection is active or Cmd+Backspace is pressed and React Aria
+      // / WKWebView would fail to clear it cleanly.
+      if (inInput) {
+        if (target === input) {
+          const start = input.selectionStart ?? input.value.length;
+          const end = input.selectionEnd ?? input.value.length;
+          if (event.metaKey) {
+            event.preventDefault();
+            const next = input.value.slice(end);
+            setUncontrolledInput(next);
+            onInputChange?.(next);
+            requestAnimationFrame(() => input.setSelectionRange(0, 0));
+          } else if (start !== end) {
+            event.preventDefault();
+            const next = input.value.slice(0, start) + input.value.slice(end);
+            setUncontrolledInput(next);
+            onInputChange?.(next);
+            requestAnimationFrame(() => input.setSelectionRange(start, start));
+          }
+        }
+        return;
+      }
+
       event.preventDefault();
       event.stopPropagation();
-      const input = inputRef.current;
-      if (input) {
-        input.focus();
-        if (inputValue.length > 0) {
-          const next = inputValue.slice(0, -1);
-          setUncontrolledInput(next);
-          onInputChange?.(next);
-        }
+      input.focus();
+      const val = input.value;
+      if (val.length === 0) return;
+
+      const start = input.selectionStart ?? val.length;
+      const end = input.selectionEnd ?? val.length;
+      let next: string;
+      let nextCursor: number;
+
+      if (start !== end) {
+        next = val.slice(0, start) + val.slice(end);
+        nextCursor = start;
+      } else if (event.metaKey) {
+        next = val.slice(end);
+        nextCursor = 0;
+      } else if (event.altKey) {
+        const before = val.slice(0, start).replace(/\s*\S+\s*$/, "");
+        next = before + val.slice(end);
+        nextCursor = before.length;
+      } else {
+        const cut = Math.max(0, start - 1);
+        next = val.slice(0, cut) + val.slice(end);
+        nextCursor = cut;
       }
+
+      setUncontrolledInput(next);
+      onInputChange?.(next);
+      requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
     };
-    window.addEventListener("keydown", onBackspace, true);
-    return () => window.removeEventListener("keydown", onBackspace, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [isOpen, inputValue, onInputChange]);
 
   return (

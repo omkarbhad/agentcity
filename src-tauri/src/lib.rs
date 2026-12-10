@@ -10,6 +10,7 @@ use codecity_core::{
 pub mod analysis;
 mod agents;
 mod files;
+mod inspect_ml;
 mod openui;
 mod openui_trace;
 mod search;
@@ -132,6 +133,12 @@ struct FileRenameParams {
 #[serde(rename_all = "camelCase")]
 struct OpenedFileParams {
     path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrashLocalParams {
+    paths: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -415,10 +422,49 @@ async fn dispatch_rpc(
             files::delete(&root, &params.file_path).map_err(invalid_params)?;
             Ok(Value::Null)
         }
+        "files.trashLocal" => {
+            let params: TrashLocalParams = parse_params(params)?;
+            let paths = params.paths;
+            let trashed = tokio::task::spawn_blocking(move || files::trash_local_paths(&paths))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(trashed)
+        }
         "files.rename" => {
             let params: FileRenameParams = parse_params(params)?;
             let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
             files::rename(&root, &params.from_path, &params.to_path).map_err(invalid_params)?;
+            Ok(Value::Null)
+        }
+        "files.renameLocal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct RenameLocalParams {
+                path: String,
+                new_name: String,
+            }
+            let params: RenameLocalParams = parse_params(params)?;
+            let renamed = tokio::task::spawn_blocking(move || {
+                files::rename_local_path(&params.path, &params.new_name)
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?
+            .map_err(invalid_params)?;
+            to_value(renamed)
+        }
+        "files.writeLocal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct WriteLocalParams {
+                path: String,
+                content: String,
+            }
+            let params: WriteLocalParams = parse_params(params)?;
+            tokio::task::spawn_blocking(move || files::write_local_file(&params.path, &params.content))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
             Ok(Value::Null)
         }
         "agents.activity" => {
@@ -681,6 +727,76 @@ async fn dispatch_rpc(
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
                 .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.inspectEpub" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let res = tokio::task::spawn_blocking(move || files::inspect_epub(&canonical))
+                .await
+                .map_err(|e| internal_error(e.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.readEpubChapter" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ReadEpubChapterParams {
+                repo_url: Option<String>,
+                file_path: Option<String>,
+                path: Option<String>,
+                chapter_href: String,
+            }
+            let params: ReadEpubChapterParams = parse_params(params)?;
+            let target = StatFileParams {
+                repo_url: params.repo_url,
+                file_path: params.file_path,
+                path: params.path,
+            };
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let chapter_href = params.chapter_href;
+            let res = tokio::task::spawn_blocking(move || {
+                files::read_epub_chapter(&canonical, &chapter_href)
+            })
+            .await
+            .map_err(|e| internal_error(e.to_string()))?
+            .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.inspectTensor" => {
+            let params: StatFileParams = parse_params(params)?;
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let res = tokio::task::spawn_blocking(move || inspect_ml::inspect_tensor_file(&canonical))
+                .await
+                .map_err(|e| internal_error(e.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(res)
+        }
+        "files.inspectHex" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct InspectHexParams {
+                repo_url: Option<String>,
+                file_path: Option<String>,
+                path: Option<String>,
+                offset: Option<u64>,
+                length: Option<usize>,
+            }
+            let params: InspectHexParams = parse_params(params)?;
+            let target = StatFileParams {
+                repo_url: params.repo_url,
+                file_path: params.file_path,
+                path: params.path,
+            };
+            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let offset = params.offset.unwrap_or(0);
+            let length = params.length.unwrap_or(4096);
+            let res = tokio::task::spawn_blocking(move || {
+                inspect_ml::inspect_hex_file(&canonical, offset, length)
+            })
+            .await
+            .map_err(|e| internal_error(e.to_string()))?
+            .map_err(invalid_params)?;
             to_value(res)
         }
         "files.readBinaryBase64" => {

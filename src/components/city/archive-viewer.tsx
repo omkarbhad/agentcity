@@ -42,6 +42,11 @@ const LazyDocViewer = dynamic(
   { ssr: false }
 )
 
+const LazyEpubViewer = dynamic(
+  () => import("./epub-viewer").then((m) => ({ default: m.EpubViewer })),
+  { ssr: false }
+)
+
 const archiveCodeTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
   ".cm-scroller": { fontFamily: "var(--font-mono-stack)", lineHeight: "1.65" },
@@ -84,6 +89,7 @@ function ArchiveEntryView({
   const kind = getFileKind(leaf)
   const isMedia = isMediaKind(kind)
   const isDoc = kind === "document"
+  const isEpub = kind === "epub"
   const isSqlite = kind === "sqlite"
   const isNestedArchive = kind === "archive"
   const hasPreview = !entry.isBinary && entry.text !== null && hasPreviewMode(kind)
@@ -131,7 +137,7 @@ function ArchiveEntryView({
           </BuiButton>
           <AppIcon icon={ChevronRightIcon} className="size-3 shrink-0 text-(--dim)" />
           <FileIcon name={leaf} className="!size-3.5 shrink-0" />
-          <span className="max-w-[180px] truncate font-mono text-[12px] text-(--cream)" title={fullDisplayPath}>
+          <span className="max-w-[180px] truncate text-[12px] text-(--cream)" title={fullDisplayPath}>
             {leaf}
           </span>
         </div>
@@ -179,6 +185,8 @@ function ArchiveEntryView({
           <ArchiveViewer path={entry.absolutePath} />
         ) : isDoc && entry.absolutePath ? (
           <LazyDocViewer path={entry.absolutePath} displayPath={fullDisplayPath} />
+        ) : isEpub && entry.absolutePath ? (
+          <LazyEpubViewer path={entry.absolutePath} displayPath={fullDisplayPath} />
         ) : kind === "pdf" && entry.absolutePath ? (
           <PdfViewer name={leaf} absolutePath={entry.absolutePath} displayPath={fullDisplayPath} size={entry.size} />
         ) : isMedia && kind !== "pdf" && entry.absolutePath ? (
@@ -317,7 +325,7 @@ export function ArchiveViewer({
         )}
       </div>
       {data && (
-        <div className="hidden shrink-0 font-mono text-[11px] tabular-nums text-(--muted) sm:block">
+        <div className="hidden shrink-0 text-[11px] tabular-nums text-(--muted) sm:block">
           {formatBytes(data.fileSize)} → {formatBytes(data.totalUncompressed)}
         </div>
       )}
@@ -368,7 +376,7 @@ export function ArchiveViewer({
                     className="flex h-8 items-center gap-2.5 px-4 text-[12px] text-(--muted)"
                   >
                     <FileIcon name={leaf} folder className="!size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate font-mono">{entry.name}</span>
+                    <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                   </div>
                 )
               }
@@ -382,10 +390,10 @@ export function ArchiveViewer({
                   className="group flex h-8 w-full cursor-pointer items-center gap-2.5 px-4 text-left text-[12px] transition-colors hover:bg-(--bg-card)/80 disabled:opacity-60"
                 >
                   <FileIcon name={leaf} className="!size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-(--cream-dark) group-hover:text-(--cream)">
+                  <span className="min-w-0 flex-1 truncate text-(--cream-dark) group-hover:text-(--cream)">
                     {entry.name}
                   </span>
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-(--muted)">
+                  <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
                     {isOpening ? "Opening…" : formatBytes(entry.size)}
                   </span>
                   <AppIcon

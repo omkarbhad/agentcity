@@ -57,7 +57,7 @@ function FindingRow({ finding }: { finding: SecurityFinding }) {
         <Chip
           variant="caption"
           color={SEV_CHIP_COLOR[finding.severity]}
-          className="mt-0.5 h-5 w-11 shrink-0 justify-center py-0 font-mono text-[10px] font-semibold"
+          className="mt-0.5 h-5 w-11 shrink-0 justify-center py-0 text-[10px] font-semibold"
         >
           {SEV_LABEL[finding.severity]}
         </Chip>

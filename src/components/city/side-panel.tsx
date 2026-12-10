@@ -204,9 +204,9 @@ export function SidePanel({ snapshot }: SidePanelProps) {
                   title={`Open ${fn.name} in the source viewer`}
                   className={`${listRow} text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)`}
                 >
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{fn.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12px]">{fn.name}</span>
                   {fn.exported && <span className="shrink-0 text-[10.5px] text-(--muted)">exp</span>}
-                  <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums text-(--muted)">
+                  <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-(--muted)">
                     {fn.lines}
                   </span>
                 </button>
@@ -215,7 +215,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
             {detail === "types" &&
               file.types.map((t, i) => (
                 <div key={`${t.name}-${i}`} className={`${listRow} text-(--cream-dark)`}>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{t.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12px]">{t.name}</span>
                   <span className="shrink-0 text-[11px] text-(--muted)">{t.kind}</span>
                 </div>
               ))}
@@ -245,7 +245,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
 
             {detail === "packages" &&
               packages.map((name, i) => (
-                <div key={`${name}-${i}`} className={`${listRow} font-mono text-[12px] text-(--cream-dark)`}>
+                <div key={`${name}-${i}`} className={`${listRow} text-[12px] text-(--cream-dark)`}>
                   <span className="min-w-0 flex-1 truncate">{name}</span>
                 </div>
               ))}
@@ -309,7 +309,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-[12px] border border-(--border-pixel) bg-(--bg-card)/65 px-3 py-2.5">
               <div className="text-[11px] font-medium text-(--muted)">Lines</div>
-              <div className="mt-1 font-mono text-[17px] font-semibold tabular-nums leading-none text-(--cream)">
+              <div className="mt-1 text-[17px] font-semibold tabular-nums leading-none text-(--cream)">
                 {file.lines.toLocaleString()}
               </div>
             </div>
@@ -320,7 +320,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
                 <StatusDot color={cplxDotColor} halo={false} />
               </div>
               <div className="mt-1 flex items-center gap-1.5">
-                <span className={`font-mono text-[17px] font-semibold tabular-nums leading-none ${cplxColorClass}`}>
+                <span className={`text-[17px] font-semibold tabular-nums leading-none ${cplxColorClass}`}>
                   {file.complexity}
                 </span>
                 <Chip
@@ -335,14 +335,14 @@ export function SidePanel({ snapshot }: SidePanelProps) {
 
             <div className="rounded-[12px] border border-(--border-pixel) bg-(--bg-card)/65 px-3 py-2.5">
               <div className="text-[11px] font-medium text-(--muted)">Symbols</div>
-              <div className="mt-1 font-mono text-[15px] font-semibold tabular-nums leading-none text-(--cream)">
+              <div className="mt-1 text-[15px] font-semibold tabular-nums leading-none text-(--cream)">
                 {symbolCount.toLocaleString()}
               </div>
             </div>
 
             <div className="rounded-[12px] border border-(--border-pixel) bg-(--bg-card)/65 px-3 py-2.5">
               <div className="text-[11px] font-medium text-(--muted)">Graph</div>
-              <div className="mt-1 font-mono text-[12.5px] font-medium tabular-nums leading-none text-(--cream-dark)">
+              <div className="mt-1 text-[12.5px] font-medium tabular-nums leading-none text-(--cream-dark)">
                 {file.importedBy.length} in · {file.imports.length} out
               </div>
             </div>
@@ -379,7 +379,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
             <dl className="space-y-1.5 text-[12px]">
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-(--muted)">Path</dt>
-                <dd className="min-w-0 truncate font-mono text-[11px] text-(--cream-dark)" title={file.path}>
+                <dd className="min-w-0 truncate text-[11px] text-(--cream-dark)" title={file.path}>
                   {file.path}
                 </dd>
               </div>
@@ -393,7 +393,7 @@ export function SidePanel({ snapshot }: SidePanelProps) {
               {file.sizeBytes ? (
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-(--muted)">Size</dt>
-                  <dd className="font-mono text-[11.5px] tabular-nums text-(--cream-dark)">
+                  <dd className="text-[11.5px] tabular-nums text-(--cream-dark)">
                     {formatBytes(file.sizeBytes)}
                   </dd>
                 </div>

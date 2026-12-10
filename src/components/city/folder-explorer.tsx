@@ -50,6 +50,10 @@ export interface FolderExplorerProps {
   onOpenRoot: (dirPath: string) => void
   onOpenFile: (filePath: string) => void
   onCreateCity: (dirPath: string) => void
+  onRequestRename?: (path: string) => void
+  onRequestTrash?: (paths: string[]) => void
+  onTogglePinFolder?: (dirPath: string) => void
+  pinnedFolders?: string[]
   onSubmitPath: (typed: string) => Promise<string | null>
   checkingCityPath: string | null
 }
@@ -83,6 +87,26 @@ function fileKindLabel(entry: BrowseEntry): string {
     yml: "YAML",
     toml: "TOML",
     pdf: "PDF",
+    epub: "EPUB Book",
+    safetensors: "Safetensors",
+    gguf: "GGUF Model",
+    parquet: "Parquet",
+    npy: "NumPy Array",
+    npz: "NumPy Archive",
+    glb: "3D Model",
+    gltf: "3D Model",
+    stl: "3D Mesh",
+    obj: "3D Model",
+    ply: "3D Mesh",
+    ttf: "Font",
+    otf: "Font",
+    woff: "Web Font",
+    woff2: "Web Font",
+    diff: "Diff",
+    patch: "Patch",
+    log: "Log",
+    har: "HAR Trace",
+    wasm: "WebAssembly",
     ipynb: "Notebook",
     docx: "Document",
     doc: "Document",
@@ -138,6 +162,10 @@ export function FolderExplorer({
   onOpenRoot,
   onOpenFile,
   onCreateCity,
+  onRequestRename,
+  onRequestTrash,
+  onTogglePinFolder,
+  pinnedFolders,
   onSubmitPath,
   checkingCityPath,
 }: FolderExplorerProps) {
@@ -236,7 +264,7 @@ export function FolderExplorer({
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background-primary-default">
       {/* Single clean top bar */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator-border px-3">
+      <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-separator-border px-3 py-1.5">
         <Button
           variant="quiet"
           size="xs"
@@ -390,7 +418,7 @@ export function FolderExplorer({
 
                       <span className="truncate text-[12px] text-text-tertiary">{kind}</span>
 
-                      <span className="whitespace-nowrap text-right font-mono text-[11.5px] tabular-nums text-text-tertiary">
+                      <span className="whitespace-nowrap text-right text-[11.5px] tabular-nums text-text-tertiary">
                         {sizeText}
                       </span>
 
@@ -433,17 +461,34 @@ export function FolderExplorer({
                         if (key === "open") {
                           if (entry.isDir) onOpenFolder(entry.path)
                           else onOpenFile(entry.path)
+                        } else if (key === "pin") {
+                          onTogglePinFolder?.(entry.path)
                         } else if (key === "city") {
                           onCreateCity(entry.path)
+                        } else if (key === "rename") {
+                          onRequestRename?.(entry.path)
                         } else if (key === "copy") {
                           copyPath(entry.path)
+                        } else if (key === "trash") {
+                          onRequestTrash?.([entry.path])
                         }
                       }}
                     >
                       <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
+                      {entry.isDir && onTogglePinFolder ? (
+                        <ContextMenuItem id="pin">
+                          {pinnedFolders?.includes(entry.path) ? "Remove from Favorites" : "Pin to Favorites"}
+                        </ContextMenuItem>
+                      ) : null}
                       {entry.isDir ? <ContextMenuItem id="city">Create City from folder</ContextMenuItem> : null}
                       <ContextMenuSeparator />
+                      {onRequestRename ? <ContextMenuItem id="rename">Rename…</ContextMenuItem> : null}
                       <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+                      {onRequestTrash ? (
+                        <ContextMenuItem id="trash" variant="danger">
+                          Move to Trash
+                        </ContextMenuItem>
+                      ) : null}
                     </ContextMenu>
                   </ContextMenuTrigger>
                 )
@@ -494,17 +539,34 @@ export function FolderExplorer({
                       if (key === "open") {
                         if (entry.isDir) onOpenFolder(entry.path)
                         else onOpenFile(entry.path)
+                      } else if (key === "pin") {
+                        onTogglePinFolder?.(entry.path)
                       } else if (key === "city") {
                         onCreateCity(entry.path)
+                      } else if (key === "rename") {
+                        onRequestRename?.(entry.path)
                       } else if (key === "copy") {
                         copyPath(entry.path)
+                      } else if (key === "trash") {
+                        onRequestTrash?.([entry.path])
                       }
                     }}
                   >
                     <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
+                    {entry.isDir && onTogglePinFolder ? (
+                      <ContextMenuItem id="pin">
+                        {pinnedFolders?.includes(entry.path) ? "Remove from Favorites" : "Pin to Favorites"}
+                      </ContextMenuItem>
+                    ) : null}
                     {entry.isDir ? <ContextMenuItem id="city">Create City from folder</ContextMenuItem> : null}
                     <ContextMenuSeparator />
+                    {onRequestRename ? <ContextMenuItem id="rename">Rename…</ContextMenuItem> : null}
                     <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+                    {onRequestTrash ? (
+                      <ContextMenuItem id="trash" variant="danger">
+                        Move to Trash
+                      </ContextMenuItem>
+                    ) : null}
                   </ContextMenu>
                 </ContextMenuTrigger>
               )
@@ -513,8 +575,8 @@ export function FolderExplorer({
         )}
       </div>
 
-      {/* Quiet footer with quick locations & item summary */}
-      <div className="flex h-8.5 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-3.5 text-[11.5px] text-text-tertiary">
+      {/* Quiet Finder-style status footer */}
+      <div className="flex min-h-8.5 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-3.5 py-1.5 text-[11.5px] text-text-tertiary">
         <div className="flex min-w-0 items-center gap-2 tabular-nums">
           <span>
             {stats.folders} {stats.folders === 1 ? "folder" : "folders"}
@@ -526,29 +588,9 @@ export function FolderExplorer({
           {stats.totalBytes > 0 && (
             <>
               <span aria-hidden>·</span>
-              <span className="font-mono">{formatBytes(stats.totalBytes)}</span>
+              <span className="">{formatBytes(stats.totalBytes)}</span>
             </>
           )}
-        </div>
-
-        <div className="no-scrollbar hidden items-center gap-0.5 overflow-x-auto md:flex">
-          {shortcuts.map((s) => {
-            const active = folderPath.replace(/\/+$/, "") === s.path.replace(/\/+$/, "")
-            return (
-              <Button
-                key={s.path}
-                variant="quiet"
-                size="xs"
-                onClick={() => onOpenRoot(s.path)}
-                className={cx(
-                  "h-6 shrink-0 rounded-md px-2 text-[11px]",
-                  active ? "bg-background-tertiary-default font-medium text-text-primary" : "text-text-tertiary hover:text-text-primary",
-                )}
-              >
-                {s.label}
-              </Button>
-            )
-          })}
         </div>
 
         <Button
@@ -556,7 +598,7 @@ export function FolderExplorer({
           size="xs"
           onClick={() => copyPath(folderPath)}
           title={`Click to copy ${folderPath}`}
-          className="hidden h-6 max-w-[28%] truncate px-1.5 font-mono text-[11px] font-normal text-text-tertiary hover:text-text-primary lg:inline-flex"
+          className="h-6 max-w-[45%] truncate px-1.5 text-[11px] font-normal text-text-tertiary hover:text-text-primary"
         >
           {copiedPath === folderPath ? "Copied" : displayFolder}
         </Button>

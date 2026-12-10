@@ -193,29 +193,77 @@ function cleanMermaidError(error: unknown): string {
   return raw.replace(/^Error:\s*/i, "").trim() || "Failed to render Mermaid diagram."
 }
 
-function sanitizeMermaidSvg(svg: string | null): string | null {
+interface SvgDimensions {
+  width: number
+  height: number
+}
+
+function parseSvgDimensions(root: Element): SvgDimensions | null {
+  const vb = root.getAttribute("viewBox")
+  if (vb) {
+    const parts = vb.trim().split(/[\s,]+/).map(Number)
+    if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3]) && parts[2] > 0 && parts[3] > 0) {
+      return { width: parts[2], height: parts[3] }
+    }
+  }
+  const w = parseFloat(root.getAttribute("width") ?? "")
+  const h = parseFloat(root.getAttribute("height") ?? "")
+  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+    return { width: w, height: h }
+  }
+  return null
+}
+
+function sanitizeMermaidSvg(svg: string | null): { html: string; dims: SvgDimensions | null } | null {
   if (!svg) return null
-  if (typeof window === "undefined") return svg
+  if (typeof window === "undefined") return { html: svg, dims: null }
   try {
     const parser = new DOMParser()
     const doc = parser.parseFromString(svg, "image/svg+xml")
     const root = doc.documentElement
     if (!root || root.tagName.toLowerCase() !== "svg") {
-      // Fallback: HTML parser handles any non-strict SVG fragments gracefully
       const htmlDoc = parser.parseFromString(svg, "text/html")
       const svgEl = htmlDoc.querySelector("svg")
       if (!svgEl) return null
       stripUnsafeNodes(svgEl)
+      const dims = parseSvgDimensions(svgEl)
+      if (dims) {
+        svgEl.setAttribute("width", String(Math.round(dims.width)))
+        svgEl.setAttribute("height", String(Math.round(dims.height)))
+      }
       svgEl.style.maxWidth = "100%"
       svgEl.style.height = "auto"
-      return svgEl.outerHTML
+      svgEl.style.display = "block"
+      return { html: svgEl.outerHTML, dims }
     }
     stripUnsafeNodes(root)
+    const dims = parseSvgDimensions(root)
+    if (dims) {
+      // Replace Mermaid's `width="100%"` with explicit intrinsic dimensions so
+      // flex-centered containers never collapse the SVG to 300px.
+      root.setAttribute("width", String(Math.round(dims.width)))
+      root.setAttribute("height", String(Math.round(dims.height)))
+    }
     root.setAttribute("style", "max-width: 100%; height: auto; display: block;")
-    return new XMLSerializer().serializeToString(root)
+    return { html: new XMLSerializer().serializeToString(root), dims }
   } catch {
-    return svg.replace(/<script[\s\S]*?<\/script>/gi, "")
+    return { html: svg.replace(/<script[\s\S]*?<\/script>/gi, ""), dims: null }
   }
+}
+
+/**
+ * Produces a crisp vector-scaled SVG string at explicit pixel dimensions so
+ * WebKit/WKWebView re-rasterizes vector paths at full Retina sharpness instead
+ * of stretching a blurry 1× bitmap via CSS `transform: scale()`.
+ */
+function scaleMermaidSvg(safeHtml: string, dims: SvgDimensions | null, zoom: number): string {
+  if (!dims || typeof window === "undefined") return safeHtml
+  const w = Math.max(40, Math.round(dims.width * zoom))
+  const h = Math.max(40, Math.round(dims.height * zoom))
+  return safeHtml
+    .replace(/\bwidth="[^"]*"/, `width="${w}"`)
+    .replace(/\bheight="[^"]*"/, `height="${h}"`)
+    .replace(/\bstyle="[^"]*"/, `style="width: ${w}px; height: ${h}px; max-width: none; display: block;"`)
 }
 
 function stripUnsafeNodes(root: Element) {
@@ -247,22 +295,55 @@ function MermaidFullscreenModal({
   code,
   svg,
   safeSvg,
+  svgDims,
   onClose,
 }: {
   title?: string
   code: string
   svg: string
   safeSvg: string
+  svgDims: SvgDimensions | null
   onClose: () => void
 }) {
   const reserveLights = useReserveTrafficLights()
   const [zoom, setZoom] = useState(1)
+  const [fitZoom, setFitZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const [showSource, setShowSource] = useState(false)
   const [copied, setCopied] = useState<"source" | "svg" | null>(null)
   const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
+  const didAutoFitRef = useRef(false)
+
+  // Compute crisp fit-to-viewport zoom on open so large diagrams fill the canvas legibly.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || !svgDims || showSource) return
+    const computeFit = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const pad = 72
+      const nextFit = clampZoom(
+        Math.min((rect.width - pad) / svgDims.width, (rect.height - pad) / svgDims.height, 2.2)
+      )
+      setFitZoom(nextFit)
+      if (!didAutoFitRef.current) {
+        didAutoFitRef.current = true
+        setZoom(nextFit)
+        setPan({ x: 0, y: 0 })
+      }
+    }
+    computeFit()
+    const observer = new ResizeObserver(computeFit)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [svgDims, showSource])
+
+  const resetToFit = useCallback(() => {
+    setZoom(fitZoom)
+    setPan({ x: 0, y: 0 })
+  }, [fitZoom])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -275,13 +356,12 @@ function MermaidFullscreenModal({
         setZoom((z) => clampZoom(z - 0.2))
       } else if ((e.metaKey || e.ctrlKey) && e.key === "0") {
         e.preventDefault()
-        setZoom(1)
-        setPan({ x: 0, y: 0 })
+        resetToFit()
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [onClose])
+  }, [onClose, resetToFit])
 
   useEffect(() => {
     const el = stageRef.current
@@ -302,7 +382,8 @@ function MermaidFullscreenModal({
     window.setTimeout(() => setCopied(null), 1500)
   }
 
-  const isTransformed = zoom !== 1 || pan.x !== 0 || pan.y !== 0
+  const isTransformed = Math.abs(zoom - fitZoom) > 0.02 || pan.x !== 0 || pan.y !== 0
+  const crispSvg = useMemo(() => scaleMermaidSvg(safeSvg, svgDims, zoom), [safeSvg, svgDims, zoom])
 
   return createPortal(
     <div
@@ -338,7 +419,7 @@ function MermaidFullscreenModal({
                 title="Zoom out"
                 aria-label="Zoom out"
               />
-              <span className="min-w-[44px] text-center font-mono text-[11.5px] tabular-nums text-(--cream-dark)">
+              <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-(--cream-dark)">
                 {Math.round(zoom * 100)}%
               </span>
               <Button
@@ -356,12 +437,9 @@ function MermaidFullscreenModal({
                   size="xs"
                   iconOnly
                   leadingIcon={RotateCcwIcon}
-                  onClick={() => {
-                    setZoom(1)
-                    setPan({ x: 0, y: 0 })
-                  }}
-                  title="Reset view (⌘0)"
-                  aria-label="Reset view"
+                  onClick={resetToFit}
+                  title="Fit to screen (⌘0)"
+                  aria-label="Fit to screen"
                 />
               )}
               <span className="mx-1 h-4 w-px bg-(--border-pixel)" aria-hidden="true" />
@@ -450,15 +528,15 @@ function MermaidFullscreenModal({
           )}
         >
           <div
-            className="origin-center"
+            className="shrink-0"
             style={{
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-              transition: dragging ? "none" : "transform 120ms ease-out",
+              transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
+              transition: dragging ? "none" : "transform 80ms ease-out",
             }}
           >
             <div
               className="cc-mermaid-svg"
-              dangerouslySetInnerHTML={{ __html: safeSvg }}
+              dangerouslySetInnerHTML={{ __html: crispSvg }}
             />
           </div>
         </div>
@@ -564,7 +642,13 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
     return () => el.removeEventListener("wheel", onWheel)
   }, [variant])
 
-  const safeSvg = useMemo(() => sanitizeMermaidSvg(svg), [svg])
+  const sanitized = useMemo(() => sanitizeMermaidSvg(svg), [svg])
+  const safeSvg = sanitized?.html ?? null
+  const svgDims = sanitized?.dims ?? null
+  const standaloneSvg = useMemo(
+    () => (safeSvg ? scaleMermaidSvg(safeSvg, svgDims, zoom) : null),
+    [safeSvg, svgDims, zoom]
+  )
 
   const handlePointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
@@ -630,6 +714,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
             code={trimmed}
             svg={svg}
             safeSvg={safeSvg}
+            svgDims={svgDims}
             onClose={() => setFullscreen(false)}
           />
         )}
@@ -644,17 +729,17 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
             dragging ? "cursor-grabbing" : "cursor-grab"
           )}
         >
-          {rendering && !safeSvg ? (
+          {rendering && !standaloneSvg ? (
             <span className="text-[13px] text-(--muted)">Rendering diagram…</span>
-          ) : safeSvg ? (
+          ) : standaloneSvg ? (
             <div
-              className="origin-center"
+              className="shrink-0"
               style={{
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                transition: dragging ? "none" : "transform 120ms ease-out",
+                transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
+                transition: dragging ? "none" : "transform 80ms ease-out",
               }}
             >
-              <div className="cc-mermaid-svg" dangerouslySetInnerHTML={{ __html: safeSvg }} />
+              <div className="cc-mermaid-svg" dangerouslySetInnerHTML={{ __html: standaloneSvg }} />
             </div>
           ) : null}
         </div>
@@ -662,7 +747,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
         {/* Floating zoom, fullscreen & copy controls */}
         <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg)">
           <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-          <span className="min-w-[42px] text-center font-mono text-[11.5px] text-(--cream-dark)">
+          <span className="min-w-[42px] text-center text-[11.5px] text-(--cream-dark)">
             {Math.round(zoom * 100)}%
           </span>
           <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
@@ -707,6 +792,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           code={trimmed}
           svg={svg}
           safeSvg={safeSvg}
+          svgDims={svgDims}
           onClose={() => setFullscreen(false)}
         />
       )}
@@ -718,7 +804,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           {!showSource && svg && (
             <>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-              <span className="min-w-[38px] text-center font-mono text-[11px] text-(--cream-dark)">
+              <span className="min-w-[38px] text-center text-[11px] text-(--cream-dark)">
                 {Math.round(zoom * 100)}%
               </span>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
@@ -773,7 +859,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
         <div className="space-y-3 p-4">
           <div className="flex items-start gap-2 rounded-[8px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[12.5px] text-(--sev-high)">
             <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 break-words font-mono text-[12px]">{error}</span>
+            <span className="min-w-0 break-words text-[12px]">{error}</span>
           </div>
           <pre className="overflow-x-auto rounded-[8px] border border-(--border-pixel) bg-(--bg) p-3 font-mono text-[12px] leading-[1.6] text-(--cream-dark)">
             <code>{code}</code>

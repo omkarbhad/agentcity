@@ -90,14 +90,28 @@ export function BreadcrumbItem({
 
   if (current) {
     return (
-      <li
-        aria-current="page"
-        className={cx(
-          "flex items-center gap-1.5 text-caption-1-medium whitespace-nowrap text-text-secondary",
-          className,
+      <li aria-current="page" className="flex items-center">
+        {onClick ? (
+          <button
+            type="button"
+            onClick={onClick}
+            className={cx(
+              "flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption-1-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-background-primary-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              className,
+            )}
+          >
+            {content}
+          </button>
+        ) : (
+          <span
+            className={cx(
+              "flex items-center gap-1.5 text-caption-1-medium whitespace-nowrap text-text-secondary",
+              className,
+            )}
+          >
+            {content}
+          </span>
         )}
-      >
-        {content}
       </li>
     );
   }

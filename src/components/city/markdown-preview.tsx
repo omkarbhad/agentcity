@@ -141,7 +141,7 @@ function FrontmatterCard({ entries }: { entries: FrontmatterEntry[] }) {
         <tbody className="divide-y divide-(--border-pixel)/70">
           {entries.map((entry) => (
             <tr key={entry.key}>
-              <th className="w-[120px] whitespace-nowrap border-r border-(--border-pixel)/70 bg-(--bg-card) px-3 py-1.5 text-left align-top font-mono text-[11px] font-medium text-(--muted)">
+              <th className="w-[120px] whitespace-nowrap border-r border-(--border-pixel)/70 bg-(--bg-card) px-3 py-1.5 text-left align-top text-[11.5px] font-medium text-(--muted)">
                 {entry.key}
               </th>
               <td className="px-3 py-1.5 align-top leading-[1.55] text-(--cream-dark)">
@@ -150,7 +150,7 @@ function FrontmatterCard({ entries }: { entries: FrontmatterEntry[] }) {
                     {entry.value.map((item, idx) => (
                       <span
                         key={`${item}-${idx}`}
-                        className="rounded-md border border-(--border-pixel) bg-(--bg) px-1.5 py-px font-mono text-[11px] text-(--cream)"
+                        className="rounded-md border border-(--border-pixel) bg-(--bg) px-1.5 py-px text-[11px] text-(--cream)"
                       >
                         {item}
                       </span>
@@ -349,7 +349,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
   return (
     <div className="group relative my-4 overflow-hidden rounded-[8px] border border-(--border-pixel) bg-(--bg-deep)">
       <div className="flex h-8 items-center justify-between border-b border-(--border-pixel) bg-(--bg-card)/80 px-3">
-        <span className="font-mono text-[11px] font-medium text-(--muted)">{lang ?? "text"}</span>
+        <span className="text-[11px] font-medium text-(--muted)">{lang ?? "text"}</span>
         <Button
           variant="quiet"
           size="xs"
@@ -582,8 +582,23 @@ function buildComponents(opts: {
       const resolved = typeof srcSet === "string" ? resolveAssetUrl(srcSet, opts) : srcSet
       return <source {...props} srcSet={resolved} />
     },
-    img: ({ src, alt, width, height, ...props }) => {
+    img: ({ src, alt, width, height, style, ...props }) => {
       const resolvedSrc = typeof src === "string" ? resolveAssetUrl(src, opts) : undefined
+      const toLen = (v: string | number | undefined) => {
+        if (v === undefined || v === null || v === "") return undefined
+        if (typeof v === "number") return `${v}px`
+        return /^\d+(?:\.\d+)?$/.test(v.trim()) ? `${v.trim()}px` : v
+      }
+      const w = toLen(width)
+      const h = toLen(height)
+      const sizeStyle =
+        w || h
+          ? {
+              ...style,
+              ...(w ? { width: w } : { width: "auto" }),
+              ...(h ? { height: h } : { height: "auto" }),
+            }
+          : style
       return (
         <img
           {...props}
@@ -591,6 +606,7 @@ function buildComponents(opts: {
           alt={alt ?? ""}
           width={width}
           height={height}
+          style={sizeStyle}
           loading="lazy"
           className="cc-gh-img"
         />
@@ -668,7 +684,7 @@ function DefaultMarkdownPrompt() {
     return (
       <div className="mb-6 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--border-pixel))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--bg-card))] px-4 py-2.5 text-[13px] text-(--cream)">
         <AppIcon icon={CheckIcon} className="size-4 shrink-0 text-(--sev-ok)" />
-        <span>CodeCity is now your default app for Markdown files.</span>
+        <span>Agentcity is now your default app for Markdown files.</span>
       </div>
     )
   }
@@ -677,7 +693,7 @@ function DefaultMarkdownPrompt() {
     <div className="mb-6 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-[13px] text-(--md-prose)">
-          Open <span className="font-mono text-(--md-heading)">.md</span> files with CodeCity by default?
+          Open <span className="font-medium text-(--md-heading)">.md</span> files with Agentcity by default?
         </span>
         <div className="flex items-center gap-2">
           <Button size="xs" disabled={state === "saving"} onClick={() => void makeDefault()}>

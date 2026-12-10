@@ -52,7 +52,7 @@ const CodeCityFileCard = defineComponent({
           <div className="flex min-w-0 items-center gap-2">
             <FileIcon name={fileName} className="size-4 shrink-0" />
             <div className="min-w-0">
-              <div className="truncate font-mono text-[12px] font-medium text-(--cream)">
+              <div className="truncate text-[12px] font-medium text-(--cream)">
                 {props.path}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-(--muted)">
@@ -187,13 +187,13 @@ const CodeCitySecurityList = defineComponent({
               className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-(--bg-raised)/60"
             >
               <span
-                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase ${badgeClass(f.severity)}`}
+                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase ${badgeClass(f.severity)}`}
               >
                 {f.severity}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="text-[12.5px] font-medium text-(--fg-1)">{f.title}</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-(--fg-4)">
+                <div className="mt-0.5 truncate text-[11px] text-(--fg-4)">
                   {f.path}
                   {typeof f.line === "number" ? `:${f.line}` : ""}
                 </div>

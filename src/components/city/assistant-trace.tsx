@@ -71,7 +71,7 @@ export function AssistantTrace({
         <div className="flex items-center gap-2">
           <AppIcon icon={PulseIcon} className="size-3.5 text-primary" />
           <span className="text-[12.5px] font-semibold text-(--cream)">Trace</span>
-          <span className="font-mono text-[11px] text-(--muted)">
+          <span className="text-[11px] text-(--muted)">
             · {turns.length} {turns.length === 1 ? "turn" : "turns"}
           </span>
         </div>
@@ -114,14 +114,14 @@ export function AssistantTrace({
           return (
             <section key={turn.requestId} className="mb-2 rounded-lg border border-(--border-pixel) bg-(--bg) p-2">
               <header className="mb-1 flex items-center gap-1.5">
-                <span className="font-mono text-[11px] text-(--cream)">{start?.name ?? turn.requestId.slice(0, 8)}</span>
+                <span className="text-[11px] text-(--cream)">{start?.name ?? turn.requestId.slice(0, 8)}</span>
                 <Chip variant="caption" color={!end ? "yellow" : failed ? "rose" : "lime"}>
                   {!end ? "running" : failed ? "failed" : "ok"}
                 </Chip>
-                <span className="ml-auto font-mono text-[11px] text-(--muted)">{ms(end?.durMs)}</span>
+                <span className="ml-auto text-[11px] text-(--muted)">{ms(end?.durMs)}</span>
               </header>
               {start && (
-                <p className="mb-1.5 font-mono text-[10.5px] text-(--muted)">
+                <p className="mb-1.5 text-[10.5px] text-(--muted)">
                   system {kb(start.detail.systemChars)} · history{" "}
                   {num(start.detail.historyMessages) ?? 0}{" "}
                   {(num(start.detail.historyMessages) ?? 0) === 1 ? "msg" : "msgs"} /{" "}
@@ -135,7 +135,7 @@ export function AssistantTrace({
                     const slow = e.kind === "round" ? (e.durMs ?? 0) > SLOW_ROUND_MS : e.kind === "tool" && (e.durMs ?? 0) > SLOW_TOOL_MS
                     const usage = e.detail.usage as { prompt_tokens?: number; completion_tokens?: number } | null | undefined
                     return (
-                      <li key={e.seq} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-[11px] leading-5">
+                      <li key={e.seq} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-5">
                         <span className="w-[72px] shrink-0 truncate text-(--cream-dark)">{e.name}</span>
                         <span className={slow ? "w-12 shrink-0 text-right text-status-rose-text" : "w-12 shrink-0 text-right text-(--cream)"}>
                           {ms(e.durMs)}

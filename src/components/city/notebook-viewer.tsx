@@ -504,7 +504,7 @@ function RichDataOutput({
   const data = output.data ?? {}
   const execBadge =
     output.outputType === "execute_result" ? (
-      <span className="shrink-0 font-mono text-[10.5px] text-(--muted)">
+      <span className="shrink-0 text-[10.5px] text-(--muted)">
         Out [{output.executionCount ?? " "}]:
       </span>
     ) : null
@@ -764,11 +764,11 @@ const CodeCellView = memo(function CodeCellView({
     >
       <header className="flex h-8 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card)/60 px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="font-mono text-[11px] font-medium tabular-nums text-primary">
+          <span className="text-[11px] font-medium tabular-nums text-primary">
             In [{cell.executionCount ?? " "}]:
           </span>
-          <span className="font-mono text-[10.5px] text-(--muted)">{language}</span>
-          <span className="font-mono text-[10.5px] tabular-nums text-(--dim)">
+          <span className="text-[10.5px] text-(--muted)">{language}</span>
+          <span className="text-[10.5px] tabular-nums text-(--dim)">
             {lineCount} {lineCount === 1 ? "line" : "lines"}
           </span>
         </div>
@@ -909,7 +909,7 @@ export function NotebookViewer({
           <AppIcon icon={NotebookIcon} className="size-3.5" />
           <span>{kernelLabel}</span>
         </Chip>
-        <span className="hidden font-mono text-[11px] tabular-nums text-(--muted) lg:inline">
+        <span className="hidden text-[11px] tabular-nums text-(--muted) lg:inline">
           {parsed.cells.length} {parsed.cells.length === 1 ? "cell" : "cells"}
           {" · "}
           {parsed.codeCount} code
@@ -1052,7 +1052,7 @@ export function NotebookViewer({
                     className="scroll-mt-14 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-deep)/40"
                   >
                     <header className="flex h-7 items-center border-b border-(--border-pixel) bg-(--bg-card)/50 px-3">
-                      <span className="font-mono text-[10.5px] uppercase tracking-wider text-(--muted)">
+                      <span className="text-[10.5px] uppercase tracking-wider text-(--muted)">
                         Raw
                       </span>
                     </header>
