@@ -31,9 +31,9 @@
   --pink: #fb7185;
   --amber: #fbbf24;
 
-  /* Gradients: crimson ramp without colored dark glows */
-  --grad-brand: linear-gradient(120deg, #f87171 0%, #dc2626 100%);
-  --grad-button: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+  /* Gradients: unified Agentcity crimson ramp (#ef4444 -> #dc2626 -> #b91c1c) */
+  --grad-brand: linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%);
+  --grad-button: linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%);
   --grad-border: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.06));
   --grad-border-hot: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.08));
   --glow-lime: rgba(220, 38, 38, 0.14);
