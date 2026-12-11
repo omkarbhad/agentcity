@@ -4,11 +4,10 @@ import { useEffect, useMemo, memo } from "react"
 import { useFrame } from "@react-three/fiber"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
-import { getBuildingHeight, getBuildingWidth } from "@/lib/visualization/building-dimensions"
+import { getBuildingWidth, getRooftopY, ISLAND_PLAZA_Y } from "@/lib/visualization/building-dimensions"
 import { buildIslandFolderColorMap, getInternalFolderKey } from "@/lib/district-colors"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { useCityStore } from "./use-city-store"
-import { ISLAND_PLAZA_Y } from "./district-ground"
 import { THEME } from "@/lib/theme"
 
 interface SelectionMarkerProps {
@@ -29,10 +28,12 @@ export const SelectionMarker = memo(function SelectionMarker({ snapshot }: Selec
 
   const districtColor = useMemo(() => {
     if (!fileData) return THEME.cream
-    const folderColor = islandFolderColorMap.get(`${fileData.district}::${getInternalFolderKey(fileData)}`)
-    if (folderColor) return folderColor
+    if (terrainStyle !== "plain") {
+      const folderColor = islandFolderColorMap.get(`${fileData.district}::${getInternalFolderKey(fileData)}`)
+      if (folderColor) return folderColor
+    }
     return snapshot.districts.find((d) => d.name === fileData.district)?.color ?? THEME.cream
-  }, [fileData, islandFolderColorMap, snapshot.districts])
+  }, [fileData, terrainStyle, islandFolderColorMap, snapshot.districts])
 
   const beamMaterial = useMemo(
     () =>
@@ -155,9 +156,9 @@ export const SelectionMarker = memo(function SelectionMarker({ snapshot }: Selec
   if (!fileData) return null
 
   const buildingWidth = getBuildingWidth(fileData)
-  const buildingHeight = getBuildingHeight(fileData)
+  const rooftopY = getRooftopY(fileData, terrainStyle)
   const ringRadius = buildingWidth * 0.64 + 0.2
-  const beamHeight = Math.max(8, buildingHeight * 1.25 + 5.5)
+  const beamHeight = Math.max(8, rooftopY * 1.25 + 5.5)
   const poolSize = ringRadius * 3.1
   const markerY = terrainStyle !== "plain" ? ISLAND_PLAZA_Y + 0.025 : 0.08
 

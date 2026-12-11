@@ -1,6 +1,15 @@
 "use client"
 
-import { useRef, useEffect, useMemo, useState, useCallback, type ReactNode } from "react"
+import {
+  useRef,
+  useEffect,
+  useMemo,
+  useState,
+  useCallback,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -21,36 +30,31 @@ import {
   PanelLeftIcon,
   PaletteIcon,
   RobotIcon,
-  GlobeIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import type { SecurityScanResult } from "@/lib/tauri"
-import { startSecurityScan, isTauri } from "@/lib/tauri"
+import { checkProjectStatus, startSecurityScan, isTauri } from "@/lib/tauri"
 import { fetchProjects } from "@/lib/projects"
 import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
+import { StatusDot } from "@/components/base/badges/status-dot"
 import { Kbd } from "@/components/base/kbd/kbd"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
-import {
-  ISLAND_LAYOUTS,
-  TERRAIN_STYLES,
-  useSettings,
-  type IslandLayout,
-  type TerrainStyle,
-} from "@/lib/settings"
+import { useAgentActivity } from "./use-agent-activity"
 import { useEditorStore } from "./use-editor-store"
+import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
 import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
-import { SettingsPanel, type SettingsTab } from "./settings-panel"
+import { SETTINGS_TABS, SettingsPanel, type SettingsTab } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
@@ -67,7 +71,7 @@ const AssistantPanel = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full items-center justify-center bg-(--bg)">
+      <div className="flex h-full items-center justify-center bg-background-primary-default">
         <Loader size="sm" text="Loading Assistant…" />
       </div>
     ),
@@ -80,64 +84,124 @@ function ResizeHandle({
   side,
   width,
   onWidthChange,
+  label,
 }: {
   side: "left" | "right"
   width: number
   onWidthChange: (width: number) => void
+  label?: string
 }) {
-  const handleRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(width)
   widthRef.current = width
+  const dragRef = useRef<{
+    pointerId: number
+    startX: number
+    startWidth: number
+    rafId: number
+    pendingClientX: number
+  } | null>(null)
+  const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
-    const el = handleRef.current
-    if (!el) return
-
-    let startX = 0
-    let startWidth = 0
-    let dragging = false
-
-    function endDrag() {
-      dragging = false
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      window.removeEventListener("mousemove", onMouseMove)
-      window.removeEventListener("mouseup", endDrag)
-    }
-
-    function onMouseDown(e: MouseEvent) {
-      e.preventDefault()
-      startX = e.clientX
-      startWidth = widthRef.current
-      dragging = true
-      document.body.style.cursor = "col-resize"
-      document.body.style.userSelect = "none"
-      window.addEventListener("mousemove", onMouseMove)
-      window.addEventListener("mouseup", endDrag)
-    }
-
-    function onMouseMove(e: MouseEvent) {
-      if (!dragging) return
-      const delta = e.clientX - startX
-      onWidthChange(clampPanel(startWidth + (side === "left" ? delta : -delta)))
-    }
-
-    el.addEventListener("mousedown", onMouseDown)
     return () => {
-      el.removeEventListener("mousedown", onMouseDown)
-      if (dragging) endDrag()
+      const drag = dragRef.current
+      if (drag) {
+        if (drag.rafId) cancelAnimationFrame(drag.rafId)
+        dragRef.current = null
+        document.body.style.cursor = ""
+        document.body.style.userSelect = ""
+      }
     }
-  }, [side, onWidthChange])
+  }, [])
+
+  const endDrag = useCallback((el?: HTMLDivElement | null, pointerId?: number) => {
+    const drag = dragRef.current
+    if (!drag || (pointerId !== undefined && drag.pointerId !== pointerId)) return
+    if (drag.rafId) cancelAnimationFrame(drag.rafId)
+    dragRef.current = null
+    setDragging(false)
+    document.body.style.cursor = ""
+    document.body.style.userSelect = ""
+    if (el && pointerId !== undefined && el.hasPointerCapture(pointerId)) {
+      try {
+        el.releasePointerCapture(pointerId)
+      } catch {
+        // Ignore if capture was already released.
+      }
+    }
+  }, [])
+
+  const handlePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth: widthRef.current,
+      rafId: 0,
+      pendingClientX: e.clientX,
+    }
+    setDragging(true)
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+  }, [])
+
+  const handlePointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current
+      if (!drag || drag.pointerId !== e.pointerId) return
+      drag.pendingClientX = e.clientX
+      if (drag.rafId) return
+      drag.rafId = requestAnimationFrame(() => {
+        const active = dragRef.current
+        if (!active) return
+        active.rafId = 0
+        const delta = active.pendingClientX - active.startX
+        onWidthChange(active.startWidth + (side === "left" ? delta : -delta))
+      })
+    },
+    [side, onWidthChange]
+  )
+
+  const handleKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+      e.preventDefault()
+      const step = e.key === "ArrowRight" ? 16 : -16
+      onWidthChange(widthRef.current + (side === "left" ? step : -step))
+    },
+    [side, onWidthChange]
+  )
 
   return (
     <div
-      ref={handleRef}
       role="separator"
+      tabIndex={0}
       aria-orientation="vertical"
-      aria-label={side === "left" ? "Resize explorer" : "Resize details panel"}
-      className="group relative z-20 hidden w-2 shrink-0 cursor-col-resize items-center justify-center md:flex"
+      aria-valuenow={Math.round(width)}
+      aria-label={label ?? (side === "left" ? "Resize explorer" : "Resize details panel")}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => endDrag(e.currentTarget, e.pointerId)}
+      onPointerCancel={(e) => endDrag(e.currentTarget, e.pointerId)}
+      onLostPointerCapture={(e) => endDrag(e.currentTarget, e.pointerId)}
+      onKeyDown={handleKeyDown}
+      className="group relative z-20 hidden w-2 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none md:flex"
     >
-      <span className="h-10 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-(--border-light) group-active:bg-primary" />
+      <span
+        aria-hidden="true"
+        className={cx(
+          "pointer-events-none flex h-[25px] w-[15px] items-center justify-center gap-[2px] rounded-full border border-border-button-default bg-background-primary-default shadow-xs transition-opacity duration-150",
+          dragging
+            ? "border-primary/60 opacity-100"
+            : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+        )}
+      >
+        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
+        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
+        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
+      </span>
     </div>
   )
 }
@@ -203,7 +267,7 @@ function SecondaryPanel({
 
   return (
     <>
-      <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} />
+      <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} label="Resize details panel" />
       <aside
         style={{ width }}
         className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex"
@@ -275,99 +339,6 @@ function ToolbarMenu<K extends string>({
   )
 }
 
-function TerrainToolbarMenu() {
-  const terrainStyle = useSettings((s) => s.terrainStyle)
-  const setTerrainStyle = useSettings((s) => s.setTerrainStyle)
-  const islandLayout = useSettings((s) => s.islandLayout)
-  const setIslandLayout = useSettings((s) => s.setIslandLayout)
-  const showTrees = useSettings((s) => s.showTrees)
-  const setShowTrees = useSettings((s) => s.setShowTrees)
-  const current = TERRAIN_STYLES.find((t) => t.key === terrainStyle) ?? TERRAIN_STYLES[0]
-  const buttonLabel =
-    terrainStyle !== "plain" && islandLayout === "archipelago"
-      ? `${current.label} · Islands`
-      : current.label
-
-  return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <Button
-          variant="quiet"
-          size="xs"
-          leadingIcon={GlobeIcon}
-          trailingIcon={ChevronDownIcon}
-          aria-label={`Terrain: ${buttonLabel}`}
-          title="City terrain & island layout"
-          className="h-7 rounded-lg px-2 data-[state=open]:bg-(--bg-on) data-[state=open]:text-(--cream)"
-        >
-          <span className="hidden @[520px]:inline">{buttonLabel}</span>
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="center" sideOffset={8} className={menuContent}>
-          <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">
-            City terrain
-          </DropdownMenu.Label>
-          <DropdownMenu.RadioGroup value={terrainStyle} onValueChange={(v) => setTerrainStyle(v as TerrainStyle)}>
-            {TERRAIN_STYLES.map((t) => (
-              <DropdownMenu.RadioItem key={t.key} value={t.key} className={menuItem}>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13px] font-medium text-(--cream)">{t.label}</span>
-                  <span className="truncate text-[11.5px] text-(--muted)">{t.hint}</span>
-                </span>
-                <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
-                  <DropdownMenu.ItemIndicator>
-                    <AppIcon icon={CheckIcon} className="size-3.5" />
-                  </DropdownMenu.ItemIndicator>
-                </span>
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
-          {terrainStyle !== "plain" && (
-            <>
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-light)" />
-              <DropdownMenu.Label className="px-2 pb-1 pt-1 text-[11px] font-medium text-(--muted)">
-                Island layout
-              </DropdownMenu.Label>
-              <DropdownMenu.RadioGroup value={islandLayout} onValueChange={(v) => setIslandLayout(v as IslandLayout)}>
-                {ISLAND_LAYOUTS.map((l) => (
-                  <DropdownMenu.RadioItem key={l.key} value={l.key} className={menuItem}>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-[13px] font-medium text-(--cream)">{l.label}</span>
-                      <span className="truncate text-[11.5px] text-(--muted)">{l.hint}</span>
-                    </span>
-                    <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
-                      <DropdownMenu.ItemIndicator>
-                        <AppIcon icon={CheckIcon} className="size-3.5" />
-                      </DropdownMenu.ItemIndicator>
-                    </span>
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-light)" />
-              <DropdownMenu.CheckboxItem
-                checked={showTrees}
-                onCheckedChange={(checked) => setShowTrees(checked === true)}
-                className={menuItem}
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13px] font-medium text-(--cream)">Trees &amp; parks</span>
-                  <span className="truncate text-[11.5px] text-(--muted)">Pocket parks, street trees &amp; coastal pines</span>
-                </span>
-                <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
-                  <DropdownMenu.ItemIndicator>
-                    <AppIcon icon={CheckIcon} className="size-3.5" />
-                  </DropdownMenu.ItemIndicator>
-                </span>
-              </DropdownMenu.CheckboxItem>
-            </>
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
-  )
-}
-
 function CanvasToolbar() {
   const visualizationMode = useCityStore((s) => s.visualizationMode)
   const setMode = useCityStore((s) => s.setMode)
@@ -375,7 +346,6 @@ function CanvasToolbar() {
   const setLayoutMode = useCityStore((s) => s.setLayoutMode)
   const viewDimension = useCityStore((s) => s.viewDimension)
   const setViewDimension = useCityStore((s) => s.setViewDimension)
-  const flat = { background: "transparent", padding: 0 }
 
   // Concentric curved floating pill toolbar with BoardUI sliding SegmentedControl.
   return (
@@ -400,7 +370,6 @@ function CanvasToolbar() {
         <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
         <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
         <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
-        {viewDimension === "3d" && <TerrainToolbarMenu />}
       </div>
     </div>
   )
@@ -437,8 +406,9 @@ export function ProjectShell({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance")
   useEffect(() => {
     const onOpenSettings = (event: Event) => {
-      const tab = (event as CustomEvent<SettingsTab | undefined>).detail
-      setSettingsTab(tab === "appearance" || tab === "explorer" || tab === "ai" ? tab : "appearance")
+      const tab = (event as CustomEvent<string | undefined>).detail
+      const isValid = typeof tab === "string" && (SETTINGS_TABS as readonly string[]).includes(tab)
+      setSettingsTab(isValid ? (tab as SettingsTab) : "appearance")
       setSettingsOpen(true)
     }
     window.addEventListener("codecity:open-settings", onOpenSettings)
@@ -450,6 +420,10 @@ export function ProjectShell({
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantExpanded, setAssistantExpanded] = useState(false)
   const [assistantWidth, setAssistantWidth] = useState(420)
+  const [agentsOpen, setAgentsOpen] = useState(false)
+  const agentMode = useCityStore((s) => s.agentMode)
+  const { sessions: agentSessions } = useAgentActivity()
+  const hasActiveAgent = agentSessions.some((s) => s.active)
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
   const openTabs = useEditorStore((s) => s.tabs)
@@ -474,6 +448,14 @@ export function ProjectShell({
   const stopPollRef = useRef<(() => void) | null>(null)
 
   const isDesktop = isTauri()
+  const { data: projectStatus } = useQuery({
+    queryKey: ["project-status", projectId],
+    queryFn: () => checkProjectStatus(projectId!),
+    enabled: isDesktop && Boolean(projectId),
+    staleTime: 30_000,
+  })
+  const activeBranch = projectStatus?.branch || undefined
+
   const canScan = isDesktop && !!projectId && !!projectRoot
 
   const runSecurityScan = useCallback(async () => {
@@ -501,9 +483,21 @@ export function ProjectShell({
       return
     }
     setAssistantOpen(false)
+    setAgentsOpen(false)
     setSecurityOpen(true)
     void runSecurityScan()
   }, [securityOpen, runSecurityScan])
+
+  const handleAgentsClick = useCallback(() => {
+    setAgentsOpen((v) => {
+      const next = !v
+      if (next) {
+        setAssistantOpen(false)
+        setSecurityOpen(false)
+      }
+      return next
+    })
+  }, [])
 
   const handleSecurityClose = useCallback(() => {
     setSecurityOpen(false)
@@ -555,7 +549,18 @@ export function ProjectShell({
         if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
         if (key === ",") { e.preventDefault(); setSettingsOpen((v) => !v); return }
-        if (key === "j") { e.preventDefault(); setAssistantOpen((v) => !v); return }
+        if (key === "j") {
+          e.preventDefault()
+          setAssistantOpen((v) => {
+            const next = !v
+            if (next) {
+              setSecurityOpen(false)
+              setAgentsOpen(false)
+            }
+            return next
+          })
+          return
+        }
       }
       if (isTypingTarget(e)) return
       if (e.key === "/") {
@@ -579,7 +584,7 @@ export function ProjectShell({
 
   const showSecurityPanel = securityOpen && canScan
   const showDockedAssistant = assistantOpen && !assistantExpanded
-  const rightOpen = showDockedAssistant || showSecurityPanel || Boolean(selectedFile)
+  const rightOpen = showDockedAssistant || agentsOpen || showSecurityPanel || Boolean(selectedFile)
 
   const clampAssistant = useCallback(
     (w: number) => {
@@ -737,7 +742,10 @@ export function ProjectShell({
             onClick={() => {
               setAssistantOpen((v) => {
                 const next = !v
-                if (next) setSecurityOpen(false)
+                if (next) {
+                  setSecurityOpen(false)
+                  setAgentsOpen(false)
+                }
                 return next
               })
             }}
@@ -746,11 +754,29 @@ export function ProjectShell({
             aria-label="Cody Assistant"
             className={cx(
               "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
-              assistantOpen && "bg-primary/12 text-(--cream) hover:bg-primary/16"
+              assistantOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
             )}
           >
             <AssistantMascot className="size-3.5 rounded-[4px]" />
             <span className="hidden sm:inline">Cody</span>
+          </Button>
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={handleAgentsClick}
+            aria-pressed={agentsOpen}
+            title="Agents · Live activity & trails"
+            aria-label="Agents"
+            className={cx(
+              "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
+              agentsOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
+            )}
+          >
+            <AppIcon icon={RobotIcon} active={agentsOpen} className="size-3.5" />
+            <span className="hidden sm:inline">Agents</span>
+            {agentMode && (
+              <StatusDot color={hasActiveAgent ? "green" : "yellow"} halo={false} />
+            )}
           </Button>
           {canScan && (
             <Button
@@ -807,7 +833,7 @@ export function ProjectShell({
                 </Button>
               </div>
             </div>
-            <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} />
+            <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} label="Resize explorer" />
           </>
         )}
 
@@ -819,10 +845,11 @@ export function ProjectShell({
             <CityTooltip snapshot={snapshot} />
             <EditorPane projectName={projectName} />
             {assistantOpen && assistantExpanded && (
-              <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
+              <div className="absolute inset-0 z-30 flex flex-col bg-background-primary-default">
                 <AssistantPanel
                   projectId={projectId}
                   projectName={projectName}
+                  branch={activeBranch}
                   filePaths={snapshot.files.map((f) => f.path)}
                   expanded
                   onToggleExpand={() => setAssistantExpanded(false)}
@@ -837,14 +864,15 @@ export function ProjectShell({
           </div>
         </section>
 
-        {/* Right-hand sculpted panel: Assistant (docked), Security, or File Details */}
+        {/* Right-hand sculpted panel: Assistant (docked) > Agents > Security > File Details */}
         {showDockedAssistant ? (
           <>
-            <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} />
-            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+            <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize Cody panel" />
+            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-separator-border bg-background-primary-default md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
+                branch={activeBranch}
                 filePaths={snapshot.files.map((f) => f.path)}
                 expanded={false}
                 onToggleExpand={() => setAssistantExpanded(true)}
@@ -853,11 +881,16 @@ export function ProjectShell({
               />
             </div>
           </>
-        ) : !showSecurityPanel ? (
-          <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />
-        ) : (
+        ) : agentsOpen ? (
           <>
-            <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} />
+            <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} label="Resize agents panel" />
+            <aside style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+              <AgentsPanel snapshot={snapshot} onClose={() => setAgentsOpen(false)} />
+            </aside>
+          </>
+        ) : showSecurityPanel ? (
+          <>
+            <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} label="Resize details panel" />
             <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <SecuritySidebar
                 result={securityResult}
@@ -868,6 +901,8 @@ export function ProjectShell({
               />
             </div>
           </>
+        ) : (
+          <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />
         )}
       </div>
 

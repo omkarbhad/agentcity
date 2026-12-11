@@ -5,8 +5,8 @@ import { useFrame, useThree } from "@react-three/fiber"
 import { Matrix4, Vector3 } from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
-import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
-import { useResolvedTheme } from "@/lib/settings"
+import { getRooftopY } from "@/lib/visualization/building-dimensions"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { FileIcon } from "./file-icons"
@@ -77,6 +77,34 @@ export interface LabelProjectionFrame {
   files: ProjectedFileLabel[]
 }
 
+export interface LabelProjectionChannel {
+  emit: (frame: LabelProjectionFrame) => void
+  subscribe: (listener: (frame: LabelProjectionFrame) => void) => () => void
+  getLatest: () => LabelProjectionFrame
+}
+
+export function createLabelChannel(): LabelProjectionChannel {
+  let latest: LabelProjectionFrame = { districts: [], files: [] }
+  const listeners = new Set<(frame: LabelProjectionFrame) => void>()
+  return {
+    emit(frame) {
+      latest = frame
+      for (const listener of listeners) {
+        listener(frame)
+      }
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    getLatest() {
+      return latest
+    },
+  }
+}
+
 interface DistrictAnchor {
   key: string
   display: string
@@ -96,20 +124,32 @@ interface DistrictAnchor {
  */
 export function BuildingLabelsProjector({
   snapshot,
-  onUpdate,
+  channel,
 }: {
   snapshot: CitySnapshot
   cityBounds?: CityBounds
-  onUpdate: (frame: LabelProjectionFrame) => void
+  channel: LabelProjectionChannel
 }) {
-  const hoveredIndex = useCityStore((s) => s.hoveredIndex)
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const isPlain = terrainStyle === "plain"
   const selectedIndex = useCityStore((s) => s.selectedIndex)
   const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const searchQuery = useCityStore((s) => s.searchQuery)
-  const { camera, size } = useThree()
+  const { camera, size, invalidate } = useThree()
   const scratch = useMemo(() => new Vector3(), [])
+
+  // Subscribe to hoveredIndex imperatively so hover changes don't re-render this component
+  useEffect(() => {
+    let prevHovered = useCityStore.getState().hoveredIndex
+    return useCityStore.subscribe((state) => {
+      if (state.hoveredIndex !== prevHovered) {
+        prevHovered = state.hoveredIndex
+        invalidate()
+      }
+    })
+  }, [invalidate])
 
   const last = useRef({
     view: new Matrix4(),
@@ -120,12 +160,34 @@ export function BuildingLabelsProjector({
     selectedIndex: null as number | null,
     hoveredIndex: null as number | null,
     snapshotRef: null as CitySnapshot | null,
+    isPlain: false,
     shown: true,
   })
+  const baseFrameRef = useRef<LabelProjectionFrame>({ districts: [], files: [] })
+  const lastEmitAt = useRef(0)
 
   const fileNames = useMemo(() => snapshot.files.map((f) => f.path.split("/").pop() ?? f.path), [snapshot.files])
   const labels = useMemo(() => fileNames.map(shorten), [fileNames])
-  const heights = useMemo(() => snapshot.files.map((f) => getBuildingHeight(f)), [snapshot.files])
+  const heights = useMemo(
+    () => snapshot.files.map((f) => getRooftopY(f, terrainStyle)),
+    [snapshot.files, terrainStyle],
+  )
+  const fileWeights = useMemo(
+    () =>
+      snapshot.files.map((f, i) => {
+        const name = fileNames[i]
+        const hubFactor = 1 + Math.min(3.5, (f.inDegree ?? 0) * 0.04 + (f.functions?.length ?? 0) * 0.03)
+        const kindWeight = UUID_FILE_RE.test(name)
+          ? 0.08
+          : DATA_FILE_RE.test(name)
+            ? 0.28
+            : CODE_FILE_RE.test(name)
+              ? 1.45
+              : 0.9
+        return hubFactor * kindWeight
+      }),
+    [snapshot.files, fileNames],
+  )
 
   const districtAnchors = useMemo<DistrictAnchor[]>(() => {
     const valid = snapshot.districts.filter((d) => d.bounds.width >= 3 && d.bounds.depth >= 3)
@@ -204,38 +266,85 @@ export function BuildingLabelsProjector({
   }, [snapshot.files, hiddenPaths, hiddenExtensions, searchQuery])
 
   useEffect(() => {
-    return () => onUpdate({ districts: [], files: [] })
-  }, [onUpdate])
+    return () => channel.emit({ districts: [], files: [] })
+  }, [channel])
 
   useFrame(() => {
     const prev = last.current
+    const hoveredIndex = useCityStore.getState().hoveredIndex
     if (!showBuildingLabels) {
       if (prev.shown) {
         prev.shown = false
-        onUpdate({ districts: [], files: [] })
+        prev.hoveredIndex = hoveredIndex
+        baseFrameRef.current = { districts: [], files: [] }
+        channel.emit({ districts: [], files: [] })
       }
       return
     }
 
-    if (
-      prev.shown &&
-      prev.snapshotRef === snapshot &&
-      prev.visible === visible &&
-      prev.selectedIndex === selectedIndex &&
-      prev.hoveredIndex === hoveredIndex &&
-      prev.width === size.width &&
-      prev.height === size.height &&
-      prev.view.equals(camera.matrixWorld) &&
-      prev.projection.equals(camera.projectionMatrix)
-    ) {
+    const layoutChanged =
+      !prev.shown ||
+      prev.snapshotRef !== snapshot ||
+      prev.visible !== visible ||
+      prev.selectedIndex !== selectedIndex ||
+      prev.isPlain !== isPlain ||
+      prev.width !== size.width ||
+      prev.height !== size.height
+
+    const hoverChanged = prev.hoveredIndex !== hoveredIndex
+
+    const cameraMoved =
+      !prev.view.equals(camera.matrixWorld) || !prev.projection.equals(camera.projectionMatrix)
+
+    if (!layoutChanged && !hoverChanged && !cameraMoved) {
       return
     }
+
+    // Fast O(1) path: only hoveredIndex changed while camera & layout stayed identical
+    if (!layoutChanged && !cameraMoved && hoverChanged) {
+      prev.hoveredIndex = hoveredIndex
+      const base = baseFrameRef.current
+      let hasHovered = false
+      const nextFiles: ProjectedFileLabel[] = base.files.map((fl) => {
+        const isHov = fl.index === hoveredIndex
+        if (isHov) hasHovered = true
+        return fl.hovered === isHov ? fl : { ...fl, hovered: isHov }
+      })
+
+      if (hoveredIndex !== null && !hasHovered && visible[hoveredIndex] && snapshot.files[hoveredIndex]) {
+        const f = snapshot.files[hoveredIndex]
+        const top = heights[hoveredIndex] + 0.4
+        scratch.set(f.position.x, top, f.position.z).project(camera)
+        if (scratch.z <= 1 && scratch.x >= -1.05 && scratch.x <= 1.05 && scratch.y >= -1.05 && scratch.y <= 1.1) {
+          nextFiles.push({
+            index: hoveredIndex,
+            fileName: fileNames[hoveredIndex],
+            label: labels[hoveredIndex],
+            path: f.path,
+            selected: hoveredIndex === selectedIndex,
+            hovered: true,
+            sx: (scratch.x * 0.5 + 0.5) * size.width,
+            sy: (-scratch.y * 0.5 + 0.5) * size.height,
+          })
+        }
+      }
+
+      channel.emit({ districts: base.districts, files: nextFiles })
+      return
+    }
+
+    const now = performance.now()
+    if (!layoutChanged && now - lastEmitAt.current < 40) {
+      return
+    }
+    lastEmitAt.current = now
 
     prev.shown = true
     prev.snapshotRef = snapshot
     prev.visible = visible
     prev.selectedIndex = selectedIndex
     prev.hoveredIndex = hoveredIndex
+    prev.isPlain = isPlain
     prev.width = size.width
     prev.height = size.height
     prev.view.copy(camera.matrixWorld)
@@ -245,7 +354,8 @@ export function BuildingLabelsProjector({
     const outDistricts: ProjectedDistrictBadge[] = []
 
     // 1. Place all on-screen district waterfront badges first so file labels avoid them
-    for (const db of districtAnchors) {
+    if (!isPlain)
+      for (const db of districtAnchors) {
       scratch.set(db.x, db.y, db.z).project(camera)
       if (scratch.z > 1 || scratch.x < -0.98 || scratch.x > 0.98 || scratch.y < -0.98 || scratch.y > 0.98) continue
       const sx = (scratch.x * 0.5 + 0.5) * size.width
@@ -273,7 +383,6 @@ export function BuildingLabelsProjector({
     for (let i = 0; i < snapshot.files.length; i++) {
       if (!visible[i]) continue
       const f = snapshot.files[i]
-      const name = fileNames[i]
       const top = heights[i] + 0.4
       scratch.set(f.position.x, top, f.position.z).project(camera)
       if (scratch.z > 1 || scratch.x < -1.05 || scratch.x > 1.05 || scratch.y < -1.05 || scratch.y > 1.1) continue
@@ -281,18 +390,10 @@ export function BuildingLabelsProjector({
       const dy = top - cam.y
       const dz = f.position.z - cam.z
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1
-      const hubFactor = 1 + Math.min(3.5, (f.inDegree ?? 0) * 0.04 + (f.functions?.length ?? 0) * 0.03)
-      const kindWeight = UUID_FILE_RE.test(name)
-        ? 0.08
-        : DATA_FILE_RE.test(name)
-          ? 0.28
-          : CODE_FILE_RE.test(name)
-            ? 1.45
-            : 0.9
       scored.push({
         index: i,
         district: f.district,
-        score: ((heights[i] + 1) * hubFactor * kindWeight) / dist,
+        score: ((heights[i] + 1) * fileWeights[i]) / dist,
         x: (scratch.x * 0.5 + 0.5) * size.width,
         y: (-scratch.y * 0.5 + 0.5) * size.height,
       })
@@ -321,7 +422,7 @@ export function BuildingLabelsProjector({
       return true
     }
 
-    for (const pin of [selectedIndex, hoveredIndex]) {
+    for (const pin of [selectedIndex]) {
       const s = pin === null ? undefined : scored.find((c) => c.index === pin)
       if (s && !claimedIndices.has(s.index)) claim(s, true)
     }
@@ -336,7 +437,30 @@ export function BuildingLabelsProjector({
       if (!claimedIndices.has(s.index)) claim(s, false)
     }
 
-    onUpdate({ districts: outDistricts, files: outFiles })
+    baseFrameRef.current = { districts: outDistricts, files: outFiles }
+
+    if (hoveredIndex !== null && !claimedIndices.has(hoveredIndex)) {
+      const s = scored.find((c) => c.index === hoveredIndex)
+      if (s) {
+        const withHovered = [
+          ...outFiles,
+          {
+            index: s.index,
+            fileName: fileNames[s.index],
+            label: labels[s.index],
+            path: snapshot.files[s.index].path,
+            selected: s.index === selectedIndex,
+            hovered: true,
+            sx: s.x,
+            sy: s.y,
+          },
+        ]
+        channel.emit({ districts: outDistricts, files: withHovered })
+        return
+      }
+    }
+
+    channel.emit(baseFrameRef.current)
   })
 
   return null
@@ -346,7 +470,12 @@ export function BuildingLabelsProjector({
  * Pure React 2D overlay sitting above the WebGL canvas. Renders projected district
  * waterfront badges and code landmark file tags with zero nested React roots.
  */
-export function CityLabelsOverlay({ frame }: { frame: LabelProjectionFrame }) {
+export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel }) {
+  const [frame, setFrame] = useState<LabelProjectionFrame>(() => channel.getLatest())
+  useEffect(() => {
+    setFrame(channel.getLatest())
+    return channel.subscribe(setFrame)
+  }, [channel])
   const isLight = useResolvedTheme() === "light"
 
   return (

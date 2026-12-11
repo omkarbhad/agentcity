@@ -14,6 +14,16 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { cx } from "@/utils/cx"
+import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
+import {
+  buildActiveAgentNodes,
+  buildAgentHops,
+  buildAgentTrailKey,
+  DEFAULT_MAX_AGENT_HOPS,
+  groupTrailHops,
+  type ActiveAgentNode,
+  type TrailSegment,
+} from "@/lib/visualization/agent-2d-trails"
 
 // Communities use the city's district palette, so a cluster reads the same
 // colour family here as in the 3D and 2D views. Stable per-rank assignment.
@@ -81,6 +91,38 @@ const MAX_NETWORK_EDGES = 3600
 /** Hard wall-clock cap on physics stabilization so the UI can never stall forever. */
 const STABILIZE_TIMEOUT_MS = 5000
 
+interface NetworkAgentOverlay {
+  enabled: boolean
+  segments: TrailSegment[]
+  activeNodes: ActiveAgentNode[]
+  nodeIds: string[]
+}
+
+const EMPTY_AGENT_OVERLAY: NetworkAgentOverlay = {
+  enabled: false,
+  segments: [],
+  activeNodes: [],
+  nodeIds: [],
+}
+
+function drawRoundedPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + radius, y)
+  ctx.arcTo(x + w, y, x + w, y + h, radius)
+  ctx.arcTo(x + w, y + h, x, y + h, radius)
+  ctx.arcTo(x, y + h, x, y, radius)
+  ctx.arcTo(x, y, x + w, y, radius)
+  ctx.closePath()
+}
+
 export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) {
   // Colours for the current scheme; the accent marks selection and traces.
   const palette = usePalette()
@@ -130,6 +172,13 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
+  const agentMode = useCityStore((s) => s.agentMode)
+  const showAgentTrails = useCityStore((s) => s.showAgentTrails)
+  const agentTrailIncludeReads = useCityStore((s) => s.agentTrailIncludeReads)
+  const selectedAgentSessionId = useCityStore((s) => s.selectedAgentSessionId)
+  const hiddenAgentIds = useCityStore((s) => s.hiddenAgentIds)
+  const agentTrailCursor = useCityStore((s) => s.agentTrailCursor)
+  const { sessions, profiles } = useAgentActivity()
 
   const selectFileRef = useRef(selectFile)
   const openCodeViewerRef = useRef(openCodeViewer)
@@ -394,6 +443,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
 
     landmarks.sort((a, b) => b.size - a.size)
     const landmarkFileCount = new Set(nodes.map((n) => nodeFileOf.get(n.id) ?? n.id)).size
+    const nodeSizeById = new Map(nodes.map((n) => [n.id, n.size]))
 
     return {
       nodes,
@@ -407,8 +457,121 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       hubs,
       outAdj,
       nodeIdToPath,
+      visibleIds,
+      nodeSizeById,
     }
   }, [snapshot, hiddenPaths, hiddenExtensions])
+
+  const agentTrailActive = agentMode && showAgentTrails
+  const trailKey = agentTrailActive
+    ? buildAgentTrailKey(sessions, {
+        selectedSessionId: selectedAgentSessionId,
+        hiddenAgentIds,
+        includeReads: agentTrailIncludeReads,
+        cursor: agentTrailCursor,
+        maxHops: DEFAULT_MAX_AGENT_HOPS,
+      })
+    : ""
+  const activeAgentsKey = agentTrailActive
+    ? sessions
+        .filter((s) => s.active && s.currentFile && !hiddenAgentIds.has(s.agent))
+        .map((s) => `${s.id}:${s.agent}:${s.parentSessionId ?? ""}:${s.currentFile}`)
+        .sort()
+        .join(";") + `|sel=${selectedAgentSessionId ?? ""}`
+    : ""
+  const profilesKey = agentTrailActive
+    ? profiles.map((p) => `${p.id}:${p.name}:${p.color}`).join("|")
+    : ""
+
+  const latestAgentInputsRef = useRef({
+    sessions,
+    profiles,
+    selectedAgentSessionId,
+    hiddenAgentIds,
+    agentTrailIncludeReads,
+    agentTrailCursor,
+  })
+  latestAgentInputsRef.current = {
+    sessions,
+    profiles,
+    selectedAgentSessionId,
+    hiddenAgentIds,
+    agentTrailIncludeReads,
+    agentTrailCursor,
+  }
+
+  const agentOverlay = useMemo<NetworkAgentOverlay>(() => {
+    if (!agentTrailActive) return EMPTY_AGENT_OVERLAY
+    const {
+      sessions: curSessions,
+      profiles: curProfiles,
+      selectedAgentSessionId: curSelected,
+      hiddenAgentIds: curHidden,
+      agentTrailIncludeReads: curReads,
+      agentTrailCursor: curCursor,
+    } = latestAgentInputsRef.current
+
+    const colorForAgent = (agentId: string) => resolveAgentMeta(agentId, curProfiles).color
+    const nameForAgent = (agentId: string) => resolveAgentMeta(agentId, curProfiles).name
+
+    const { hops } = buildAgentHops(curSessions, {
+      selectedSessionId: curSelected,
+      hiddenAgentIds: curHidden,
+      includeReads: curReads,
+      cursor: curCursor,
+      maxHops: DEFAULT_MAX_AGENT_HOPS,
+    })
+
+    const segments = groupTrailHops(hops, dataset.visibleIds, colorForAgent)
+    const activeNodes = buildActiveAgentNodes(
+      curSessions,
+      dataset.visibleIds,
+      curHidden,
+      colorForAgent,
+      nameForAgent,
+      curSelected,
+    )
+
+    if (segments.length === 0 && activeNodes.length === 0) {
+      return { enabled: true, segments: [], activeNodes: [], nodeIds: [] }
+    }
+
+    const idSet = new Set<string>()
+    for (const seg of segments) {
+      idSet.add(seg.fromPath)
+      idSet.add(seg.toPath)
+    }
+    for (const node of activeNodes) {
+      idSet.add(node.path)
+    }
+
+    return {
+      enabled: true,
+      segments,
+      activeNodes,
+      nodeIds: [...idSet],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentTrailActive, trailKey, activeAgentsKey, profilesKey, dataset.visibleIds])
+
+  const agentOverlayRef = useRef<NetworkAgentOverlay>(agentOverlay)
+  agentOverlayRef.current = agentOverlay
+
+  // Redraw canvas immediately when agent trail overlay toggles or updates
+  useEffect(() => {
+    networkRef.current?.redraw()
+  }, [agentOverlay])
+
+  // Subtle pulsing ring animation only when agent trails are active and an agent is live
+  useEffect(() => {
+    if (phase !== "ready" || !agentOverlay.enabled || agentOverlay.activeNodes.length === 0) {
+      return
+    }
+    const timer = setInterval(() => {
+      networkRef.current?.redraw()
+    }, 50)
+    return () => clearInterval(timer)
+  }, [phase, agentOverlay.enabled, agentOverlay.activeNodes.length])
 
   const pathIndex = useMemo(() => {
     const m = new Map<string, number>()
@@ -552,33 +715,189 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
 
     // Name tags for the landmark files, at a constant size on screen. Once the
     // view is zoomed in far enough for the built-in labels to read, those take over.
+    // Also draws the chronological agent trail overlay when Agent Mode & trails are on.
     network.on("afterDrawing", (ctx: CanvasRenderingContext2D) => {
       const palette = paletteRef.current
       const scale = network.getScale()
-      if (scale > 0.85 || dataset.landmarks.length === 0) return
-      const positions = network.getPositions(dataset.landmarks.map((l) => l.id))
-      ctx.save()
-      ctx.font = `600 ${12 / scale}px ${UI_FONT}`
-      ctx.textAlign = "center"
-      ctx.textBaseline = "top"
-      ctx.lineJoin = "round"
-      ctx.lineWidth = 3.5 / scale
-      ctx.strokeStyle = palette.bgDeep
-      ctx.fillStyle = palette.cream
-      // Biggest hubs first; a tag that would cover one already drawn is left out
-      const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
-      const lineHeight = 15 / scale
-      for (const landmark of dataset.landmarks) {
-        const at = positions[landmark.id]
-        if (!at) continue
-        const half = ctx.measureText(landmark.label).width / 2 + 4 / scale
-        const y = at.y + landmark.size + 3 / scale
-        const box = { x0: at.x - half, x1: at.x + half, y0: y, y1: y + lineHeight }
-        if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
-        placed.push(box)
-        ctx.strokeText(landmark.label, at.x, y)
-        ctx.fillText(landmark.label, at.x, y)
+      if (scale <= 0.85 && dataset.landmarks.length > 0) {
+        const positions = network.getPositions(dataset.landmarks.map((l) => l.id))
+        ctx.save()
+        ctx.font = `600 ${12 / scale}px ${UI_FONT}`
+        ctx.textAlign = "center"
+        ctx.textBaseline = "top"
+        ctx.lineJoin = "round"
+        ctx.lineWidth = 3.5 / scale
+        ctx.strokeStyle = palette.bgDeep
+        ctx.fillStyle = palette.cream
+        // Biggest hubs first; a tag that would cover one already drawn is left out
+        const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
+        const lineHeight = 15 / scale
+        for (const landmark of dataset.landmarks) {
+          const at = positions[landmark.id]
+          if (!at) continue
+          const half = ctx.measureText(landmark.label).width / 2 + 4 / scale
+          const y = at.y + landmark.size + 3 / scale
+          const box = { x0: at.x - half, x1: at.x + half, y0: y, y1: y + lineHeight }
+          if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
+          placed.push(box)
+          ctx.strokeText(landmark.label, at.x, y)
+          ctx.fillText(landmark.label, at.x, y)
+        }
+        ctx.restore()
       }
+
+      const overlay = agentOverlayRef.current
+      if (!overlay.enabled || overlay.nodeIds.length === 0) return
+
+      const positions = network.getPositions(overlay.nodeIds)
+      const invScale = 1 / Math.max(0.05, scale)
+
+      ctx.save()
+      ctx.lineCap = "round"
+      ctx.lineJoin = "round"
+
+      // 1. Directional curved trail segments with arrowheads
+      const badgeAnchors: { seg: TrailSegment; mx: number; my: number }[] = []
+      for (const seg of overlay.segments) {
+        const p1 = positions[seg.fromPath]
+        const p2 = positions[seg.toPath]
+        if (!p1 || !p2) continue
+
+        const dx = p2.x - p1.x
+        const dy = p2.y - p1.y
+        const dist = Math.hypot(dx, dy)
+        if (dist < 1) continue
+
+        const nx = -dy / dist
+        const ny = dx / dist
+        const bend = seg.hasReverse
+          ? Math.min(44 * invScale, dist * 0.22)
+          : Math.min(18 * invScale, dist * 0.08)
+        const cxPt = (p1.x + p2.x) / 2 + nx * bend
+        const cyPt = (p1.y + p2.y) / 2 + ny * bend
+
+        const srcR = (dataset.nodeSizeById.get(seg.fromPath) ?? 10) + 2 * invScale
+        const tgtR = (dataset.nodeSizeById.get(seg.toPath) ?? 10) + 3.5 * invScale
+
+        const startDx = cxPt - p1.x
+        const startDy = cyPt - p1.y
+        const startLen = Math.hypot(startDx, startDy) || 1
+        const sx = p1.x + (startDx / startLen) * Math.min(srcR, dist * 0.35)
+        const sy = p1.y + (startDy / startLen) * Math.min(srcR, dist * 0.35)
+
+        const endDx = p2.x - cxPt
+        const endDy = p2.y - cyPt
+        const endLen = Math.hypot(endDx, endDy) || 1
+        const ux = endDx / endLen
+        const uy = endDy / endLen
+        const ex = p2.x - ux * Math.min(tgtR, dist * 0.35)
+        const ey = p2.y - uy * Math.min(tgtR, dist * 0.35)
+
+        const alpha = seg.isEdit
+          ? 0.45 + seg.alpha * 0.55
+          : 0.22 + seg.alpha * 0.48
+
+        ctx.save()
+        ctx.globalAlpha = alpha
+        ctx.strokeStyle = seg.color
+        ctx.lineWidth = (seg.isEdit ? 2.6 : 1.75) * invScale
+        ctx.setLineDash(seg.isEdit ? [] : [7 * invScale, 5 * invScale])
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.quadraticCurveTo(cxPt, cyPt, ex, ey)
+        ctx.stroke()
+
+        // Solid directional arrowhead
+        ctx.setLineDash([])
+        ctx.fillStyle = seg.color
+        const arrowLen = (seg.isEdit ? 9.5 : 8) * invScale
+        const arrowHalfW = (seg.isEdit ? 4.8 : 3.9) * invScale
+        const bx = ex - ux * arrowLen
+        const by = ey - uy * arrowLen
+        ctx.beginPath()
+        ctx.moveTo(ex, ey)
+        ctx.lineTo(bx - uy * arrowHalfW, by + ux * arrowHalfW)
+        ctx.lineTo(bx + uy * arrowHalfW, by - ux * arrowHalfW)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+
+        const mx = 0.25 * sx + 0.5 * cxPt + 0.25 * ex
+        const my = 0.25 * sy + 0.5 * cyPt + 0.25 * ey
+        badgeAnchors.push({ seg, mx, my })
+      }
+
+      // 2. Numbered step badges (#1, #1, #3) — newest first so recent steps win collisions
+      if (badgeAnchors.length > 0) {
+        ctx.font = `600 ${10 * invScale}px ${UI_FONT}`
+        ctx.textAlign = "center"
+        ctx.textBaseline = "middle"
+        const placedBadges: { x0: number; x1: number; y0: number; y1: number }[] = []
+        const padX = 5 * invScale
+        const pillH = 15 * invScale
+
+        for (let i = badgeAnchors.length - 1; i >= 0; i--) {
+          const { seg, mx, my } = badgeAnchors[i]
+          const textW = ctx.measureText(seg.label).width
+          const pillW = textW + padX * 2
+          const box = {
+            x0: mx - pillW / 2,
+            x1: mx + pillW / 2,
+            y0: my - pillH / 2,
+            y1: my + pillH / 2,
+          }
+          if (
+            placedBadges.some(
+              (b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0,
+            )
+          ) {
+            continue
+          }
+          placedBadges.push(box)
+
+          ctx.save()
+          ctx.globalAlpha = seg.isEdit ? 0.96 : 0.85
+          drawRoundedPill(ctx, box.x0, box.y0, pillW, pillH, pillH / 2)
+          ctx.fillStyle = palette.bgCard
+          ctx.fill()
+          ctx.lineWidth = (seg.isEdit ? 1.25 : 0.9) * invScale
+          ctx.strokeStyle = seg.color
+          ctx.stroke()
+          ctx.fillStyle = palette.cream
+          ctx.fillText(seg.label, mx, my + 0.5 * invScale)
+          ctx.restore()
+        }
+      }
+
+      // 3. Subtle pulsing ring around each active agent's currentFile node
+      if (overlay.activeNodes.length > 0) {
+        const pulse = (performance.now() % 1800) / 1800
+        for (const active of overlay.activeNodes) {
+          const pos = positions[active.path]
+          if (!pos) continue
+          const baseR = dataset.nodeSizeById.get(active.path) ?? 12
+
+          ctx.save()
+          ctx.setLineDash([])
+          // Inner crisp focus ring
+          ctx.beginPath()
+          ctx.arc(pos.x, pos.y, baseR + 3.5 * invScale, 0, Math.PI * 2)
+          ctx.strokeStyle = active.color
+          ctx.lineWidth = 2 * invScale
+          ctx.globalAlpha = 0.9
+          ctx.stroke()
+
+          // Expanding outer pulse ring
+          ctx.beginPath()
+          ctx.arc(pos.x, pos.y, baseR + (3.5 + pulse * 14) * invScale, 0, Math.PI * 2)
+          ctx.strokeStyle = active.color
+          ctx.lineWidth = 1.6 * invScale
+          ctx.globalAlpha = (1 - pulse) * 0.65
+          ctx.stroke()
+          ctx.restore()
+        }
+      }
+
       ctx.restore()
     })
 

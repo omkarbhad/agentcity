@@ -1,8 +1,9 @@
 use rusqlite::Row;
 use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use codecity_core::layout::CitySnapshot;
 use codecity_core::parser::ParsedFile;
@@ -80,8 +81,9 @@ pub struct ProjectRecord {
     pub updated_at: String,
 }
 
+#[derive(Clone)]
 pub struct Database {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +94,104 @@ pub struct OpenUiThreadRecord {
     pub title: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentProfileRecord {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub icon: String,
+    pub builtin: bool,
+    pub enabled: bool,
+    pub source_kind: String,
+    pub config_json: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IngestConfig {
+    pub enabled: bool,
+    pub port: u16,
+}
+
+pub const DEFAULT_INGEST_PORT: u16 = 4319;
+const INGEST_TOKEN_KEY: &str = "agents_ingest_token";
+const INGEST_ENABLED_KEY: &str = "agents_ingest_enabled";
+const INGEST_PORT_KEY: &str = "agents_ingest_port";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSessionRecord {
+    pub id: String,
+    pub project_id: String,
+    pub agent_id: String,
+    pub external_id: String,
+    pub parent_session_id: Option<String>,
+    pub source_path: Option<String>,
+    pub started_at_ms: i64,
+    pub last_event_at_ms: i64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAgentEvent {
+    pub ts_ms: i64,
+    pub kind: String,
+    pub file_path: Option<String>,
+    pub tool_name: String,
+    pub summary: Option<String>,
+    pub lines_added: Option<i64>,
+    pub lines_removed: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentEventRecord {
+    pub seq: i64,
+    pub ts_ms: i64,
+    pub kind: String,
+    pub file_path: Option<String>,
+    pub tool_name: String,
+    pub summary: Option<String>,
+    pub lines_added: Option<i64>,
+    pub lines_removed: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCursorRecord {
+    pub project_id: String,
+    pub source_path: String,
+    pub agent_id: String,
+    pub byte_offset: u64,
+    pub last_rowid: i64,
+    pub file_size: u64,
+    pub file_id: Option<String>,
+    pub mtime_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSessionWithEvents {
+    pub session: AgentSessionRecord,
+    pub events: Vec<AgentEventRecord>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentPollWrite {
+    pub reset_session_ids: Vec<String>,
+    pub sessions: Vec<AgentSessionRecord>,
+    pub new_events: Vec<(String, Vec<NewAgentEvent>)>,
+    pub cursor: Option<AgentCursorRecord>,
+}
+
+const AGENT_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+fn strip_verbatim_prefix_local(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 /// Older versions stored the token here, in plain text.
@@ -117,9 +217,8 @@ fn configure(conn: &Connection) -> SqlResult<()> {
 }
 
 fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
-    let json = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    std::io::Write::write_all(&mut encoder, &json).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut encoder, value).map_err(|e| e.to_string())?;
     encoder.finish().map_err(|e| e.to_string())
 }
 
@@ -129,7 +228,7 @@ impl Database {
         let conn = Connection::open(&db_path).map_err(|e| e.to_string())?;
         configure(&conn).map_err(|e| e.to_string())?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().map_err(|e| e.to_string())?;
         Ok(db)
@@ -272,6 +371,65 @@ impl Database {
                 ON openui_threads(project_id, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_openui_messages_thread
                 ON openui_messages(thread_id, seq ASC);
+
+            CREATE TABLE IF NOT EXISTS agent_profiles (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL,
+                icon TEXT NOT NULL DEFAULT 'robot',
+                builtin INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                source_kind TEXT NOT NULL,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS agent_sessions (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                agent_id TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                parent_session_id TEXT,
+                source_path TEXT,
+                started_at_ms INTEGER NOT NULL,
+                last_event_at_ms INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'idle',
+                UNIQUE(project_id, agent_id, external_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS agent_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                ts_ms INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                file_path TEXT,
+                tool_name TEXT NOT NULL,
+                summary TEXT,
+                lines_added INTEGER,
+                lines_removed INTEGER,
+                UNIQUE(session_id, seq)
+            );
+
+            CREATE TABLE IF NOT EXISTS agent_cursors (
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                source_path TEXT NOT NULL,
+                agent_id TEXT NOT NULL,
+                byte_offset INTEGER NOT NULL DEFAULT 0,
+                last_rowid INTEGER NOT NULL DEFAULT 0,
+                file_size INTEGER NOT NULL DEFAULT 0,
+                file_id TEXT,
+                mtime_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (project_id, source_path)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_agent_sessions_project
+                ON agent_sessions(project_id, last_event_at_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_agent_events_session_seq
+                ON agent_events(session_id, seq ASC);
+            CREATE INDEX IF NOT EXISTS idx_agent_events_session_ts
+                ON agent_events(session_id, ts_ms ASC);
             ",
         )?;
         Self::add_column_if_missing(&conn, "projects", "progress", "REAL NOT NULL DEFAULT 0")?;
@@ -580,23 +738,24 @@ impl Database {
     }
 
     pub fn get_parsed_files(&self, project_id: &str) -> Result<Option<Vec<ParsedFile>>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn.prepare(
-            "SELECT data_compressed FROM parsed_files WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1"
-        ).map_err(|e| e.to_string())?;
+        let result = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT data_compressed FROM parsed_files WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
+                )
+                .map_err(|e| e.to_string())?;
 
-        let result = stmt.query_row(params![project_id], |row| {
-            let compressed: Vec<u8> = row.get(0)?;
-            Ok(compressed)
-        });
+            stmt.query_row(params![project_id], |row| {
+                let compressed: Vec<u8> = row.get(0)?;
+                Ok(compressed)
+            })
+        };
 
         match result {
             Ok(compressed) => {
-                let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
-                let mut json = String::new();
-                std::io::Read::read_to_string(&mut decoder, &mut json)
-                    .map_err(|e| e.to_string())?;
-                let files = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+                let files = serde_json::from_reader(decoder).map_err(|e| e.to_string())?;
                 Ok(Some(files))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -605,24 +764,25 @@ impl Database {
     }
 
     pub fn get_snapshot(&self, project_id: &str) -> Result<Option<CitySnapshot>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn.prepare(
-            "SELECT data_compressed FROM snapshots WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1"
-        ).map_err(|e| e.to_string())?;
+        let result = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT data_compressed FROM snapshots WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
+                )
+                .map_err(|e| e.to_string())?;
 
-        let result = stmt.query_row(params![project_id], |row| {
-            let compressed: Vec<u8> = row.get(0)?;
-            Ok(compressed)
-        });
+            stmt.query_row(params![project_id], |row| {
+                let compressed: Vec<u8> = row.get(0)?;
+                Ok(compressed)
+            })
+        };
 
         match result {
             Ok(compressed) => {
-                let mut decoder = flate2::read::GzDecoder::new(compressed.as_slice());
-                let mut json = String::new();
-                std::io::Read::read_to_string(&mut decoder, &mut json)
-                    .map_err(|e| e.to_string())?;
+                let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
                 let snapshot: CitySnapshot =
-                    serde_json::from_str(&json).map_err(|e| e.to_string())?;
+                    serde_json::from_reader(decoder).map_err(|e| e.to_string())?;
                 Ok(Some(snapshot))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -1136,12 +1296,634 @@ impl Database {
         Ok(())
     }
 
+    // ---- agent profiles & ingest settings (Phase B) ----
+
+    pub fn list_agent_profiles(&self) -> Result<Vec<AgentProfileRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, color, icon, builtin, enabled, source_kind, config_json
+                   FROM agent_profiles
+                  ORDER BY builtin DESC, name ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(AgentProfileRecord {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                    icon: r.get(3)?,
+                    builtin: r.get::<_, i64>(4)? != 0,
+                    enabled: r.get::<_, i64>(5)? != 0,
+                    source_kind: r.get(6)?,
+                    config_json: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
+    pub fn upsert_agent_profile(&self, profile: &AgentProfileRecord) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO agent_profiles
+                (id, name, color, icon, builtin, enabled, source_kind, config_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, datetime('now'), datetime('now'))
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                color = excluded.color,
+                icon = excluded.icon,
+                builtin = excluded.builtin,
+                enabled = excluded.enabled,
+                source_kind = excluded.source_kind,
+                config_json = excluded.config_json,
+                updated_at = datetime('now')",
+            params![
+                profile.id,
+                profile.name,
+                profile.color,
+                profile.icon,
+                if profile.builtin { 1i64 } else { 0i64 },
+                if profile.enabled { 1i64 } else { 0i64 },
+                profile.source_kind,
+                profile.config_json,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_agent_profile(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let builtin_flag: Option<i64> = conn
+            .query_row(
+                "SELECT builtin FROM agent_profiles WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if builtin_flag == Some(1) {
+            return Err(format!(
+                "Cannot delete built-in agent profile '{id}'; disable it instead"
+            ));
+        }
+        conn.execute("DELETE FROM agent_profiles WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_or_create_ingest_token(&self) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![INGEST_TOKEN_KEY],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(tok) = existing.filter(|s| !s.trim().is_empty()) {
+            return Ok(tok);
+        }
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = datetime('now')",
+            params![INGEST_TOKEN_KEY, token],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(token)
+    }
+
+    pub fn get_ingest_config(&self) -> Result<IngestConfig, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let enabled_str: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![INGEST_ENABLED_KEY],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let port_str: Option<String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![INGEST_PORT_KEY],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        let enabled = enabled_str
+            .as_deref()
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(true);
+        let port = port_str
+            .as_deref()
+            .and_then(|v| v.trim().parse::<u16>().ok())
+            .filter(|&p| p >= 1024)
+            .unwrap_or(DEFAULT_INGEST_PORT);
+
+        Ok(IngestConfig { enabled, port })
+    }
+
+    pub fn set_ingest_config(&self, enabled: bool, port: u16) -> Result<IngestConfig, String> {
+        let effective_port = if port == 0 {
+            DEFAULT_INGEST_PORT
+        } else {
+            port
+        };
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = datetime('now')",
+            params![INGEST_ENABLED_KEY, if enabled { "true" } else { "false" }],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now'))
+             ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = datetime('now')",
+            params![INGEST_PORT_KEY, effective_port.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(IngestConfig {
+            enabled,
+            port: effective_port,
+        })
+    }
+
+    // ---- agent trails & cursors (Phase A) ----
+
+    pub fn project_id_for_repo_url(&self, repo_url: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id FROM projects WHERE repo_url = ?1 ORDER BY updated_at DESC LIMIT 1",
+            params![repo_url],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    /// Returns `(project_id, canonical_root)` for all analysed local projects.
+    /// Disk canonicalization runs off-lock so the SQLite mutex is never held during filesystem I/O.
+    pub fn local_project_roots(&self) -> Result<Vec<(String, PathBuf)>, String> {
+        let raw_rows: Vec<(String, String)> = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare("SELECT id, repo_url FROM projects ORDER BY updated_at DESC")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+
+        let mut roots = Vec::new();
+        for (id, repo_url) in raw_rows {
+            let expanded = PathBuf::from(crate::expand_local_path(&repo_url));
+            if !expanded.is_dir() {
+                continue;
+            }
+            if let Ok(canonical) = expanded.canonicalize() {
+                roots.push((id, strip_verbatim_prefix_local(&canonical)));
+            }
+        }
+        Ok(roots)
+    }
+
+    fn upsert_agent_session_tx(
+        tx: &rusqlite::Transaction<'_>,
+        session: &AgentSessionRecord,
+    ) -> Result<(), String> {
+        tx.execute(
+            "INSERT INTO agent_sessions
+                (id, project_id, agent_id, external_id, parent_session_id, source_path,
+                 started_at_ms, last_event_at_ms, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                parent_session_id = COALESCE(excluded.parent_session_id, agent_sessions.parent_session_id),
+                source_path = COALESCE(excluded.source_path, agent_sessions.source_path),
+                started_at_ms = CASE
+                    WHEN agent_sessions.started_at_ms > 0 AND excluded.started_at_ms > 0
+                        THEN MIN(agent_sessions.started_at_ms, excluded.started_at_ms)
+                    WHEN excluded.started_at_ms > 0
+                        THEN excluded.started_at_ms
+                    ELSE agent_sessions.started_at_ms
+                END,
+                last_event_at_ms = MAX(agent_sessions.last_event_at_ms, excluded.last_event_at_ms),
+                status = excluded.status",
+            params![
+                session.id,
+                session.project_id,
+                session.agent_id,
+                session.external_id,
+                session.parent_session_id,
+                session.source_path,
+                session.started_at_ms,
+                session.last_event_at_ms,
+                session.status,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn insert_agent_events_tx(
+        tx: &rusqlite::Transaction<'_>,
+        session_id: &str,
+        events: &[NewAgentEvent],
+    ) -> Result<Vec<i64>, String> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let next_seq: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_events WHERE session_id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut assigned = Vec::with_capacity(events.len());
+        let mut max_ts: i64 = 0;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO agent_events
+                        (session_id, seq, ts_ms, kind, file_path, tool_name, summary, lines_added, lines_removed)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                )
+                .map_err(|e| e.to_string())?;
+            for (idx, ev) in events.iter().enumerate() {
+                let seq = next_seq + idx as i64;
+                stmt.execute(params![
+                    session_id,
+                    seq,
+                    ev.ts_ms,
+                    ev.kind,
+                    ev.file_path,
+                    ev.tool_name,
+                    ev.summary,
+                    ev.lines_added,
+                    ev.lines_removed,
+                ])
+                .map_err(|e| e.to_string())?;
+                assigned.push(seq);
+                if ev.ts_ms > max_ts {
+                    max_ts = ev.ts_ms;
+                }
+            }
+        }
+        if max_ts > 0 {
+            tx.execute(
+                "UPDATE agent_sessions SET last_event_at_ms = MAX(last_event_at_ms, ?2) WHERE id = ?1",
+                params![session_id, max_ts],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(assigned)
+    }
+
+    fn save_agent_cursor_tx(
+        tx: &rusqlite::Transaction<'_>,
+        cursor: &AgentCursorRecord,
+    ) -> Result<(), String> {
+        tx.execute(
+            "INSERT INTO agent_cursors
+                (project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(project_id, source_path) DO UPDATE SET
+                agent_id = excluded.agent_id,
+                byte_offset = excluded.byte_offset,
+                last_rowid = excluded.last_rowid,
+                file_size = excluded.file_size,
+                file_id = excluded.file_id,
+                mtime_ms = excluded.mtime_ms",
+            params![
+                cursor.project_id,
+                cursor.source_path,
+                cursor.agent_id,
+                cursor.byte_offset as i64,
+                cursor.last_rowid,
+                cursor.file_size as i64,
+                cursor.file_id,
+                cursor.mtime_ms,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_agent_session(&self, session: &AgentSessionRecord) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        Self::upsert_agent_session_tx(&tx, session)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn insert_agent_events(
+        &self,
+        session_id: &str,
+        events: &[NewAgentEvent],
+    ) -> Result<Vec<i64>, String> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let assigned = Self::insert_agent_events_tx(&tx, session_id, events)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(assigned)
+    }
+
+    pub fn reset_agent_session(&self, session_id: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM agent_sessions WHERE id = ?1", params![session_id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn load_agent_cursor(
+        &self,
+        project_id: &str,
+        source_path: &str,
+    ) -> Result<Option<AgentCursorRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms
+               FROM agent_cursors
+              WHERE project_id = ?1 AND source_path = ?2",
+            params![project_id, source_path],
+            |r| {
+                Ok(AgentCursorRecord {
+                    project_id: r.get(0)?,
+                    source_path: r.get(1)?,
+                    agent_id: r.get(2)?,
+                    byte_offset: r.get::<_, i64>(3)?.max(0) as u64,
+                    last_rowid: r.get(4)?,
+                    file_size: r.get::<_, i64>(5)?.max(0) as u64,
+                    file_id: r.get(6)?,
+                    mtime_ms: r.get(7)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn load_agent_cursors_for_project(
+        &self,
+        project_id: &str,
+    ) -> Result<HashMap<String, AgentCursorRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms
+                   FROM agent_cursors
+                  WHERE project_id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id], |r| {
+                Ok(AgentCursorRecord {
+                    project_id: r.get(0)?,
+                    source_path: r.get(1)?,
+                    agent_id: r.get(2)?,
+                    byte_offset: r.get::<_, i64>(3)?.max(0) as u64,
+                    last_rowid: r.get(4)?,
+                    file_size: r.get::<_, i64>(5)?.max(0) as u64,
+                    file_id: r.get(6)?,
+                    mtime_ms: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let cursor = row.map_err(|e| e.to_string())?;
+            map.insert(cursor.source_path.clone(), cursor);
+        }
+        Ok(map)
+    }
+
+    pub fn save_agent_cursor(&self, cursor: &AgentCursorRecord) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        Self::save_agent_cursor_tx(&tx, cursor)?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Commits all resets, session upserts, new events, and cursor updates from one
+    /// poll in a single short `BEGIN IMMEDIATE` transaction.
+    pub fn commit_agent_poll_batch(&self, writes: &[AgentPollWrite]) -> Result<(), String> {
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        for write in writes {
+            for session_id in &write.reset_session_ids {
+                tx.execute(
+                    "DELETE FROM agent_sessions WHERE id = ?1",
+                    params![session_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            for session in &write.sessions {
+                Self::upsert_agent_session_tx(&tx, session)?;
+            }
+            for (session_id, events) in &write.new_events {
+                Self::insert_agent_events_tx(&tx, session_id, events)?;
+            }
+            if let Some(ref cursor) = write.cursor {
+                Self::save_agent_cursor_tx(&tx, cursor)?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn agent_sessions_for_project(
+        &self,
+        project_id: &str,
+        min_last_event_at_ms: Option<i64>,
+        limit: Option<usize>,
+    ) -> Result<Vec<AgentSessionWithEvents>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let max_rows = limit.unwrap_or(200).clamp(1, 500) as i64;
+        let sessions: Vec<AgentSessionRecord> = if let Some(min_ts) = min_last_event_at_ms {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, project_id, agent_id, external_id, parent_session_id,
+                            source_path, started_at_ms, last_event_at_ms, status
+                       FROM agent_sessions
+                      WHERE project_id = ?1 AND last_event_at_ms >= ?2
+                      ORDER BY last_event_at_ms DESC
+                      LIMIT ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![project_id, min_ts, max_rows], |r| {
+                    Ok(AgentSessionRecord {
+                        id: r.get(0)?,
+                        project_id: r.get(1)?,
+                        agent_id: r.get(2)?,
+                        external_id: r.get(3)?,
+                        parent_session_id: r.get(4)?,
+                        source_path: r.get(5)?,
+                        started_at_ms: r.get(6)?,
+                        last_event_at_ms: r.get(7)?,
+                        status: r.get(8)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, project_id, agent_id, external_id, parent_session_id,
+                            source_path, started_at_ms, last_event_at_ms, status
+                       FROM agent_sessions
+                      WHERE project_id = ?1
+                      ORDER BY last_event_at_ms DESC
+                      LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![project_id, max_rows], |r| {
+                    Ok(AgentSessionRecord {
+                        id: r.get(0)?,
+                        project_id: r.get(1)?,
+                        agent_id: r.get(2)?,
+                        external_id: r.get(3)?,
+                        parent_session_id: r.get(4)?,
+                        source_path: r.get(5)?,
+                        started_at_ms: r.get(6)?,
+                        last_event_at_ms: r.get(7)?,
+                        status: r.get(8)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+
+        let mut event_stmt = conn
+            .prepare(
+                "SELECT seq, ts_ms, kind, file_path, tool_name, summary, lines_added, lines_removed
+                   FROM agent_events
+                  WHERE session_id = ?1
+                  ORDER BY seq ASC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::with_capacity(sessions.len());
+        for session in sessions {
+            let events = event_stmt
+                .query_map(params![&session.id], |r| {
+                    Ok(AgentEventRecord {
+                        seq: r.get(0)?,
+                        ts_ms: r.get(1)?,
+                        kind: r.get(2)?,
+                        file_path: r.get(3)?,
+                        tool_name: r.get(4)?,
+                        summary: r.get(5)?,
+                        lines_added: r.get(6)?,
+                        lines_removed: r.get(7)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            out.push(AgentSessionWithEvents { session, events });
+        }
+        Ok(out)
+    }
+
+    /// Startup retention pass: deletes sessions whose `last_event_at_ms` is older than
+    /// 30 days (cascading to `agent_events`) and removes cursors for missing files.
+    pub fn prune_agent_history(&self) -> Result<(usize, usize), String> {
+        self.prune_agent_history_at(chrono::Utc::now().timestamp_millis())
+    }
+
+    pub fn prune_agent_history_at(&self, now_ms: i64) -> Result<(usize, usize), String> {
+        let cutoff_ms = now_ms.saturating_sub(AGENT_RETENTION_MS);
+
+        // Read cursor paths under lock, then check disk existence off-lock.
+        let source_paths: Vec<String> = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare("SELECT DISTINCT source_path FROM agent_cursors")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+
+        let missing_paths: Vec<String> = source_paths
+            .into_iter()
+            .filter(|p| !Path::new(p).exists())
+            .collect();
+
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let deleted_sessions = tx
+            .execute(
+                "DELETE FROM agent_sessions WHERE last_event_at_ms < ?1",
+                params![cutoff_ms],
+            )
+            .map_err(|e| e.to_string())?;
+        let mut deleted_cursors = 0usize;
+        for missing in &missing_paths {
+            deleted_cursors += tx
+                .execute(
+                    "DELETE FROM agent_cursors WHERE source_path = ?1",
+                    params![missing],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok((deleted_sessions, deleted_cursors))
+    }
+
     #[cfg(test)]
     pub fn new_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
         configure(&conn).map_err(|e| e.to_string())?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().map_err(|e| e.to_string())?;
         Ok(db)
@@ -1303,5 +2085,280 @@ mod security_db_tests {
         let public = db.get_all_public_projects().unwrap();
         assert_eq!(public.len(), 1);
         assert_eq!(public[0].name, "q");
+    }
+}
+
+#[cfg(test)]
+mod agents_db_tests {
+    use super::*;
+
+    fn seed_project(db: &Database, repo_url: &str) -> ProjectRecord {
+        db.create_project("proj", repo_url, "PRIVATE", "COMPLETED", "local")
+            .unwrap()
+    }
+
+    #[test]
+    fn agents_migration_creates_all_agent_tables() {
+        let db = Database::new_in_memory().unwrap();
+        assert!(db.has_table("agent_profiles").unwrap());
+        assert!(db.has_table("agent_sessions").unwrap());
+        assert!(db.has_table("agent_events").unwrap());
+        assert!(db.has_table("agent_cursors").unwrap());
+    }
+
+    #[test]
+    fn agents_profiles_crud_and_builtin_delete_protection() {
+        let db = Database::new_in_memory().unwrap();
+        assert!(db.list_agent_profiles().unwrap().is_empty());
+
+        let builtin = AgentProfileRecord {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            color: "#d97757".into(),
+            icon: "robot".into(),
+            builtin: true,
+            enabled: false,
+            source_kind: "builtin".into(),
+            config_json: "{}".into(),
+        };
+        let custom = AgentProfileRecord {
+            id: "hermes".into(),
+            name: "Hermes".into(),
+            color: "#8b5cf6".into(),
+            icon: "robot".into(),
+            builtin: false,
+            enabled: true,
+            source_kind: "jsonl".into(),
+            config_json: r#"{"path":"/tmp/hermes.jsonl"}"#.into(),
+        };
+
+        db.upsert_agent_profile(&builtin).unwrap();
+        db.upsert_agent_profile(&custom).unwrap();
+
+        let listed = db.list_agent_profiles().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "claude");
+        assert!(!listed[0].enabled);
+        assert_eq!(listed[1].id, "hermes");
+
+        // Builtin delete must be refused
+        assert!(db.delete_agent_profile("claude").is_err());
+        // Custom delete succeeds
+        db.delete_agent_profile("hermes").unwrap();
+        assert_eq!(db.list_agent_profiles().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn agents_ingest_token_and_config_roundtrip() {
+        let db = Database::new_in_memory().unwrap();
+        let tok1 = db.get_or_create_ingest_token().unwrap();
+        assert!(tok1.len() >= 32);
+        let tok2 = db.get_or_create_ingest_token().unwrap();
+        assert_eq!(tok1, tok2);
+
+        let default_cfg = db.get_ingest_config().unwrap();
+        assert_eq!(default_cfg.port, DEFAULT_INGEST_PORT);
+        assert!(default_cfg.enabled);
+
+        let saved = db.set_ingest_config(false, 4555).unwrap();
+        assert!(!saved.enabled);
+        assert_eq!(saved.port, 4555);
+
+        let loaded = db.get_ingest_config().unwrap();
+        assert_eq!(loaded, saved);
+    }
+
+    #[test]
+    fn agents_retention_deletes_old_sessions_events_and_stale_cursors() {
+        let db = Database::new_in_memory().unwrap();
+        let proj = seed_project(&db, "/tmp/demo");
+        let now_ms = 2_000_000_000_000i64;
+        let old_ms = now_ms - (31 * 24 * 60 * 60 * 1000);
+        let fresh_ms = now_ms - (2 * 24 * 60 * 60 * 1000);
+
+        let old_sid = format!("{}:claude:old-s", proj.id);
+        let fresh_sid = format!("{}:claude:fresh-s", proj.id);
+
+        db.upsert_agent_session(&AgentSessionRecord {
+            id: old_sid.clone(),
+            project_id: proj.id.clone(),
+            agent_id: "claude".into(),
+            external_id: "old-s".into(),
+            parent_session_id: None,
+            source_path: Some("/nonexistent/old.jsonl".into()),
+            started_at_ms: old_ms,
+            last_event_at_ms: old_ms,
+            status: "idle".into(),
+        })
+        .unwrap();
+        db.insert_agent_events(
+            &old_sid,
+            &[NewAgentEvent {
+                ts_ms: old_ms,
+                kind: "read".into(),
+                file_path: Some("src/a.rs".into()),
+                tool_name: "Read".into(),
+                summary: None,
+                lines_added: None,
+                lines_removed: None,
+            }],
+        )
+        .unwrap();
+
+        db.upsert_agent_session(&AgentSessionRecord {
+            id: fresh_sid.clone(),
+            project_id: proj.id.clone(),
+            agent_id: "claude".into(),
+            external_id: "fresh-s".into(),
+            parent_session_id: None,
+            source_path: Some("/tmp/fresh.jsonl".into()),
+            started_at_ms: fresh_ms,
+            last_event_at_ms: fresh_ms,
+            status: "idle".into(),
+        })
+        .unwrap();
+        db.insert_agent_events(
+            &fresh_sid,
+            &[NewAgentEvent {
+                ts_ms: fresh_ms,
+                kind: "edit".into(),
+                file_path: Some("src/b.rs".into()),
+                tool_name: "Edit".into(),
+                summary: None,
+                lines_added: Some(2),
+                lines_removed: Some(1),
+            }],
+        )
+        .unwrap();
+
+        let existing_file = std::env::temp_dir().join(format!(
+            "codecity-agent-keep-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&existing_file, "{}\n").unwrap();
+        let missing_path = format!(
+            "/tmp/codecity-agent-missing-{}.jsonl",
+            uuid::Uuid::new_v4()
+        );
+
+        db.save_agent_cursor(&AgentCursorRecord {
+            project_id: proj.id.clone(),
+            source_path: existing_file.to_string_lossy().into_owned(),
+            agent_id: "claude".into(),
+            byte_offset: 3,
+            last_rowid: 0,
+            file_size: 3,
+            file_id: None,
+            mtime_ms: fresh_ms,
+        })
+        .unwrap();
+        db.save_agent_cursor(&AgentCursorRecord {
+            project_id: proj.id.clone(),
+            source_path: missing_path.clone(),
+            agent_id: "claude".into(),
+            byte_offset: 99,
+            last_rowid: 0,
+            file_size: 99,
+            file_id: None,
+            mtime_ms: old_ms,
+        })
+        .unwrap();
+
+        let (deleted_sessions, deleted_cursors) = db.prune_agent_history_at(now_ms).unwrap();
+        assert_eq!(deleted_sessions, 1);
+        assert_eq!(deleted_cursors, 1);
+
+        let remaining = db.agent_sessions_for_project(&proj.id, None, None).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].session.id, fresh_sid);
+        assert_eq!(remaining[0].events.len(), 1);
+
+        // Old session events must be gone via cascade
+        let conn = db.conn.lock().unwrap();
+        let old_ev_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_events WHERE session_id = ?1",
+                params![old_sid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(conn);
+        assert_eq!(old_ev_count, 0);
+
+        assert!(db
+            .load_agent_cursor(&proj.id, &missing_path)
+            .unwrap()
+            .is_none());
+        assert!(db
+            .load_agent_cursor(&proj.id, &existing_file.to_string_lossy())
+            .unwrap()
+            .is_some());
+
+        let _ = std::fs::remove_file(&existing_file);
+    }
+
+    #[test]
+    fn agents_deleting_project_cascades_to_sessions_events_and_cursors() {
+        let db = Database::new_in_memory().unwrap();
+        let proj = seed_project(&db, "/tmp/cascade-proj");
+        let sid = format!("{}:claude:s1", proj.id);
+
+        db.upsert_agent_session(&AgentSessionRecord {
+            id: sid.clone(),
+            project_id: proj.id.clone(),
+            agent_id: "claude".into(),
+            external_id: "s1".into(),
+            parent_session_id: None,
+            source_path: Some("/tmp/s1.jsonl".into()),
+            started_at_ms: 1000,
+            last_event_at_ms: 2000,
+            status: "active".into(),
+        })
+        .unwrap();
+        db.insert_agent_events(
+            &sid,
+            &[NewAgentEvent {
+                ts_ms: 2000,
+                kind: "edit".into(),
+                file_path: Some("src/main.rs".into()),
+                tool_name: "Edit".into(),
+                summary: None,
+                lines_added: Some(5),
+                lines_removed: Some(2),
+            }],
+        )
+        .unwrap();
+        db.save_agent_cursor(&AgentCursorRecord {
+            project_id: proj.id.clone(),
+            source_path: "/tmp/s1.jsonl".into(),
+            agent_id: "claude".into(),
+            byte_offset: 128,
+            last_rowid: 0,
+            file_size: 128,
+            file_id: Some("1:2".into()),
+            mtime_ms: 2000,
+        })
+        .unwrap();
+
+        db.delete_project(&proj.id).unwrap();
+
+        assert!(db
+            .agent_sessions_for_project(&proj.id, None, None)
+            .unwrap()
+            .is_empty());
+        assert!(db
+            .load_agent_cursor(&proj.id, "/tmp/s1.jsonl")
+            .unwrap()
+            .is_none());
+
+        let conn = db.conn.lock().unwrap();
+        let ev_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_events WHERE session_id = ?1",
+                params![sid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ev_count, 0);
     }
 }

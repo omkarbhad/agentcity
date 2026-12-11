@@ -5,6 +5,7 @@ import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber"
 import { PerformanceMonitor } from "@react-three/drei"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
+import type { AgentProfile, AgentSession } from "@/lib/tauri"
 import { Lighting } from "./lighting"
 import { Ground } from "./ground"
 import { DistrictGround } from "./district-ground"
@@ -15,7 +16,7 @@ import { SelectionMarker } from "./selection-marker"
 import {
   BuildingLabelsProjector,
   CityLabelsOverlay,
-  type LabelProjectionFrame,
+  createLabelChannel,
 } from "./building-labels"
 import { NightSky, StreetLights } from "./city-atmosphere"
 import { SceneEnvironment } from "./scene-environment"
@@ -24,14 +25,27 @@ import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
 import { useCityStore } from "./use-city-store"
 import { AgentWorkers } from "./agent-workers"
+import { AgentTrails } from "./agent-trails"
+import {
+  AgentWaypointsOverlay,
+  createAgentWaypointChannel,
+} from "./agent-waypoints-overlay"
 import { useAgentActivity } from "./use-agent-activity"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
+
+interface DemoAgentsData {
+  sessions: AgentSession[]
+  uncommitted: Set<string>
+  profiles: AgentProfile[]
+}
 
 interface CitySceneProps {
   snapshot: CitySnapshot
   onBuildingLoadProgress?: (progress: BuildingLoadProgress | null) => void
   /** Stop rendering (frameloop "never") while the city is hidden, e.g. behind an editor tab. */
   paused?: boolean
+  /** Optional simulated agent sessions for interactive demo pages (e.g. /island-demo). */
+  demoAgents?: DemoAgentsData | null
 }
 
 /** Invisible ground plane to catch clicks on empty space and deselect.
@@ -103,6 +117,34 @@ function CameraFarPlane({ far }: { far: number }) {
   return null
 }
 
+/** Disable per-frame shadow-map re-renders; refresh shadows only when geometry/terrain changes. */
+function ShadowMapManager({
+  snapshot,
+  terrainStyle,
+  islandLayout,
+  loadedChunks,
+}: {
+  snapshot: CitySnapshot
+  terrainStyle: string
+  islandLayout: string
+  loadedChunks: number
+}) {
+  const { gl, invalidate } = useThree()
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false
+    return () => {
+      gl.shadowMap.autoUpdate = true
+    }
+  }, [gl])
+
+  useEffect(() => {
+    gl.shadowMap.needsUpdate = true
+    invalidate()
+  }, [gl, invalidate, snapshot, terrainStyle, islandLayout, loadedChunks])
+
+  return null
+}
+
 /** Remount the Canvas when the browser drops the WebGL context (onCreated's return value is ignored by fiber, so this lives in an effect). */
 function ContextLossHandler({ onLost }: { onLost: () => void }) {
   const gl = useThree((s) => s.gl)
@@ -119,20 +161,27 @@ function ContextLossHandler({ onLost }: { onLost: () => void }) {
 }
 
 /** Canvas-only scene — zustand store is global, no provider needed. */
-export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
+export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false, demoAgents = null }: CitySceneProps) {
   const look = useSceneLook()
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
+  const isIsland = terrainStyle !== "plain"
   const snapshot = useMemo(
-    () => (terrainStyle !== "plain" ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
-    [rawSnapshot, terrainStyle, islandLayout]
+    () => (isIsland ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
+    [rawSnapshot, isIsland, islandLayout]
   )
   // Read here, outside the canvas: react-query's context does not reach inside it
-  const agentMode = useCityStore((s) => s.agentMode)
-  const agents = useAgentActivity()
+  const storeAgentMode = useCityStore((s) => s.agentMode)
+  const agentMode = demoAgents ? true : storeAgentMode
+  const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
+  const hasSelection = useCityStore((s) => s.selectedFile !== null)
+  const liveAgents = useAgentActivity()
+  const agents = demoAgents ?? liveAgents
+  const needsContinuousLoop = isIsland || hasSelection || agentMode
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
-  const [labelFrame, setLabelFrame] = useState<LabelProjectionFrame>({ districts: [], files: [] })
+  const labelChannel = useMemo(() => createLabelChannel(), [])
+  const waypointChannel = useMemo(() => createAgentWaypointChannel(), [])
   const [canvasKey, setCanvasKey] = useState(0)
   // Cap resolution at 1.5x for crisp Retina rendering without 4x fragment shader cost.
   const [dpr, setDpr] = useState<number | [number, number]>([1, 1.5])
@@ -196,7 +245,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
         toneMappingExposure: 1.0,
       }}
       // Pause WebGL completely when covered by an editor tab or when window is hidden.
-      frameloop={paused || docHidden ? "never" : "always"}
+      frameloop={paused || docHidden ? "never" : needsContinuousLoop ? "always" : "demand"}
       shadows
       dpr={dpr}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
@@ -204,6 +253,12 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
       eventSource={containerRef as React.RefObject<HTMLElement>}
     >
       <ContextLossHandler onLost={handleContextLost} />
+      <ShadowMapManager
+        snapshot={snapshot}
+        terrainStyle={terrainStyle}
+        islandLayout={islandLayout}
+        loadedChunks={buildingLoadProgress?.loadedChunks ?? 0}
+      />
       <color attach="background" args={[look.fog]} />
       <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 1.5])} flipflops={3} onFallback={() => setDpr(1)} />
       <Suspense fallback={null}>
@@ -217,10 +272,25 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
         <InstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
         {showSecondaryDetails && (
           <>
-            <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} onUpdate={setLabelFrame} />
+            <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} channel={labelChannel} />
             <SelectionMarker snapshot={snapshot} />
             <DependencyPipes snapshot={snapshot} />
-            {agentMode && <AgentWorkers snapshot={snapshot} sessions={agents.sessions} uncommitted={agents.uncommitted} />}
+            {agentMode && (
+              <>
+                <AgentWorkers
+                  snapshot={snapshot}
+                  sessions={agents.sessions}
+                  uncommitted={agents.uncommitted}
+                  profiles={agents.profiles}
+                />
+                <AgentTrails
+                  snapshot={snapshot}
+                  sessions={agents.sessions}
+                  profiles={agents.profiles}
+                  channel={waypointChannel}
+                />
+              </>
+            )}
           </>
         )}
         <CameraController snapshot={snapshot} cityBounds={cityBounds} />
@@ -233,7 +303,10 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
 
       <fogExp2 attach="fog" args={[look.fog, cityMetrics.fogDensity * look.fogScale]} />
     </Canvas>
-    {showSecondaryDetails && <CityLabelsOverlay frame={labelFrame} />}
+    {showSecondaryDetails && <CityLabelsOverlay channel={labelChannel} />}
+    {showSecondaryDetails && agentMode && showBuildingLabels && (
+      <AgentWaypointsOverlay channel={waypointChannel} />
+    )}
     </div>
   )
 }

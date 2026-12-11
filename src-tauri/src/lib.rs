@@ -19,6 +19,8 @@ pub struct AppState {
     db: analysis::Database,
     app_handle: AppHandle,
     openui_streams: openui::ActiveStreams,
+    agent_tracker: agents::watcher::AgentTracker,
+    ingest_server: agents::ingest::IngestServer,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +89,7 @@ struct ProjectStatusResult {
     changed_files: usize,
     dirty_count: usize,
     head_commit: Option<String>,
+    branch: Option<String>,
     analyzed_at: String,
 }
 
@@ -372,27 +375,42 @@ async fn dispatch_rpc(
         }
         "analysis.analyzeCode" => {
             let params: AnalyzeCodeParams = parse_params(params)?;
-            let parsed = parse_files(&params.files, None);
-            to_value(analysis::AnalyzeResult {
-                success: true,
-                project_id: None,
-                snapshot: Some(create_snapshot(parsed, vec![])),
-                error: None,
+            let result = tokio::task::spawn_blocking(move || {
+                let parsed = parse_files(&params.files, None);
+                analysis::AnalyzeResult {
+                    success: true,
+                    project_id: None,
+                    snapshot: Some(create_snapshot(parsed, vec![])),
+                    error: None,
+                }
             })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(result)
         }
         "analysis.parseFile" => {
             let params: ParseFileParams = parse_params(params)?;
-            let mut parser = AnalysisParser::new();
-            to_value(parser.parse_file(&params.path, &params.content))
+            let parsed = tokio::task::spawn_blocking(move || {
+                let mut parser = AnalysisParser::new();
+                parser.parse_file(&params.path, &params.content)
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(parsed)
         }
         "analysis.recomputeSnapshot" => {
             let params: RecomputeSnapshotParams = parse_params(params)?;
-            to_value(recompute_snapshot(
-                params.snapshot,
-                params.hidden_paths,
-                params.hidden_extensions,
-                params.layout_mode,
-            ))
+            let recomputed = tokio::task::spawn_blocking(move || {
+                recompute_snapshot(
+                    params.snapshot,
+                    params.hidden_paths,
+                    params.hidden_extensions,
+                    params.layout_mode,
+                )
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(recomputed)
         }
         "analysis.getSourceFile" => {
             let params: SourceFileParams = parse_params(params)?;
@@ -470,11 +488,201 @@ async fn dispatch_rpc(
         "agents.activity" => {
             let params: RepoUrlParams = parse_params(params)?;
             let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            let project_id = state
+                .db
+                .project_id_for_repo_url(&params.repo_url)
+                .ok()
+                .flatten();
+            let db = state.db.clone();
             // Reads transcripts and runs git: keep it off the async runtime's threads
-            let activity = tokio::task::spawn_blocking(move || agents::activity(&root))
+            let activity = tokio::task::spawn_blocking(move || {
+                agents::activity(&db, project_id.as_deref(), &root)
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(activity)
+        }
+        "agents.sessions.history" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct AgentHistoryParams {
+                repo_url: String,
+                #[serde(default)]
+                limit: Option<usize>,
+            }
+            let params: AgentHistoryParams = parse_params(params)?;
+            let _root =
+                files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            let project_id = state
+                .db
+                .project_id_for_repo_url(&params.repo_url)
+                .map_err(internal_error)?;
+            let db = state.db.clone();
+            let limit = params.limit;
+            let sessions = tokio::task::spawn_blocking(move || match project_id {
+                Some(pid) => agents::sessions_history(&db, &pid, limit),
+                None => Ok(Vec::new()),
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?
+            .map_err(internal_error)?;
+            to_value(sessions)
+        }
+        "agents.discover" => {
+            #[derive(Deserialize, Default)]
+            #[serde(rename_all = "camelCase")]
+            struct DiscoverParams {
+                #[serde(default)]
+                repo_url: Option<String>,
+            }
+            let params: DiscoverParams = if params.is_null() {
+                DiscoverParams::default()
+            } else {
+                parse_params(params)?
+            };
+            let root = params
+                .repo_url
+                .as_deref()
+                .and_then(|url| files::local_project_root(&state.db, url).ok());
+            let db = state.db.clone();
+            let discovered = tokio::task::spawn_blocking(move || {
+                agents::discover_pc_agents(&db, root.as_deref())
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(discovered)
+        }
+        "agents.profiles.list" => {
+            let db = state.db.clone();
+            let profiles = tokio::task::spawn_blocking(move || agents::list_profiles(&db))
                 .await
                 .map_err(|error| internal_error(error.to_string()))?;
-            to_value(activity)
+            to_value(profiles)
+        }
+        "agents.profiles.upsert" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct UpsertProfileParams {
+                profile: agents::types::AgentProfile,
+            }
+            let params: UpsertProfileParams = parse_params(params)?;
+            let db = state.db.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                agents::upsert_profile(&db, params.profile)
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?
+            .map_err(invalid_params)?;
+            state.agent_tracker.refresh_watches(&state.db);
+            to_value(saved)
+        }
+        "agents.profiles.delete" => {
+            let params: IdParams = parse_params(params)?;
+            let db = state.db.clone();
+            tokio::task::spawn_blocking(move || agents::delete_profile(&db, &params.id))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            state.agent_tracker.refresh_watches(&state.db);
+            Ok(Value::Null)
+        }
+        "agents.profiles.test" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TestProfileParams {
+                profile: agents::types::AgentProfile,
+                #[serde(default)]
+                sample_path: String,
+                repo_url: String,
+            }
+            let params: TestProfileParams = parse_params(params)?;
+            let root =
+                files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            let sample = PathBuf::from(&params.sample_path);
+            let result = tokio::task::spawn_blocking(move || {
+                agents::test_profile(&params.profile, &sample, &root)
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
+            to_value(result)
+        }
+        "agents.ingest" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct IngestRpcParams {
+                #[serde(default)]
+                repo_url: Option<String>,
+                agent_id: String,
+                session_id: String,
+                #[serde(default)]
+                parent_session_id: Option<String>,
+                #[serde(default)]
+                cwd: Option<String>,
+                event: agents::types::AgentEvent,
+            }
+            let params: IngestRpcParams = parse_params(params)?;
+            let explicit = if let Some(ref url) = params.repo_url {
+                let root = files::local_project_root(&state.db, url).map_err(invalid_params)?;
+                let pid = state
+                    .db
+                    .project_id_for_repo_url(url)
+                    .map_err(internal_error)?
+                    .ok_or_else(|| invalid_params("Project not found for repoUrl".to_string()))?;
+                Some((pid, root))
+            } else {
+                None
+            };
+            let db = state.db.clone();
+            let handle = app_handle.clone();
+            tokio::task::spawn_blocking(move || {
+                let explicit_ref = explicit
+                    .as_ref()
+                    .map(|(pid, root)| (pid.as_str(), root.as_path()));
+                agents::ingest::ingest_rpc_event(
+                    &db,
+                    Some(&handle),
+                    explicit_ref,
+                    &params.agent_id,
+                    &params.session_id,
+                    params.parent_session_id.as_deref(),
+                    params.cwd.as_deref(),
+                    &params.event,
+                )
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?
+            .map_err(invalid_params)?;
+            Ok(Value::Null)
+        }
+        "agents.hooks.snippet" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct HookSnippetParams {
+                agent_id: String,
+                #[serde(default)]
+                port: Option<u16>,
+            }
+            let params: HookSnippetParams = parse_params(params)?;
+            let status = state.ingest_server.status();
+            let port = params.port.unwrap_or(status.port);
+            to_value(agents::hook_snippet(&params.agent_id, port, &status.token))
+        }
+        "agents.ingestServer.status" => to_value(state.ingest_server.status()),
+        "agents.ingestServer.configure" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct ConfigureIngestParams {
+                enabled: bool,
+                #[serde(default)]
+                port: Option<u16>,
+            }
+            let params: ConfigureIngestParams = parse_params(params)?;
+            let status = state
+                .ingest_server
+                .configure(params.enabled, params.port)
+                .await
+                .map_err(internal_error)?;
+            to_value(status)
         }
         // Single files opened from the OS (see `files::OpenedFiles`)
         "files.takeOpened" => to_value(app_handle.state::<files::OpenedFiles>().take_pending()),
@@ -506,7 +714,12 @@ async fn dispatch_rpc(
             } else {
                 return Err(invalid_params("Either repoUrl or path is required".into()));
             };
-            to_value(files::list_dir_entries(&root, &params.dir_path).map_err(invalid_params)?)
+            let dir_path = params.dir_path;
+            let entries = tokio::task::spawn_blocking(move || files::list_dir_entries(&root, &dir_path))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(entries)
         }
         "files.search" => {
             let params: WorkspaceSearchParams = parse_params(params)?;
@@ -620,7 +833,11 @@ async fn dispatch_rpc(
                 path: Option<String>,
             }
             let params: BrowseParams = parse_params(params)?;
-            to_value(files::browse_local_dir(params.path.as_deref()).map_err(invalid_params)?)
+            let listing = tokio::task::spawn_blocking(move || files::browse_local_dir(params.path.as_deref()))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(listing)
         }
         "files.estimateFolder" => {
             #[derive(Deserialize)]
@@ -629,7 +846,11 @@ async fn dispatch_rpc(
                 path: String,
             }
             let params: EstimateParams = parse_params(params)?;
-            to_value(files::estimate_folder_size(&params.path).map_err(invalid_params)?)
+            let estimate = tokio::task::spawn_blocking(move || files::estimate_folder_size(&params.path))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(estimate)
         }
         "files.openLocalFile" => {
             let params: OpenedFileParams = parse_params(params)?;
@@ -832,20 +1053,27 @@ async fn dispatch_rpc(
             // Don't swallow errors — schema mismatches and serde failures here
             // surface as silent "Snapshot not found" on the frontend, which is
             // brutal to debug. Log + propagate so the failure is visible.
-            match state.db.get_snapshot(&params.project_id) {
+            let db = state.db.clone();
+            let project_id = params.project_id;
+            let res = tokio::task::spawn_blocking(move || db.get_snapshot(&project_id))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            match res {
                 Ok(snap) => to_value(snap),
                 Err(e) => {
-                    log::error!(
-                        "get_snapshot failed for project {}: {}",
-                        params.project_id, e
-                    );
+                    log::error!("get_snapshot failed: {}", e);
                     Err(internal_error(format!("snapshot load failed: {}", e)))
                 }
             }
         }
         "projects.getParsedFiles" => {
             let params: ProjectIdParams = parse_params(params)?;
-            to_value(state.db.get_parsed_files(&params.project_id).ok().flatten())
+            let db = state.db.clone();
+            let project_id = params.project_id;
+            let parsed = tokio::task::spawn_blocking(move || db.get_parsed_files(&project_id).ok().flatten())
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            to_value(parsed)
         }
         "projects.checkStatus" => {
             let params: ProjectIdParams = parse_params(params)?;
@@ -1407,6 +1635,7 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
             changed_files: 0,
             dirty_count: 0,
             head_commit: None,
+            branch: None,
             analyzed_at,
         };
     }
@@ -1422,6 +1651,7 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
             changed_files: 0,
             dirty_count: 0,
             head_commit: None,
+            branch: None,
             analyzed_at,
         };
     };
@@ -1430,9 +1660,10 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
 
     // Fast git status / HEAD check if this is a git checkout
     let mut head_commit: Option<String> = None;
+    let mut branch: Option<String> = None;
     let mut dirty_count: usize = 0;
     if dir.join(".git").exists() {
-        if let Ok(out) = std::process::Command::new("git")
+        if let Ok(out) = analysis::pipeline::process::std_command("git")
             .args(["rev-parse", "--short", "HEAD"])
             .current_dir(&dir)
             .output()
@@ -1444,7 +1675,30 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
                 }
             }
         }
-        if let Ok(out) = std::process::Command::new("git")
+        if let Ok(out) = analysis::pipeline::process::std_command("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&dir)
+            .output()
+        {
+            if out.status.success() {
+                let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !name.is_empty() && name != "HEAD" {
+                    branch = Some(name);
+                }
+            } else if let Ok(sym) = analysis::pipeline::process::std_command("git")
+                .args(["symbolic-ref", "--short", "HEAD"])
+                .current_dir(&dir)
+                .output()
+            {
+                if sym.status.success() {
+                    let name = String::from_utf8_lossy(&sym.stdout).trim().to_string();
+                    if !name.is_empty() {
+                        branch = Some(name);
+                    }
+                }
+            }
+        }
+        if let Ok(out) = analysis::pipeline::process::std_command("git")
             .args(["status", "--porcelain"])
             .current_dir(&dir)
             .output()
@@ -1525,20 +1779,28 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
         changed_files,
         dirty_count,
         head_commit,
+        branch,
         analyzed_at,
     }
 }
 
 /// Canonical folder for reading files in either an analysed local project or
 /// a cached GitHub checkout.
-fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<PathBuf, JsonRpcError> {
+pub(crate) fn readable_project_root_path(
+    db: &analysis::Database,
+    repo_url: &str,
+) -> Result<PathBuf, String> {
     if PathBuf::from(expand_local_path(repo_url)).is_dir() {
-        return files::local_project_root(db, repo_url).map_err(invalid_params);
+        return files::local_project_root(db, repo_url);
     }
     if let Some(cached) = cached_repo_dir(repo_url).and_then(|dir| dir.canonicalize().ok()) {
         return Ok(cached);
     }
-    Err(invalid_params(format!("Project files are not available locally: {repo_url}")))
+    Err(format!("Project files are not available locally: {repo_url}"))
+}
+
+fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<PathBuf, JsonRpcError> {
+    readable_project_root_path(db, repo_url).map_err(invalid_params)
 }
 
 fn resolve_inspect_target(
@@ -1881,11 +2143,26 @@ pub fn run() {
                 Ok(n) => log::warn!("Marked {n} interrupted analyses as failed"),
                 Err(error) => log::warn!("Could not reap interrupted jobs: {error}"),
             }
+            match db.prune_agent_history() {
+                Ok((0, 0)) => {}
+                Ok((sessions, cursors)) => {
+                    log::info!("Pruned {sessions} expired agent sessions and {cursors} stale cursors");
+                }
+                Err(error) => log::warn!("Could not prune agent history: {error}"),
+            }
             let handle = app.handle().clone();
+            let agent_tracker = agents::watcher::AgentTracker::start(&db, handle.clone());
+            let ingest_server = agents::ingest::IngestServer::new(db.clone(), Some(handle.clone()));
+            let ingest_boot = ingest_server.clone();
+            tauri::async_runtime::spawn(async move {
+                ingest_boot.start_if_enabled().await;
+            });
             app.manage(AppState {
                 db,
                 app_handle: handle.clone(),
                 openui_streams: openui::ActiveStreams::default(),
+                agent_tracker,
+                ingest_server,
             });
             if let Ok(cwd) = std::env::current_dir() {
                 open_files(&handle, paths_from_args(std::env::args(), &cwd));

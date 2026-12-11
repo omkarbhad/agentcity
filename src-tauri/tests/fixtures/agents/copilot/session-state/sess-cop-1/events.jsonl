@@ -1,0 +1,4 @@
+{"type":"session.start","timestamp":"2026-06-02T12:00:00Z","data":{"cwd":"/workspace/demo-app"}}
+{"type":"tool.execution_start","timestamp":"2026-06-02T12:00:02Z","data":{"toolName":"view","arguments":{"path":"src/server.ts"}}}
+{"type":"tool.execution_start","timestamp":"2026-06-02T12:00:08Z","data":{"toolName":"edit","arguments":{"path":"/workspace/demo-app/src/server.ts","new_str":"listen(3000)\n"}}}
+{"type":"tool.execution_start","timestamp":"2026-06-02T12:00:12Z","data":{"toolName":"bash","arguments":{"command":"pnpm test"}}}

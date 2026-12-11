@@ -1,0 +1,59 @@
+{
+  "sessionId": "gem-demo-001",
+  "projectHash": "demo-workspace",
+  "startTime": "2026-06-01T11:00:00Z",
+  "lastUpdated": "2026-06-01T11:01:00Z",
+  "messages": [
+    {
+      "id": "m1",
+      "timestamp": "2026-06-01T11:00:05Z",
+      "type": "gemini",
+      "toolCalls": [
+        {
+          "id": "tc1",
+          "name": "read_file",
+          "args": { "file_path": "/workspace/demo-app/src/app.ts" },
+          "status": "success",
+          "timestamp": "2026-06-01T11:00:05Z"
+        },
+        {
+          "id": "tc2",
+          "name": "replace",
+          "args": {
+            "file_path": "/workspace/demo-app/src/app.ts",
+            "old_string": "const a = 1;",
+            "new_string": "const a = 2;\nconst b = 3;"
+          },
+          "status": "success",
+          "timestamp": "2026-06-01T11:00:15Z"
+        },
+        {
+          "id": "tc3",
+          "name": "write_file",
+          "args": {
+            "file_path": "src/util.ts",
+            "content": "export const ok = true;\n"
+          },
+          "status": "success",
+          "timestamp": "2026-06-01T11:00:25Z"
+        },
+        {
+          "id": "tc4",
+          "name": "run_shell_command",
+          "args": {
+            "command": "curl -H 'Authorization: Bearer topsecret123456' http://localhost:3000"
+          },
+          "status": "success",
+          "timestamp": "2026-06-01T11:00:35Z"
+        },
+        {
+          "id": "tc5",
+          "name": "read_file",
+          "args": { "file_path": "/workspace/other/nope.ts" },
+          "status": "success",
+          "timestamp": "2026-06-01T11:00:45Z"
+        }
+      ]
+    }
+  ]
+}

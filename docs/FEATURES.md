@@ -25,12 +25,15 @@ What CodeCity does today, grouped the way the app is laid out. Items marked
 - **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
 - **Explorer.** A file tree with search, per-file and per-folder hide switches, and a filter by file type.
 
-## Watch coding agents work (Beta)
+## Watch coding agents work
 
-- **Agent mode.** Shows which coding agents (Claude Code, Codex) are working in the project and which file each one is on.
-- **Builders in the city.** A small builder works on the roof of the file the agent is editing and jumps to the next one. Edited buildings get scaffolding in the agent's colour.
-- **Edited and uncommitted.** A list of the files each agent edited, with a mark on the ones that are not committed yet, plus other uncommitted changes.
-- **Private by design.** Read from the session logs the agents keep on your computer and from git. Nothing is sent anywhere.
+- **Chronological agent trails.** Tracks ordered reads, edits, file creations/deletions, searches, shell commands, subagent branches, and file revisits across sessions, persisted locally in SQLite with incremental cursors for historical replay.
+- **3D Sky-Arc trails & playback scrubber.** Renders rooftop-to-rooftop Sky-Arcs with numbered waypoint badges (`#1`, `#2`, …), rooftop builders and coloured scaffolding on edited buildings, and a playback scrubber to play, pause, step through hops, or toggle read-only hops.
+- **2D map & Network trail overlays.** Displays directional, step-numbered trail edges (merging repeated hops cleanly without dropping revisits) and active/edited agent badges on the 2D map and Network canvas.
+- **PC Auto-Discovery (`Scan PC`).** Scans your machine for installed coding agents—Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed—with per-agent enable switches and session counts.
+- **Custom agent profiles.** Add any internal or new agent from Settings → Agents using declarative **JSONL** pointer mappings, **Regex** log tailers, or guarded read-only **SQLite** queries, with a live **Test on sample file** dry run.
+- **Hooks, OTLP, drop folder & MCP.** Stream live trails over a loopback-only `127.0.0.1` HTTP & OTLP/HTTP (`/v1/traces`) receiver protected by a bearer token, pipe host agent hooks through `codecity-cli hook` (with automatic drop-folder fallback), append JSONL lines to `~/.agentcity/trails/<agent-id>/<session-id>.jsonl`, or let MCP-connected agents self-report via `codecity-mcp`'s `report_activity` tool.
+- **Private by design.** Reads transcripts and databases read-only on your computer, redacts common secrets from command summaries, and binds optional ingest strictly to `127.0.0.1`. Nothing is sent off your machine.
 
 ## Find problems
 
@@ -46,8 +49,8 @@ What CodeCity does today, grouped the way the app is laid out. Items marked
 
 ## For terminals and agents
 
-- **Command line.** `codecity-cli` analyses a project and writes the full snapshot as JSON, or prints its network of entry points, hubs and communities.
-- **MCP server.** `codecity-mcp` gives an LLM agent the same snapshot over MCP, with tools to find callers, callees and paths between files.
+- **Command line.** `codecity-cli` analyses a project and writes the full snapshot as JSON, prints its network of entry points, hubs and communities, or ingests coding-agent hook payloads via `codecity-cli hook` (posting to the local loopback listener with automatic drop-folder fallback).
+- **MCP server.** `codecity-mcp` gives an LLM agent the same snapshot over MCP, with tools to find callers, callees, paths between files, and `report_activity` to self-report live agent trail events to `~/.agentcity/trails/`.
 
 ## Built to stay on your machine
 

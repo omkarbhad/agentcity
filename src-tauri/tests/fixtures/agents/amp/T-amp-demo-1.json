@@ -1,0 +1,33 @@
+{
+  "id": "T-amp-demo-1",
+  "env": {
+    "initial": {
+      "trees": [
+        { "uri": "file:///workspace/demo-app" }
+      ]
+    }
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "timestamp": "2026-06-02T13:00:01Z",
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Read",
+          "input": { "path": "/workspace/demo-app/src/db.ts" }
+        },
+        {
+          "type": "tool_use",
+          "name": "edit_file",
+          "input": { "path": "/workspace/demo-app/src/db.ts", "new_str": "connect()\n" }
+        },
+        {
+          "type": "tool_use",
+          "name": "create_file",
+          "input": { "path": "/workspace/demo-app/src/schema.ts", "content": "export type Row = {};\n" }
+        }
+      ]
+    }
+  ]
+}

@@ -10,6 +10,12 @@
 //!
 //!   inspect <snapshot.json> [--node <path>]
 //!     Read a saved snapshot and pretty-print it (or one specific file).
+//!
+//!   hook --agent <id> [--url http://127.0.0.1:4319] [--token <bearer>] [--drop-dir <override>]
+//!     Ingest a coding-agent hook JSON payload from stdin into Agentcity's local
+//!     listener (with automatic drop-folder fallback). Always exits 0.
+
+mod hook;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,6 +100,22 @@ enum Command {
         #[arg(long)]
         node: Option<String>,
     },
+
+    /// Ingest a coding-agent hook JSON payload from stdin (always exits 0).
+    Hook {
+        /// Agent identifier (e.g. `claude`, `codex`, `cursor`, `gemini-cli`, or custom).
+        #[arg(long)]
+        agent: String,
+        /// Loopback HTTP ingest URL (defaults to `AGENTCITY_INGEST_URL` or `http://127.0.0.1:4319`).
+        #[arg(long)]
+        url: Option<String>,
+        /// Bearer token for the local ingest listener (defaults to `AGENTCITY_INGEST_TOKEN`).
+        #[arg(long)]
+        token: Option<String>,
+        /// Override fallback drop-folder directory (defaults to `~/.agentcity/trails`).
+        #[arg(long = "drop-dir")]
+        drop_dir: Option<PathBuf>,
+    },
 }
 
 fn main() {
@@ -131,6 +153,29 @@ fn main() {
             exclude,
         } => cmd_network(&path, communities, entries, hubs, timeout, !no_gitskip, exclude),
         Command::Inspect { snapshot, node } => cmd_inspect(&snapshot, node.as_deref()),
+        Command::Hook {
+            agent,
+            url,
+            token,
+            drop_dir,
+        } => {
+            let resolved_url = url
+                .or_else(|| std::env::var("AGENTCITY_INGEST_URL").ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| hook::DEFAULT_INGEST_URL.to_string());
+            let resolved_token = token
+                .or_else(|| std::env::var("AGENTCITY_INGEST_TOKEN").ok())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            hook::run_hook(hook::HookConfig {
+                agent,
+                url: resolved_url,
+                token: resolved_token,
+                drop_dir,
+            });
+            Ok(())
+        }
     };
     if let Err(err) = result {
         eprintln!("error: {err}");

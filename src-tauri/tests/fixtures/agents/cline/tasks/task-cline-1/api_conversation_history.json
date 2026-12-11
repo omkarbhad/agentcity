@@ -1,0 +1,26 @@
+[
+  {
+    "role": "assistant",
+    "timestamp": "2026-06-02T11:00:01Z",
+    "content": [
+      {
+        "type": "text",
+        "text": "<read_file><path>src/auth.ts</path></read_file>"
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "timestamp": "2026-06-02T11:00:06Z",
+    "content": [
+      {
+        "type": "text",
+        "text": "<replace_in_file><path>src/auth.ts</path><diff>update</diff></replace_in_file>"
+      },
+      {
+        "type": "text",
+        "text": "<write_to_file><path>src/new_helper.ts</path><content>export const x = 1;\n</content></write_to_file>"
+      }
+    ]
+  }
+]

@@ -201,6 +201,31 @@ export interface FileCapabilities {
 
 // ── Agent mode ──
 
+export type AgentEventKind =
+  | "read"
+  | "edit"
+  | "create"
+  | "delete"
+  | "search"
+  | "command"
+  | "subagent"
+  | "error"
+
+/** A single chronological step an agent took in a session. */
+export interface AgentEvent {
+  seq: number
+  tsMs: number
+  /** ISO 8601 timestamp. */
+  at: string
+  kind: AgentEventKind
+  /** Project-relative forward-slash path when the step targets a repo file. */
+  filePath: string | null
+  toolName: string
+  summary?: string | null
+  linesAdded?: number | null
+  linesRemoved?: number | null
+}
+
 /** A file a coding agent touched in one of its sessions. */
 export interface AgentFile {
   /** Project-relative path. */
@@ -212,26 +237,139 @@ export interface AgentFile {
   at: string
 }
 
-export interface AgentSession {
-  agent: "claude" | "codex"
+export interface AgentProfile {
   id: string
+  name: string
+  color: string
+  icon: string
+  builtin: boolean
+  enabled: boolean
+  sourceKind: "builtin" | "jsonl" | "regex" | "sqlite" | "hook" | "otlp" | "dropfolder"
+  config: Record<string, unknown>
+}
+
+export interface AgentSession {
+  /** Dynamic profile ID: "claude", "codex", "opencode", "antigravity", "gemini-cli", or drop-folder ID. */
+  agent: string
+  id: string
+  parentSessionId?: string | null
   /** The session's log changed in the last two minutes. */
   active: boolean
   idleSeconds: number
   currentFile: string | null
-  /** Newest first. */
+  /** Rolled-up unique files (newest first) for Files / Uncommitted views. */
   files: AgentFile[]
+  /** Chronological ordered trail events (oldest first) for Trail & 3D/2D arcs. */
+  events: AgentEvent[]
 }
 
 export interface AgentActivity {
   sessions: AgentSession[]
   /** Project-relative paths with uncommitted changes. */
   uncommitted: string[]
+  profiles: AgentProfile[]
+}
+
+export interface DiscoveredAgent {
+  id: string
+  name: string
+  detected: boolean
+  enabled: boolean
+  detectedPaths: string[]
+  totalSessions: number
+  projectSessions: number
+  supportsHookInstall: boolean
+}
+
+export interface TestProfileResult {
+  matchedEvents: AgentEvent[]
+  skippedLines: number
+  error?: string | null
+}
+
+export interface AgentHookSnippet {
+  agentId: string
+  title: string
+  format: string
+  snippet: string
+  targetPath?: string | null
+}
+
+export interface IngestServerStatus {
+  enabled: boolean
+  running: boolean
+  port: number
+  token: string
+  dropFolderPath: string
 }
 
 /** What coding agents have been doing in a local project (read from their session logs and git). */
 export async function getAgentActivity(repoUrl: string): Promise<AgentActivity> {
   return rpc<AgentActivity>("agents.activity", { repoUrl })
+}
+
+/** Persisted historical agent sessions and trails for a local project. */
+export async function getAgentSessionsHistory(
+  repoUrl: string,
+  limit?: number
+): Promise<AgentSession[]> {
+  return rpc<AgentSession[]>(
+    "agents.sessions.history",
+    limit !== undefined ? { repoUrl, limit } : { repoUrl }
+  ).catch(emptyWhenBackendUnavailable([]))
+}
+
+/** Probe known PC agent locations without parsing full transcripts. */
+export async function discoverAgents(repoUrl?: string): Promise<DiscoveredAgent[]> {
+  return rpc<DiscoveredAgent[]>(
+    "agents.discover",
+    repoUrl ? { repoUrl } : {}
+  ).catch(emptyWhenBackendUnavailable([]))
+}
+
+/** Return merged built-in and custom agent profiles. */
+export async function listAgentProfiles(): Promise<AgentProfile[]> {
+  return rpc<AgentProfile[]>("agents.profiles.list").catch(emptyWhenBackendUnavailable([]))
+}
+
+/** Validate and save a built-in override or custom agent profile. */
+export async function upsertAgentProfile(profile: AgentProfile): Promise<AgentProfile> {
+  return rpc<AgentProfile>("agents.profiles.upsert", { profile })
+}
+
+/** Delete a custom agent profile (built-ins are toggled via upsert instead). */
+export async function deleteAgentProfile(id: string): Promise<void> {
+  await rpc<null>("agents.profiles.delete", { id })
+}
+
+/** Dry-run a custom JSONL / Regex / SQLite profile on a sample file. */
+export async function testAgentProfile(
+  profile: AgentProfile,
+  samplePath: string,
+  repoUrl: string
+): Promise<TestProfileResult> {
+  return rpc<TestProfileResult>("agents.profiles.test", { profile, samplePath, repoUrl })
+}
+
+/** Fetch a ready-to-copy hook / OTLP / curl / drop-folder snippet for an agent. */
+export async function getAgentHookSnippet(agentId: string): Promise<AgentHookSnippet> {
+  return rpc<AgentHookSnippet>("agents.hooks.snippet", { agentId })
+}
+
+/** Read current loopback HTTP & OTLP ingest server status and token. */
+export async function getIngestServerStatus(): Promise<IngestServerStatus> {
+  return rpc<IngestServerStatus>("agents.ingestServer.status")
+}
+
+/** Enable/disable or reconfigure the loopback HTTP & OTLP ingest server. */
+export async function configureIngestServer(
+  enabled: boolean,
+  port?: number
+): Promise<IngestServerStatus> {
+  return rpc<IngestServerStatus>(
+    "agents.ingestServer.configure",
+    port !== undefined ? { enabled, port } : { enabled }
+  )
 }
 
 export async function fileCapabilities(repoUrl: string): Promise<FileCapabilities> {
@@ -713,6 +851,7 @@ export interface ProjectStatusResult {
   changedFiles: number
   dirtyCount: number
   headCommit: string | null
+  branch?: string | null
   analyzedAt: string
 }
 

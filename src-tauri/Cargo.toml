@@ -19,6 +19,7 @@ tauri-build = { version = "2", features = [] }
 # wrapper that handles RPC, persistence, and HTTP fetches.
 codecity-core = { path = "../crates/codecity-core" }
 ignore = { workspace = true }
+globset = { workspace = true }
 
 # App-layer dependencies (Tauri / persistence / HTTP / OAuth)
 tauri = { version = "2", features = [] }
@@ -31,14 +32,16 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
+zstd = "0.13"
 dirs = "6"
 once_cell.workspace = true
+rayon.workspace = true
 regex.workspace = true
 zip = "4"
 thiserror.workspace = true

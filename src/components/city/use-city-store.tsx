@@ -31,6 +31,16 @@ interface CityState {
   showBuildingLabels: boolean
   /** Agent mode: show which coding agents are working in the project, and on what. */
   agentMode: boolean
+  /** Render 3D/2D Sky-Arc trails between files touched by agents. */
+  showAgentTrails: boolean
+  /** Include read/search hops in agent trails (when false, edit/create/delete hops only). */
+  agentTrailIncludeReads: boolean
+  /** Focus a single agent session ID, or null to show all visible sessions. */
+  selectedAgentSessionId: string | null
+  /** Agent profile IDs toggled off in the Agents panel filter chips. */
+  hiddenAgentIds: Set<string>
+  /** Replay step index (null = live head). */
+  agentTrailCursor: number | null
   highlightedFiles: Set<string>
   repoUrl: string
   codeViewer: CodeViewerState | null
@@ -49,6 +59,11 @@ interface CityState {
   showAllPaths: () => void
   toggleBuildingLabels: () => void
   setAgentMode: (on: boolean) => void
+  setShowAgentTrails: (show: boolean) => void
+  setAgentTrailIncludeReads: (include: boolean) => void
+  setSelectedAgentSessionId: (sessionId: string | null) => void
+  toggleHiddenAgentId: (agentId: string) => void
+  setAgentTrailCursor: (cursor: number | null) => void
   openCodeViewer: (filePath: string, functionName?: string | null) => void
   closeCodeViewer: () => void
   resetProjectState: () => void
@@ -67,15 +82,28 @@ export const useCityStore = create<CityState>((set) => ({
   hiddenPaths: new Set<string>(),
   showBuildingLabels: true,
   agentMode: false,
+  showAgentTrails: true,
+  agentTrailIncludeReads: true,
+  selectedAgentSessionId: null,
+  hiddenAgentIds: new Set<string>(),
+  agentTrailCursor: null,
   highlightedFiles: new Set<string>(),
   repoUrl: "",
   codeViewer: null,
   setHighlightedFiles: (files) => set({ highlightedFiles: new Set(files) }),
   setRepoUrl: (url) => set({ repoUrl: url }),
   selectFile: (path, index = null) =>
-    set({ selectedFile: path, selectedIndex: index ?? null }),
+    set((state) => {
+      const nextIndex = index ?? null
+      if (state.selectedFile === path && state.selectedIndex === nextIndex) return state
+      return { selectedFile: path, selectedIndex: nextIndex }
+    }),
   hoverFile: (path, index = null) =>
-    set({ hoveredFile: path, hoveredIndex: index ?? null }),
+    set((state) => {
+      const nextIndex = index ?? null
+      if (state.hoveredFile === path && state.hoveredIndex === nextIndex) return state
+      return { hoveredFile: path, hoveredIndex: nextIndex }
+    }),
   setMode: (mode) => set({ visualizationMode: mode }),
   setViewDimension: (dim) => set({ viewDimension: dim }),
   setLayoutMode: (mode) => set({ layoutMode: mode }),
@@ -100,6 +128,17 @@ export const useCityStore = create<CityState>((set) => ({
   toggleBuildingLabels: () =>
     set((state) => ({ showBuildingLabels: !state.showBuildingLabels })),
   setAgentMode: (on) => set({ agentMode: on }),
+  setShowAgentTrails: (show) => set({ showAgentTrails: show }),
+  setAgentTrailIncludeReads: (include) => set({ agentTrailIncludeReads: include }),
+  setSelectedAgentSessionId: (sessionId) => set({ selectedAgentSessionId: sessionId }),
+  toggleHiddenAgentId: (agentId) =>
+    set((state) => {
+      const next = new Set(state.hiddenAgentIds)
+      if (next.has(agentId)) next.delete(agentId)
+      else next.add(agentId)
+      return { hiddenAgentIds: next }
+    }),
+  setAgentTrailCursor: (cursor) => set({ agentTrailCursor: cursor }),
   openCodeViewer: (filePath, functionName = null) =>
     set({ codeViewer: { filePath, functionName: functionName ?? null } }),
   closeCodeViewer: () => set({ codeViewer: null }),
@@ -113,6 +152,8 @@ export const useCityStore = create<CityState>((set) => ({
       hiddenExtensions: new Set<string>(),
       hiddenPaths: new Set<string>(),
       highlightedFiles: new Set<string>(),
+      selectedAgentSessionId: null,
+      agentTrailCursor: null,
       codeViewer: null,
     }),
 }))

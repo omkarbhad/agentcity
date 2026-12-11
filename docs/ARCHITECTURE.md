@@ -26,12 +26,14 @@ graph TD
 
     subgraph Bridge["Tauri IPC"]
         RPC[invoke 'rpc'<br/>JSON-RPC 2.0]
+        Events[Tauri Events<br/>agents:event, agents:activity]
     end
 
     subgraph Backend["src-tauri (codecity_lib)"]
         Dispatch[rpc / dispatch_rpc<br/>src-tauri/src/lib.rs]
         Pipeline[analysis::pipeline<br/>analyze / enqueue / refresh]
-        DB[(SQLite Database<br/>analysis::db)]
+        Agents[agents::<br/>registry, providers, custom,<br/>ingest HTTP/OTLP, fs watcher]
+        DB[(SQLite Database<br/>analysis::db<br/>projects + agent_* tables)]
         GitHub[analysis::github<br/>archive + REST]
         Auth[analysis::auth<br/>device code OAuth]
         Security[analysis::pipeline::security<br/>+ opengrep sidecar]
@@ -44,14 +46,18 @@ graph TD
         Layout[layout<br/>districts, CitySnapshot]
     end
 
-    MCP[codecity-mcp<br/>stdio JSON-RPC]
-    CLI[codecity-cli<br/>analyze / network / inspect]
+    MCP[codecity-mcp<br/>stdio JSON-RPC + report_activity]
+    CLI[codecity-cli<br/>analyze / network / inspect / hook]
 
     UI --> Shell --> Scene
     Shell --> Store
     Scene --> Store
     Shell --> TauriClient --> RPC --> Dispatch
+    Events --> Shell
     Dispatch --> Pipeline
+    Dispatch --> Agents
+    Agents --> DB
+    Agents --> Events
     Pipeline --> GitHub
     Pipeline --> Discovery
     Pipeline --> Parser
@@ -62,7 +68,9 @@ graph TD
     Dispatch --> Auth
     Dispatch --> DB
     MCP --> Core
+    MCP -. drop folder .-> Agents
     CLI --> Core
+    CLI -. loopback HTTP / drop folder .-> Agents
 ```
 
 ## Data flow
@@ -114,6 +122,32 @@ its JSON output into `FindingRecord`s, and the frontend polls `security.get` eve
 (`src/lib/security.ts::pollSecurityScan`) until the scan reaches `COMPLETED`, `FAILED`, or
 `CANCELLED`.
 
+Another parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
+
+1. **Discovery & registry (`agents::registry`).** Merges the built-in provider catalog (Claude Code,
+   Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, Copilot CLI, Aider,
+   Goose, Amp, Zed) with user-defined profiles stored in SQLite `agent_profiles` and drop-folder
+   agents under `~/.agentcity/trails/`. `agents.discover` scans default OS locations without parsing
+   full transcripts.
+2. **Providers & custom parsers (`agents::providers`).** Read-only transcript and SQLite providers
+   tail sessions incrementally using per-project cursors in `agent_cursors` (advancing only to the
+   last complete `\n`, resetting on truncation or inode/file-id rotation, and reading third-party
+   SQLite DBs with `SQLITE_OPEN_READ_ONLY`). `providers/custom.rs` runs declarative JSONL pointer,
+   Regex named-capture, and guarded read-only SQLite profiles (authorizer + 1,000-row cap + 2 s
+   progress timeout).
+3. **Loopback ingest & drop folder (`agents::ingest`).** An optional `127.0.0.1` HTTP/1.1 listener
+   requires a stored bearer token, strict loopback `Host`, absent `Origin`, JSON content type, and a
+   256 KiB cap. It accepts `POST /v1/agent-events` (from `codecity-cli hook` or hooks) and
+   `POST /v1/traces` (OTLP/HTTP `gen_ai.*` spans), while `providers/dropfolder.rs` tails
+   `~/.agentcity/trails/<agent-id>/<session-id>.jsonl` (fed by CLI fallback, scripts, or
+   `codecity-mcp`'s `report_activity` tool).
+4. **Persistence & live push (`agents::watcher`).** Parsing and `git` run off-lock in
+   `spawn_blocking`; new sessions, chronological events (`agent_sessions`, `agent_events`), and
+   cursors (`agent_cursors`) are written in short SQLite transactions. A background filesystem
+   watcher (`AgentTracker`) monitors active roots (debounced 250 ms) and emits Tauri
+   `agents:event` and `agents:activity` push events so the 3D Sky-Arc trails, 2D map edges,
+   Network canvas overlay, and `AgentsPanel` update immediately.
+
 ## Key abstractions
 
 - `CitySnapshot` — `crates/codecity-core/src/layout/mod.rs`. The canonical data contract:
@@ -126,19 +160,25 @@ its JSON output into `FindingRecord`s, and the frontend polls `security.get` eve
 - `AnalysisParser` — `crates/codecity-core/src/parser.rs`. Owns the tree-sitter `Parser`
   instances; `parse_file` and `parse_file_batch` (rayon-parallel) are the public entry points.
 - `Database` — `src-tauri/src/analysis/db.rs`. Mutex-wrapped `rusqlite::Connection`. Owns
-  schema, projects, parsed files, snapshots, settings (GitHub token), security scans, and
-  findings.
-- `dispatch_rpc` — `src-tauri/src/lib.rs:187`. Single function that maps every JSON-RPC method
-  name to an `analysis::*` or `db::*` call. The frontend's entire backend contract lives here.
-- `AppState` — `src-tauri/src/lib.rs:12`. Tauri-managed state holding the `Database` and the
-  `AppHandle`. Injected into RPC handlers via `tauri::State`.
+  schema, projects, parsed files, snapshots, settings (GitHub token, ingest bearer token/config),
+  security scans, findings, and agent tables (`agent_profiles`, `agent_sessions`, `agent_events`,
+  `agent_cursors`).
+- `agents` — `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
+  profile `registry`, loopback HTTP/OTLP `ingest` server, and debounced filesystem `watcher`
+  emitting `agents:event` / `agents:activity`.
+- `dispatch_rpc` — `src-tauri/src/lib.rs`. Single function that maps every JSON-RPC method
+  name (`analysis.*`, `projects.*`, `git.*`, `github.*`, `security.*`, `agents.*`) to backend
+  handlers. The frontend's entire backend contract lives here.
+- `AppState` — `src-tauri/src/lib.rs`. Tauri-managed state holding the `Database`, `AppHandle`,
+  `AgentTracker`, and loopback `IngestServer` handle. Injected into RPC handlers via `tauri::State`.
 - `useCityStore` — `src/components/city/use-city-store.tsx`. Zustand store holding selection,
   hover, visualization mode (`dependencies`, `complexity`, `unused`, `filesize`, `types`), view
-  dimension (`2d`, `3d`, `network`), filters, and panel state. Single source of truth for the
-  scene.
+  dimension (`2d`, `3d`, `network`), filters, agent trail/scrubber state, and panel state. Single
+  source of truth for the scene.
 - `CodecityMcp` — `crates/codecity-mcp/src/server.rs`. MCP server exposing graphify-style
   primitives (`overview`, `explain`, `find_path`, `find_callers`, `find_callees`,
-  `entry_points`, `hubs`) over stdio via `rmcp`.
+  `entry_points`, `hubs`, `get_source`, `community`, `search_symbols`, `recent_changes`) plus
+  `report_activity` over stdio via `rmcp`.
 
 ## Directory structure rationale
 
@@ -152,15 +192,22 @@ codecity/
 │   ├── codecity-core/      # Pure analysis library — zero I/O, zero app deps.
 │   │                       # Reused by src-tauri, codecity-cli, and codecity-mcp.
 │   │                       # Modules: discovery, parser, network, layout.
-│   ├── codecity-cli/       # Thin CLI wrapper: `codecity analyze | network | inspect`.
-│   └── codecity-mcp/       # MCP server exposing CitySnapshot queries over stdio (rmcp).
-├── src-tauri/              # Desktop app crate. Owns SQLite, HTTP, OAuth, RPC, security scans.
+│   ├── codecity-cli/       # Thin CLI wrapper: `codecity-cli analyze | network | inspect | hook`.
+│   └── codecity-mcp/       # MCP server exposing CitySnapshot queries + `report_activity` (rmcp).
+├── src-tauri/              # Desktop app crate. Owns SQLite, HTTP, OAuth, RPC, agents, security.
 │   ├── src/
 │   │   ├── main.rs         # Boot: `codecity_lib::run()`.
 │   │   ├── lib.rs          # Tauri builder, AppState, JSON-RPC dispatcher.
+│   │   ├── agents/         # Coding-agent trail engine & PC auto-discovery.
+│   │   │   ├── mod.rs      # Public facade (discover, activity, history, ingest, test_profile).
+│   │   │   ├── types.rs    # Canonical AgentEvent, AgentSession, AgentProfile, DiscoveredAgent.
+│   │   │   ├── registry.rs # Built-in catalog merged with SQLite custom & drop-folder profiles.
+│   │   │   ├── ingest.rs   # Loopback 127.0.0.1 HTTP (/v1/agent-events) & OTLP (/v1/traces).
+│   │   │   ├── watcher.rs  # Debounced filesystem watcher emitting `agents:event`/`agents:activity`.
+│   │   │   └── providers/  # Built-in transcript/SQLite tailers, dropfolder, & declarative custom.rs.
 │   │   └── analysis/       # App-layer wrappers around codecity-core.
 │   │       ├── auth.rs     # GitHub device-code OAuth + `gh` CLI session import.
-│   │       ├── db.rs       # rusqlite Database (projects, snapshots, scans, settings).
+│   │       ├── db.rs       # rusqlite Database (projects, snapshots, scans, settings, agent_* tables).
 │   │       ├── github.rs   # GitHub REST helpers (repos, commits, file content).
 │   │       └── pipeline/   # Orchestration: analyze, enqueue, refresh, security scan.
 │   ├── binaries/           # Sidecar binaries (opengrep, target-triple suffixed).

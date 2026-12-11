@@ -1,0 +1,18 @@
+[
+  {
+    "role": "assistant",
+    "timestamp": "2026-06-02T11:15:01Z",
+    "content": [
+      {
+        "type": "tool_use",
+        "name": "read_file",
+        "input": { "path": "src/router.ts" }
+      },
+      {
+        "type": "tool_use",
+        "name": "apply_diff",
+        "input": { "path": "src/router.ts", "new_string": "route()\n" }
+      }
+    ]
+  }
+]
