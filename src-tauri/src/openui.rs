@@ -14,10 +14,10 @@ use crate::files;
 const GATEWAY_CHAT_URL: &str = "https://api.thesys.dev/v1/chat/completions";
 const OPENUI_SYSTEM_PROMPT: &str = include_str!("openui_system_prompt.txt");
 const OPENUI_DIRECT_SYSTEM_PROMPT: &str = include_str!("openui_direct_system_prompt.txt");
-const MAX_TOOL_ROUNDS: usize = 3;
+const MAX_TOOL_ROUNDS: usize = 6;
 /// Old tool outputs are replayed on every later turn; keep only enough to stay coherent.
-const HISTORY_TOOL_RESULT_CHARS: usize = 700;
-const MAX_SOURCE_LINES: usize = 200;
+const HISTORY_TOOL_RESULT_CHARS: usize = 1200;
+const MAX_SOURCE_LINES: usize = 260;
 
 pub const SETTING_PROVIDER: &str = "openui_provider";
 pub const SETTING_BASE_URL: &str = "openui_base_url";
@@ -117,10 +117,244 @@ fn validate_model(requested: Option<&str>) -> Result<&'static str, String> {
         .ok_or_else(|| format!("Unsupported model: {target}"))
 }
 
-fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) -> String {
+fn is_sensitive_path(raw_path: &str) -> bool {
+    let norm = raw_path.trim().replace('\\', "/");
+    std::path::Path::new(&norm).components().any(|c| {
+        let s = c.as_os_str().to_string_lossy();
+        s == ".git" || s == ".env" || s.starts_with(".env.")
+    })
+}
+
+fn is_ignored_dir_name(name: &str) -> bool {
+    matches!(
+        name,
+        ".git"
+            | "node_modules"
+            | "target"
+            | ".next"
+            | "dist"
+            | "build"
+            | ".venv"
+            | "venv"
+            | "__pycache__"
+            | ".turbo"
+            | ".cache"
+            | ".pytest_cache"
+            | ".mypy_cache"
+    )
+}
+
+fn is_noisy_grep_file(rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or(rel);
+    if matches!(
+        base,
+        "package-lock.json"
+            | "pnpm-lock.yaml"
+            | "yarn.lock"
+            | "Cargo.lock"
+            | "poetry.lock"
+            | "uv.lock"
+            | "bun.lockb"
+            | "bun.lock"
+    ) {
+        return true;
+    }
+    base.ends_with(".min.js") || base.ends_with(".min.css") || base.ends_with(".map")
+}
+
+/// Normalize a model-provided path and resolve it inside `root`, falling back to
+/// case-insensitive segment matching (e.g. `README.md` -> `readme.md`).
+fn resolve_repo_file(
+    root: &std::path::Path,
+    raw_path: &str,
+    snapshot: Option<&CitySnapshot>,
+) -> Result<(String, std::path::PathBuf), Value> {
+    let trimmed = raw_path.trim().trim_start_matches("./").trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Err(json!({
+            "error": "Path is empty.",
+            "hint": "Provide a repository-relative file path such as \"README.md\"."
+        }));
+    }
+    if is_sensitive_path(trimmed) {
+        return Err(json!({ "error": "Reading .git or .env files is not permitted." }));
+    }
+
+    let make_rel = |canonical: &std::path::Path| -> String {
+        canonical
+            .strip_prefix(root)
+            .unwrap_or(canonical)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+
+    if let Ok(canonical) = files::resolve_readable_in_root(root, trimmed) {
+        if canonical.is_file() {
+            return Ok((make_rel(&canonical), canonical));
+        }
+        return Err(json!({
+            "error": format!("Path is a directory, not a file: {trimmed}"),
+            "hint": format!("Call `list_files` with dir=\"{trimmed}\" to see files inside.")
+        }));
+    }
+
+    // Fallback: case-insensitive segment match inside `root`.
+    if !trimmed.contains('\0') && !trimmed.contains('\\') {
+        let mut cursor = root.to_path_buf();
+        let mut matched_all = true;
+        for comp in std::path::Path::new(trimmed).components() {
+            match comp {
+                std::path::Component::Normal(seg) => {
+                    let exact = cursor.join(seg);
+                    if exact.exists() {
+                        cursor = exact;
+                    } else if let Ok(rd) = std::fs::read_dir(&cursor) {
+                        let target_lc = seg.to_string_lossy().to_ascii_lowercase();
+                        let found = rd
+                            .flatten()
+                            .find(|e| e.file_name().to_string_lossy().to_ascii_lowercase() == target_lc);
+                        if let Some(entry) = found {
+                            cursor = entry.path();
+                        } else {
+                            matched_all = false;
+                            break;
+                        }
+                    } else {
+                        matched_all = false;
+                        break;
+                    }
+                }
+                std::path::Component::CurDir => {}
+                _ => {
+                    matched_all = false;
+                    break;
+                }
+            }
+        }
+        if matched_all {
+            if let Ok(canonical) = cursor.canonicalize() {
+                if canonical.starts_with(root) && canonical.is_file() {
+                    let rel = make_rel(&canonical);
+                    if !is_sensitive_path(&rel) {
+                        return Ok((rel, canonical));
+                    }
+                }
+            }
+        }
+    }
+
+    // Build close suggestions from snapshot + top-level disk files so the model can self-correct.
+    let q_lc = trimmed.to_ascii_lowercase();
+    let base_lc = q_lc.rsplit('/').next().unwrap_or(&q_lc).to_string();
+    let mut did_you_mean: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_sensitive_path(&name) || is_ignored_dir_name(&name) {
+                continue;
+            }
+            let n_lc = name.to_ascii_lowercase();
+            if !base_lc.is_empty() && (n_lc.contains(&base_lc) || base_lc.contains(&n_lc)) {
+                did_you_mean.push(name);
+            }
+        }
+    }
+    if let Some(snap) = snapshot {
+        for f in &snap.files {
+            let p_lc = f.path.to_ascii_lowercase();
+            let f_base = p_lc.rsplit('/').next().unwrap_or(&p_lc);
+            if !base_lc.is_empty() && (f_base.contains(&base_lc) || p_lc.contains(&q_lc)) {
+                if !did_you_mean.contains(&f.path) {
+                    did_you_mean.push(f.path.clone());
+                    if did_you_mean.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    did_you_mean.truncate(6);
+
+    Err(json!({
+        "error": format!("File not found: {trimmed}"),
+        "didYouMean": did_you_mean,
+        "hint": "Use `list_files` or `search` to locate the exact repository-relative path."
+    }))
+}
+
+fn read_source_slice(
+    path_label: &str,
+    abs: &std::path::Path,
+    start_line: usize,
+    end_line: usize,
+) -> Value {
+    match files::read_text(abs) {
+        Ok(content) => {
+            let lines: Vec<&str> = content.lines().collect();
+            let total = lines.len();
+            let s_idx = start_line.saturating_sub(1).min(total);
+            let e_idx = end_line.min(total).max(s_idx);
+            let snippet = lines[s_idx..e_idx]
+                .iter()
+                .enumerate()
+                .map(|(i, l)| format!("{}: {}", s_idx + i + 1, l))
+                .collect::<Vec<_>>()
+                .join("\n");
+            json!({
+                "path": path_label,
+                "totalLines": total,
+                "startLine": s_idx + 1,
+                "endLine": e_idx,
+                "content": snippet,
+            })
+        }
+        Err(e) => json!({ "path": path_label, "error": format!("Failed to read file: {e}") }),
+    }
+}
+
+fn root_disk_entries(root: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut files_list: Vec<String> = Vec::new();
+    for entry in rd.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_sensitive_path(&name) || is_ignored_dir_name(&name) {
+            continue;
+        }
+        if ft.is_file() {
+            files_list.push(name);
+        }
+    }
+    let priority = |name: &str| -> u8 {
+        let l = name.to_ascii_lowercase();
+        if l.starts_with("readme") {
+            0
+        } else if matches!(
+            l.as_str(),
+            "package.json" | "pyproject.toml" | "cargo.toml" | "go.mod" | "pom.xml" | "build.gradle"
+        ) {
+            1
+        } else if matches!(l.as_str(), "makefile" | "dockerfile" | "docker-compose.yml" | "compose.yaml") {
+            2
+        } else {
+            3
+        }
+    };
+    files_list.sort_by(|a, b| priority(a).cmp(&priority(b)).then_with(|| a.cmp(b)));
+    files_list.truncate(16);
+    files_list
+}
+
+fn build_project_summary(
+    project_name: &str,
+    snapshot: Option<&CitySnapshot>,
+    repo_root: Option<&std::path::Path>,
+) -> String {
     let Some(snap) = snapshot else {
         return format!(
-            "\n\n---\nActive CodeCity Project: {project_name}\nNo snapshot loaded yet. Ask the user to analyze the project if they need architecture metrics."
+            "\n\n---\nActive Agentcity Project: {project_name}\nNo snapshot loaded yet. Ask the user to analyze the project if they need architecture metrics."
         );
     };
 
@@ -148,13 +382,22 @@ fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) ->
 
     // Top-level folder map: lets the model pick paths directly instead of spending rounds on list_files.
     let mut top: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-    let mut root_files: Vec<&str> = Vec::new();
+    let mut root_files: Vec<String> = Vec::new();
     for f in &snap.files {
         match f.path.split_once('/') {
             Some((dir, _)) => *top.entry(dir).or_default() += 1,
-            None => root_files.push(f.path.as_str()),
+            None => root_files.push(f.path.clone()),
         }
     }
+    if let Some(root) = repo_root {
+        for disk_file in root_disk_entries(root) {
+            if !root_files.contains(&disk_file) {
+                root_files.insert(0, disk_file);
+            }
+        }
+    }
+    root_files.truncate(16);
+
     let mut top_sorted: Vec<(&str, usize)> = top.into_iter().collect();
     top_sorted.sort_by_key(|a| std::cmp::Reverse(a.1));
     let folder_map = top_sorted
@@ -163,7 +406,6 @@ fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) ->
         .map(|(d, c)| format!("{d}/ ({c})"))
         .collect::<Vec<_>>()
         .join(", ");
-    root_files.truncate(12);
 
     let entry_points = snap
         .network
@@ -183,8 +425,14 @@ fn build_project_summary(project_name: &str, snapshot: Option<&CitySnapshot>) ->
         .collect::<Vec<_>>()
         .join(", ");
 
+    let source_access = if repo_root.is_some() {
+        "Full repository source on disk (including README, manifests, configs, docs, and code) is readable via `read_files`, `get_source`, `grep`, and `list_files`."
+    } else {
+        "Repository source checkout is not available on disk; rely on `search`, `find_symbol`, `get_district`, `explain`, `find_callers`, and `find_callees`."
+    };
+
     format!(
-        "\n\n---\nActive CodeCity Project: {project_name}\nStats: {} files, {} lines, {} functions, {} districts.\nTop districts: {district_list}\nFolders: {folder_map}\nRoot files: {}\nEntry points: {}\nTop hubs (fan-in): {top_hubs}\nTop complexity: {top_complex}\n\nTool policy (speed matters, each model round costs ~1.5s):\n- The map above is already known; do not call `overview` or `hubs` just to repeat it.\n- Call ALL independent tools together in ONE round (parallel tool calls), then answer. You get at most 3 tool rounds, then must answer.\n- Unsure of a path? Use `search` (names/symbols) or `list_files` (folders) once, not guesses. Use `grep` for text in source.\n- `get_source` and `grep` only work for local/cloned repos; if they fail, use `explain` instead of retrying.\n- Never repeat a call with the same arguments.",
+        "\n\n---\nActive Agentcity Project: {project_name}\nStats: {} files, {} lines, {} functions, {} districts.\nTop districts: {district_list}\nFolders: {folder_map}\nRoot files: {}\nEntry points: {}\nTop hubs (fan-in): {top_hubs}\nTop complexity: {top_complex}\nSource access: {source_access}\n\nCodebase Navigation Playbook:\n1. The overview/folders/hubs above are already loaded. Never call `overview` or `hubs` just to repeat them.\n2. To inspect features, architecture, or how a subsystem works:\n   - Round 1: Call `read_files` on root README/manifests AND call `list_files` or `get_district` on primary source folders in parallel.\n   - Round 2: Follow concrete leads with `find_symbol`, `grep` (scope with `dir` and `file_ext`), `explain`, or `read_files` on key entry points, routes, and modules.\n   - Round 3+: Trace dependencies (`find_callers`, `find_callees`, `find_path`) or inspect exact lines (`get_source`) before answering.\n3. You have up to 6 tool rounds. Batch independent calls in parallel per round. Never guess paths, use `didYouMean` / `list_files` / `search` if a lookup misses, and never repeat an identical call.\n\nWriting & Grounding Standard (ASD-STE100):\n- Apply Simplified Technical English (ASD-STE100) silently to all prose: active voice, one idea per sentence (<=20 words for steps, <=25 words for descriptions), no semicolons (`;`), no phrasal verbs, no nominalizations, no marketing adjectives, <=3-word noun clusters, consistent term names (no synonym rotation), simple tenses, and preserved modality (`may`, `could`).\n- Never fabricate repository imports, classes, functions, parameters, or APIs. If a requested capability does not exist in this repository, state that fact clearly, cite the real extension point in source, and mark any custom snippet as not in the repository.\n- Wrap code block lines around 68 chars and keep Table / EntityList cell text concise so cards never clip in narrow sidebars.",
         snap.stats.total_files,
         snap.stats.total_lines,
         snap.stats.total_functions,
@@ -234,7 +482,7 @@ fn tool_declarations() -> Value {
             "type": "function",
             "function": {
                 "name": "list_files",
-                "description": "List the immediate children (folders with file counts, files with line counts) under a repository directory. Empty dir = repository root.",
+                "description": "List immediate child folders and files (both disk files like README/configs and analyzed code files) under a repository directory. Empty dir = repository root.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -248,16 +496,79 @@ fn tool_declarations() -> Value {
             "type": "function",
             "function": {
                 "name": "grep",
-                "description": "Regex search over file contents (local or cloned repositories only). Returns path:line matches.",
+                "description": "Regex search over repository file contents. Filter by `dir` and `file_ext` when exploring large repos; optionally include `context_lines`.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "pattern": { "type": "string", "description": "Rust-regex pattern." },
-                        "dir": { "type": "string", "description": "Optional repository-relative directory to limit the search." },
+                        "dir": { "type": "string", "description": "Optional repository-relative directory to scope search." },
+                        "file_ext": { "type": "string", "description": "Optional file extension filter without dot, e.g. \"ts\", \"py\", \"rs\"." },
+                        "context_lines": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Lines of surrounding context per match (0..3)." },
                         "ignore_case": { "type": "boolean" },
                         "limit": { "type": "integer", "minimum": 1, "maximum": 60 }
                     },
                     "required": ["pattern"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_district",
+                "description": "Inspect a district or top-level module folder: returns file/line counts, subfolders, top hubs, top complexity files, entry points, and cross-district dependencies.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string", "description": "District name or folder prefix (e.g. \"src/components\" or \"phoenix\")." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 25 }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "find_symbol",
+                "description": "Find exact or matching functions, classes, or types across the entire analyzed repository along with their file path, line number, and district.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Function, class, method, or type name (case-insensitive)." },
+                        "kind": { "type": "string", "enum": ["any", "function", "class", "type"] },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 30 }
+                    },
+                    "required": ["query"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read_files",
+                "description": "Batch-read slices from up to 5 repository files (e.g. README.md, package.json, entrypoints) in a single call.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "paths": {
+                            "type": "array",
+                            "maxItems": 5,
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "path": { "type": "string", "description": "Repository-relative file path." },
+                                    "start_line": { "type": "integer", "minimum": 1 },
+                                    "end_line": { "type": "integer", "minimum": 1 }
+                                },
+                                "required": ["path"],
+                                "additionalProperties": false
+                            }
+                        }
+                    },
+                    "required": ["paths"],
                     "additionalProperties": false
                 }
             }
@@ -634,33 +945,87 @@ fn run_tool(
             })
         }
         "list_files" => {
-            let Some(snap) = snapshot else {
-                return json!({ "error": "No snapshot available." }).to_string();
-            };
-            let dir = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim().trim_matches('/').to_string();
+            let dir_raw = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let dir = if dir_raw == "." { "" } else { dir_raw.trim_matches('/') };
+            if is_sensitive_path(dir) {
+                return json!({ "error": "Listing .git or .env directories is not permitted." }).to_string();
+            }
             let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
             let mut folders: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-            let mut files: Vec<Value> = Vec::new();
-            for f in &snap.files {
-                let Some(rest) = f.path.strip_prefix(prefix.as_str()) else { continue };
-                match rest.split_once('/') {
-                    Some((folder, _)) => *folders.entry(folder.to_string()).or_default() += 1,
-                    None => files.push(json!({ "name": rest, "lines": f.lines, "complexity": f.complexity })),
+            let mut snap_by_name: std::collections::BTreeMap<String, (usize, usize)> = std::collections::BTreeMap::new();
+
+            if let Some(snap) = snapshot {
+                for f in &snap.files {
+                    let Some(rest) = f.path.strip_prefix(prefix.as_str()) else { continue };
+                    match rest.split_once('/') {
+                        Some((folder, _)) => *folders.entry(folder.to_string()).or_default() += 1,
+                        None => {
+                            snap_by_name.insert(rest.to_string(), (f.lines, f.complexity));
+                        }
+                    }
                 }
             }
-            if folders.is_empty() && files.is_empty() {
-                return json!({ "error": format!("No files under: {dir}"), "hint": "Call list_files with an empty dir for the repository root." }).to_string();
+
+            // Merge real filesystem entries so docs/manifests/configs (README.md, pyproject.toml, etc.) appear alongside code metrics.
+            let mut disk_files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            if let Some(root) = repo_root {
+                let target_res = if dir.is_empty() {
+                    Ok(root.to_path_buf())
+                } else {
+                    files::resolve_readable_in_root(root, dir)
+                };
+                if let Ok(target) = target_res {
+                    if target.is_dir() {
+                        if let Ok(rd) = std::fs::read_dir(&target) {
+                            for entry in rd.flatten() {
+                                let name = entry.file_name().to_string_lossy().into_owned();
+                                if is_sensitive_path(&name) || is_ignored_dir_name(&name) {
+                                    continue;
+                                }
+                                let Ok(ft) = entry.file_type() else { continue };
+                                if ft.is_dir() {
+                                    folders.entry(name).or_insert(0);
+                                } else if ft.is_file() {
+                                    disk_files.insert(name);
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            files.truncate(80);
+
+            let mut file_names: std::collections::BTreeSet<String> = snap_by_name.keys().cloned().collect();
+            file_names.extend(disk_files);
+
+            if folders.is_empty() && file_names.is_empty() {
+                return json!({
+                    "error": format!("No files under: {dir}"),
+                    "hint": "Call list_files with an empty dir for the repository root."
+                })
+                .to_string();
+            }
+
+            let files_json: Vec<Value> = file_names
+                .into_iter()
+                .take(100)
+                .map(|name| {
+                    if let Some((lines, complexity)) = snap_by_name.get(&name) {
+                        json!({ "name": name, "lines": lines, "complexity": complexity })
+                    } else {
+                        json!({ "name": name })
+                    }
+                })
+                .collect();
+
             json!({
                 "dir": dir,
                 "folders": folders.iter().map(|(n, c)| json!({ "name": n, "files": c })).collect::<Vec<_>>(),
-                "files": files,
+                "files": files_json,
             })
         }
         "grep" => {
             let Some(root) = repo_root else {
-                return json!({ "error": "grep is only available for local or cloned repositories. Use `search` instead." }).to_string();
+                return json!({ "error": "grep is only available for local or cloned repositories. Use `search` or `find_symbol` instead." }).to_string();
             };
             let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
             if pattern.is_empty() {
@@ -668,11 +1033,22 @@ fn run_tool(
             }
             let ignore_case = args.get("ignore_case").and_then(|v| v.as_bool()).unwrap_or(true);
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(30).clamp(1, 60) as usize;
+            let context_lines = args.get("context_lines").and_then(|v| v.as_u64()).unwrap_or(0).clamp(0, 3) as usize;
+            let file_ext = args
+                .get("file_ext")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+
             let re = match regex::RegexBuilder::new(pattern).case_insensitive(ignore_case).size_limit(1 << 20).build() {
                 Ok(r) => r,
                 Err(e) => return json!({ "error": format!("Invalid regex: {e}") }).to_string(),
             };
-            let sub = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim().trim_matches('/');
+            let sub_raw = args.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let sub = if sub_raw == "." { "" } else { sub_raw.trim_matches('/') };
+            if is_sensitive_path(sub) {
+                return json!({ "error": "Searching inside .git or .env is not permitted." }).to_string();
+            }
             let start = if sub.is_empty() {
                 root.to_path_buf()
             } else {
@@ -689,9 +1065,19 @@ fn run_tool(
                     continue;
                 }
                 let path = entry.path();
-                let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
-                if rel.split('/').any(|c| c == ".git" || c == ".env" || c.starts_with(".env.")) {
+                let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+                if rel.split('/').any(|c| is_sensitive_path(c) || is_ignored_dir_name(c)) || is_noisy_grep_file(&rel) {
                     continue;
+                }
+                if let Some(ref ext) = file_ext {
+                    let cur_ext = path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|s| s.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if cur_ext != *ext {
+                        continue;
+                    }
                 }
                 scanned += 1;
                 if scanned > 6000 {
@@ -699,38 +1085,263 @@ fn run_tool(
                     break;
                 }
                 let Ok(text) = std::fs::read_to_string(path) else { continue };
-                for (i, line) in text.lines().enumerate() {
-                    if re.is_match(line) {
-                        matches.push(json!({
-                            "path": rel,
-                            "line": i + 1,
-                            "text": line.trim().chars().take(180).collect::<String>(),
-                        }));
-                        if matches.len() >= limit {
-                            truncated = true;
-                            break 'walk;
+                if context_lines == 0 {
+                    for (i, line) in text.lines().enumerate() {
+                        if re.is_match(line) {
+                            matches.push(json!({
+                                "path": rel,
+                                "line": i + 1,
+                                "text": line.trim().chars().take(180).collect::<String>(),
+                            }));
+                            if matches.len() >= limit {
+                                truncated = true;
+                                break 'walk;
+                            }
+                        }
+                    }
+                } else {
+                    let all_lines: Vec<&str> = text.lines().collect();
+                    for (i, line) in all_lines.iter().enumerate() {
+                        if re.is_match(line) {
+                            let s = i.saturating_sub(context_lines);
+                            let e = (i + context_lines + 1).min(all_lines.len());
+                            let ctx: Vec<String> = all_lines[s..e]
+                                .iter()
+                                .enumerate()
+                                .map(|(offset, l)| format!("{}: {}", s + offset + 1, l.chars().take(160).collect::<String>()))
+                                .collect();
+                            matches.push(json!({
+                                "path": rel,
+                                "line": i + 1,
+                                "text": line.trim().chars().take(180).collect::<String>(),
+                                "context": ctx,
+                            }));
+                            if matches.len() >= limit {
+                                truncated = true;
+                                break 'walk;
+                            }
                         }
                     }
                 }
             }
             json!({ "pattern": pattern, "matches": matches, "scannedFiles": scanned, "truncated": truncated })
         }
+        "get_district" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let query = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if query.is_empty() {
+                return json!({ "error": "name is required" }).to_string();
+            }
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(12).clamp(1, 25) as usize;
+            let q_lc = query.trim_matches('/').to_ascii_lowercase();
+
+            // Match exact district name (case-insensitive) OR files under a path prefix
+            let matched_district = snap.districts.iter().find(|d| d.name.eq_ignore_ascii_case(query))
+                .or_else(|| snap.districts.iter().find(|d| d.name.to_ascii_lowercase().contains(&q_lc)));
+
+            let matching_files: Vec<_> = if let Some(dist) = matched_district {
+                snap.files.iter().filter(|f| f.district == dist.name).collect()
+            } else {
+                let pfx = format!("{}/", query.trim_matches('/'));
+                snap.files
+                    .iter()
+                    .filter(|f| f.path.to_ascii_lowercase().starts_with(&format!("{q_lc}/")) || f.path.starts_with(&pfx))
+                    .collect()
+            };
+
+            if matching_files.is_empty() {
+                let available: Vec<&str> = snap.districts.iter().take(15).map(|d| d.name.as_str()).collect();
+                return json!({
+                    "error": format!("No district or folder matched: {query}"),
+                    "availableDistricts": available,
+                })
+                .to_string();
+            }
+
+            let scope_name = matched_district.map(|d| d.name.as_str()).unwrap_or(query);
+            let total_lines: usize = matching_files.iter().map(|f| f.lines).sum();
+            let mut sub_counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            let dist_by_path: HashMap<&str, &str> = snap.files.iter().map(|f| (f.path.as_str(), f.district.as_str())).collect();
+            let mut out_districts: HashMap<&str, usize> = HashMap::new();
+            let mut in_districts: HashMap<&str, usize> = HashMap::new();
+
+            for f in &matching_files {
+                if let Some(ref sf) = f.sub_folder {
+                    if !sf.is_empty() {
+                        *sub_counts.entry(sf.clone()).or_default() += 1;
+                    }
+                }
+                for imp in &f.imports {
+                    if let Some(&target_d) = dist_by_path.get(imp.as_str()) {
+                        if target_d != f.district {
+                            *out_districts.entry(target_d).or_default() += 1;
+                        }
+                    }
+                }
+                for caller in &f.imported_by {
+                    if let Some(&src_d) = dist_by_path.get(caller.as_str()) {
+                        if src_d != f.district {
+                            *in_districts.entry(src_d).or_default() += 1;
+                        }
+                    }
+                }
+            }
+
+            let mut by_hub = matching_files.clone();
+            by_hub.sort_by_key(|f| std::cmp::Reverse((f.in_degree, f.lines)));
+            let mut by_cx = matching_files.clone();
+            by_cx.sort_by_key(|f| std::cmp::Reverse((f.complexity, f.lines)));
+
+            let mut top_out: Vec<(&str, usize)> = out_districts.into_iter().collect();
+            top_out.sort_by_key(|a| std::cmp::Reverse(a.1));
+            let mut top_in: Vec<(&str, usize)> = in_districts.into_iter().collect();
+            top_in.sort_by_key(|a| std::cmp::Reverse(a.1));
+
+            json!({
+                "scope": scope_name,
+                "totalFiles": matching_files.len(),
+                "totalLines": total_lines,
+                "subfolders": sub_counts.into_iter().take(20).map(|(k, v)| json!({ "name": k, "files": v })).collect::<Vec<_>>(),
+                "topHubs": by_hub.into_iter().take(limit).map(|f| json!({
+                    "path": f.path, "lines": f.lines, "inDegree": f.in_degree, "complexity": f.complexity
+                })).collect::<Vec<_>>(),
+                "topComplexity": by_cx.into_iter().take(8).map(|f| json!({
+                    "path": f.path, "lines": f.lines, "complexity": f.complexity
+                })).collect::<Vec<_>>(),
+                "dependsOnDistricts": top_out.into_iter().take(8).map(|(d, c)| json!({ "district": d, "edges": c })).collect::<Vec<_>>(),
+                "usedByDistricts": top_in.into_iter().take(8).map(|(d, c)| json!({ "district": d, "edges": c })).collect::<Vec<_>>(),
+            })
+        }
+        "find_symbol" => {
+            let Some(snap) = snapshot else {
+                return json!({ "error": "No snapshot available." }).to_string();
+            };
+            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if q.is_empty() {
+                return json!({ "error": "query is required" }).to_string();
+            }
+            let kind_filter = args.get("kind").and_then(|v| v.as_str()).unwrap_or("any");
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20).clamp(1, 30) as usize;
+            let q_lc = q.to_ascii_lowercase();
+
+            let mut hits: Vec<(u8, u32, Value)> = Vec::new();
+            let score_name = |name: &str| -> Option<u8> {
+                let n_lc = name.to_ascii_lowercase();
+                if n_lc == q_lc {
+                    Some(3)
+                } else if n_lc.starts_with(&q_lc) {
+                    Some(2)
+                } else if n_lc.contains(&q_lc) {
+                    Some(1)
+                } else {
+                    None
+                }
+            };
+
+            for f in &snap.files {
+                if kind_filter == "any" || kind_filter == "function" {
+                    for fn_info in &f.functions {
+                        if let Some(rank) = score_name(&fn_info.name) {
+                            hits.push((
+                                rank,
+                                f.in_degree,
+                                json!({
+                                    "symbol": fn_info.name,
+                                    "kind": "function",
+                                    "path": f.path,
+                                    "line": fn_info.start_line,
+                                    "lines": fn_info.lines,
+                                    "exported": fn_info.exported,
+                                    "district": f.district,
+                                }),
+                            ));
+                        }
+                    }
+                }
+                if kind_filter == "any" || kind_filter == "class" {
+                    for cls in &f.classes {
+                        if let Some(rank) = score_name(&cls.name) {
+                            hits.push((
+                                rank,
+                                f.in_degree,
+                                json!({
+                                    "symbol": cls.name,
+                                    "kind": "class",
+                                    "path": f.path,
+                                    "line": cls.start_line,
+                                    "endLine": cls.end_line,
+                                    "district": f.district,
+                                }),
+                            ));
+                        }
+                    }
+                }
+                if kind_filter == "any" || kind_filter == "type" {
+                    for ty in &f.types {
+                        if let Some(rank) = score_name(&ty.name) {
+                            hits.push((
+                                rank,
+                                f.in_degree,
+                                json!({
+                                    "symbol": ty.name,
+                                    "kind": "type",
+                                    "path": f.path,
+                                    "line": ty.start_line,
+                                    "district": f.district,
+                                }),
+                            ));
+                        }
+                    }
+                }
+            }
+
+            hits.sort_by_key(|(rank, in_deg, _)| std::cmp::Reverse((*rank, *in_deg)));
+            let total = hits.len();
+            json!({
+                "query": q,
+                "totalMatches": total,
+                "matches": hits.into_iter().take(limit).map(|(_, _, v)| v).collect::<Vec<_>>(),
+            })
+        }
+        "read_files" => {
+            let Some(root) = repo_root else {
+                return json!({ "error": "Source reading is not available for this project because no local/cached checkout was found." }).to_string();
+            };
+            let Some(arr) = args.get("paths").and_then(|v| v.as_array()) else {
+                return json!({ "error": "paths array is required" }).to_string();
+            };
+            let results: Vec<Value> = arr
+                .iter()
+                .take(5)
+                .map(|item| {
+                    let path = item.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                    let start = item
+                        .get("start_line")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(1)
+                        .clamp(1, 1_000_000) as usize;
+                    let end_req = item
+                        .get("end_line")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v.min(1_000_000) as usize)
+                        .unwrap_or_else(|| start.saturating_add(119));
+                    let end = end_req.max(start).min(start.saturating_add(119));
+
+                    match resolve_repo_file(root, path, snapshot) {
+                        Ok((rel, abs)) => read_source_slice(&rel, &abs, start, end),
+                        Err(err_val) => json!({ "requestedPath": path, "error": err_val }),
+                    }
+                })
+                .collect();
+            json!({ "files": results })
+        }
         "get_source" => {
             let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let Some(root) = repo_root else {
-                return json!({ "error": "Source reading is only available for local or cloned repositories." }).to_string();
+                return json!({ "error": "Source reading is not available for this project because no local/cached checkout was found." }).to_string();
             };
-            // Block `.git/` internals and `.env*` secret files from being read by the model.
-            let rel_path = std::path::Path::new(path);
-            let is_sensitive = rel_path.components().any(|c| {
-                let s = c.as_os_str().to_string_lossy();
-                s == ".git" || s == ".env" || s.starts_with(".env.")
-            });
-            if is_sensitive {
-                return json!({ "error": "Reading .git or .env files is not permitted." })
-                    .to_string();
-            }
-
             let start = args
                 .get("start_line")
                 .and_then(|v| v.as_u64())
@@ -745,30 +1356,9 @@ fn run_tool(
                 .max(start)
                 .min(start.saturating_add(MAX_SOURCE_LINES - 1));
 
-            match files::resolve_readable_in_root(root, path) {
-                Ok(abs) => match files::read_text(&abs) {
-                    Ok(content) => {
-                        let lines: Vec<&str> = content.lines().collect();
-                        let total = lines.len();
-                        let s_idx = start.saturating_sub(1).min(total);
-                        let e_idx = end.min(total).max(s_idx);
-                        let snippet = lines[s_idx..e_idx]
-                            .iter()
-                            .enumerate()
-                            .map(|(i, l)| format!("{}: {}", s_idx + i + 1, l))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        json!({
-                            "path": path,
-                            "totalLines": total,
-                            "startLine": s_idx + 1,
-                            "endLine": e_idx,
-                            "content": snippet,
-                        })
-                    }
-                    Err(e) => json!({ "error": format!("Failed to read file: {e}") }),
-                },
-                Err(e) => json!({ "error": e }),
+            match resolve_repo_file(root, path, snapshot) {
+                Ok((rel, abs)) => read_source_slice(&rel, &abs, start, end),
+                Err(err_val) => err_val,
             }
         }
         _ => json!({ "error": format!("Unknown tool: {name}") }),
@@ -1281,7 +1871,7 @@ pub fn spawn_chat_stream(
     };
 
     let history = db.get_openui_messages(&params.thread_id)?;
-    let repo_root = files::local_project_root(db, &project.repo_url).ok();
+    let repo_root = crate::readable_project_root_path(db, &project.repo_url).ok();
 
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     streams.register(params.request_id.clone(), cancel_tx);
@@ -1293,8 +1883,10 @@ pub fn spawn_chat_stream(
     let system_prompt = format!(
         "{}{}",
         base_prompt,
-        build_project_summary(&project.name, snapshot.as_ref())
+        build_project_summary(&project.name, snapshot.as_ref(), repo_root.as_deref())
     );
+    let snapshot_arc = Arc::new(snapshot);
+    let repo_root_arc = Arc::new(repo_root);
     let is_direct = provider != "gateway";
 
     tauri::async_runtime::spawn(async move {
@@ -1670,6 +2262,8 @@ pub fn spawn_chat_stream(
             conversation.push(assistant_tc_msg.clone());
             turn_messages.push(assistant_tc_msg);
 
+            // Emit tool_start for all calls in this round and run them concurrently on Tokio's blocking pool.
+            let mut spawned = Vec::with_capacity(ordered.len());
             for (_, tc) in ordered {
                 let _ = app_handle.emit(
                     &event_name,
@@ -1681,13 +2275,24 @@ pub fn spawn_chat_stream(
                     }),
                 );
                 let tool_started = std::time::Instant::now();
-                let output = run_tool(
-                    &tc.name,
-                    &tc.arguments,
-                    snapshot.as_ref(),
-                    repo_root.as_deref(),
-                );
-                let failed = output.starts_with("{\"error\"");
+                let name = tc.name.clone();
+                let args = tc.arguments.clone();
+                let snap_ref = Arc::clone(&snapshot_arc);
+                let root_ref = Arc::clone(&repo_root_arc);
+                let handle = tokio::task::spawn_blocking(move || {
+                    run_tool(&name, &args, snap_ref.as_ref().as_ref(), root_ref.as_ref().as_deref())
+                });
+                spawned.push((tc, tool_started, handle));
+            }
+
+            for (tc, tool_started, handle) in spawned {
+                let output = match handle.await {
+                    Ok(out) => out,
+                    Err(e) => json!({ "error": format!("Tool execution panicked: {e}") }).to_string(),
+                };
+                let failed = serde_json::from_str::<Value>(&output)
+                    .map(|v| v.get("error").is_some())
+                    .unwrap_or(false);
                 trace::record(
                     &app_handle,
                     &request_id,
@@ -1759,4 +2364,106 @@ fn parse_gateway_error(body: &str, status: u16) -> (String, String) {
         body.trim().chars().take(400).collect()
     };
     ("gateway_error".to_string(), fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn make_temp_repo() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("codecity_openui_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("readme.md"), "# Test Repo\nLine 2\nLine 3\n").unwrap();
+        fs::write(
+            dir.join("src/engine.py"),
+            "class TraceEngine:\n    def evaluate_span(self, span_id: str) -> bool:\n        return bool(span_id)\n",
+        )
+        .unwrap();
+        fs::write(dir.join(".env"), "SECRET_KEY=supersecret\n").unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    fn make_test_snapshot() -> CitySnapshot {
+        let parsed = codecity_core::parser::parse_file_batch(&[(
+            "src/engine.py".to_string(),
+            "class TraceEngine:\n    def evaluate_span(self, span_id: str) -> bool:\n        return bool(span_id)\n"
+                .to_string(),
+        )]);
+        codecity_core::layout::create_snapshot(parsed, Vec::new())
+    }
+
+    #[test]
+    fn resolves_case_insensitive_and_blocks_secrets() {
+        let root = make_temp_repo();
+        let snap = make_test_snapshot();
+
+        // ./README.md resolves to readme.md case-insensitively
+        let res = resolve_repo_file(&root, "./README.md", Some(&snap)).unwrap();
+        assert_eq!(res.0, "readme.md");
+
+        // .env is strictly blocked
+        assert!(resolve_repo_file(&root, ".env", Some(&snap)).is_err());
+
+        // Missing file provides didYouMean hints
+        let err = resolve_repo_file(&root, "engine.py", Some(&snap)).unwrap_err();
+        let hints = err["didYouMean"].as_array().unwrap();
+        assert!(hints.iter().any(|v| v.as_str() == Some("src/engine.py")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_files_read_files_find_symbol_and_district_work() {
+        let root = make_temp_repo();
+        let snap = make_test_snapshot();
+
+        // list_files at root merges disk files (readme.md) with snapshot folders (src), excluding .env
+        let listed: Value = serde_json::from_str(&run_tool("list_files", "{}", Some(&snap), Some(&root))).unwrap();
+        let file_names: Vec<&str> = listed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["name"].as_str())
+            .collect();
+        assert!(file_names.contains(&"readme.md"));
+        assert!(!file_names.contains(&".env"));
+
+        // read_files batches readme.md + src/engine.py
+        let batch_args = json!({
+            "paths": [
+                { "path": "README.md", "end_line": 2 },
+                { "path": "src/engine.py", "start_line": 1, "end_line": 3 }
+            ]
+        })
+        .to_string();
+        let batch: Value = serde_json::from_str(&run_tool("read_files", &batch_args, Some(&snap), Some(&root))).unwrap();
+        let files = batch["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files[0]["content"].as_str().unwrap().contains("# Test Repo"));
+        assert!(files[1]["content"].as_str().unwrap().contains("evaluate_span"));
+
+        // find_symbol locates evaluate_span
+        let sym: Value = serde_json::from_str(&run_tool(
+            "find_symbol",
+            r#"{"query":"evaluate_span"}"#,
+            Some(&snap),
+            Some(&root),
+        ))
+        .unwrap();
+        assert_eq!(sym["matches"][0]["path"], "src/engine.py");
+        assert_eq!(sym["matches"][0]["symbol"], "evaluate_span");
+
+        // get_district inspects src district
+        let dist: Value = serde_json::from_str(&run_tool(
+            "get_district",
+            r#"{"name":"src"}"#,
+            Some(&snap),
+            Some(&root),
+        ))
+        .unwrap();
+        assert_eq!(dist["totalFiles"], 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

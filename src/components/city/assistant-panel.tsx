@@ -7,18 +7,19 @@ import { listen } from "@tauri-apps/api/event"
 import { open as openExternal } from "@tauri-apps/plugin-shell"
 import {
   ArrowDownIcon,
-  ArrowUpIcon,
   ArrowUpRightIcon,
   ChatIcon,
+  CheckIcon,
   CollapseIcon,
+  CopyIcon,
   ExpandIcon,
   HistoryIcon,
   NotePencilIcon,
   PulseIcon,
   RefreshCwIcon,
+  SearchIcon,
   SettingsIcon,
   SparkleIcon,
-  StopIcon,
   Trash2Icon,
   XIcon,
 } from "@/components/ui/icons"
@@ -26,12 +27,12 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { AssistantMascot } from "@/components/logo"
 import { Loader } from "@/components/ui/loader"
 import { Chip } from "@/components/base/badges/chip"
-import { StatusDot } from "@/components/base/badges/status-dot"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { IconButton } from "@/components/base/buttons/icon-button"
-import { Input, inputFieldClassName } from "@/components/base/input/input"
+import { Input } from "@/components/base/input/input"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade"
 import { cx } from "@/utils/cx"
 import { AssistantTrace } from "./assistant-trace"
 import { ChatInput } from "./chat-input"
@@ -77,6 +78,7 @@ interface ThreadItem {
   id: string
   title: string
   createdAt: number
+  updatedAt: number
 }
 
 interface ProviderPreset {
@@ -265,6 +267,19 @@ function makeTitle(prompt: string): string {
   return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean
 }
 
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000))
+  if (diffSec < 60) return "now"
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return `${diffHour}h`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay < 7) return `${diffDay}d`
+  const diffWeek = Math.floor(diffDay / 7)
+  return `${diffWeek}w`
+}
+
 function messagesToTurns(raw: unknown[]): AgentTurnData[] {
   const turns: AgentTurnData[] = []
   let current: AgentTurnData | null = null
@@ -344,6 +359,8 @@ const CHAT_COMMANDS: ChatCommand[] = [
 export interface AssistantPanelProps {
   projectId?: string
   projectName: string
+  /** Active git branch, shown under the message box. */
+  branch?: string
   /** Relative file paths in the project, offered after `@` in the message box. */
   filePaths?: string[]
   expanded: boolean
@@ -358,6 +375,7 @@ export interface AssistantPanelProps {
 export function AssistantPanel({
   projectId,
   projectName,
+  branch,
   filePaths = [],
   expanded,
   onToggleExpand,
@@ -384,11 +402,14 @@ export function AssistantPanel({
   // Conversation & thread state
   const [threads, setThreads] = useState<ThreadItem[]>([])
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
+  const [threadSearch, setThreadSearch] = useState("")
+  const [copiedTranscript, setCopiedTranscript] = useState(false)
   const [turns, setTurns] = useState<AgentTurnData[]>([])
   const [input, setInput] = useState("")
   const [attachedFiles, setAttachedFiles] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
   const selectedCityFile = useCityStore((s) => s.selectedFile)
+  const scrollFade = useScrollFade()
 
   const [follows, setFollows] = useState(true)
   const [overflows, setOverflows] = useState(false)
@@ -405,8 +426,18 @@ export function AssistantPanel({
     turnsByThread: Record<string, AgentTurnData[]>
   }>({
     threads: [
-      { id: "demo-t1", title: "Map core architecture", createdAt: Date.now() - 1000 * 60 * 15 },
-      { id: "demo-t2", title: "Audit SQLite reader safety", createdAt: Date.now() - 1000 * 60 * 60 * 2 },
+      {
+        id: "demo-t1",
+        title: "Map core architecture",
+        createdAt: Date.now() - 1000 * 60 * 15,
+        updatedAt: Date.now() - 1000 * 60 * 15,
+      },
+      {
+        id: "demo-t2",
+        title: "Audit SQLite reader safety",
+        createdAt: Date.now() - 1000 * 60 * 60 * 2,
+        updatedAt: Date.now() - 1000 * 60 * 60 * 2,
+      },
     ],
     turnsByThread: {
       "demo-t1": [
@@ -441,6 +472,10 @@ export function AssistantPanel({
   const activePreset = useMemo(
     () => PRESETS.find((p) => p.id === presetId) ?? PRESETS[0],
     [presetId]
+  )
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId]
   )
   const resolvedTheme = useResolvedTheme()
   const desktop = demoMode || isTauri()
@@ -484,11 +519,16 @@ export function AssistantPanel({
     try {
       const rows = await listOpenUiThreads(projectId)
       setThreads(
-        rows.map((r) => ({
-          id: r.id,
-          title: r.title,
-          createdAt: Number.isNaN(Date.parse(r.createdAt)) ? Date.now() : Date.parse(r.createdAt),
-        }))
+        rows.map((r) => {
+          const createdAt = Number.isNaN(Date.parse(r.createdAt)) ? Date.now() : Date.parse(r.createdAt)
+          const updatedAt = Number.isNaN(Date.parse(r.updatedAt)) ? createdAt : Date.parse(r.updatedAt)
+          return {
+            id: r.id,
+            title: r.title,
+            createdAt,
+            updatedAt,
+          }
+        })
       )
     } catch {
       // ignore
@@ -509,6 +549,41 @@ export function AssistantPanel({
       activeRequestRef.current?.cancel()
     }
   }, [])
+
+  // Reset copy-transcript checkmark after 1.6s
+  useEffect(() => {
+    if (!copiedTranscript) return
+    const id = window.setTimeout(() => setCopiedTranscript(false), 1600)
+    return () => window.clearTimeout(id)
+  }, [copiedTranscript])
+
+  // Escape closes any open panel overlay or threads drawer
+  useEffect(() => {
+    if (!threadsOpen && !traceOpen && !configOpen) return
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return
+      if (configOpen) {
+        e.preventDefault()
+        e.stopPropagation()
+        setConfigError(null)
+        setConfigOpen(false)
+        return
+      }
+      if (traceOpen) {
+        e.preventDefault()
+        e.stopPropagation()
+        setTraceOpen(false)
+        return
+      }
+      if (threadsOpen) {
+        e.preventDefault()
+        e.stopPropagation()
+        setThreadsOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [configOpen, threadsOpen, traceOpen])
 
   // Auto-scroll to bottom while following
   useEffect(() => {
@@ -553,6 +628,7 @@ export function AssistantPanel({
     async (threadId: string) => {
       activeRequestRef.current?.cancel()
       setActiveThreadId(threadId)
+      scrollFade.reset()
       if (!expanded) setThreadsOpen(false)
       if (demoMode) {
         setTurns(demoStoreRef.current.turnsByThread[threadId] ?? [])
@@ -567,7 +643,7 @@ export function AssistantPanel({
         setTurns([])
       }
     },
-    [demoMode, expanded]
+    [demoMode, expanded, scrollFade]
   )
 
   const startNewChat = useCallback(() => {
@@ -577,9 +653,10 @@ export function AssistantPanel({
     setActiveIndex(0)
     setFollows(true)
     setOverflows(false)
+    scrollFade.reset()
     if (!expanded) setThreadsOpen(false)
     requestAnimationFrame(() => textareaRef.current?.focus())
-  }, [expanded])
+  }, [expanded, scrollFade])
 
   const handleDeleteThread = useCallback(
     async (id: string) => {
@@ -634,7 +711,13 @@ export function AssistantPanel({
         let tid = activeThreadId
         if (!tid) {
           tid = `demo-${Date.now()}`
-          const newThread: ThreadItem = { id: tid, title: makeTitle(clean), createdAt: Date.now() }
+          const now = Date.now()
+          const newThread: ThreadItem = {
+            id: tid,
+            title: makeTitle(clean),
+            createdAt: now,
+            updatedAt: now,
+          }
           demoStoreRef.current.threads = [newThread, ...demoStoreRef.current.threads]
           setThreads([...demoStoreRef.current.threads])
           setActiveThreadId(tid)
@@ -1008,14 +1091,14 @@ export function AssistantPanel({
               onClick={() => selectPreset(p)}
               className={`flex h-9 items-center justify-between gap-1.5 rounded-[10px] border px-2.5 text-left transition-colors ${
                 active
-                  ? "border-primary/60 bg-primary/10 text-(--cream)"
-                  : "border-(--border-pixel) bg-(--bg) text-(--cream-dark) hover:border-(--border-light) hover:bg-(--bg-card) hover:text-(--cream)"
+                  ? "border-primary/60 bg-primary/10 text-text-primary"
+                  : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:bg-background-secondary-default hover:text-text-primary"
               }`}
             >
               <span className="truncate text-[12px] font-medium">{p.label}</span>
               <span
                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  active ? "bg-primary/20 text-(--cream)" : "bg-(--bg-raised) text-(--muted)"
+                  active ? "bg-primary/20 text-text-primary" : "bg-background-tertiary-default text-text-tertiary"
                 }`}
               >
                 {p.badge}
@@ -1025,7 +1108,7 @@ export function AssistantPanel({
         })}
       </div>
 
-      <p className="rounded-[10px] border border-(--border-pixel) bg-(--bg) px-3 py-2 text-[11.5px] leading-relaxed text-(--muted)">
+      <p className="rounded-[10px] border border-separator-border bg-background-primary-default px-3 py-2 text-[11.5px] leading-relaxed text-text-tertiary">
         {activePreset.hint}
       </p>
 
@@ -1033,9 +1116,9 @@ export function AssistantPanel({
         <div className="space-y-2.5">
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11.5px] font-medium text-(--cream-dark)">Base URL</label>
+              <label className="text-[11.5px] font-medium text-text-secondary">Base URL</label>
               {presetId === "qwen-local" && (
-                <div className="flex items-center gap-1 text-[10.5px] text-(--muted)">
+                <div className="flex items-center gap-1 text-[10.5px] text-text-tertiary">
                   <BuiButton variant="quiet" size="xs" onClick={() => setBaseUrlInput("http://127.0.0.1:8080/v1")} className="h-5 px-1.5 text-[10.5px]">
                     :8080
                   </BuiButton>
@@ -1060,7 +1143,7 @@ export function AssistantPanel({
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <label className="text-[11.5px] font-medium text-(--cream-dark)">Model</label>
+              <label className="text-[11.5px] font-medium text-text-secondary">Model</label>
               <BuiButton
                 variant="quiet"
                 size="xs"
@@ -1106,7 +1189,7 @@ export function AssistantPanel({
           {activePreset.needsKey || showOptionalToken ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between">
-                <label className="text-[11.5px] font-medium text-(--cream-dark)">
+                <label className="text-[11.5px] font-medium text-text-secondary">
                   {activePreset.needsKey ? "API Key" : "Auth token (optional)"}
                 </label>
                 {activePreset.needsKey && status?.hasDirectKey && (
@@ -1145,7 +1228,7 @@ export function AssistantPanel({
         </div>
       ) : (
         <div className="space-y-2.5">
-          <div className="rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 py-2 text-[11px] text-(--cream-dark)">
+          <div className="rounded-[9px] border border-separator-border bg-background-primary-default px-2.5 py-2 text-[11px] text-text-secondary">
             pnpm dlx @openuidev/cli@latest generate-api-key
           </div>
           <Input
@@ -1184,7 +1267,7 @@ export function AssistantPanel({
       )}
 
       {configError && (
-        <p className="rounded-[8px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-2.5 py-1.5 text-[11.5px] text-(--sev-high)">
+        <p className="rounded-[8px] border border-border-error-default/30 bg-background-tertiary-error px-2.5 py-1.5 text-[11.5px] text-text-error-primary">
           {configError}
         </p>
       )}
@@ -1229,75 +1312,131 @@ export function AssistantPanel({
     </div>
   )
 
-  const renderThreadsList = () => (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
-        <span className="text-[12px] font-semibold text-(--cream)">Threads</span>
-        <div className="flex items-center gap-1">
-          <BuiButton
-            variant="quiet"
-            size="xs"
-            iconOnly
-            leadingIcon={NotePencilIcon}
-            onClick={startNewChat}
-            title="New chat"
-            aria-label="New chat"
-          />
-          {!expanded && (
-            <CloseButton
-              size="sm"
-              onClick={() => setThreadsOpen(false)}
-              title="Close threads"
-              aria-label="Close threads"
+  const copyTranscript = useCallback(() => {
+    if (turns.length === 0) return
+    const markdown = turns
+      .map((t) => {
+        const q = `**User:**\n${t.question.trim()}`
+        const a = t.content.trim()
+          ? `**Cody:**\n${t.content.trim()}`
+          : t.status === "error"
+            ? `**Cody:**\n_Error: ${t.error || "No response was returned."}_`
+            : t.status === "stopped"
+              ? "**Cody:**\n_Stopped before answering._"
+              : ""
+        return a ? `${q}\n\n${a}` : q
+      })
+      .join("\n\n---\n\n")
+    void navigator.clipboard
+      ?.writeText(markdown)
+      .then(() => setCopiedTranscript(true))
+      .catch(() => {})
+  }, [turns])
+
+  const renderThreadsList = () => {
+    const query = threadSearch.trim().toLowerCase()
+    const filteredThreads = query
+      ? threads.filter((t) => t.title.toLowerCase().includes(query))
+      : threads
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-separator-border px-3">
+          <span className="text-[12px] font-semibold text-text-primary">Threads</span>
+          <div className="flex items-center gap-1">
+            <BuiButton
+              variant="quiet"
+              size="xs"
+              iconOnly
+              leadingIcon={NotePencilIcon}
+              onClick={startNewChat}
+              title="New chat"
+              aria-label="New chat"
             />
+            {!expanded && (
+              <CloseButton
+                size="sm"
+                onClick={() => setThreadsOpen(false)}
+                title="Close threads"
+                aria-label="Close threads"
+              />
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 border-b border-separator-border p-2">
+          <Input
+            size="small"
+            leadingIcon={SearchIcon}
+            value={threadSearch}
+            onChange={setThreadSearch}
+            placeholder="Search threads…"
+            aria-label="Search threads"
+            inputClassName="text-[12px]"
+            trailingAddon={
+              threadSearch ? (
+                <CloseButton
+                  size="2xs"
+                  aria-label="Clear thread search"
+                  onClick={() => setThreadSearch("")}
+                  className="bg-transparent"
+                />
+              ) : undefined
+            }
+          />
+        </div>
+        <div className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
+          {threads.length === 0 ? (
+            <p className="px-2 py-4 text-center text-[12px] text-text-tertiary">No threads yet.</p>
+          ) : filteredThreads.length === 0 ? (
+            <p className="px-2 py-4 text-center text-[12px] text-text-tertiary">No matching threads.</p>
+          ) : (
+            filteredThreads.map((t) => {
+              const active = t.id === activeThreadId
+              return (
+                <div
+                  key={t.id}
+                  onClick={() => void selectThread(t.id)}
+                  role="button"
+                  tabIndex={0}
+                  aria-current={active ? "page" : undefined}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      void selectThread(t.id)
+                    }
+                  }}
+                  className={cx(
+                    "group flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    active
+                      ? "bg-background-tertiary-default font-medium text-text-primary"
+                      : "text-text-secondary hover:bg-background-primary-default hover:text-text-primary",
+                  )}
+                >
+                  <AppIcon icon={ChatIcon} className="size-3.5 shrink-0 text-text-tertiary" />
+                  <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                  <span className="shrink-0 text-[10.5px] tabular-nums text-text-tertiary group-hover:hidden">
+                    {formatRelativeTime(t.updatedAt)}
+                  </span>
+                  <BuiButton
+                    variant="quiet"
+                    size="xs"
+                    iconOnly
+                    leadingIcon={Trash2Icon}
+                    aria-label={`Delete ${t.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleDeleteThread(t.id)
+                    }}
+                    className="hidden size-5 shrink-0 hover:text-text-error-primary group-hover:inline-flex"
+                  />
+                </div>
+              )
+            })
           )}
         </div>
       </div>
-      <div className="scroll-thin min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
-        {threads.length === 0 ? (
-          <p className="px-2 py-4 text-center text-[12px] text-(--muted)">No threads yet.</p>
-        ) : (
-          threads.map((t) => {
-            const active = t.id === activeThreadId
-            return (
-              <div
-                key={t.id}
-                onClick={() => void selectThread(t.id)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault()
-                    void selectThread(t.id)
-                  }
-                }}
-                className={`group flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] transition-colors ${
-                  active
-                    ? "bg-(--bg-raised) font-medium text-(--cream)"
-                    : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-                }`}
-              >
-                <AppIcon icon={ChatIcon} className="size-3.5 shrink-0 text-(--muted)" />
-                <span className="min-w-0 flex-1 truncate">{t.title}</span>
-                <BuiButton
-                  variant="quiet"
-                  size="xs"
-                  iconOnly
-                  leadingIcon={Trash2Icon}
-                  aria-label={`Delete ${t.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void handleDeleteThread(t.id)
-                  }}
-                  className="size-5 shrink-0 opacity-0 transition-opacity hover:text-(--sev-high) group-hover:opacity-100"
-                />
-              </div>
-            )
-          })
-        )}
-      </div>
-    </div>
-  )
+    )
+  }
 
   const openAiSettings = useCallback(() => {
     window.dispatchEvent(new CustomEvent("codecity:open-settings", { detail: "ai" }))
@@ -1321,17 +1460,44 @@ export function AssistantPanel({
 
   return (
     <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
-      <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+      <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-background-primary-default text-text-primary">
         {/* Clean unified 40px header — transparent Cody mascot on left, quiet actions on right */}
-        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-(--bg) px-3">
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-background-primary-default px-3">
           <div className="flex min-w-0 items-center gap-2">
             <AssistantMascot className="size-5 shrink-0" />
-            <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
-              Cody
-            </span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
+                Cody
+              </span>
+              {activeThread && turns.length > 0 && (
+                <>
+                  <span className="shrink-0 text-[12px] text-text-tertiary" aria-hidden="true">
+                    /
+                  </span>
+                  <span
+                    title={activeThread.title}
+                    className="min-w-0 truncate text-[12px] font-normal text-text-secondary"
+                  >
+                    {activeThread.title}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            {turns.length > 0 && (
+              <BuiButton
+                variant="quiet"
+                size="xs"
+                iconOnly
+                leadingIcon={copiedTranscript ? CheckIcon : CopyIcon}
+                onClick={copyTranscript}
+                title={copiedTranscript ? "Copied transcript" : "Copy transcript"}
+                aria-label={copiedTranscript ? "Copied transcript" : "Copy transcript"}
+                className={copiedTranscript ? "text-state-success-text" : undefined}
+              />
+            )}
             {configured && (
               <>
                 <BuiButton
@@ -1356,7 +1522,7 @@ export function AssistantPanel({
                   aria-label={threadsOpen ? "Hide threads" : "Show threads"}
                   aria-pressed={threadsOpen}
                   title="Thread history"
-                  className={threadsOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+                  className={threadsOpen ? "bg-background-tertiary-default text-text-primary" : undefined}
                 />
               </>
             )}
@@ -1376,7 +1542,7 @@ export function AssistantPanel({
                   title="Trace: timings per round and tool"
                   aria-label="Trace"
                   aria-pressed={traceOpen}
-                  className={traceOpen ? "bg-background-tertiary-default text-(--cream)" : undefined}
+                  className={traceOpen ? "bg-background-tertiary-default text-text-primary" : undefined}
                 />
                 <BuiButton
                   variant="quiet"
@@ -1424,11 +1590,11 @@ export function AssistantPanel({
 
         {/* Model & Provider switcher overlay */}
         {configOpen && desktop && configured && (
-          <div className="absolute inset-x-0 top-11 bottom-0 z-30 flex flex-col overflow-hidden bg-(--bg)">
-            <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3.5">
+          <div className="absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden bg-background-primary-default">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-separator-border px-3.5">
               <div className="flex items-center gap-2">
                 <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
-                <span className="text-[12.5px] font-semibold text-(--cream)">Model & Provider</span>
+                <span className="text-[12.5px] font-semibold text-text-primary">Model & Provider</span>
               </div>
               <BuiButton
                 variant="quiet"
@@ -1451,11 +1617,11 @@ export function AssistantPanel({
         {/* Main body */}
         {!desktop ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-            <div className="flex size-10 items-center justify-center rounded-xl border border-(--border-pixel) bg-(--bg-card)">
+            <div className="flex size-10 items-center justify-center rounded-xl border border-separator-border bg-background-secondary-default">
               <AppIcon icon={SparkleIcon} className="size-5 text-primary" />
             </div>
-            <h3 className="mt-3 text-[13.5px] font-semibold text-(--cream)">Desktop App Required</h3>
-            <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-(--muted)">
+            <h3 className="mt-3 text-[13.5px] font-semibold text-text-primary">Desktop App Required</h3>
+            <p className="mt-1.5 max-w-[260px] text-[12px] leading-relaxed text-text-tertiary">
               Agentcity Assistant runs through the native desktop backend so your endpoints and keys stay local.
             </p>
           </div>
@@ -1465,12 +1631,12 @@ export function AssistantPanel({
           </div>
         ) : !configured ? (
           <div className="scroll-thin flex flex-1 flex-col items-center justify-center overflow-y-auto p-5">
-            <div className="w-full max-w-[360px] rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 shadow-(--shadow-sm)">
+            <div className="w-full max-w-[360px] rounded-[16px] border border-separator-border bg-background-secondary-default p-4 shadow-sm">
               <div className="mb-3.5 flex items-center gap-2.5">
                 <AssistantMascot className="size-8 shrink-0 rounded-[8px]" />
                 <div className="min-w-0">
-                  <h3 className="text-[14px] font-semibold text-(--cream)">Connect Assistant</h3>
-                  <p className="text-[11.5px] text-(--muted)">Choose a local agent, cloud model, or offline demo</p>
+                  <h3 className="text-[14px] font-semibold text-text-primary">Connect Assistant</h3>
+                  <p className="text-[11.5px] text-text-tertiary">Choose a local agent, cloud model, or offline demo</p>
                 </div>
               </div>
               {renderProviderForm(false)}
@@ -1480,19 +1646,32 @@ export function AssistantPanel({
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
             {/* Expanded mode: clean docked left threads sidebar */}
             {expanded && threadsOpen && (
-              <aside className="flex w-[240px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)">
+              <aside className="flex w-[240px] shrink-0 flex-col border-r border-separator-border bg-background-secondary-default">
                 {renderThreadsList()}
               </aside>
             )}
 
             {/* Docked mode: slide-over threads drawer */}
-            {!expanded && threadsOpen && (
+            {!expanded && (
               <>
                 <div
+                  aria-hidden="true"
                   onClick={() => setThreadsOpen(false)}
-                  className="absolute inset-0 z-20 bg-black/35"
+                  className={cx(
+                    "absolute inset-0 z-20 bg-black/35 transition-opacity duration-250 ease-out",
+                    threadsOpen ? "opacity-100" : "pointer-events-none opacity-0",
+                  )}
                 />
-                <aside className="absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-(--border-pixel) bg-(--bg-deep) shadow-(--shadow-lg)">
+                <aside
+                  aria-hidden={!threadsOpen}
+                  inert={!threadsOpen}
+                  className={cx(
+                    "absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-separator-border bg-background-secondary-default shadow-lg transition-[transform,opacity] duration-250 ease-out",
+                    threadsOpen
+                      ? "translate-x-0 opacity-100"
+                      : "pointer-events-none -translate-x-full opacity-0",
+                  )}
+                >
                   {renderThreadsList()}
                 </aside>
               </>
@@ -1507,6 +1686,7 @@ export function AssistantPanel({
                     if (e.deltaY < 0) setFollows(false)
                   }}
                   onScroll={(e) => {
+                    scrollFade.onScroll(e)
                     const el = e.currentTarget
                     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
                     setFollows(fromBottom <= 36)
@@ -1522,10 +1702,10 @@ export function AssistantPanel({
                   {turns.length === 0 ? (
                     <div className="mx-auto flex h-full max-w-[540px] flex-col items-center justify-center py-6 text-center">
                       <AssistantMascot className="size-10 rounded-[10px] shadow-sm" />
-                      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-(--cream)">
+                      <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-text-primary">
                         {projectName}
                       </h2>
-                      <p className="mt-1 max-w-[320px] text-[12.5px] leading-relaxed text-(--muted)">
+                      <p className="mt-1 max-w-[320px] text-[12.5px] leading-relaxed text-text-tertiary">
                         Explore architecture, call graphs, complexity hubs, and files with live interactive UI.
                       </p>
 
@@ -1561,6 +1741,7 @@ export function AssistantPanel({
                           <AgentTurn
                             turn={turn}
                             latest={idx === turns.length - 1}
+                            expanded={expanded}
                             onAction={handleAction}
                           />
                         </div>
@@ -1568,6 +1749,8 @@ export function AssistantPanel({
                     </div>
                   )}
                 </div>
+
+                <ScrollFade progress={scrollFade.progress} surfaceClassName="from-background-primary-default" />
 
                 {/* Right-edge scroll bookmarks */}
                 {turns.length > 1 && (
@@ -1602,7 +1785,7 @@ export function AssistantPanel({
                       setFollows(true)
                       setOverflows(false)
                     }}
-                    className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-(--shadow-lg)"
+                    className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-lg"
                   />
                 )}
               </div>
@@ -1627,6 +1810,7 @@ export function AssistantPanel({
                     attached={attachedFiles}
                     onAttachedChange={setAttachedFiles}
                     currentFile={selectedCityFile}
+                    branch={branch}
                     contextPercent={Math.min(
                       99,
                       Math.round(

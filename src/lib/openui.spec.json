@@ -331,7 +331,7 @@
     },
     "CodeCityFileCard": {
       "signature": "CodeCityFileCard(path: string, summary: string, language?: string, lines?: number, complexity?: number, line?: number)",
-      "description": "A clickable card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building."
+      "description": "A clickable BoardUI card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building."
     },
     "CodeCityMermaid": {
       "signature": "CodeCityMermaid(code: string, title?: string)",
@@ -343,7 +343,7 @@
     },
     "CodeCitySecurityList": {
       "signature": "CodeCitySecurityList(title?: string, findings: {severity: \"critical\" | \"high\" | \"medium\" | \"low\" | \"info\", title: string, path: string, line?: number, detail?: string}[])",
-      "description": "Render a compact list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation."
+      "description": "Render a compact BoardUI list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation."
     }
   },
   "componentGroups": [
@@ -4443,7 +4443,7 @@
           "summary"
         ],
         "additionalProperties": false,
-        "description": "A clickable card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building."
+        "description": "A clickable BoardUI card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building."
       },
       "CodeCityMermaid": {
         "type": "object",
@@ -4539,7 +4539,7 @@
           "findings"
         ],
         "additionalProperties": false,
-        "description": "Render a compact list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation."
+        "description": "Render a compact BoardUI list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation."
       }
     },
     "actions": {

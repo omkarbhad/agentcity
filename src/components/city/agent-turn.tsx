@@ -50,6 +50,9 @@ type ToolKind = "repo" | "search" | "file" | "command"
 const TOOL_META: Record<string, { kind: ToolKind; running: string; done: string }> = {
   overview: { kind: "repo", running: "Reading project overview", done: "Read project overview" },
   hubs: { kind: "repo", running: "Finding complexity hubs", done: "Found complexity hubs" },
+  get_district: { kind: "repo", running: "Inspecting district", done: "Inspected district" },
+  find_symbol: { kind: "search", running: "Finding symbol", done: "Found symbol" },
+  read_files: { kind: "file", running: "Reading files", done: "Read files" },
   explain: { kind: "file", running: "Explaining file", done: "Explained file" },
   get_source: { kind: "file", running: "Reading source", done: "Read source" },
   find_callers: { kind: "repo", running: "Finding callers", done: "Found callers" },
@@ -97,9 +100,23 @@ function summarizeArgs(raw?: string): string | undefined {
   if (!trimmed || trimmed === "{}") return undefined
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    if (Array.isArray(parsed.paths) && parsed.paths.length > 0) {
+      const firstObj = parsed.paths[0] as { path?: unknown } | string | undefined
+      const firstPath =
+        typeof firstObj === "string"
+          ? firstObj
+          : typeof firstObj?.path === "string"
+            ? firstObj.path
+            : ""
+      const base = firstPath.split("/").pop() ?? firstPath
+      if (base) {
+        return parsed.paths.length > 1 ? `${base} +${parsed.paths.length - 1}` : base
+      }
+    }
     const first =
       parsed.path ??
       parsed.file ??
+      parsed.name ??
       parsed.query ??
       parsed.pattern ??
       parsed.symbol ??
@@ -557,10 +574,12 @@ function ToolStepRow({ step }: { step: AgentToolStep }) {
 export const AgentTurn = memo(function AgentTurn({
   turn,
   latest,
+  expanded = false,
   onAction,
 }: {
   turn: AgentTurnData
   latest: boolean
+  expanded?: boolean
   onAction: (event: ActionEvent) => void
 }) {
   const running = turn.status === "running"
@@ -603,7 +622,9 @@ export const AgentTurn = memo(function AgentTurn({
     <section className="cc-turn-block" data-turn-id={turn.id}>
       {/* User message bubble */}
       <div className="cc-user-row">
-        <div className="cc-user-bubble">{turn.question}</div>
+        <div className={expanded ? "cc-user-bubble max-w-[68%]" : "cc-user-bubble max-w-[88%]"}>
+          {turn.question}
+        </div>
       </div>
 
       {/* Assistant turn */}
@@ -629,9 +650,9 @@ export const AgentTurn = memo(function AgentTurn({
               ) : (
                 <>
                   {stopped ? (
-                    <AppIcon icon={StopIcon} className="size-3.5 shrink-0 text-(--muted)" />
+                    <AppIcon icon={StopIcon} className="size-3.5 shrink-0 text-text-tertiary" />
                   ) : failed ? (
-                    <AppIcon icon={CircleAlertIcon} className="size-3.5 shrink-0 text-(--sev-high)" />
+                    <AppIcon icon={CircleAlertIcon} className="size-3.5 shrink-0 text-text-error-primary" />
                   ) : (
                     <PixelMark />
                   )}
@@ -672,7 +693,7 @@ export const AgentTurn = memo(function AgentTurn({
               {openUiCode ? (
                 <>
                   {markdownBefore ? <MarkdownPreview source={markdownBefore} compact /> : null}
-                  <div className={markdownBefore ? "mt-3" : undefined}>
+                  <div className={markdownBefore ? "cc-openui-artifact mt-3" : "cc-openui-artifact"}>
                     <Renderer
                       library={library}
                       response={openUiCode}
@@ -692,11 +713,11 @@ export const AgentTurn = memo(function AgentTurn({
             </MermaidStreamingProvider>
           </div>
         ) : failed ? (
-          <p className="rounded-[10px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-3 py-2 text-[12px] text-(--sev-high)">
+          <p className="rounded-[10px] border border-border-error-default/30 bg-background-tertiary-error px-3 py-2 text-[12px] text-text-error-primary">
             {turn.error || "No response was returned."}
           </p>
         ) : stopped ? (
-          <p className="text-[12px] text-(--muted)">Stopped before answering.</p>
+          <p className="text-[12px] text-text-tertiary">Stopped before answering.</p>
         ) : null}
 
         {/* Quiet action footer */}
@@ -704,7 +725,7 @@ export const AgentTurn = memo(function AgentTurn({
           <footer className="cc-turn-foot" role="group" aria-label="Answer actions">
             <CopyAnswerButton text={turn.content} />
             {turn.elapsedMs != null && (
-              <span className="ml-auto text-[11px] tabular-nums text-(--muted)">
+              <span className="ml-auto text-[11px] tabular-nums text-text-tertiary">
                 {workedFor(turn.elapsedMs)}
               </span>
             )}

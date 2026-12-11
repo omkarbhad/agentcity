@@ -6,6 +6,7 @@ import { z } from "zod"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { FileIcon } from "@/components/city/file-icons"
+import { Chip } from "@/components/base/badges/chip"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 
 const OpenFileAction = defineAction({
@@ -34,7 +35,7 @@ const RunSecurityScanAction = defineAction({
 const CodeCityFileCard = defineComponent({
   name: "CodeCityFileCard",
   description:
-    "A clickable card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building.",
+    "A clickable BoardUI card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building.",
   props: z.object({
     path: z.string(),
     summary: z.string(),
@@ -45,27 +46,46 @@ const CodeCityFileCard = defineComponent({
   }),
   component: ({ props }) => {
     const triggerAction = useTriggerAction()
-    const fileName = props.path.split("/").pop() ?? props.path
+    const slashIdx = props.path.lastIndexOf("/")
+    const fileName = slashIdx >= 0 ? props.path.slice(slashIdx + 1) : props.path
+    const dirName = slashIdx >= 0 ? props.path.slice(0, slashIdx) : ""
     return (
-      <div className="rounded-[12px] border border-(--border-pixel) bg-(--bg-card) p-3 text-left">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <FileIcon name={fileName} className="size-4 shrink-0" />
-            <div className="min-w-0">
-              <div className="truncate text-[12px] font-medium text-(--cream)">
-                {props.path}
-              </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-(--muted)">
-                {props.language ? <span>{props.language}</span> : null}
-                {typeof props.lines === "number" ? <span>{props.lines} LOC</span> : null}
+      <div className="min-w-0 rounded-xl border border-separator-border bg-background-secondary-default/70 p-3 text-left">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <FileIcon name={fileName} className="mt-0.5 !size-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span className="truncate text-[12.5px] font-semibold text-text-primary">{fileName}</span>
+              {dirName ? (
+                <span className="truncate font-mono text-[11px] text-text-tertiary">{dirName}</span>
+              ) : null}
+            </div>
+            {(props.language || typeof props.lines === "number" || typeof props.complexity === "number") && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                {props.language ? (
+                  <Chip variant="caption" color="neutral" className="py-0 text-[10.5px]">
+                    {props.language}
+                  </Chip>
+                ) : null}
+                {typeof props.lines === "number" ? (
+                  <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] tabular-nums">
+                    {props.lines} LOC
+                  </Chip>
+                ) : null}
                 {typeof props.complexity === "number" ? (
-                  <span>CC {props.complexity}</span>
+                  <Chip
+                    variant="caption"
+                    color={props.complexity >= 25 ? "rose" : props.complexity >= 10 ? "yellow" : "neutral"}
+                    className="py-0 text-[10.5px] tabular-nums"
+                  >
+                    CC {props.complexity}
+                  </Chip>
                 ) : null}
               </div>
-            </div>
+            )}
           </div>
         </div>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-(--cream-dark)">{props.summary}</p>
+        <p className="mt-2 break-words text-[12.5px] leading-relaxed text-text-secondary">{props.summary}</p>
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <BuiButton
             type="button"
@@ -108,7 +128,9 @@ const CodeCityMermaid = defineComponent({
     title: z.string().nullish(),
   }),
   component: ({ props }) => (
-    <MermaidDiagram code={props.code} title={props.title ?? undefined} variant="inline" className="mb-0" />
+    <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
+      <MermaidDiagram code={props.code} title={props.title ?? undefined} variant="inline" className="mb-0 border-0 bg-transparent" />
+    </div>
   ),
 })
 
@@ -121,13 +143,13 @@ const CodeCityJsonView = defineComponent({
     title: z.string().nullish(),
   }),
   component: ({ props }) => (
-    <div className="overflow-hidden rounded-lg border border-(--border-pixel) bg-(--bg-card)">
+    <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
       {props.title ? (
-        <div className="border-b border-(--border-pixel) px-3 py-1.5 text-[11.5px] font-medium text-(--fg-2)">
+        <div className="border-b border-separator-border px-3 py-2 text-[12px] font-semibold text-text-primary">
           {props.title}
         </div>
       ) : null}
-      <div className="h-[320px] min-h-[240px]">
+      <div className="h-[320px] min-h-[220px] bg-background-primary-default">
         <JsonViewer source={props.json} editable={false} />
       </div>
     </div>
@@ -137,7 +159,7 @@ const CodeCityJsonView = defineComponent({
 const CodeCitySecurityList = defineComponent({
   name: "CodeCitySecurityList",
   description:
-    "Render a compact list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation.",
+    "Render a compact BoardUI list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation.",
   props: z.object({
     title: z.string().nullish(),
     findings: z.array(
@@ -152,28 +174,31 @@ const CodeCitySecurityList = defineComponent({
   }),
   component: ({ props }) => {
     const triggerAction = useTriggerAction()
-    const badgeClass = (sev: string) => {
+    const chipColor = (sev: string): "rose" | "yellow" | "blue" | "neutral" => {
       switch (sev) {
         case "critical":
         case "high":
-          return "bg-(--sev-high)/15 text-(--sev-high) border-(--sev-high)/30"
+          return "rose"
         case "medium":
-          return "bg-(--sev-med)/15 text-(--sev-med) border-(--sev-med)/30"
+          return "yellow"
         case "low":
-          return "bg-(--sev-low)/15 text-(--sev-low) border-(--sev-low)/30"
+          return "blue"
         default:
-          return "bg-(--bg-raised) text-(--fg-3) border-(--border-light)"
+          return "neutral"
       }
     }
 
     return (
-      <div className="overflow-hidden rounded-lg border border-(--border-pixel) bg-(--bg-card)">
+      <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
         {props.title ? (
-          <div className="border-b border-(--border-pixel) px-3 py-2 text-[12px] font-medium text-(--fg-1)">
-            {props.title}
+          <div className="flex items-center justify-between gap-2 border-b border-separator-border px-3 py-2">
+            <span className="truncate text-[12px] font-semibold text-text-primary">{props.title}</span>
+            <Chip variant="caption" color="neutral" className="shrink-0 py-0 text-[10.5px] tabular-nums">
+              {props.findings.length}
+            </Chip>
           </div>
         ) : null}
-        <div className="divide-y divide-(--border-pixel)">
+        <div className="divide-y divide-separator-border bg-background-primary-default/60">
           {props.findings.map((f, idx) => (
             <button
               key={`${f.path}-${f.line ?? 0}-${idx}`}
@@ -184,21 +209,23 @@ const CodeCitySecurityList = defineComponent({
                   params: { path: f.path, line: f.line ?? undefined },
                 })
               }
-              className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-(--bg-raised)/60"
+              className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-background-primary-hover"
             >
-              <span
-                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-[10px] uppercase ${badgeClass(f.severity)}`}
+              <Chip
+                variant="caption"
+                color={chipColor(f.severity)}
+                className="mt-0.5 shrink-0 py-0 text-[10px] font-medium uppercase"
               >
                 {f.severity}
-              </span>
+              </Chip>
               <div className="min-w-0 flex-1">
-                <div className="text-[12.5px] font-medium text-(--fg-1)">{f.title}</div>
-                <div className="mt-0.5 truncate text-[11px] text-(--fg-4)">
+                <div className="break-words text-[12.5px] font-medium text-text-primary">{f.title}</div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-text-tertiary tabular-nums">
                   {f.path}
                   {typeof f.line === "number" ? `:${f.line}` : ""}
                 </div>
                 {f.detail ? (
-                  <p className="mt-1 text-[12px] leading-relaxed text-(--fg-3)">{f.detail}</p>
+                  <p className="mt-1 break-words text-[12px] leading-relaxed text-text-secondary">{f.detail}</p>
                 ) : null}
               </div>
             </button>

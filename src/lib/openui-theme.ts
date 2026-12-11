@@ -1,17 +1,13 @@
 import { createTheme } from "@openuidev/react-ui"
 
 const FONT_UI =
-  'var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif'
+  'var(--font-sans, var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif)'
 const FONT_MONO =
-  '"SF Mono", var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace'
+  'var(--font-mono, "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace)'
 
 /**
- * CodeCity OpenUI themes — synced with BoardUI dark & light neutral + blue palette.
- *
- * NOTE on OpenUI token semantics (from @openuidev/react-components/defaultTheme):
- *   - `background`: outer shell / sidebar canvas
- *   - `foreground`: main chat panel surface (NOT text color!)
- *   - `textNeutralPrimary` / `textNeutralSecondary`: text colors
+ * CodeCity OpenUI themes — synced strictly with BoardUI dark & light tokens
+ * (neutral elevations, crisp 1px borders, neutral primary ink, blue-500 accent).
  */
 export const codecityDark = createTheme({
   fontBody: FONT_UI,
@@ -22,7 +18,7 @@ export const codecityDark = createTheme({
   background: "#121212",
   foreground: "#171717",
   popoverBackground: "#262626",
-  sunkLight: "rgba(255, 255, 255, 0.025)",
+  sunkLight: "rgba(255, 255, 255, 0.03)",
   sunk: "rgba(255, 255, 255, 0.045)",
   sunkDeep: "rgba(255, 255, 255, 0.08)",
   elevatedLight: "rgba(255, 255, 255, 0.04)",
@@ -36,21 +32,21 @@ export const codecityDark = createTheme({
   invertedBackground: "#fafafa",
   textNeutralPrimary: "#fafafa",
   textNeutralSecondary: "#a3a3a3",
-  textNeutralTertiary: "#969696",
-  textNeutralLink: "#60a5fa",
-  textBrand: "#ef4444",
+  textNeutralTertiary: "#737373",
+  textNeutralLink: "#3392ff",
+  textBrand: "#3392ff",
   textAccentPrimary: "#ffffff",
-  interactiveAccentDefault: "#ef4444",
-  interactiveAccentHover: "#f87171",
-  interactiveAccentPressed: "#dc2626",
-  interactiveAccentDisabled: "rgba(239, 68, 68, 0.35)",
+  interactiveAccentDefault: "#2b7fff",
+  interactiveAccentHover: "#3392ff",
+  interactiveAccentPressed: "#155dfc",
+  interactiveAccentDisabled: "rgba(51, 146, 255, 0.35)",
   borderDefault: "#262626",
   borderInteractive: "#404040",
   borderInteractiveEmphasis: "#525252",
-  borderInteractiveSelected: "#ef4444",
-  borderAccent: "rgba(239, 68, 68, 0.4)",
-  borderAccentEmphasis: "#ef4444",
-  borderAccentSelected: "#ef4444",
+  borderInteractiveSelected: "#3392ff",
+  borderAccent: "rgba(51, 146, 255, 0.4)",
+  borderAccentEmphasis: "#3392ff",
+  borderAccentSelected: "#3392ff",
   chatUserResponseBg: "#262626",
   chatUserResponseText: "#fafafa",
   defaultChartPalette: [
@@ -73,34 +69,34 @@ export const codecityLight = createTheme({
   foreground: "#ffffff",
   popoverBackground: "#ffffff",
   sunkLight: "rgba(10, 10, 10, 0.02)",
-  sunk: "rgba(10, 10, 10, 0.04)",
-  sunkDeep: "rgba(10, 10, 10, 0.075)",
+  sunk: "rgba(10, 10, 10, 0.035)",
+  sunkDeep: "rgba(10, 10, 10, 0.065)",
   elevatedLight: "rgba(10, 10, 10, 0.03)",
-  elevated: "rgba(10, 10, 10, 0.06)",
-  elevatedStrong: "rgba(10, 10, 10, 0.11)",
-  elevatedIntense: "rgba(10, 10, 10, 0.18)",
+  elevated: "rgba(10, 10, 10, 0.055)",
+  elevatedStrong: "rgba(10, 10, 10, 0.1)",
+  elevatedIntense: "rgba(10, 10, 10, 0.16)",
   overlay: "rgba(0, 0, 0, 0.32)",
   highlightSubtle: "rgba(10, 10, 10, 0.025)",
   highlight: "rgba(10, 10, 10, 0.05)",
   highlightStrong: "rgba(10, 10, 10, 0.085)",
   invertedBackground: "#0a0a0a",
   textNeutralPrimary: "#0a0a0a",
-  textNeutralSecondary: "#525252",
-  textNeutralTertiary: "#737373",
+  textNeutralSecondary: "#737373",
+  textNeutralTertiary: "#a3a3a3",
   textNeutralLink: "#155dfc",
-  textBrand: "#dc2626",
+  textBrand: "#2b7fff",
   textAccentPrimary: "#ffffff",
-  interactiveAccentDefault: "#dc2626",
-  interactiveAccentHover: "#ef4444",
-  interactiveAccentPressed: "#b91c1c",
-  interactiveAccentDisabled: "rgba(220, 38, 38, 0.35)",
+  interactiveAccentDefault: "#2b7fff",
+  interactiveAccentHover: "#155dfc",
+  interactiveAccentPressed: "#1447e6",
+  interactiveAccentDisabled: "rgba(43, 127, 255, 0.35)",
   borderDefault: "#ebebeb",
   borderInteractive: "#d4d4d4",
   borderInteractiveEmphasis: "#a3a3a3",
-  borderInteractiveSelected: "#dc2626",
-  borderAccent: "rgba(220, 38, 38, 0.35)",
-  borderAccentEmphasis: "#dc2626",
-  borderAccentSelected: "#dc2626",
+  borderInteractiveSelected: "#2b7fff",
+  borderAccent: "rgba(43, 127, 255, 0.35)",
+  borderAccentEmphasis: "#2b7fff",
+  borderAccentSelected: "#2b7fff",
   chatUserResponseBg: "#f7f7f7",
   chatUserResponseText: "#0a0a0a",
   defaultChartPalette: [
