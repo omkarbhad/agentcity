@@ -105,7 +105,7 @@ interface CameraControllerProps {
 
 export function CameraController({ snapshot, cityBounds }: CameraControllerProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
-  const { camera, size } = useThree()
+  const { camera, size, invalidate } = useThree()
 
   const controlsRef = useRef<React.ComponentRef<typeof OrbitControls>>(null)
 
@@ -160,6 +160,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       camera.position.copy(view.position)
       camera.lookAt(view.target)
       getControlsTarget().copy(view.target)
+      invalidate()
       return
     }
     const fly = flyState.current
@@ -169,7 +170,8 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     fly.endPos.copy(view.position)
     fly.startTarget.copy(getControlsTarget())
     fly.endTarget.copy(view.target)
-  }, [camera, currentBounds, cityBox, getControlsTarget, snapshot])
+    invalidate()
+  }, [camera, currentBounds, cityBox, getControlsTarget, invalidate, snapshot])
 
   // Fly-to when a building is selected
   useEffect(() => {
@@ -196,7 +198,8 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     fly.endPos.copy(newCamPos)
     fly.startTarget.copy(controlsTarget)
     fly.endTarget.copy(targetPoint)
-  }, [selectedFile, snapshot.files, camera, getControlsTarget])
+    invalidate()
+  }, [selectedFile, snapshot.files, camera, getControlsTarget, invalidate])
 
   // Stable references — read from refs inside listeners to avoid churn
   const cameraRef = useRef(camera)
@@ -205,6 +208,8 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   getControlsTargetRef.current = getControlsTarget
   const cityBoundsRef = useRef(currentBounds)
   cityBoundsRef.current = currentBounds
+  const invalidateRef = useRef(invalidate)
+  invalidateRef.current = invalidate
 
   // "R" key resets camera, WASD/arrows for panning — registered once
   useEffect(() => {
@@ -222,6 +227,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       if (moveKeys.includes(e.key.toLowerCase())) {
         e.preventDefault()
         keysPressed.current.add(e.key.toLowerCase())
+        invalidateRef.current()
         return
       }
 
@@ -237,6 +243,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
         fly.endPos.copy(view.position)
         fly.startTarget.copy(getControlsTargetRef.current())
         fly.endTarget.copy(view.target)
+        invalidateRef.current()
       }
     }
 
@@ -278,6 +285,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       target.lerpVectors(fly.startTarget, fly.endTarget, ease)
 
       if (fly.t >= 1) fly.active = false
+      invalidate()
     }
 
     // WASD / Arrow key panning — uses reusable vectors to avoid allocation
@@ -311,6 +319,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
 
       camera.position.add(move)
       target.add(move)
+      invalidate()
     }
   })
 

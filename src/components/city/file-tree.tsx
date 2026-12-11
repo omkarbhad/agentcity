@@ -190,8 +190,7 @@ function getAncestorPaths(filePath: string): Set<string> {
 }
 
 /** One faint vertical line per ancestor level, centred on that level's chevron. */
-function IndentGuides({ depth }: { depth: number }) {
-  const show = useSettings((s) => s.indentGuides)
+function IndentGuides({ depth, show }: { depth: number; show: boolean }) {
   if (!show || depth === 0) return null
   return (
     <>
@@ -209,69 +208,80 @@ function IndentGuides({ depth }: { depth: number }) {
 
 const EMPTY_PINNED: string[] = []
 const EMPTY_GROUPS: FileGroup[] = []
+const ROW_HEIGHT_PX = 28
+const VIRTUAL_OVERSCAN = 14
 
-function flattenVisibleNodes(node: TreeNode, expandedFolders: Set<string>, isFiltering: boolean): { path: string; isFile: boolean }[] {
-  const out: { path: string; isFile: boolean }[] = []
-  function walk(n: TreeNode) {
+interface FlatTreeRow {
+  node: TreeNode
+  depth: number
+  isExpanded: boolean
+}
+
+function flattenTreeRows(
+  node: TreeNode,
+  expandedFolders: Set<string>,
+  isFiltering: boolean,
+  baseDepth: number
+): FlatTreeRow[] {
+  const out: FlatTreeRow[] = []
+  function walk(n: TreeNode, depth: number) {
     for (const child of n.children) {
-      out.push({ path: child.path, isFile: child.isFile })
-      if (!child.isFile && (isFiltering || expandedFolders.has(child.path))) {
-        walk(child)
+      const isExpanded = !child.isFile && (isFiltering || expandedFolders.has(child.path))
+      out.push({ node: child, depth, isExpanded })
+      if (!child.isFile && isExpanded) {
+        walk(child, depth + 1)
       }
     }
   }
-  walk(node)
+  walk(node, baseDepth)
   return out
 }
 
 const TreeNodeItem = memo(function TreeNodeItem({
   node,
   depth,
-  expandedFolders,
-  toggleFolder,
-  searchQuery,
-  selectableFiles,
+  isExpanded,
+  isRowActive,
+  isPinned,
+  isHidden,
+  isInCity,
+  selectableIndex,
+  isMultiChecked,
+  showCheckbox,
+  hasOpenTab,
   multiSelectMode,
-  multiSelected,
+  isMatch,
+  showIndentGuides,
+  toggleFolder,
+  selectFile,
+  openCodeViewer,
+  togglePathVisibility,
   onMultiSelectClick,
 }: {
   node: TreeNode
   depth: number
-  expandedFolders: Set<string>
-  toggleFolder: (path: string) => void
-  searchQuery: string
-  selectableFiles: Map<string, number>
+  isExpanded: boolean
+  isRowActive: boolean
+  isPinned: boolean
+  isHidden: boolean
+  isInCity: boolean
+  selectableIndex: number | undefined
+  isMultiChecked: boolean
+  showCheckbox: boolean
+  hasOpenTab: boolean
   multiSelectMode: boolean
-  multiSelected: Set<string>
+  isMatch: boolean
+  showIndentGuides: boolean
+  toggleFolder: (path: string) => void
+  selectFile: (path: string | null, index?: number | null) => void
+  openCodeViewer: (path: string) => void
+  togglePathVisibility: (path: string) => void
   onMultiSelectClick: (path: string, shiftKey: boolean) => void
 }) {
-  // Boolean selectors: a selection or visibility change re-renders only the rows it affects.
-  // When an editor tab is open, highlight ONLY the active tab; on the 3D City tab, highlight selectedFile.
-  const isHighlighted = useCityStore((s) => {
-    const activeTab = useEditorStore.getState().active
-    return activeTab ? activeTab === node.path : s.selectedFile === node.path
-  })
-  const isActiveTab = useEditorStore((s) => s.active === node.path)
-  const hasOpenTab = useEditorStore((s) => s.active !== null)
-  const isPinned = useEditorStore((s) => node.isFile && (s.pinnedByRepo[s.repoUrl] ?? EMPTY_PINNED).includes(node.path))
-  const selectFile = useCityStore((s) => s.selectFile)
-  const openCodeViewer = useCityStore((s) => s.openCodeViewer)
-  const isPathHidden = useCityStore((s) => isStorePathHidden(node.path, s.hiddenPaths))
-  const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
-  const isExpanded = expandedFolders.has(node.path)
-  const isHidden = isPathHidden
-  const selectableIndex = node.isFile ? selectableFiles.get(node.path) : undefined
-  const isInCity = selectableIndex !== undefined && !isHidden
-  const isMultiChecked = multiSelected.has(node.path)
-  const isRowActive = (hasOpenTab ? isActiveTab : isHighlighted) || isMultiChecked
-
-  // Highlight search matches
-  const isMatch = searchQuery && node.name.toLowerCase().includes(searchQuery.toLowerCase())
-
   // Indent: 8px base + 14px per depth level.
   const indent = depth * 14 + 8
 
-  const checkbox = (multiSelectMode || multiSelected.size > 0) && (
+  const checkbox = showCheckbox && (
     <button
       type="button"
       aria-label={isMultiChecked ? `Deselect ${node.name}` : `Select ${node.name}`}
@@ -339,7 +349,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
           }
         }}
       >
-        {!isRowActive && <IndentGuides depth={depth} />}
+        {!isRowActive && <IndentGuides depth={depth} show={showIndentGuides} />}
         <span className="w-3.5 shrink-0" aria-hidden="true" />
         {checkbox}
         <FileIcon
@@ -355,7 +365,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
           path={node.path}
           name={node.name}
           isFile
-          isHidden={isPathHidden}
+          isHidden={isHidden}
           onToggleVisibility={() => togglePathVisibility(node.path)}
         />
       </div>
@@ -364,8 +374,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
   }
 
   return (
-    <div>
-      <FileContextMenu path={node.path} isFile={false}>
+    <FileContextMenu path={node.path} isFile={false}>
       <div
         className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] outline-none transition-colors duration-100 focus:bg-(--bg-raised) focus:text-(--cream) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring ${
           isMultiChecked
@@ -400,7 +409,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
           }
         }}
       >
-        <IndentGuides depth={depth} />
+        <IndentGuides depth={depth} show={showIndentGuides} />
         <span className="flex w-3.5 shrink-0 items-center justify-center text-(--muted) group-hover:text-(--cream-dark)">
           <AppIcon icon={isExpanded ? ChevronDownIcon : ChevronRightIcon} className="size-3" />
         </span>
@@ -421,27 +430,11 @@ const TreeNodeItem = memo(function TreeNodeItem({
           path={node.path}
           name={node.name}
           isFile={false}
-          isHidden={isPathHidden}
+          isHidden={isHidden}
           onToggleVisibility={() => togglePathVisibility(node.path)}
         />
       </div>
-      </FileContextMenu>
-      {isExpanded &&
-        node.children.map((child) => (
-          <TreeNodeItem
-            key={child.path}
-            node={child}
-            depth={depth + 1}
-            expandedFolders={expandedFolders}
-            toggleFolder={toggleFolder}
-            searchQuery={searchQuery}
-            selectableFiles={selectableFiles}
-            multiSelectMode={multiSelectMode}
-            multiSelected={multiSelected}
-            onMultiSelectClick={onMultiSelectClick}
-          />
-        ))}
-    </div>
+    </FileContextMenu>
   )
 })
 
@@ -453,6 +446,8 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const showAllPaths = useCityStore((s) => s.showAllPaths)
   const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
+  const selectFile = useCityStore((s) => s.selectFile)
+  const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const openTab = useEditorStore((s) => s.open)
   const togglePin = useEditorStore((s) => s.togglePin)
   const pinPaths = useEditorStore((s) => s.pinPaths)
@@ -461,16 +456,26 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const deleteGroup = useEditorStore((s) => s.deleteGroup)
   const pinnedPaths = useEditorStore((s) => s.pinnedByRepo[s.repoUrl] ?? EMPTY_PINNED)
   const fileGroups = useEditorStore((s) => s.groupsByRepo[s.repoUrl] ?? EMPTY_GROUPS)
+  const activeTab = useEditorStore((s) => s.active)
+  const showIndentGuides = useSettings((s) => s.indentGuides)
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
   const { editable } = useFileCapabilities()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const treeListRef = useRef<HTMLDivElement>(null)
+  const [scrollState, setScrollState] = useState({ scrollTop: 0, viewportHeight: 600, treeOffsetTop: 0 })
   const [lazyEntries, setLazyEntries] = useState<OpenedTreeEntry[]>([])
   const loadedDirsRef = useRef<Set<string>>(new Set())
   const [multiSelectMode, setMultiSelectMode] = useState(false)
   const [multiSelected, setMultiSelected] = useState<Set<string>>(() => new Set())
   const [copiedMulti, setCopiedMulti] = useState(false)
   const anchorPathRef = useRef<string | null>(null)
+
+  const pinnedSet = useMemo(() => new Set(pinnedPaths), [pinnedPaths])
+  const hasOpenTab = activeTab !== null
+  const activeHighlightPath = activeTab ?? selectedFile
+  const showCheckboxes = multiSelectMode || multiSelected.size > 0
+  const searchLower = searchQuery.toLowerCase()
 
   useEffect(() => {
     setLazyEntries([])
@@ -512,23 +517,92 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     }
   }, [selectedFile])
 
+  const treeVisible = rootExpanded || isFiltering || !rootName
+  const baseDepth = rootName && !isFiltering ? 1 : 0
+  const flatTreeRows = useMemo(
+    () => (treeVisible ? flattenTreeRows(tree, expandedFolders, isFiltering, baseDepth) : []),
+    [treeVisible, tree, expandedFolders, isFiltering, baseDepth]
+  )
+  const flatIndexByPath = useMemo(() => {
+    const map = new Map<string, number>()
+    flatTreeRows.forEach((row, idx) => map.set(row.node.path, idx))
+    return map
+  }, [flatTreeRows])
+  const flatIndexByPathRef = useRef(flatIndexByPath)
+  flatIndexByPathRef.current = flatIndexByPath
+
+  useEffect(() => {
+    const container = scrollRef.current
+    if (!container) return
+    let rafId = 0
+    const sync = () => {
+      const nextTop = container.scrollTop
+      const nextHeight = container.clientHeight
+      const nextOffset = treeListRef.current?.offsetTop ?? 0
+      setScrollState((prev) =>
+        prev.scrollTop === nextTop && prev.viewportHeight === nextHeight && prev.treeOffsetTop === nextOffset
+          ? prev
+          : { scrollTop: nextTop, viewportHeight: nextHeight, treeOffsetTop: nextOffset }
+      )
+    }
+    const onScroll = () => {
+      if (rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        sync()
+      })
+    }
+    sync()
+    container.addEventListener("scroll", onScroll, { passive: true })
+    const ro = new ResizeObserver(sync)
+    ro.observe(container)
+    return () => {
+      container.removeEventListener("scroll", onScroll)
+      ro.disconnect()
+      if (rafId) cancelAnimationFrame(rafId)
+    }
+  }, [])
+
+  useEffect(() => {
+    const container = scrollRef.current
+    const listEl = treeListRef.current
+    if (!container || !listEl) return
+    const nextOffset = listEl.offsetTop
+    setScrollState((prev) => (prev.treeOffsetTop === nextOffset ? prev : { ...prev, treeOffsetTop: nextOffset }))
+  }, [pinnedOpen, pinnedPaths.length, fileGroups.length, openGroups, isFiltering, rootExpanded, rootName])
+
+  const scrollToFlatIndex = useCallback(
+    (idx: number, behavior: ScrollBehavior = "auto", align: "nearest" | "center" = "nearest") => {
+      const container = scrollRef.current
+      if (!container || idx < 0) return
+      const offsetTop = treeListRef.current?.offsetTop ?? 0
+      const top = offsetTop + idx * ROW_HEIGHT_PX
+      const bottom = top + ROW_HEIGHT_PX
+      const cTop = container.scrollTop
+      const cBottom = cTop + container.clientHeight
+      if (align === "center") {
+        container.scrollTo({ top: Math.max(0, top - container.clientHeight / 2 + ROW_HEIGHT_PX / 2), behavior })
+      } else if (top < cTop) {
+        container.scrollTo({ top, behavior })
+      } else if (bottom > cBottom) {
+        container.scrollTo({ top: bottom - container.clientHeight, behavior })
+      }
+    },
+    []
+  )
+
   useEffect(() => {
     if (!selectedFile) return
 
     const timeoutId = window.setTimeout(() => {
-      const container = scrollRef.current
-      const selectedRow = container?.querySelector<HTMLElement>('[data-selected-file="true"]')
-      if (!selectedRow || !container) return
-      const cRect = container.getBoundingClientRect()
-      const rRect = selectedRow.getBoundingClientRect()
-      // Only scroll if the row is actually outside the visible scroll area (avoids jank on direct tree clicks).
-      if (rRect.top < cRect.top || rRect.bottom > cRect.bottom) {
-        selectedRow.scrollIntoView({ block: "nearest", behavior: "auto" })
+      const idx = flatIndexByPathRef.current.get(selectedFile)
+      if (idx !== undefined) {
+        scrollToFlatIndex(idx, "auto", "nearest")
       }
     }, 30)
 
     return () => window.clearTimeout(timeoutId)
-  }, [selectedFile])
+  }, [selectedFile, scrollToFlatIndex])
 
   // Path bar folder & file clicks: expand ancestors and scroll the target row into view.
   useEffect(() => {
@@ -548,10 +622,13 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         return next
       })
       window.setTimeout(() => {
-        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-folder-path="${CSS.escape(folder)}"]`)
-        row?.scrollIntoView({ block: "center", behavior: "smooth" })
-        row?.focus({ preventScroll: true })
-      }, 90)
+        const idx = flatIndexByPathRef.current.get(folder)
+        if (idx !== undefined) scrollToFlatIndex(idx, "smooth", "center")
+        window.setTimeout(() => {
+          const row = scrollRef.current?.querySelector<HTMLElement>(`[data-folder-path="${CSS.escape(folder)}"]`)
+          row?.focus({ preventScroll: true })
+        }, 60)
+      }, 60)
     }
     const onRevealFile = (event: Event) => {
       const filePath = (event as CustomEvent<string>).detail
@@ -563,10 +640,13 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         return next
       })
       window.setTimeout(() => {
-        const row = scrollRef.current?.querySelector<HTMLElement>(`[data-file-path="${CSS.escape(filePath)}"]`)
-        row?.scrollIntoView({ block: "center", behavior: "smooth" })
-        row?.focus({ preventScroll: true })
-      }, 90)
+        const idx = flatIndexByPathRef.current.get(filePath)
+        if (idx !== undefined) scrollToFlatIndex(idx, "smooth", "center")
+        window.setTimeout(() => {
+          const row = scrollRef.current?.querySelector<HTMLElement>(`[data-file-path="${CSS.escape(filePath)}"]`)
+          row?.focus({ preventScroll: true })
+        }, 60)
+      }, 60)
     }
     window.addEventListener("codecity:reveal-folder", onRevealFolder)
     window.addEventListener("codecity:reveal-file", onRevealFile)
@@ -574,7 +654,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
       window.removeEventListener("codecity:reveal-folder", onRevealFolder)
       window.removeEventListener("codecity:reveal-file", onRevealFile)
     }
-  }, [])
+  }, [scrollToFlatIndex])
 
   // Auto-expand all folders when searching, and report the first matching file for Enter-to-open
   const activeQuery = (filterQuery ?? searchQuery).trim()
@@ -641,21 +721,16 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [repoUrl, emptyFolderPaths]
   )
 
-  const visibleFlat = useMemo(
-    () => flattenVisibleNodes(tree, expandedFolders, isFiltering),
-    [tree, expandedFolders, isFiltering]
-  )
-
   const handleMultiSelectClick = useCallback(
     (path: string, shiftKey: boolean) => {
       setMultiSelected((prev) => {
         const next = new Set(prev)
         if (shiftKey && anchorPathRef.current) {
-          const a = visibleFlat.findIndex((n) => n.path === anchorPathRef.current)
-          const b = visibleFlat.findIndex((n) => n.path === path)
+          const a = flatIndexByPath.get(anchorPathRef.current) ?? -1
+          const b = flatIndexByPath.get(path) ?? -1
           if (a >= 0 && b >= 0) {
             const [lo, hi] = a < b ? [a, b] : [b, a]
-            for (let i = lo; i <= hi; i++) next.add(visibleFlat[i].path)
+            for (let i = lo; i <= hi; i++) next.add(flatTreeRows[i].node.path)
             return next
           }
         }
@@ -665,7 +740,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         return next
       })
     },
-    [visibleFlat]
+    [flatIndexByPath, flatTreeRows]
   )
 
   useEffect(() => {
@@ -681,9 +756,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   }, [multiSelectMode, multiSelected.size])
 
   const selectedFilePaths = useMemo(() => {
-    const fileSet = new Set(visibleFlat.filter((n) => n.isFile).map((n) => n.path))
+    const fileSet = new Set(flatTreeRows.filter((r) => r.node.isFile).map((r) => r.node.path))
     return [...multiSelected].filter((p) => fileSet.has(p))
-  }, [multiSelected, visibleFlat])
+  }, [multiSelected, flatTreeRows])
 
   const activateFileFromCursor = useCallback(
     (filePath: string) => {
@@ -732,99 +807,145 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
 
       const container = scrollRef.current
       if (!container) return
-      const rows = Array.from(container.querySelectorAll<HTMLElement>('[role="treeitem"]'))
-      if (rows.length === 0) return
+      const hasRootRow = Boolean(rootName && !isFiltering)
+      const minIdx = hasRootRow ? -1 : 0
+      const maxIdx = flatTreeRows.length - 1
+      if (maxIdx < minIdx) return
 
       e.preventDefault()
       e.stopPropagation()
 
       const activeEl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]')
-      let currentIdx = activeEl ? rows.indexOf(activeEl) : -1
-      if (currentIdx === -1) {
-        const selectedRow = container.querySelector<HTMLElement>('[data-selected-file="true"]')
-        currentIdx = selectedRow ? rows.indexOf(selectedRow) : 0
+      let currentIdx = -2
+      if (activeEl) {
+        if (activeEl.dataset.rootFolder === "true") {
+          currentIdx = -1
+        } else {
+          const itemPath = activeEl.dataset.filePath ?? activeEl.dataset.folderPath
+          if (itemPath) currentIdx = flatIndexByPath.get(itemPath) ?? -2
+        }
       }
-      const currentRow = rows[currentIdx]
+      if (currentIdx === -2) {
+        currentIdx = activeHighlightPath ? (flatIndexByPath.get(activeHighlightPath) ?? minIdx) : minIdx
+      }
 
-      const focusRow = (row: HTMLElement | undefined) => {
-        if (!row) return
-        row.focus({ preventScroll: true })
-        row.scrollIntoView({ block: "nearest", behavior: "auto" })
-        const filePath = row.dataset.filePath
-        if (filePath) {
+      const focusDomTarget = (idx: number) => {
+        const selector =
+          idx === -1
+            ? '[data-root-folder="true"]'
+            : flatTreeRows[idx]?.node.isFile
+              ? `[data-file-path="${CSS.escape(flatTreeRows[idx].node.path)}"]`
+              : `[data-folder-path="${CSS.escape(flatTreeRows[idx]?.node.path ?? "")}"]`
+        const row = container.querySelector<HTMLElement>(selector)
+        if (row) {
+          row.focus({ preventScroll: true })
+          return true
+        }
+        return false
+      }
+
+      const focusIndex = (idx: number) => {
+        if (idx < minIdx || idx > maxIdx) return
+        if (idx === -1) {
+          const rootRow = container.querySelector<HTMLElement>('[data-root-folder="true"]')
+          rootRow?.focus({ preventScroll: true })
+          rootRow?.scrollIntoView({ block: "nearest", behavior: "auto" })
+          return
+        }
+        scrollToFlatIndex(idx, "auto", "nearest")
+        if (!focusDomTarget(idx)) {
+          requestAnimationFrame(() => focusDomTarget(idx))
+        }
+        const row = flatTreeRows[idx]
+        if (row?.node.isFile) {
           if (e.shiftKey && (multiSelectMode || multiSelected.size > 0)) {
-            handleMultiSelectClick(filePath, true)
+            handleMultiSelectClick(row.node.path, true)
           } else if (!multiSelectMode) {
-            activateFileFromCursor(filePath)
+            activateFileFromCursor(row.node.path)
           }
         }
       }
 
       if (key === "ArrowDown" || key === "ArrowUp") {
         const delta = key === "ArrowDown" ? 1 : -1
-        const nextIdx = Math.max(0, Math.min(rows.length - 1, currentIdx + delta))
-        if (nextIdx !== currentIdx || document.activeElement !== rows[nextIdx]) {
-          focusRow(rows[nextIdx])
-        }
+        const nextIdx = Math.max(minIdx, Math.min(maxIdx, currentIdx + delta))
+        focusIndex(nextIdx)
         return
       }
 
       if (key === "Home") {
-        focusRow(rows[0])
+        focusIndex(minIdx)
         return
       }
 
       if (key === "End") {
-        focusRow(rows[rows.length - 1])
+        focusIndex(maxIdx)
         return
       }
 
       if (key === "ArrowRight") {
-        if (!currentRow) return
-        const folderPath = currentRow.dataset.folderPath
-        const isRoot = currentRow.dataset.rootFolder === "true"
-        const expanded = currentRow.getAttribute("aria-expanded") === "true"
-        if (isRoot) {
-          if (!expanded) setRootExpanded(true)
-          else if (currentIdx + 1 < rows.length) focusRow(rows[currentIdx + 1])
-        } else if (folderPath) {
-          if (!expanded) toggleFolder(folderPath)
-          else if (currentIdx + 1 < rows.length) focusRow(rows[currentIdx + 1])
+        if (currentIdx === -1) {
+          if (!rootExpanded) setRootExpanded(true)
+          else if (flatTreeRows.length > 0) focusIndex(0)
+          return
         }
+        const row = flatTreeRows[currentIdx]
+        if (!row || row.node.isFile) return
+        if (!row.isExpanded) toggleFolder(row.node.path)
+        else if (currentIdx + 1 <= maxIdx) focusIndex(currentIdx + 1)
         return
       }
 
       if (key === "ArrowLeft") {
-        if (!currentRow) return
-        const folderPath = currentRow.dataset.folderPath
-        const isRoot = currentRow.dataset.rootFolder === "true"
-        const expanded = currentRow.getAttribute("aria-expanded") === "true"
-        if (isRoot) {
-          if (expanded) setRootExpanded(false)
+        if (currentIdx === -1) {
+          if (rootExpanded) setRootExpanded(false)
           return
         }
-        if (folderPath && expanded) {
-          toggleFolder(folderPath)
+        const row = flatTreeRows[currentIdx]
+        if (!row) return
+        if (!row.node.isFile && row.isExpanded) {
+          toggleFolder(row.node.path)
           return
         }
-        const itemPath = folderPath ?? currentRow.dataset.filePath
-        if (itemPath) {
-          const slash = itemPath.lastIndexOf("/")
-          if (slash > 0) {
-            const parentPath = itemPath.slice(0, slash)
-            const parentRow = container.querySelector<HTMLElement>(`[data-folder-path="${CSS.escape(parentPath)}"]`)
-            if (parentRow) {
-              focusRow(parentRow)
-              return
-            }
+        const slash = row.node.path.lastIndexOf("/")
+        if (slash > 0) {
+          const parentPath = row.node.path.slice(0, slash)
+          const parentIdx = flatIndexByPath.get(parentPath)
+          if (parentIdx !== undefined) {
+            focusIndex(parentIdx)
+            return
           }
-          const rootRow = container.querySelector<HTMLElement>('[data-root-folder="true"]')
-          if (rootRow) focusRow(rootRow)
         }
+        if (hasRootRow) focusIndex(-1)
       }
     },
-    [activateFileFromCursor, editable, handleMultiSelectClick, multiSelectMode, multiSelected.size, requestDialog, toggleFolder]
+    [
+      activateFileFromCursor,
+      activeHighlightPath,
+      editable,
+      flatIndexByPath,
+      flatTreeRows,
+      handleMultiSelectClick,
+      isFiltering,
+      multiSelectMode,
+      multiSelected.size,
+      requestDialog,
+      rootExpanded,
+      rootName,
+      scrollToFlatIndex,
+      toggleFolder,
+    ]
   )
+
+  const relScrollTop = Math.max(0, scrollState.scrollTop - scrollState.treeOffsetTop)
+  const visibleStart = Math.max(0, Math.floor(relScrollTop / ROW_HEIGHT_PX) - VIRTUAL_OVERSCAN)
+  const visibleEnd = Math.min(
+    flatTreeRows.length,
+    Math.ceil((relScrollTop + scrollState.viewportHeight) / ROW_HEIGHT_PX) + VIRTUAL_OVERSCAN
+  )
+  const visibleRows = flatTreeRows.slice(visibleStart, visibleEnd)
+  const topSpacerPx = visibleStart * ROW_HEIGHT_PX
+  const bottomSpacerPx = Math.max(0, (flatTreeRows.length - visibleEnd) * ROW_HEIGHT_PX)
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -839,7 +960,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         aria-label="Project files"
         aria-multiselectable="true"
         onKeyDown={handleTreeKeyDown}
-        className="no-scrollbar flex-1 overflow-y-auto overscroll-contain py-1.5"
+        className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain py-1.5"
       >
         {isFiltering && tree.children.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
@@ -1036,21 +1157,46 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
             />
           </div>
         )}
-        {(rootExpanded || isFiltering || !rootName) &&
-          tree.children.map((child) => (
-            <TreeNodeItem
-              key={child.path}
-              node={child}
-              depth={rootName && !isFiltering ? 1 : 0}
-              expandedFolders={expandedFolders}
-              toggleFolder={toggleFolder}
-              searchQuery={searchQuery}
-              selectableFiles={selectableFiles}
-              multiSelectMode={multiSelectMode}
-              multiSelected={multiSelected}
-              onMultiSelectClick={handleMultiSelectClick}
-            />
-          ))}
+        <div ref={treeListRef}>
+          {treeVisible && (
+            <div style={{ paddingTop: topSpacerPx, paddingBottom: bottomSpacerPx }}>
+              {visibleRows.map(({ node, depth, isExpanded }) => {
+                const isHidden = isStorePathHidden(node.path, hiddenPaths)
+                const selectableIndex = node.isFile ? selectableFiles.get(node.path) : undefined
+                const isInCity = selectableIndex !== undefined && !isHidden
+                const isMultiChecked = multiSelected.has(node.path)
+                const isRowActive = (node.isFile && activeHighlightPath === node.path) || isMultiChecked
+                const isPinned = node.isFile && pinnedSet.has(node.path)
+                const isMatch = Boolean(searchLower && node.name.toLowerCase().includes(searchLower))
+
+                return (
+                  <TreeNodeItem
+                    key={node.path}
+                    node={node}
+                    depth={depth}
+                    isExpanded={isExpanded}
+                    isRowActive={isRowActive}
+                    isPinned={isPinned}
+                    isHidden={isHidden}
+                    isInCity={isInCity}
+                    selectableIndex={selectableIndex}
+                    isMultiChecked={isMultiChecked}
+                    showCheckbox={showCheckboxes}
+                    hasOpenTab={hasOpenTab}
+                    multiSelectMode={multiSelectMode}
+                    isMatch={isMatch}
+                    showIndentGuides={showIndentGuides}
+                    toggleFolder={toggleFolder}
+                    selectFile={selectFile}
+                    openCodeViewer={openCodeViewer}
+                    togglePathVisibility={togglePathVisibility}
+                    onMultiSelectClick={handleMultiSelectClick}
+                  />
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
       {multiSelected.size > 0 && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-(--border-pixel) bg-(--bg-card)/80 px-2.5 py-2">

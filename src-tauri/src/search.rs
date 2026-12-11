@@ -1,10 +1,11 @@
-use ignore::WalkBuilder;
+use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MAX_CONTENT_FILE_BYTES: u64 = 256 * 1024;
@@ -145,15 +146,198 @@ pub fn search_workspace(
     let max_files = max_files.clamp(1, 200);
     let max_content = max_content.clamp(1, 200);
 
-    let mut folder_hits: Vec<FileSearchHit> = Vec::new();
-    let mut file_hits: Vec<FileSearchHit> = Vec::new();
-    let mut content_candidates: Vec<ContentCandidate> = Vec::new();
-    let mut term_doc_freq: HashMap<usize, usize> = HashMap::new();
-    let mut scanned_files: usize = 0;
-    let mut truncated = false;
+    #[derive(Default)]
+    struct SearchAccumulator {
+        folder_hits: Vec<FileSearchHit>,
+        file_hits: Vec<FileSearchHit>,
+        content_candidates: Vec<ContentCandidate>,
+        term_doc_freq: HashMap<usize, usize>,
+    }
+
+    struct SharedSearchCtx<'a> {
+        root: &'a Path,
+        query_cmp: &'a str,
+        term_refs: &'a [&'a str],
+        case_sensitive: bool,
+        want_files: bool,
+        want_content: bool,
+        started: Instant,
+        gen: u64,
+        scanned_files: AtomicUsize,
+        content_count: AtomicUsize,
+        truncated: AtomicBool,
+        acc: Mutex<SearchAccumulator>,
+    }
+
+    struct SearchWorker<'a> {
+        ctx: &'a SharedSearchCtx<'a>,
+        read_buf: Vec<u8>,
+        folder_hits: Vec<FileSearchHit>,
+        file_hits: Vec<FileSearchHit>,
+        content_candidates: Vec<ContentCandidate>,
+        term_doc_freq: HashMap<usize, usize>,
+    }
+
+    impl Drop for SearchWorker<'_> {
+        fn drop(&mut self) {
+            if self.folder_hits.is_empty()
+                && self.file_hits.is_empty()
+                && self.content_candidates.is_empty()
+                && self.term_doc_freq.is_empty()
+            {
+                return;
+            }
+            if let Ok(mut guard) = self.ctx.acc.lock() {
+                guard.folder_hits.append(&mut self.folder_hits);
+                guard.file_hits.append(&mut self.file_hits);
+                guard.content_candidates.append(&mut self.content_candidates);
+                for (ti, df) in self.term_doc_freq.drain() {
+                    *guard.term_doc_freq.entry(ti).or_insert(0) += df;
+                }
+            }
+        }
+    }
+
+    impl ParallelVisitor for SearchWorker<'_> {
+        fn visit(&mut self, entry: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
+            let Ok(entry) = entry else {
+                return WalkState::Continue;
+            };
+            let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+            let is_file = entry.file_type().is_some_and(|ft| ft.is_file());
+
+            if is_dir {
+                if self.ctx.want_files && entry.depth() > 0 {
+                    if let Ok(rel) = entry.path().strip_prefix(self.ctx.root) {
+                        let rel_posix = to_posix(rel);
+                        if !rel_posix.is_empty() {
+                            let name = rel
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(&rel_posix)
+                                .to_string();
+                            let dir = rel.parent().map(to_posix).unwrap_or_default();
+                            if let Some(score) = score_path(
+                                &rel_posix,
+                                &name,
+                                self.ctx.query_cmp,
+                                self.ctx.term_refs,
+                                self.ctx.case_sensitive,
+                            ) {
+                                self.folder_hits.push(FileSearchHit {
+                                    path: rel_posix,
+                                    name,
+                                    dir,
+                                    score,
+                                });
+                            }
+                        }
+                    }
+                }
+                return WalkState::Continue;
+            }
+            if !is_file {
+                return WalkState::Continue;
+            }
+
+            let count = self.ctx.scanned_files.fetch_add(1, Ordering::Relaxed) + 1;
+            if count % 64 == 0 {
+                if SEARCH_GENERATION.load(Ordering::Relaxed) != self.ctx.gen
+                    || self.ctx.started.elapsed() > SEARCH_TIME_BUDGET
+                {
+                    self.ctx.truncated.store(true, Ordering::Relaxed);
+                    return WalkState::Quit;
+                }
+            }
+            if count > MAX_WALK_FILES {
+                self.ctx.truncated.store(true, Ordering::Relaxed);
+                return WalkState::Quit;
+            }
+
+            let abs_path = entry.path();
+            let Ok(rel) = abs_path.strip_prefix(self.ctx.root) else {
+                return WalkState::Continue;
+            };
+            let rel_posix = to_posix(rel);
+            let name = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&rel_posix)
+                .to_string();
+            let dir = rel.parent().map(to_posix).unwrap_or_default();
+
+            if self.ctx.want_files {
+                if let Some(score) = score_path(
+                    &rel_posix,
+                    &name,
+                    self.ctx.query_cmp,
+                    self.ctx.term_refs,
+                    self.ctx.case_sensitive,
+                ) {
+                    self.file_hits.push(FileSearchHit {
+                        path: rel_posix.clone(),
+                        name: name.clone(),
+                        dir: dir.clone(),
+                        score,
+                    });
+                }
+            }
+
+            if self.ctx.want_content
+                && self.ctx.content_count.load(Ordering::Relaxed) < MAX_CONTENT_CANDIDATES
+                && !is_likely_binary_ext(abs_path)
+            {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.len() > 0 && meta.len() <= MAX_CONTENT_FILE_BYTES {
+                        let prev_len = self.content_candidates.len();
+                        collect_content_candidates(
+                            abs_path,
+                            &rel_posix,
+                            &name,
+                            &dir,
+                            self.ctx.query_cmp,
+                            self.ctx.term_refs,
+                            self.ctx.case_sensitive,
+                            &mut self.read_buf,
+                            &mut self.content_candidates,
+                            &mut self.term_doc_freq,
+                        );
+                        let added = self.content_candidates.len() - prev_len;
+                        if added > 0 {
+                            self.ctx.content_count.fetch_add(added, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
+
+            WalkState::Continue
+        }
+    }
+
+    struct SearchVisitorBuilder<'a> {
+        ctx: &'a SharedSearchCtx<'a>,
+    }
+
+    impl<'s> ParallelVisitorBuilder<'s> for SearchVisitorBuilder<'s> {
+        fn build(&mut self) -> Box<dyn ParallelVisitor + 's> {
+            Box::new(SearchWorker {
+                ctx: self.ctx,
+                read_buf: Vec::with_capacity(64 * 1024),
+                folder_hits: Vec::new(),
+                file_hits: Vec::new(),
+                content_candidates: Vec::new(),
+                term_doc_freq: HashMap::new(),
+            })
+        }
+    }
+
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
 
     let mut builder = WalkBuilder::new(root);
     builder
+        .threads(threads)
         .hidden(false)
         .git_ignore(true)
         .git_global(true)
@@ -172,101 +356,31 @@ pub fn search_workspace(
             true
         });
 
-    let mut read_buf = Vec::with_capacity(64 * 1024);
+    let ctx = SharedSearchCtx {
+        root,
+        query_cmp: &query_cmp,
+        term_refs: &term_refs,
+        case_sensitive,
+        want_files,
+        want_content,
+        started,
+        gen,
+        scanned_files: AtomicUsize::new(0),
+        content_count: AtomicUsize::new(0),
+        truncated: AtomicBool::new(false),
+        acc: Mutex::new(SearchAccumulator::default()),
+    };
 
-    for entry in builder.build().flatten() {
-        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
-        let is_file = entry.file_type().is_some_and(|ft| ft.is_file());
-        if is_dir {
-            if want_files && entry.depth() > 0 {
-                if let Ok(rel) = entry.path().strip_prefix(root) {
-                    let rel_posix = to_posix(rel);
-                    if !rel_posix.is_empty() {
-                        let name = rel
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or(&rel_posix)
-                            .to_string();
-                        let dir = rel.parent().map(to_posix).unwrap_or_default();
-                        if let Some(score) =
-                            score_path(&rel_posix, &name, &query_cmp, &term_refs, case_sensitive)
-                        {
-                            folder_hits.push(FileSearchHit {
-                                path: rel_posix,
-                                name,
-                                dir,
-                                score,
-                            });
-                        }
-                    }
-                }
-            }
-            continue;
-        }
-        if !is_file {
-            continue;
-        }
-        scanned_files += 1;
-        if scanned_files % 64 == 0 {
-            if SEARCH_GENERATION.load(Ordering::Relaxed) != gen {
-                truncated = true;
-                break;
-            }
-            if started.elapsed() > SEARCH_TIME_BUDGET {
-                truncated = true;
-                break;
-            }
-        }
-        if scanned_files > MAX_WALK_FILES {
-            truncated = true;
-            break;
-        }
+    let mut visitor_builder = SearchVisitorBuilder { ctx: &ctx };
+    builder.build_parallel().visit(&mut visitor_builder);
 
-        let abs_path = entry.path();
-        let Ok(rel) = abs_path.strip_prefix(root) else {
-            continue;
-        };
-        let rel_posix = to_posix(rel);
-        let name = rel
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&rel_posix)
-            .to_string();
-        let dir = rel.parent().map(to_posix).unwrap_or_default();
-
-        if want_files {
-            if let Some(score) = score_path(&rel_posix, &name, &query_cmp, &term_refs, case_sensitive)
-            {
-                file_hits.push(FileSearchHit {
-                    path: rel_posix.clone(),
-                    name: name.clone(),
-                    dir: dir.clone(),
-                    score,
-                });
-            }
-        }
-
-        if want_content && content_candidates.len() < MAX_CONTENT_CANDIDATES {
-            if !is_likely_binary_ext(abs_path) {
-                if let Ok(meta) = entry.metadata() {
-                    if meta.len() > 0 && meta.len() <= MAX_CONTENT_FILE_BYTES {
-                        collect_content_candidates(
-                            abs_path,
-                            &rel_posix,
-                            &name,
-                            &dir,
-                            &query_cmp,
-                            &term_refs,
-                            case_sensitive,
-                            &mut read_buf,
-                            &mut content_candidates,
-                            &mut term_doc_freq,
-                        );
-                    }
-                }
-            }
-        }
-    }
+    let scanned_files = ctx.scanned_files.load(Ordering::Relaxed).min(MAX_WALK_FILES);
+    let mut truncated = ctx.truncated.load(Ordering::Relaxed);
+    let acc = ctx.acc.into_inner().unwrap_or_else(|e| e.into_inner());
+    let mut folder_hits = acc.folder_hits;
+    let mut file_hits = acc.file_hits;
+    let content_candidates = acc.content_candidates;
+    let term_doc_freq = acc.term_doc_freq;
 
     // ── Rerank folder hits ──
     let max_folders = max_files.min(25);

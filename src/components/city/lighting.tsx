@@ -10,7 +10,7 @@ import { useCityStore } from "./use-city-store"
 import { useSceneLook } from "@/lib/theme"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { ISLAND_PLAZA_Y } from "./district-ground"
-import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
+import { CLASSIC_MIN_BUILDING_HEIGHT, getBuildingHeight } from "@/lib/visualization/building-dimensions"
 
 /**
  * Scene lighting with adaptive shadow coverage and dynamic selection spotlight.
@@ -24,8 +24,9 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
   const spotRef = useRef<THREE.PointLight>(null)
   const look = useSceneLook()
   const isLight = useResolvedTheme() === "light"
-  const baseY = useSettings((s) => s.terrainStyle) !== "plain" ? ISLAND_PLAZA_Y : 0
-  const invalidate = useThree((s) => s.invalidate)
+  const isPlain = useSettings((s) => s.terrainStyle) === "plain"
+  const baseY = isPlain ? 0 : ISLAND_PLAZA_Y
+  const { gl, invalidate } = useThree()
 
   const fileData = useMemo(() => {
     if (!selectedFile || !snapshot) return null
@@ -56,14 +57,15 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
     key.target.updateMatrixWorld()
     // three only builds the shadow projection once; refresh it whenever the frame changes
     key.shadow.camera.updateProjectionMatrix()
+    gl.shadowMap.needsUpdate = true
     invalidate()
-  }, [center, lightDistance, shadowSize, invalidate])
+  }, [center, lightDistance, shadowSize, gl, invalidate])
 
   useFrame(({ clock }) => {
     if (!spotRef.current) return
     if (fileData) {
       const t = clock.elapsedTime
-      const h = getBuildingHeight(fileData)
+      const h = getBuildingHeight(fileData, isPlain ? CLASSIC_MIN_BUILDING_HEIGHT : undefined)
       // Focused spotlight pool hovering cleanly above the selected rooftop
       spotRef.current.position.set(
         fileData.position.x,
@@ -72,7 +74,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
       )
       const baseIntensity = isLight ? 75 : 150
       spotRef.current.intensity = baseIntensity + Math.sin(t * 2.0) * 18
-    } else {
+    } else if (spotRef.current.intensity !== 0) {
       spotRef.current.intensity = 0
     }
   })

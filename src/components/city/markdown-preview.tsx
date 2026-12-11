@@ -136,21 +136,21 @@ function extractFrontmatter(source: string): { entries: FrontmatterEntry[]; body
 function FrontmatterCard({ entries }: { entries: FrontmatterEntry[] }) {
   if (entries.length === 0) return null
   return (
-    <div className="mb-5 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card)/60">
+    <div className="mb-5 overflow-hidden rounded-[10px] border border-separator-border bg-background-secondary-default/60">
       <table className="w-full border-collapse text-[12px]">
-        <tbody className="divide-y divide-(--border-pixel)/70">
+        <tbody className="divide-y divide-separator-border/70">
           {entries.map((entry) => (
             <tr key={entry.key}>
-              <th className="w-[120px] whitespace-nowrap border-r border-(--border-pixel)/70 bg-(--bg-card) px-3 py-1.5 text-left align-top text-[11.5px] font-medium text-(--muted)">
+              <th className="w-[120px] whitespace-nowrap border-r border-separator-border/70 bg-background-secondary-default px-3 py-1.5 text-left align-top text-[11.5px] font-medium text-text-secondary">
                 {entry.key}
               </th>
-              <td className="px-3 py-1.5 align-top leading-[1.55] text-(--cream-dark)">
+              <td className="px-3 py-1.5 align-top leading-[1.55] text-text-secondary">
                 {Array.isArray(entry.value) ? (
                   <div className="flex flex-wrap gap-1">
                     {entry.value.map((item, idx) => (
                       <span
                         key={`${item}-${idx}`}
-                        className="rounded-md border border-(--border-pixel) bg-(--bg) px-1.5 py-px text-[11px] text-(--cream)"
+                        className="rounded-md border border-border-button-default bg-background-primary-default px-1.5 py-px text-[11px] text-text-primary"
                       >
                         {item}
                       </span>
@@ -347,15 +347,15 @@ function CodeBlock({ children }: { children: ReactNode }) {
   }, [raw])
 
   return (
-    <div className="group relative my-4 overflow-hidden rounded-[8px] border border-(--border-pixel) bg-(--bg-deep)">
-      <div className="flex h-8 items-center justify-between border-b border-(--border-pixel) bg-(--bg-card)/80 px-3">
-        <span className="text-[11px] font-medium text-(--muted)">{lang ?? "text"}</span>
+    <div className="group relative my-4 overflow-hidden rounded-[8px] border border-separator-border bg-background-secondary-default">
+      <div className="flex h-8 items-center justify-between border-b border-separator-border bg-background-tertiary-default/60 px-3">
+        <span className="text-[11px] font-medium text-text-secondary">{lang ?? "text"}</span>
         <Button
           variant="quiet"
           size="xs"
           onClick={handleCopy}
           aria-label="Copy code"
-          className="text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+          className="text-[11px] font-normal text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
         >
           <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3 text-(--sev-ok)" : "size-3"} />
           <span>{copied ? "Copied" : "Copy"}</span>
@@ -397,7 +397,7 @@ function buildComponents(opts: {
       const align = (props as { align?: string }).align
       return (
         <h1
-          className={`mt-5 mb-3 border-b border-(--border-pixel) pb-1.5 text-[1.4rem] leading-[1.25] font-semibold tracking-[-0.02em] text-(--md-heading) first:mt-0 ${alignClass(align)}`}
+          className={`mt-5 mb-3 border-b border-separator-border pb-1.5 text-[1.4rem] leading-[1.25] font-semibold tracking-[-0.02em] text-(--md-heading) first:mt-0 ${alignClass(align)}`}
         >
           {children}
         </h1>
@@ -407,7 +407,7 @@ function buildComponents(opts: {
       const align = (props as { align?: string }).align
       return (
         <h2
-          className={`mt-6 mb-2.5 border-b border-(--border-pixel) pb-1 text-[1.15rem] leading-[1.28] font-semibold tracking-[-0.015em] text-(--md-heading) ${alignClass(align)}`}
+          className={`mt-6 mb-2.5 border-b border-separator-border pb-1 text-[1.15rem] leading-[1.28] font-semibold tracking-[-0.015em] text-(--md-heading) ${alignClass(align)}`}
         >
           {children}
         </h2>
@@ -434,7 +434,7 @@ function buildComponents(opts: {
       </h5>
     ),
     h6: ({ children }) => (
-      <h6 className="mt-3.5 mb-1 text-[0.78rem] leading-[1.4] font-semibold text-(--muted)">
+      <h6 className="mt-3.5 mb-1 text-[0.78rem] leading-[1.4] font-semibold text-text-secondary">
         {children}
       </h6>
     ),
@@ -481,7 +481,7 @@ function buildComponents(opts: {
           className={
             isTaskList
               ? "mb-3 list-none space-y-1 pl-1 text-[0.84375rem] leading-[1.6] text-(--md-prose)"
-              : "mb-3 list-disc space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) marker:text-(--muted)"
+              : "mb-3 list-disc space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) marker:text-text-tertiary"
           }
         >
           {children}
@@ -489,7 +489,7 @@ function buildComponents(opts: {
       )
     },
     ol: ({ children }) => (
-      <ol className="mb-3 list-decimal space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) tabular-nums marker:text-(--muted)">
+      <ol className="mb-3 list-decimal space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) tabular-nums marker:text-text-tertiary">
         {children}
       </ol>
     ),
@@ -516,17 +516,17 @@ function buildComponents(opts: {
         )
       }
       return (
-        <blockquote className="my-3 border-l-2 border-(--border-light) pl-3.5 text-[0.84375rem] leading-[1.6] text-(--muted) [&>p:last-child]:mb-0">
+        <blockquote className="my-3 border-l-2 border-border-button-default pl-3.5 text-[0.84375rem] leading-[1.6] text-text-secondary [&>p:last-child]:mb-0">
           {children}
         </blockquote>
       )
     },
-    hr: () => <hr className="my-6 h-[2px] border-0 bg-(--border-pixel)" />,
+    hr: () => <hr className="my-6 h-[2px] border-0 bg-separator-border" />,
     strong: ({ children }) => <strong className="font-semibold text-(--md-heading)">{children}</strong>,
     em: ({ children }) => <em className="italic">{children}</em>,
-    del: ({ children }) => <del className="text-(--muted) line-through">{children}</del>,
+    del: ({ children }) => <del className="text-text-tertiary line-through">{children}</del>,
     kbd: ({ children }) => (
-      <kbd className="rounded-[5px] border border-(--border-light) bg-(--bg-card) px-1.5 py-0.5 font-mono text-[0.8em] text-(--cream) shadow-[inset_0_-1px_0_var(--border-pixel)]">
+      <kbd className="rounded-[5px] border border-border-button-default bg-background-secondary-default px-1.5 py-0.5 font-mono text-[0.8em] text-text-primary shadow-[inset_0_-1px_0_var(--color-separator-border)]">
         {children}
       </kbd>
     ),
@@ -557,23 +557,23 @@ function buildComponents(opts: {
       return <CodeBlock>{children}</CodeBlock>
     },
     table: ({ children }) => (
-      <div className="my-3.5 overflow-x-auto rounded-[8px] border border-(--border-pixel)">
+      <div className="my-3.5 overflow-x-auto rounded-[8px] border border-separator-border">
         <table className="w-full border-collapse text-[12.5px] tabular-nums">{children}</table>
       </div>
     ),
-    thead: ({ children }) => <thead className="bg-(--bg-card)">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-background-secondary-default">{children}</thead>,
     tr: ({ children }) => (
-      <tr className="border-b border-(--border-pixel) last:border-b-0 even:bg-(--bg-card)/35">
+      <tr className="border-b border-separator-border last:border-b-0 even:bg-background-secondary-default/35">
         {children}
       </tr>
     ),
     th: ({ children }) => (
-      <th className="border-r border-(--border-pixel) px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) last:border-r-0">
+      <th className="border-r border-separator-border px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) last:border-r-0">
         {children}
       </th>
     ),
     td: ({ children }) => (
-      <td className="border-r border-(--border-pixel) px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) last:border-r-0">
+      <td className="border-r border-separator-border px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) last:border-r-0">
         {children}
       </td>
     ),
@@ -614,17 +614,17 @@ function buildComponents(opts: {
     },
     input: ({ checked, ...props }) => {
       if (props.type === "checkbox") {
-        return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-(--accent)" />
+        return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-accent-500" />
       }
       return <input {...props} />
     },
     details: ({ children }) => (
-      <details className="my-4 overflow-hidden rounded-[8px] border border-(--border-pixel) bg-(--bg-deep)">
+      <details className="my-4 overflow-hidden rounded-[8px] border border-separator-border bg-background-secondary-default/50">
         {children}
       </details>
     ),
     summary: ({ children }) => (
-      <summary className="cursor-pointer bg-(--bg-card) px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-(--bg-raised)">
+      <summary className="cursor-pointer bg-background-secondary-default px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-background-tertiary-default">
         {children}
       </summary>
     ),
@@ -682,7 +682,7 @@ function DefaultMarkdownPrompt() {
 
   if (state === "done") {
     return (
-      <div className="mb-6 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--border-pixel))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--bg-card))] px-4 py-2.5 text-[13px] text-(--cream)">
+      <div className="mb-6 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--color-separator-border))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--color-background-secondary-default))] px-4 py-2.5 text-[13px] text-text-primary">
         <AppIcon icon={CheckIcon} className="size-4 shrink-0 text-(--sev-ok)" />
         <span>Agentcity is now your default app for Markdown files.</span>
       </div>
@@ -690,7 +690,7 @@ function DefaultMarkdownPrompt() {
   }
 
   return (
-    <div className="mb-6 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-4 py-2.5">
+    <div className="mb-6 rounded-[10px] border border-separator-border bg-background-secondary-default px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-[13px] text-(--md-prose)">
           Open <span className="font-medium text-(--md-heading)">.md</span> files with Agentcity by default?
@@ -706,7 +706,7 @@ function DefaultMarkdownPrompt() {
         </div>
       </div>
       {error && (
-        <div className="mt-2 flex items-center gap-1.5 text-[12px] text-(--accent)">
+        <div className="mt-2 flex items-center gap-1.5 text-[12px] text-text-error-primary">
           <AppIcon icon={TriangleAlertIcon} className="size-3.5 shrink-0" />
           <span>{error}</span>
         </div>
@@ -744,14 +744,14 @@ export function MarkdownPreview({
     <article
       className={
         compact
-          ? "cc-github-md cc-agent-md min-w-0 font-sans text-[12.5px] leading-[1.58] text-(--cream)"
+          ? "cc-github-md cc-agent-md min-w-0 font-sans text-[12.5px] leading-[1.58] text-text-primary"
           : "cc-github-md mx-auto max-w-[780px] px-7 py-6 font-sans"
       }
     >
       {!compact && <DefaultMarkdownPrompt />}
       {!compact && frontmatter.length > 0 && <FrontmatterCard entries={frontmatter} />}
       {!compact && mdx && (
-        <div className="mb-5 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3.5 py-2 text-[12.5px] text-(--muted)">
+        <div className="mb-5 rounded-[8px] border border-separator-border bg-background-secondary-default px-3.5 py-2 text-[12.5px] text-text-secondary">
           MDX preview shows imports, exports and custom components as inline code.
         </div>
       )}

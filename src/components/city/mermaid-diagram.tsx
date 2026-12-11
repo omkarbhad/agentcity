@@ -18,7 +18,7 @@ import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { useReserveTrafficLights } from "@/components/window-frame"
 import { useResolvedTheme } from "@/lib/settings"
-import { LIGHT_THEME, THEME, UI_FONT, type Palette } from "@/lib/theme"
+import { UI_FONT } from "@/lib/theme"
 import { cx } from "@/utils/cx"
 
 const MermaidStreamingContext = createContext(false)
@@ -36,48 +36,85 @@ let renderQueue: Promise<void> = Promise.resolve()
 let renderCounter = 0
 let lastInitializedScheme: ResolvedScheme | null = null
 
-function buildThemeVariables(palette: Palette, scheme: ResolvedScheme) {
+const MERMAID_PALETTE = {
+  dark: {
+    canvas: "#121212",
+    surface: "#171717",
+    elevated: "#262626",
+    border: "#262626",
+    borderLight: "#404040",
+    text: "#fafafa",
+    textSecondary: "#d4d4d4",
+    textMuted: "#a3a3a3",
+    accent: "#3392ff",
+    git1: "#22c55e",
+    git2: "#f97316",
+    git3: "#f43f5e",
+  },
+  light: {
+    canvas: "#ffffff",
+    surface: "#f7f7f7",
+    elevated: "#ebebeb",
+    border: "#ebebeb",
+    borderLight: "#d4d4d4",
+    text: "#0a0a0a",
+    textSecondary: "#525252",
+    textMuted: "#737373",
+    accent: "#2b7fff",
+    git1: "#16a34a",
+    git2: "#ea580c",
+    git3: "#e11d48",
+  },
+} as const
+
+function buildThemeVariables(scheme: ResolvedScheme) {
+  const isDark = scheme === "dark"
+  const p = isDark ? MERMAID_PALETTE.dark : MERMAID_PALETTE.light
+  const nodeFill = isDark ? p.elevated : p.canvas
+  const secondaryFill = isDark ? p.surface : p.elevated
+  const clusterFill = isDark ? p.canvas : p.surface
+
   return {
-    darkMode: scheme === "dark",
+    darkMode: isDark,
     fontFamily: UI_FONT,
     fontSize: "13px",
     background: "transparent",
-    primaryColor: palette.bgCard,
-    primaryTextColor: palette.cream,
-    primaryBorderColor: palette.borderLight,
-    secondaryColor: palette.bgRaised,
-    secondaryTextColor: palette.cream,
-    secondaryBorderColor: palette.borderLight,
-    tertiaryColor: palette.bgDeep,
-    tertiaryTextColor: palette.creamDark,
-    tertiaryBorderColor: palette.border,
-    lineColor: palette.muted,
-    textColor: palette.cream,
-    mainBkg: palette.bgCard,
-    nodeBorder: palette.borderLight,
-    clusterBkg: palette.bgDeep,
-    clusterBorder: palette.borderLight,
-    titleColor: palette.cream,
-    edgeLabelBackground: palette.bg,
-    actorBkg: palette.bgCard,
-    actorBorder: palette.borderLight,
-    actorTextColor: palette.cream,
-    actorLineColor: palette.muted,
-    signalColor: palette.cream,
-    signalTextColor: palette.cream,
-    labelBoxBkgColor: palette.bgCard,
-    labelBoxBorderColor: palette.borderLight,
-    labelTextColor: palette.cream,
-    noteBkgColor: palette.bgRaised,
-    noteTextColor: palette.cream,
-    noteBorderColor: palette.borderLight,
-    activationBkgColor: palette.bgRaised,
-    activationBorderColor: palette.lime,
-    pieStrokeColor: palette.bg,
-    git0: palette.lime,
-    git1: palette.sevLow,
-    git2: palette.sevMed,
-    git3: palette.sevHigh,
+    primaryColor: nodeFill,
+    primaryTextColor: p.text,
+    primaryBorderColor: p.borderLight,
+    secondaryColor: secondaryFill,
+    secondaryTextColor: p.text,
+    secondaryBorderColor: p.borderLight,
+    tertiaryColor: clusterFill,
+    tertiaryTextColor: p.textSecondary,
+    tertiaryBorderColor: p.border,
+    lineColor: p.textMuted,
+    textColor: p.text,
+    mainBkg: nodeFill,
+    nodeBorder: p.borderLight,
+    clusterBkg: clusterFill,
+    clusterBorder: p.borderLight,
+    titleColor: p.text,
+    edgeLabelBackground: p.canvas,
+    actorBkg: nodeFill,
+    actorBorder: p.borderLight,
+    actorTextColor: p.text,
+    actorLineColor: p.textMuted,
+    signalColor: p.text,
+    signalTextColor: p.text,
+    labelBoxBkgColor: nodeFill,
+    labelBoxBorderColor: p.borderLight,
+    labelTextColor: p.text,
+    noteBkgColor: secondaryFill,
+    noteTextColor: p.text,
+    noteBorderColor: p.borderLight,
+    activationBkgColor: secondaryFill,
+    activationBorderColor: p.accent,
+    pieStrokeColor: p.canvas,
+    git0: p.accent,
+    git1: p.git1,
+    git2: p.git2,
+    git3: p.git3,
   }
 }
 
@@ -138,13 +175,12 @@ function renderMermaidSvg(source: string, scheme: ResolvedScheme): Promise<strin
   const task = renderQueue.then(async () => {
     const mermaid = (await import("mermaid")).default
     if (lastInitializedScheme !== scheme) {
-      const palette = scheme === "light" ? LIGHT_THEME : THEME
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
         suppressErrorRendering: true,
         theme: "base",
-        themeVariables: buildThemeVariables(palette, scheme),
+        themeVariables: buildThemeVariables(scheme),
         flowchart: { htmlLabels: false, curve: "basis" },
         sequence: { useMaxWidth: true },
       })
@@ -390,19 +426,19 @@ function MermaidFullscreenModal({
       role="dialog"
       aria-modal="true"
       aria-label={title ? `${title} — Mermaid fullscreen` : "Mermaid fullscreen viewer"}
-      className="fixed inset-0 z-[150] flex flex-col bg-(--bg) text-(--cream)"
+      className="fixed inset-0 z-[150] flex flex-col bg-background-primary-default text-text-primary"
     >
       {/* Top toolbar — respects macOS traffic lights and window drag region */}
       <header
         data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-(--border-pixel) bg-(--bg-deep) pr-3"
+        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-separator-border bg-background-secondary-default pr-3"
         style={{ paddingLeft: reserveLights ? 84 : 16 }}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="truncate text-[13px] font-semibold text-(--cream)">
+          <span className="truncate text-[13px] font-semibold text-text-primary">
             {title || "Mermaid Diagram"}
           </span>
-          <span className="hidden text-[11.5px] text-(--muted) sm:inline">
+          <span className="hidden text-[11.5px] text-text-tertiary sm:inline">
             Drag to pan · ⌘+scroll to zoom · Esc to close
           </span>
         </div>
@@ -419,7 +455,7 @@ function MermaidFullscreenModal({
                 title="Zoom out"
                 aria-label="Zoom out"
               />
-              <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-(--cream-dark)">
+              <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-text-secondary">
                 {Math.round(zoom * 100)}%
               </span>
               <Button
@@ -442,7 +478,7 @@ function MermaidFullscreenModal({
                   aria-label="Fit to screen"
                 />
               )}
-              <span className="mx-1 h-4 w-px bg-(--border-pixel)" aria-hidden="true" />
+              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
             </>
           )}
           <Button
@@ -473,7 +509,7 @@ function MermaidFullscreenModal({
           >
             {copied === "svg" ? "Copied" : "SVG"}
           </Button>
-          <span className="mx-1 h-4 w-px bg-(--border-pixel)" aria-hidden="true" />
+          <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
           <CloseButton
             size="sm"
             onClick={onClose}
@@ -486,7 +522,7 @@ function MermaidFullscreenModal({
       {/* Canvas or source */}
       {showSource ? (
         <div className="min-h-0 flex-1 overflow-auto p-6 scroll-thin">
-          <pre className="mx-auto max-w-[900px] overflow-x-auto rounded-[12px] border border-(--border-pixel) bg-(--bg) p-5 font-mono text-[13px] leading-[1.65] text-(--cream-dark)">
+          <pre className="mx-auto max-w-[900px] overflow-x-auto rounded-[12px] border border-separator-border bg-background-secondary-default p-5 font-mono text-[13px] leading-[1.65] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>
@@ -683,7 +719,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
   if (variant === "standalone") {
     if (!trimmed) {
       return (
-        <div className={cx("flex h-full w-full items-center justify-center p-6 text-[13px] text-(--muted)", className)}>
+        <div className={cx("flex h-full w-full items-center justify-center p-6 text-[13px] text-text-secondary", className)}>
           Empty Mermaid diagram.
         </div>
       )
@@ -699,7 +735,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
               <pre className="whitespace-pre-wrap break-words font-mono text-[12px] opacity-90">{error}</pre>
             </div>
           </div>
-          <pre className="overflow-x-auto rounded-[10px] border border-(--border-pixel) bg-(--bg-deep) p-4 font-mono text-[12.5px] leading-[1.65] text-(--cream-dark)">
+          <pre className="overflow-x-auto rounded-[10px] border border-separator-border bg-background-secondary-default p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>
@@ -707,7 +743,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
     }
 
     return (
-      <div className={cx("relative flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)", className)}>
+      <div className={cx("relative flex h-full w-full flex-col overflow-hidden bg-background-secondary-default", className)}>
         {fullscreen && svg && safeSvg && (
           <MermaidFullscreenModal
             title={title}
@@ -730,7 +766,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           )}
         >
           {rendering && !standaloneSvg ? (
-            <span className="text-[13px] text-(--muted)">Rendering diagram…</span>
+            <span className="text-[13px] text-text-secondary">Rendering diagram…</span>
           ) : standaloneSvg ? (
             <div
               className="shrink-0"
@@ -745,9 +781,9 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
         </div>
 
         {/* Floating zoom, fullscreen & copy controls */}
-        <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg)">
+        <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-[10px] border border-border-button-default bg-background-primary-default p-1 shadow-lg">
           <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-          <span className="min-w-[42px] text-center text-[11.5px] text-(--cream-dark)">
+          <span className="min-w-[42px] text-center text-[11.5px] tabular-nums text-text-secondary">
             {Math.round(zoom * 100)}%
           </span>
           <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
@@ -756,7 +792,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           )}
           {svg && (
             <>
-              <span className="mx-1 h-4 w-px bg-(--border-pixel)" aria-hidden="true" />
+              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
               <Button
                 variant="quiet"
                 size="xs"
@@ -785,7 +821,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
 
   // Inline card for ```mermaid blocks inside Markdown and Assistant
   return (
-    <div className={cx("mb-4 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-deep)", className)}>
+    <div className={cx("mb-4 overflow-hidden rounded-[10px] border border-separator-border bg-background-secondary-default", className)}>
       {fullscreen && svg && safeSvg && (
         <MermaidFullscreenModal
           title={title}
@@ -796,15 +832,15 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           onClose={() => setFullscreen(false)}
         />
       )}
-      <div className="flex h-9 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card) px-3">
-        <span className="truncate text-[11.5px] font-medium tracking-[0.02em] text-(--muted)">
+      <div className="flex h-9 items-center justify-between gap-2 border-b border-separator-border bg-background-tertiary-default/60 px-3">
+        <span className="truncate text-[11.5px] font-medium tracking-[0.02em] text-text-secondary">
           {title || "Mermaid"}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
           {!showSource && svg && (
             <>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-              <span className="min-w-[38px] text-center text-[11px] text-(--cream-dark)">
+              <span className="min-w-[38px] text-center text-[11px] tabular-nums text-text-secondary">
                 {Math.round(zoom * 100)}%
               </span>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
@@ -820,7 +856,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
                 title="Fullscreen viewer"
                 aria-label="Fullscreen viewer"
               />
-              <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
+              <span className="mx-1 h-3.5 w-px bg-separator-border" aria-hidden="true" />
             </>
           )}
           <Button
@@ -848,7 +884,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
       </div>
 
       {showSource ? (
-        <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-[1.65] text-(--cream-dark)">
+        <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
           <code>{code}</code>
         </pre>
       ) : isStreaming && !safeSvg ? (
@@ -861,14 +897,14 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
             <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-3.5 shrink-0" />
             <span className="min-w-0 break-words text-[12px]">{error}</span>
           </div>
-          <pre className="overflow-x-auto rounded-[8px] border border-(--border-pixel) bg-(--bg) p-3 font-mono text-[12px] leading-[1.6] text-(--cream-dark)">
+          <pre className="overflow-x-auto rounded-[8px] border border-separator-border bg-background-primary-default p-3 font-mono text-[12px] leading-[1.6] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>
       ) : !trimmed ? (
-        <div className="p-6 text-center text-[12.5px] text-(--muted)">Empty Mermaid diagram.</div>
+        <div className="p-6 text-center text-[12.5px] text-text-secondary">Empty Mermaid diagram.</div>
       ) : rendering && !svg ? (
-        <div className="p-6 text-center text-[12.5px] text-(--muted)">Rendering diagram…</div>
+        <div className="p-6 text-center text-[12.5px] text-text-secondary">Rendering diagram…</div>
       ) : safeSvg ? (
         <div className="overflow-x-auto p-4">
           <div

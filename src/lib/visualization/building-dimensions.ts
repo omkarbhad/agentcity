@@ -1,6 +1,9 @@
 import type { FileData } from "@/lib/types/city"
+import type { TerrainStyle } from "@/lib/settings"
 
+export const ISLAND_PLAZA_Y = 0.1
 const MIN_BUILDING_HEIGHT = 0.72
+export const CLASSIC_MIN_BUILDING_HEIGHT = 0.3
 const MAX_BUILDING_HEIGHT = 30
 const HEIGHT_EXPONENT = 0.7
 const HEIGHT_DIVISOR = 11.6
@@ -15,10 +18,20 @@ const HEIGHT_KNEE_SLOPE = 0.4
  * Order is preserved: more lines is always taller. ~100 lines = 2.2, ~1000 = 10.8, ~2900 = 18.8, ~5000 = 21.
  * Keep in sync with `building_height` in crates/codecity-core/src/layout/mod.rs.
  */
-export function getBuildingHeight(file: Pick<FileData, "lines">): number {
+export function getBuildingHeight(file: Pick<FileData, "lines">, minHeight = MIN_BUILDING_HEIGHT): number {
   let height = Math.pow(Math.max(file.lines, 0), HEIGHT_EXPONENT) / HEIGHT_DIVISOR
   if (height > HEIGHT_KNEE) height = HEIGHT_KNEE + (height - HEIGHT_KNEE) * HEIGHT_KNEE_SLOPE
-  return Math.max(MIN_BUILDING_HEIGHT, Math.min(MAX_BUILDING_HEIGHT, height))
+  return Math.max(minHeight, Math.min(MAX_BUILDING_HEIGHT, height))
+}
+
+/**
+ * World-space Y coordinate of a building's rooftop, accounting for the island plaza
+ * elevation when not on plain terrain. Matches both InstancedBuildings and
+ * ClassicInstancedBuildings (which both use the 0.72 minimum height).
+ */
+export function getRooftopY(file: Pick<FileData, "lines">, terrainStyle: TerrainStyle): number {
+  const baseY = terrainStyle === "plain" ? 0 : ISLAND_PLAZA_Y
+  return baseY + getBuildingHeight(file)
 }
 
 /**

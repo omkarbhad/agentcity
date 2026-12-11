@@ -303,27 +303,26 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             //       index — they're never callable as `foo()` from elsewhere
             //       without resolving the receiver type first.
             // Tracking in docs/TODO.md (#cross-lang-call-fp).
-            let cross_file_targets: Vec<usize> = targets
-                .iter()
-                .copied()
-                .filter(|&t| nodes_build[t].file_idx != file_idx)
-                .collect();
-            let resolved: &[usize] = if cross_file_targets.len() == 1 {
-                &cross_file_targets[..]
-            } else if cross_file_targets.is_empty() {
-                continue;
-            } else {
-                // Ambiguous — too many candidates. Skip rather than fan out.
+            let mut unique_target: Option<usize> = None;
+            let mut ambiguous = false;
+            for &t in targets {
+                if nodes_build[t].file_idx != file_idx {
+                    if unique_target.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    unique_target = Some(t);
+                }
+            }
+            let Some(tgt_idx) = unique_target else {
                 continue;
             };
-
-            for &tgt_idx in resolved {
-                if tgt_idx == caller_idx {
-                    continue;
-                }
-                if emitted_call_pairs.insert((caller_idx, tgt_idx)) {
-                    edges.push((caller_idx, tgt_idx, NetworkEdgeKind::Calls));
-                }
+            if ambiguous {
+                // Ambiguous — too many candidates. Skip rather than fan out.
+                continue;
+            }
+            if tgt_idx != caller_idx && emitted_call_pairs.insert((caller_idx, tgt_idx)) {
+                edges.push((caller_idx, tgt_idx, NetworkEdgeKind::Calls));
             }
         }
     }
@@ -534,7 +533,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             let node_idx = file_node_idx[i];
             // Reach: BFS through file→file out edges only (skip contains edges to keep
             // semantics close to "what does this entry pull in by import").
-            let reach = bfs_reach_files(&out_adj, &nodes_build, node_idx);
+            let reach = bfs_reach_files(&out_adj, &nodes_build, files.len(), node_idx);
             (i, reach)
         })
         .collect();
@@ -613,25 +612,33 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
 /// stop, returning `reachable: 0` for every entry point. We now map each
 /// visited node back to its `file_idx` and count distinct files; the start
 /// file is excluded so a self-only entry point counts 0.
-fn bfs_reach_files(adj: &[Vec<usize>], nodes_build: &[NodeBuild], start: usize) -> u32 {
+fn bfs_reach_files(
+    adj: &[Vec<usize>],
+    nodes_build: &[NodeBuild],
+    num_files: usize,
+    start: usize,
+) -> u32 {
     let start_file = nodes_build[start].file_idx;
-    let mut visited_nodes = HashSet::new();
-    visited_nodes.insert(start);
-    let mut visited_files = HashSet::new();
+    let mut visited_nodes = vec![false; adj.len()];
+    visited_nodes[start] = true;
+    let mut visited_files = vec![false; num_files];
+    let mut reached_files = 0u32;
     let mut queue = VecDeque::new();
     queue.push_back(start);
     while let Some(cur) = queue.pop_front() {
         let cur_file = nodes_build[cur].file_idx;
-        if cur_file != start_file {
-            visited_files.insert(cur_file);
+        if cur_file != start_file && !visited_files[cur_file] {
+            visited_files[cur_file] = true;
+            reached_files += 1;
         }
         for &next in &adj[cur] {
-            if visited_nodes.insert(next) {
+            if !visited_nodes[next] {
+                visited_nodes[next] = true;
                 queue.push_back(next);
             }
         }
     }
-    visited_files.len() as u32
+    reached_files
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -662,6 +669,9 @@ fn louvain(undirected: &[Vec<usize>]) -> Vec<u32> {
 
     // Sum of degrees of nodes inside each community (for modularity formula)
     let mut comm_degree: Vec<u64> = degree.iter().map(|&d| d as u64).collect();
+    // Reused scratch buffer across every node/sweep to avoid millions of BTreeMap allocations
+    let mut comm_weight: Vec<f64> = vec![0.0; n];
+    let mut touched: Vec<u32> = Vec::with_capacity(64);
 
     // Iterate until a full sweep produces zero moves
     for _ in 0..50 {
@@ -673,12 +683,7 @@ fn louvain(undirected: &[Vec<usize>]) -> Vec<u32> {
             }
 
             // Tally weight from i to each neighboring community (own community excluded).
-            // BTreeMap (vs HashMap) so the candidate-community iteration order is
-            // deterministic — equal-gain ties resolve to the lowest community id
-            // every run, which is what makes the final community labeling
-            // reproducible.
-            let mut weight_to: std::collections::BTreeMap<u32, f64> =
-                std::collections::BTreeMap::new();
+            touched.clear();
             let mut weight_to_self = 0.0;
             let own = community[i];
             for &j in &undirected[i] {
@@ -686,9 +691,14 @@ fn louvain(undirected: &[Vec<usize>]) -> Vec<u32> {
                 if cj == own {
                     weight_to_self += 1.0;
                 } else {
-                    *weight_to.entry(cj).or_insert(0.0) += 1.0;
+                    if comm_weight[cj as usize] == 0.0 {
+                        touched.push(cj);
+                    }
+                    comm_weight[cj as usize] += 1.0;
                 }
             }
+            // Sort touched community IDs so equal-gain ties resolve to the lowest id deterministically.
+            touched.sort_unstable();
 
             // Remove i from its current community for the move calculation
             comm_degree[own as usize] -= degree[i] as u64;
@@ -698,13 +708,17 @@ fn louvain(undirected: &[Vec<usize>]) -> Vec<u32> {
             let mut best_comm = own;
             let mut best_gain = 0.0;
             // Always consider staying (gain 0) — if no move improves, stay put.
-            for (&cand_comm, &k_i_in) in weight_to.iter() {
+            for &cand_comm in &touched {
+                let k_i_in = comm_weight[cand_comm as usize];
                 let sigma_tot = comm_degree[cand_comm as usize] as f64;
                 let gain = (k_i_in / two_m) - (sigma_tot * i_deg) / (two_m * two_m);
                 if gain > best_gain + 1e-10 {
                     best_gain = gain;
                     best_comm = cand_comm;
                 }
+            }
+            for c in touched.drain(..) {
+                comm_weight[c as usize] = 0.0;
             }
             // Also consider rejoining own (in case removing made it more attractive)
             let sigma_tot_own = comm_degree[own as usize] as f64;

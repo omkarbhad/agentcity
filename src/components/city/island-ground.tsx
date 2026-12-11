@@ -66,15 +66,45 @@ function OceanWater({
   const isLight = useResolvedTheme() === "light"
   const invalidate = useThree((s) => s.invalidate)
   const waterY = WATER_Y[terrainStyle]
+  const isOrganic = terrainStyle === "organic"
+
+  // Cache both SDF textures (outer & organic) per IslandPlan so switching seawall <-> organic <-> plinth is instant.
+  const sdfCacheRef = useRef<{
+    plan: IslandPlan | null
+    outer?: THREE.DataTexture
+    organic?: THREE.DataTexture
+  }>({ plan: null })
 
   const sdfTexture = useMemo(() => {
-    const contours = plan.islands.map((isl) =>
-      terrainStyle === "organic" ? isl.organicBeachContour : isl.outerContour
-    )
-    return buildShorelineSdfTexture(contours, plan.sdfBounds, 256)
-  }, [plan, terrainStyle])
+    const cache = sdfCacheRef.current
+    if (cache.plan !== plan) {
+      cache.outer?.dispose()
+      cache.organic?.dispose()
+      cache.outer = undefined
+      cache.organic = undefined
+      cache.plan = plan
+    }
+    const key = isOrganic ? "organic" : "outer"
+    const existing = cache[key]
+    if (existing) return existing
 
-  useEffect(() => () => sdfTexture.dispose(), [sdfTexture])
+    const contours = plan.islands.map((isl) =>
+      isOrganic ? isl.organicBeachContour : isl.outerContour
+    )
+    const built = buildShorelineSdfTexture(contours, plan.sdfBounds, 128)
+    cache[key] = built
+    return built
+  }, [plan, isOrganic])
+
+  useEffect(
+    () => () => {
+      sdfCacheRef.current.outer?.dispose()
+      sdfCacheRef.current.organic?.dispose()
+      sdfCacheRef.current.outer = undefined
+      sdfCacheRef.current.organic = undefined
+    },
+    []
+  )
 
   const material = useMemo(() => {
     const m = new THREE.ShaderMaterial({
@@ -131,6 +161,24 @@ function OceanWater({
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
         }
 
+        vec3 vnoiseGrad(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+          vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+          float a = hash(i);
+          float b = hash(i + vec2(1.0, 0.0));
+          float c = hash(i + vec2(0.0, 1.0));
+          float d = hash(i + vec2(1.0, 1.0));
+          float k0 = a;
+          float k1 = b - a;
+          float k2 = c - a;
+          float k3 = a - b - c + d;
+          float val = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+          vec2 grad = du * vec2(k1 + k3 * u.y, k2 + k3 * u.x);
+          return vec3(val, grad);
+        }
+
         float noise(vec2 p) {
           vec2 i = floor(p);
           vec2 f = fract(p);
@@ -142,56 +190,41 @@ function OceanWater({
           return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
-        float swellHeight(vec2 p, float t) {
-          const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-          vec2 warp = vec2(
-            noise(p * 0.055 + vec2(t * 0.09, -t * 0.07)),
-            noise(p * 0.055 + vec2(6.4 - t * 0.08, 2.1 + t * 0.10))
-          );
-          vec2 q = p * 0.075 + warp * 0.45;
-          float v = 0.62 * noise(q + vec2(t * 0.16, t * 0.11));
-          q = rot * (p * 0.155 + warp * 0.35) + vec2(9.2, 4.7);
-          v += 0.38 * noise(q + vec2(-t * 0.14, t * 0.19));
-          return v;
-        }
-
-        float chopHeight(vec2 p, float t) {
-          const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-          vec2 q = p * 0.36;
-          float v = 0.52 * noise(q + vec2(t * 0.34, -t * 0.24));
-          q = rot * (p * 0.74) + vec2(5.1, 12.3);
-          v += 0.31 * noise(q + vec2(-t * 0.29, t * 0.38));
-          q = rot * (rot * (p * 1.48)) + vec2(14.8, 3.4);
-          v += 0.17 * noise(q + vec2(t * 0.42, t * 0.31));
-          return v;
-        }
-
         void main() {
           vec2 xz = vWorldPos.xz;
           float distFromCenter = length(xz - uCenter);
           float distFade = pow(smoothstep(uFade.x * 1.05, uFade.y, distFromCenter), 1.35);
+          if (distFade > 0.995) {
+            gl_FragColor = vec4(uHorizon, 1.0);
+            return;
+          }
 
           vec2 sdfUv = (xz - uSdfOrigin) / uSdfSize;
           float inSdf = step(0.0, sdfUv.x) * step(sdfUv.x, 1.0) * step(0.0, sdfUv.y) * step(sdfUv.y, 1.0);
           float shoreNorm = mix(1.0, texture2D(uSdfTex, clamp(sdfUv, 0.002, 0.998)).r, inSdf);
 
-          // Anti-aliased two-scale ocean normals via true finite differences
+          // Analytical two-scale ocean normals (4 gradient-noise evaluations total, zero finite differences)
           float camDist = length(cameraPosition - vWorldPos);
-          float chopAtten = 1.0 - smoothstep(45.0, 230.0, camDist);
+          float chopAtten = 1.0 - smoothstep(45.0, 220.0, camDist);
           float swellAtten = 1.0 - smoothstep(uFade.x * 0.5, uFade.y * 0.98, distFromCenter);
 
-          float eps = 0.16;
-          float hS0 = swellHeight(xz, uTime);
-          float hSx = swellHeight(xz + vec2(eps, 0.0), uTime);
-          float hSz = swellHeight(xz + vec2(0.0, eps), uTime);
-          vec2 dSwell = vec2((hS0 - hSx) / eps, (hS0 - hSz) / eps);
+          const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          const mat2 rotT = mat2(0.80, 0.60, -0.60, 0.80);
+          vec3 sw1 = vnoiseGrad(xz * 0.085 + vec2(uTime * 0.14, uTime * 0.09));
+          vec3 sw2 = vnoiseGrad((rot * xz) * 0.165 + vec2(9.2 - uTime * 0.13, 4.7 + uTime * 0.17));
+          float hS0 = 0.62 * sw1.x + 0.38 * sw2.x;
+          vec2 dS = 0.62 * 0.085 * sw1.yz + 0.38 * 0.165 * (rotT * sw2.yz);
 
-          float hC0 = chopHeight(xz, uTime);
-          float hCx = chopHeight(xz + vec2(eps, 0.0), uTime);
-          float hCz = chopHeight(xz + vec2(0.0, eps), uTime);
-          vec2 dChop = vec2((hC0 - hCx) / eps, (hC0 - hCz) / eps);
+          float hC0 = 0.5;
+          vec2 dC = vec2(0.0);
+          if (chopAtten > 0.02) {
+            vec3 ch1 = vnoiseGrad(xz * 0.38 + vec2(uTime * 0.32, -uTime * 0.23));
+            vec3 ch2 = vnoiseGrad((rot * xz) * 0.82 + vec2(5.1 - uTime * 0.28, 12.3 + uTime * 0.36));
+            hC0 = 0.60 * ch1.x + 0.40 * ch2.x;
+            dC = 0.60 * 0.38 * ch1.yz + 0.40 * 0.82 * (rotT * ch2.yz);
+          }
 
-          vec2 grad = dSwell * 0.44 * swellAtten + dChop * 0.26 * chopAtten;
+          vec2 grad = -dS * 0.50 * swellAtten - dC * 0.28 * chopAtten;
           vec3 N = normalize(vec3(grad.x, 1.0, grad.y));
 
           vec3 V = normalize(cameraPosition - vWorldPos);
@@ -790,6 +823,16 @@ function CoastalTrees({ islands, color }: { islands: IslandPolygon[]; color: str
 
 /** Varied architectural harbor piers & T-head docks on larger islands only. */
 function HarborPiers({ islands, deckColor, wallColor, waterY }: { islands: IslandPolygon[]; deckColor: string; wallColor: string; waterY: number }) {
+  const invalidate = useThree((s) => s.invalidate)
+  const deckMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 }), [])
+  const wallMat = useMemo(() => new THREE.MeshStandardMaterial({ roughness: 0.9 }), [])
+  useEffect(() => () => { deckMat.dispose(); wallMat.dispose() }, [deckMat, wallMat])
+  useEffect(() => {
+    deckMat.color.set(deckColor)
+    wallMat.color.set(wallColor)
+    invalidate()
+  }, [deckMat, wallMat, deckColor, wallColor, invalidate])
+
   const piers = useMemo(() => {
     const result: { x: number; z: number; angle: number; length: number; width: number; hasTHead: boolean }[] = []
     for (const isl of islands) {
@@ -834,20 +877,17 @@ function HarborPiers({ islands, deckColor, wallColor, waterY }: { islands: Islan
     <group>
       {piers.map((p, i) => (
         <group key={i} position={[p.x, 0, p.z]} rotation={[0, -p.angle, 0]}>
-          <mesh position={[0, -0.35, 0]} castShadow receiveShadow>
+          <mesh position={[0, -0.35, 0]} castShadow receiveShadow material={deckMat}>
             <boxGeometry args={[p.length, 0.16, p.width]} />
-            <meshStandardMaterial color={deckColor} roughness={0.85} metalness={0.05} />
           </mesh>
           {p.hasTHead && (
-            <mesh position={[p.length * 0.48, -0.35, 0]} castShadow receiveShadow>
+            <mesh position={[p.length * 0.48, -0.35, 0]} castShadow receiveShadow material={deckMat}>
               <boxGeometry args={[p.width * 0.9, 0.16, p.width * 2.4]} />
-              <meshStandardMaterial color={deckColor} roughness={0.85} metalness={0.05} />
             </mesh>
           )}
           {[-0.35, 0.35].map((f, j) => (
-            <mesh key={j} position={[p.length * f, -0.35 - pylonH * 0.5, 0]}>
+            <mesh key={j} position={[p.length * f, -0.35 - pylonH * 0.5, 0]} material={wallMat}>
               <boxGeometry args={[0.24, pylonH, p.width * 0.75]} />
-              <meshStandardMaterial color={wallColor} roughness={0.9} />
             </mesh>
           ))}
         </group>
@@ -860,6 +900,40 @@ function HarborPiers({ islands, deckColor, wallColor, waterY }: { islands: Islan
 function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY: number }) {
   const look = useSceneLook()
   const isLight = useResolvedTheme() === "light"
+  const invalidate = useThree((s) => s.invalidate)
+
+  const mats = useMemo(() => {
+    const deck = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.08 })
+    const glow = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85 })
+    const rail = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.18 })
+    const tower = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.28 })
+    const cable = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.45 })
+    const seawall = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.06 })
+    const beacon = new THREE.MeshBasicMaterial({ color: "#ffcf87", toneMapped: false })
+    return { deck, glow, rail, tower, cable, seawall, beacon }
+  }, [])
+  useEffect(
+    () => () => {
+      mats.deck.dispose()
+      mats.glow.dispose()
+      mats.rail.dispose()
+      mats.tower.dispose()
+      mats.cable.dispose()
+      mats.seawall.dispose()
+      mats.beacon.dispose()
+    },
+    [mats]
+  )
+  useEffect(() => {
+    mats.deck.color.set(look.island.bridge)
+    mats.glow.color.set(look.island.bridgeGlow)
+    mats.rail.color.set(look.island.bridgeRail)
+    mats.tower.color.set(look.island.bridgeRail)
+    mats.cable.color.set(look.island.bridgeRail)
+    mats.seawall.color.set(look.island.seawall)
+    invalidate()
+  }, [mats, look.island.bridge, look.island.bridgeGlow, look.island.bridgeRail, look.island.seawall, invalidate])
+
   if (bridges.length === 0) return null
 
   const pylonHeight = Math.abs(waterY) + 1.4
@@ -907,25 +981,21 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
         return (
           <group key={idx} position={[mx, 0, mz]} rotation={[0, -b.angle, 0]}>
             {/* Bridge road deck */}
-            <mesh position={[0, -0.05, 0]} receiveShadow castShadow>
+            <mesh position={[0, -0.05, 0]} receiveShadow castShadow material={mats.deck}>
               <boxGeometry args={[b.length, 0.18, b.width]} />
-              <meshStandardMaterial color={look.island.bridge} roughness={0.82} metalness={0.08} />
             </mesh>
             {/* Glowing dependency lane strip on bridges carrying cross-module imports */}
             {isDepBridge && (
-              <mesh position={[0, 0.05, 0]}>
+              <mesh position={[0, 0.05, 0]} material={mats.glow}>
                 <boxGeometry args={[b.length * 0.94, 0.03, Math.max(0.14, b.width * 0.14)]} />
-                <meshBasicMaterial color={look.island.bridgeGlow} transparent opacity={0.85} />
               </mesh>
             )}
             {/* Side curbs / guardrails */}
-            <mesh position={[0, 0.1, railOffset]} castShadow>
+            <mesh position={[0, 0.1, railOffset]} castShadow material={mats.rail}>
               <boxGeometry args={[b.length, 0.15, 0.12]} />
-              <meshStandardMaterial color={look.island.bridgeRail} roughness={0.68} metalness={0.18} />
             </mesh>
-            <mesh position={[0, 0.1, -railOffset]} castShadow>
+            <mesh position={[0, 0.1, -railOffset]} castShadow material={mats.rail}>
               <boxGeometry args={[b.length, 0.15, 0.12]} />
-              <meshStandardMaterial color={look.island.bridgeRail} roughness={0.68} metalness={0.18} />
             </mesh>
 
             {/* Graceful under-deck structural arch ribs for 'arch' & 'grand' bridges */}
@@ -934,13 +1004,11 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
                 const segW = b.length * 0.34
                 return (
                   <group key={`arch-${rIdx}`}>
-                    <mesh position={[-b.length * 0.16, -0.34, rz]} rotation={[0, 0, 0.2]} castShadow>
+                    <mesh position={[-b.length * 0.16, -0.34, rz]} rotation={[0, 0, 0.2]} castShadow material={mats.seawall}>
                       <boxGeometry args={[segW, 0.13, 0.11]} />
-                      <meshStandardMaterial color={look.island.seawall} roughness={0.85} metalness={0.12} />
                     </mesh>
-                    <mesh position={[b.length * 0.16, -0.34, rz]} rotation={[0, 0, -0.2]} castShadow>
+                    <mesh position={[b.length * 0.16, -0.34, rz]} rotation={[0, 0, -0.2]} castShadow material={mats.seawall}>
                       <boxGeometry args={[segW, 0.13, 0.11]} />
-                      <meshStandardMaterial color={look.island.seawall} roughness={0.85} metalness={0.12} />
                     </mesh>
                   </group>
                 )
@@ -949,27 +1017,22 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
             {/* Cable-stayed tower(s) + diagonal stay cables */}
             {towerXs.map((tx, tIdx) => (
               <group key={`tower-${tIdx}`}>
-                <mesh position={[tx, towerH * 0.5, railOffset]} castShadow>
+                <mesh position={[tx, towerH * 0.5, railOffset]} castShadow material={mats.tower}>
                   <boxGeometry args={[0.16, towerH, 0.14]} />
-                  <meshStandardMaterial color={look.island.bridgeRail} roughness={0.55} metalness={0.28} />
                 </mesh>
-                <mesh position={[tx, towerH * 0.5, -railOffset]} castShadow>
+                <mesh position={[tx, towerH * 0.5, -railOffset]} castShadow material={mats.tower}>
                   <boxGeometry args={[0.16, towerH, 0.14]} />
-                  <meshStandardMaterial color={look.island.bridgeRail} roughness={0.55} metalness={0.28} />
                 </mesh>
-                <mesh position={[tx, towerH - 0.1, 0]} castShadow>
+                <mesh position={[tx, towerH - 0.1, 0]} castShadow material={mats.tower}>
                   <boxGeometry args={[0.14, 0.14, b.width]} />
-                  <meshStandardMaterial color={look.island.bridgeRail} roughness={0.55} metalness={0.28} />
                 </mesh>
                 {style === "grand" && !isLight && (
                   <>
-                    <mesh position={[tx, towerH + 0.08, railOffset]}>
+                    <mesh position={[tx, towerH + 0.08, railOffset]} material={mats.beacon}>
                       <sphereGeometry args={[0.075, 8, 6]} />
-                      <meshBasicMaterial color="#ffcf87" toneMapped={false} />
                     </mesh>
-                    <mesh position={[tx, towerH + 0.08, -railOffset]}>
+                    <mesh position={[tx, towerH + 0.08, -railOffset]} material={mats.beacon}>
                       <sphereGeometry args={[0.075, 8, 6]} />
-                      <meshBasicMaterial color="#ffcf87" toneMapped={false} />
                     </mesh>
                   </>
                 )}
@@ -986,9 +1049,9 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
                         key={`cable-${cIdx}-${side}-${rSide}`}
                         position={[tx + side * anchorDx * 0.5, (topY + botY) * 0.5, rz]}
                         rotation={[0, 0, side * tilt]}
+                        material={mats.cable}
                       >
                         <boxGeometry args={[0.028, cableLen, 0.028]} />
-                        <meshStandardMaterial color={look.island.bridgeRail} roughness={0.45} metalness={0.45} />
                       </mesh>
                     ))
                   )
@@ -1000,9 +1063,8 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
             {Array.from({ length: pylonCount }, (_, p) => {
               const px = ((p + 1) / (pylonCount + 1) - 0.5) * b.length * 0.84
               return (
-                <mesh key={p} position={[px, pylonCenterY, 0]} castShadow receiveShadow>
+                <mesh key={p} position={[px, pylonCenterY, 0]} castShadow receiveShadow material={mats.seawall}>
                   <boxGeometry args={[0.34, pylonHeight, b.width * 0.78]} />
-                  <meshStandardMaterial color={look.island.seawall} roughness={0.88} metalness={0.06} />
                 </mesh>
               )
             })}
@@ -1033,7 +1095,32 @@ function HarborBoats({
 }) {
   const look = useSceneLook()
   const isLight = useResolvedTheme() === "light"
+  const invalidate = useThree((s) => s.invalidate)
   const groupRefs = useRef<(THREE.Group | null)[]>([])
+
+  const boatMats = useMemo(() => {
+    const hull = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.12 })
+    const cabin = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 })
+    const win = new THREE.MeshBasicMaterial({ color: "#ffdca8", toneMapped: false })
+    const wake = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
+    return { hull, cabin, win, wake }
+  }, [])
+  useEffect(
+    () => () => {
+      boatMats.hull.dispose()
+      boatMats.cabin.dispose()
+      boatMats.win.dispose()
+      boatMats.wake.dispose()
+    },
+    [boatMats]
+  )
+  useEffect(() => {
+    boatMats.hull.color.set(isLight ? "#f8fafc" : "#1e2636")
+    boatMats.cabin.color.set(isLight ? "#334155" : "#475569")
+    boatMats.wake.color.set(look.island.waterFoam)
+    boatMats.wake.opacity = isLight ? 0.28 : 0.16
+    invalidate()
+  }, [boatMats, isLight, look.island.waterFoam, invalidate])
 
   const boats = useMemo<BoatSpec[]>(() => {
     return Array.from({ length: 6 }, (_, i) => {
@@ -1066,9 +1153,6 @@ function HarborBoats({
     }
   })
 
-  const hullColor = isLight ? "#f8fafc" : "#1e2636"
-  const cabinColor = isLight ? "#334155" : "#475569"
-
   return (
     <group>
       {boats.map((b, i) => (
@@ -1080,36 +1164,26 @@ function HarborBoats({
           scale={b.scale}
         >
           {/* Tapered hull */}
-          <mesh position={[0, 0.05, 0]} castShadow receiveShadow>
+          <mesh position={[0, 0.05, 0]} castShadow receiveShadow material={boatMats.hull}>
             <boxGeometry args={[0.62, 0.22, 2.05]} />
-            <meshStandardMaterial color={hullColor} roughness={0.55} metalness={0.12} />
           </mesh>
           {/* Bow prow */}
-          <mesh position={[0, 0.06, 1.16]} rotation={[0, Math.PI / 4, 0]} castShadow>
+          <mesh position={[0, 0.06, 1.16]} rotation={[0, Math.PI / 4, 0]} castShadow material={boatMats.hull}>
             <boxGeometry args={[0.42, 0.2, 0.42]} />
-            <meshStandardMaterial color={hullColor} roughness={0.55} metalness={0.12} />
           </mesh>
           {/* Minimalist bridge cabin */}
-          <mesh position={[0, 0.25, -0.18]} castShadow>
+          <mesh position={[0, 0.25, -0.18]} castShadow material={boatMats.cabin}>
             <boxGeometry args={[0.44, 0.22, 0.72]} />
-            <meshStandardMaterial color={cabinColor} roughness={0.6} metalness={0.2} />
           </mesh>
           {/* Warm lit cabin window strip at dusk */}
           {!isLight && (
-            <mesh position={[0, 0.27, 0.05]}>
+            <mesh position={[0, 0.27, 0.05]} material={boatMats.win}>
               <boxGeometry args={[0.46, 0.07, 0.28]} />
-              <meshBasicMaterial color="#ffdca8" toneMapped={false} />
             </mesh>
           )}
           {/* Subtle translucent foam wake behind stern */}
-          <mesh position={[0, -0.05, -2.15]} rotation={[-Math.PI / 2, 0, 0]}>
+          <mesh position={[0, -0.05, -2.15]} rotation={[-Math.PI / 2, 0, 0]} material={boatMats.wake}>
             <planeGeometry args={[0.68, 2.2]} />
-            <meshBasicMaterial
-              color={look.island.waterFoam}
-              transparent
-              opacity={isLight ? 0.28 : 0.16}
-              depthWrite={false}
-            />
           </mesh>
         </group>
       ))}
@@ -1227,6 +1301,28 @@ function DistantIslets({
   treeColor: string
   showTrees: boolean
 }) {
+  const invalidate = useThree((s) => s.invalidate)
+  const mats = useMemo(() => {
+    const cliff = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true })
+    const grass = new THREE.MeshStandardMaterial({ roughness: 0.92, flatShading: true })
+    const tree = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true })
+    return { cliff, grass, tree }
+  }, [])
+  useEffect(
+    () => () => {
+      mats.cliff.dispose()
+      mats.grass.dispose()
+      mats.tree.dispose()
+    },
+    [mats]
+  )
+  useEffect(() => {
+    mats.cliff.color.set(cliffColor)
+    mats.grass.color.set(grassColor)
+    mats.tree.color.set(treeColor)
+    invalidate()
+  }, [mats, cliffColor, grassColor, treeColor, invalidate])
+
   const islets = useMemo(() => {
     const angles = [0.38, 1.48, 2.74, 4.02, 5.28]
     return angles.map((a, i) => {
@@ -1247,13 +1343,11 @@ function DistantIslets({
           {isl.kind === 0 && (
             /* Twin jagged sea-stack rock spires */
             <>
-              <mesh position={[-0.6, 1.05, 0.2]} scale={[1.2, 2.2, 1.0]} rotation={[0.1, 0.4, -0.15]} castShadow receiveShadow>
+              <mesh position={[-0.6, 1.05, 0.2]} scale={[1.2, 2.2, 1.0]} rotation={[0.1, 0.4, -0.15]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
-              <mesh position={[0.9, 0.6, -0.3]} scale={[0.9, 1.35, 0.85]} rotation={[-0.1, 0.2, 0.12]} castShadow receiveShadow>
+              <mesh position={[0.9, 0.6, -0.3]} scale={[0.9, 1.35, 0.85]} rotation={[-0.1, 0.2, 0.12]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
             </>
           )}
@@ -1261,13 +1355,11 @@ function DistantIslets({
           {isl.kind === 1 && (
             /* Low broad rocky reef / shoal */
             <>
-              <mesh position={[0, 0.15, 0]} scale={[3.4, 0.48, 2.1]} castShadow receiveShadow>
+              <mesh position={[0, 0.15, 0]} scale={[3.4, 0.48, 2.1]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.92} flatShading />
               </mesh>
-              <mesh position={[1.4, 0.32, 0.5]} scale={[1.1, 0.65, 0.9]} castShadow receiveShadow>
+              <mesh position={[1.4, 0.32, 0.5]} scale={[1.1, 0.65, 0.9]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
             </>
           )}
@@ -1275,27 +1367,22 @@ function DistantIslets({
           {isl.kind === 2 && (
             /* Asymmetric mossy headland with a 3-tree grove */
             <>
-              <mesh position={[0, 0.35, 0]} scale={[3.0, 0.95, 2.4]} castShadow receiveShadow>
+              <mesh position={[0, 0.35, 0]} scale={[3.0, 0.95, 2.4]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
-              <mesh position={[0.15, 0.88, -0.1]} scale={[2.2, 0.45, 1.8]} castShadow receiveShadow>
+              <mesh position={[0.15, 0.88, -0.1]} scale={[2.2, 0.45, 1.8]} receiveShadow material={mats.grass}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={grassColor} roughness={0.92} flatShading />
               </mesh>
               {showTrees && (
                 <>
-                  <mesh position={[-0.35, 1.65, 0.25]} castShadow>
+                  <mesh position={[-0.35, 1.65, 0.25]} castShadow material={mats.tree}>
                     <coneGeometry args={[0.45, 1.4, 6]} />
-                    <meshStandardMaterial color={treeColor} roughness={0.9} flatShading />
                   </mesh>
-                  <mesh position={[0.4, 1.5, -0.25]} castShadow>
+                  <mesh position={[0.4, 1.5, -0.25]} castShadow material={mats.tree}>
                     <coneGeometry args={[0.38, 1.15, 6]} />
-                    <meshStandardMaterial color={treeColor} roughness={0.9} flatShading />
                   </mesh>
-                  <mesh position={[0.85, 1.3, 0.3]} castShadow>
+                  <mesh position={[0.85, 1.3, 0.3]} castShadow material={mats.tree}>
                     <coneGeometry args={[0.32, 0.9, 6]} />
-                    <meshStandardMaterial color={treeColor} roughness={0.9} flatShading />
                   </mesh>
                 </>
               )}
@@ -1305,13 +1392,11 @@ function DistantIslets({
           {isl.kind === 3 && (
             /* Tall solitary monolith cliff stack */
             <>
-              <mesh position={[0, 0.95, 0]} scale={[1.8, 2.5, 1.5]} rotation={[0.08, 0.3, -0.06]} castShadow receiveShadow>
+              <mesh position={[0, 0.95, 0]} scale={[1.8, 2.5, 1.5]} rotation={[0.08, 0.3, -0.06]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.88} flatShading />
               </mesh>
-              <mesh position={[-1.4, 0.2, 0.7]} scale={[0.9, 0.5, 0.8]} castShadow receiveShadow>
+              <mesh position={[-1.4, 0.2, 0.7]} scale={[0.9, 0.5, 0.8]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.92} flatShading />
               </mesh>
             </>
           )}
@@ -1319,22 +1404,18 @@ function DistantIslets({
           {isl.kind === 4 && (
             /* Stepped dual-mound coastal skerry */
             <>
-              <mesh position={[-0.7, 0.35, 0]} scale={[2.4, 0.85, 2.0]} castShadow receiveShadow>
+              <mesh position={[-0.7, 0.35, 0]} scale={[2.4, 0.85, 2.0]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
-              <mesh position={[1.1, 0.55, 0.3]} scale={[1.6, 1.15, 1.4]} castShadow receiveShadow>
+              <mesh position={[1.1, 0.55, 0.3]} scale={[1.6, 1.15, 1.4]} receiveShadow material={mats.cliff}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={cliffColor} roughness={0.9} flatShading />
               </mesh>
-              <mesh position={[1.1, 1.15, 0.3]} scale={[1.1, 0.38, 0.95]} castShadow receiveShadow>
+              <mesh position={[1.1, 1.15, 0.3]} scale={[1.1, 0.38, 0.95]} receiveShadow material={mats.grass}>
                 <dodecahedronGeometry args={[1, 0]} />
-                <meshStandardMaterial color={grassColor} roughness={0.92} flatShading />
               </mesh>
               {showTrees && (
-                <mesh position={[1.1, 1.75, 0.3]} castShadow>
+                <mesh position={[1.1, 1.75, 0.3]} castShadow material={mats.tree}>
                   <coneGeometry args={[0.36, 1.1, 6]} />
-                  <meshStandardMaterial color={treeColor} roughness={0.9} flatShading />
                 </mesh>
               )}
             </>
@@ -1345,187 +1426,85 @@ function DistantIslets({
   )
 }
 
+interface CachedIslandGeos {
+  deckGeo: THREE.BufferGeometry
+  seawall?: { promenadeGeo: THREE.BufferGeometry; wallGeo: THREE.BufferGeometry }
+  organic?: { turfGeo: THREE.BufferGeometry; beachGeo: THREE.BufferGeometry }
+  plinth?: { capGeo: THREE.BufferGeometry; cliffGeo: THREE.BufferGeometry }
+}
+
+function disposeCachedGeos(cache: Map<number, CachedIslandGeos>) {
+  for (const g of cache.values()) {
+    g.deckGeo.dispose()
+    g.seawall?.promenadeGeo.dispose()
+    g.seawall?.wallGeo.dispose()
+    g.organic?.turfGeo.dispose()
+    g.organic?.beachGeo.dispose()
+    g.plinth?.capGeo.dispose()
+    g.plinth?.cliffGeo.dispose()
+  }
+  cache.clear()
+}
+
 /** Single island mesh bundle for Architectural Seawall ("Harbor") mode. */
 function SeawallIsland({
-  island,
+  geos,
   deckMaterial,
   promenadeMaterial,
   seawallMaterial,
 }: {
-  island: IslandPolygon
+  geos: CachedIslandGeos
   deckMaterial: THREE.Material
   promenadeMaterial: THREE.Material
   seawallMaterial: THREE.Material
 }) {
-  const { deckGeo, promenadeGeo, wallGeo } = useMemo(() => {
-    const deckGeo = buildLoftedGeometry(
-      [
-        { contour: island.deckContour, y: 0.0 },
-        { contour: scaleContour(island.deckContour, island.center, 1.008), y: -0.08 },
-      ],
-      true
-    )
-    const promenadeGeo = buildLoftedGeometry(
-      [
-        { contour: island.outerContour, y: -0.06 },
-        { contour: island.outerContour, y: -0.36 },
-      ],
-      true
-    )
-    const wallTop = scaleContour(island.outerContour, island.center, 0.99)
-    const wallNeck = scaleContour(island.outerContour, island.center, 0.994)
-    const wallMid = scaleContour(island.outerContour, island.center, 1.012)
-    const wallBottom = scaleContour(island.outerContour, island.center, 1.035)
-    const wallGeo = buildLoftedGeometry(
-      [
-        { contour: wallTop, y: -0.36 },
-        { contour: wallNeck, y: -0.46 },
-        { contour: wallMid, y: -1.4 },
-        { contour: wallBottom, y: -3.2 },
-      ],
-      false
-    )
-    return { deckGeo, promenadeGeo, wallGeo }
-  }, [island])
-
-  useEffect(
-    () => () => {
-      deckGeo.dispose()
-      promenadeGeo.dispose()
-      wallGeo.dispose()
-    },
-    [deckGeo, promenadeGeo, wallGeo]
-  )
-
   return (
     <group>
-      <mesh geometry={deckGeo} material={deckMaterial} receiveShadow castShadow />
-      <mesh geometry={promenadeGeo} material={promenadeMaterial} receiveShadow castShadow />
-      <mesh geometry={wallGeo} material={seawallMaterial} receiveShadow castShadow />
+      <mesh geometry={geos.deckGeo} material={deckMaterial} receiveShadow />
+      <mesh geometry={geos.seawall!.promenadeGeo} material={promenadeMaterial} receiveShadow />
+      <mesh geometry={geos.seawall!.wallGeo} material={seawallMaterial} receiveShadow />
     </group>
   )
 }
 
 /** Single island mesh bundle for Organic Natural Shore ("Coastal") mode. */
 function OrganicIsland({
-  island,
+  geos,
   deckMaterial,
   turfMaterial,
   sandMaterial,
 }: {
-  island: IslandPolygon
+  geos: CachedIslandGeos
   deckMaterial: THREE.Material
   turfMaterial: THREE.Material
   sandMaterial: THREE.Material
 }) {
-  const { deckGeo, turfGeo, beachGeo } = useMemo(() => {
-    const deckGeo = buildLoftedGeometry(
-      [
-        { contour: island.deckContour, y: 0.0 },
-        { contour: scaleContour(island.deckContour, island.center, 1.008), y: -0.1 },
-      ],
-      true
-    )
-    const turfMid = island.organicTurfContour
-    const turfGeo = buildLoftedGeometry(
-      [
-        { contour: turfMid, y: -0.08 },
-        { contour: scaleContour(turfMid, island.center, 1.02), y: -0.32 },
-      ],
-      true
-    )
-    const submergedOuter = scaleContour(island.organicBeachContour, island.center, 1.08)
-    const beachGeo = buildLoftedGeometry(
-      [
-        { contour: turfMid, y: -0.26 },
-        { contour: island.organicBeachContour, y: -0.88 },
-        { contour: submergedOuter, y: -2.1 },
-      ],
-      false
-    )
-    return { deckGeo, turfGeo, beachGeo }
-  }, [island])
-
-  useEffect(
-    () => () => {
-      deckGeo.dispose()
-      turfGeo.dispose()
-      beachGeo.dispose()
-    },
-    [deckGeo, turfGeo, beachGeo]
-  )
-
   return (
     <group>
-      <mesh geometry={deckGeo} material={deckMaterial} receiveShadow castShadow />
-      <mesh geometry={turfGeo} material={turfMaterial} receiveShadow castShadow />
-      <mesh geometry={beachGeo} material={sandMaterial} receiveShadow />
+      <mesh geometry={geos.deckGeo} material={deckMaterial} receiveShadow />
+      <mesh geometry={geos.organic!.turfGeo} material={turfMaterial} receiveShadow />
+      <mesh geometry={geos.organic!.beachGeo} material={sandMaterial} receiveShadow />
     </group>
   )
 }
 
 /** Single island mesh bundle for Floating Diorama Plinth ("Diorama") mode. */
 function PlinthIsland({
-  island,
+  geos,
   deckMaterial,
   promenadeMaterial,
   cliffMaterial,
 }: {
-  island: IslandPolygon
+  geos: CachedIslandGeos
   deckMaterial: THREE.Material
   promenadeMaterial: THREE.Material
   cliffMaterial: THREE.Material
 }) {
-  const { deckGeo, capGeo, cliffGeo } = useMemo(() => {
-    const deckGeo = buildLoftedGeometry(
-      [
-        { contour: island.deckContour, y: 0.0 },
-        { contour: scaleContour(island.deckContour, island.center, 1.008), y: -0.08 },
-      ],
-      true
-    )
-    const capGeo = buildLoftedGeometry(
-      [
-        { contour: island.outerContour, y: -0.06 },
-        { contour: island.outerContour, y: -0.36 },
-      ],
-      true
-    )
-    // Dramatic faceted basalt cliff strata visible above the -3.35 waterline
-    const s = island.id + 1
-    const cliffNeck = scaleContour(island.outerContour, island.center, 0.99)
-    const strata1 = scaleContour(island.outerContour, island.center, 1.025, 0.03, s * 3)
-    const strata2 = scaleContour(island.outerContour, island.center, 0.94, 0.055, s * 7)
-    const strata3 = scaleContour(island.outerContour, island.center, 0.84, 0.06, s * 11)
-    const strata4 = scaleContour(island.outerContour, island.center, 0.72, 0.05, s * 17)
-    const cliffGeo = buildLoftedGeometry(
-      [
-        { contour: cliffNeck, y: -0.36 },
-        { contour: island.outerContour, y: -0.48 },
-        { contour: strata1, y: -1.45 },
-        { contour: strata2, y: -2.75 },
-        { contour: strata3, y: -4.2 },
-        { contour: strata4, y: -6.4 },
-      ],
-      false
-    )
-    return { deckGeo, capGeo, cliffGeo }
-  }, [island])
-
-  useEffect(
-    () => () => {
-      deckGeo.dispose()
-      capGeo.dispose()
-      cliffGeo.dispose()
-    },
-    [deckGeo, capGeo, cliffGeo]
-  )
-
   return (
     <group>
-      <mesh geometry={deckGeo} material={deckMaterial} receiveShadow castShadow />
-      <mesh geometry={capGeo} material={promenadeMaterial} receiveShadow castShadow />
-      <mesh geometry={cliffGeo} material={cliffMaterial} receiveShadow castShadow />
+      <mesh geometry={geos.deckGeo} material={deckMaterial} receiveShadow />
+      <mesh geometry={geos.plinth!.capGeo} material={promenadeMaterial} receiveShadow />
+      <mesh geometry={geos.plinth!.cliffGeo} material={cliffMaterial} receiveShadow />
     </group>
   )
 }
@@ -1547,6 +1526,8 @@ function WaterfrontDetails({
   const capRef = useRef<THREE.InstancedMesh>(null)
   const postRef = useRef<THREE.InstancedMesh>(null)
   const lanternRef = useRef<THREE.InstancedMesh>(null)
+  const apronRef = useRef<THREE.InstancedMesh>(null)
+  const stripeRef = useRef<THREE.InstancedMesh>(null)
 
   const { bollards, lamps, crosswalks } = useMemo(() => {
     const bollards: { x: number; z: number }[] = []
@@ -1615,7 +1596,7 @@ function WaterfrontDetails({
 
   useEffect(() => {
     const dummy = new THREE.Object3D()
-    if (bollardRef.current && capRef.current) {
+    if (bollardRef.current && capRef.current && bollards.length > 0) {
       bollards.forEach((b, i) => {
         dummy.position.set(b.x, 0.08, b.z)
         dummy.scale.set(1, 1, 1)
@@ -1631,7 +1612,7 @@ function WaterfrontDetails({
       capRef.current.instanceMatrix.needsUpdate = true
     }
 
-    if (postRef.current && lanternRef.current) {
+    if (postRef.current && lanternRef.current && lamps.length > 0) {
       lamps.forEach((l, i) => {
         dummy.position.set(l.x, 0.36, l.z)
         dummy.scale.set(1, 1, 1)
@@ -1646,7 +1627,31 @@ function WaterfrontDetails({
       postRef.current.instanceMatrix.needsUpdate = true
       lanternRef.current.instanceMatrix.needsUpdate = true
     }
-  }, [bollards, lamps])
+
+    if (apronRef.current && stripeRef.current && crosswalks.length > 0) {
+      const zOffsets = [-0.28, 0, 0.28]
+      crosswalks.forEach((cw, i) => {
+        dummy.position.set(cw.x, 0.014, cw.z)
+        dummy.rotation.set(0, -cw.angle, 0)
+        dummy.scale.set(1, 1, cw.width * 1.12)
+        dummy.updateMatrix()
+        apronRef.current!.setMatrixAt(i, dummy.matrix)
+
+        zOffsets.forEach((zOff, j) => {
+          const lat = cw.width * zOff
+          const sx = -Math.sin(cw.angle) * lat
+          const sz = Math.cos(cw.angle) * lat
+          dummy.position.set(cw.x + sx, 0.03, cw.z + sz)
+          dummy.rotation.set(0, -cw.angle, 0)
+          dummy.scale.set(1, 1, cw.width * 0.16)
+          dummy.updateMatrix()
+          stripeRef.current!.setMatrixAt(i * 3 + j, dummy.matrix)
+        })
+      })
+      apronRef.current.instanceMatrix.needsUpdate = true
+      stripeRef.current.instanceMatrix.needsUpdate = true
+    }
+  }, [bollards, lamps, crosswalks])
 
   const metalColor = isLight ? "#394457" : "#222b3d"
   const stripeColor = isLight ? "#f1f5f9" : "#94a3b8"
@@ -1656,11 +1661,11 @@ function WaterfrontDetails({
       {/* Harbor quay bollards */}
       {bollards.length > 0 && (
         <>
-          <instancedMesh ref={bollardRef} args={[undefined, undefined, bollards.length]} castShadow receiveShadow>
+          <instancedMesh ref={bollardRef} args={[undefined, undefined, bollards.length]} receiveShadow>
             <cylinderGeometry args={[0.065, 0.085, 0.28, 8]} />
             <meshStandardMaterial color={metalColor} roughness={0.65} metalness={0.35} />
           </instancedMesh>
-          <instancedMesh ref={capRef} args={[undefined, undefined, bollards.length]} castShadow>
+          <instancedMesh ref={capRef} args={[undefined, undefined, bollards.length]}>
             <cylinderGeometry args={[0.09, 0.07, 0.04, 8]} />
             <meshStandardMaterial color={promenadeColor} roughness={0.55} metalness={0.25} />
           </instancedMesh>
@@ -1670,7 +1675,7 @@ function WaterfrontDetails({
       {/* Architectural promenade streetlamps (real posts + warm lanterns) */}
       {lamps.length > 0 && (
         <>
-          <instancedMesh ref={postRef} args={[undefined, undefined, lamps.length]} castShadow receiveShadow>
+          <instancedMesh ref={postRef} args={[undefined, undefined, lamps.length]} receiveShadow>
             <cylinderGeometry args={[0.032, 0.052, 0.84, 8]} />
             <meshStandardMaterial color={metalColor} roughness={0.55} metalness={0.45} />
           </instancedMesh>
@@ -1685,21 +1690,19 @@ function WaterfrontDetails({
         </>
       )}
 
-      {/* Bridgehead approach aprons & crosswalk stripes */}
-      {crosswalks.map((cw, i) => (
-        <group key={`cw-${i}`} position={[cw.x, 0, cw.z]} rotation={[0, -cw.angle, 0]}>
-          <mesh position={[0, 0.014, 0]} receiveShadow>
-            <boxGeometry args={[1.3, 0.025, cw.width * 1.12]} />
+      {/* Bridgehead approach aprons & crosswalk stripes (2 InstancedMeshes) */}
+      {crosswalks.length > 0 && (
+        <>
+          <instancedMesh ref={apronRef} args={[undefined, undefined, crosswalks.length]} receiveShadow>
+            <boxGeometry args={[1.3, 0.025, 1]} />
             <meshStandardMaterial color={seawallColor} roughness={0.85} metalness={0.05} />
-          </mesh>
-          {[-0.28, 0, 0.28].map((zOff, j) => (
-            <mesh key={j} position={[0, 0.03, cw.width * zOff]}>
-              <boxGeometry args={[0.68, 0.008, cw.width * 0.16]} />
-              <meshBasicMaterial color={stripeColor} transparent opacity={isLight ? 0.92 : 0.7} />
-            </mesh>
-          ))}
-        </group>
-      ))}
+          </instancedMesh>
+          <instancedMesh ref={stripeRef} args={[undefined, undefined, crosswalks.length * 3]}>
+            <boxGeometry args={[0.68, 0.008, 1]} />
+            <meshBasicMaterial color={stripeColor} transparent opacity={isLight ? 0.92 : 0.7} />
+          </instancedMesh>
+        </>
+      )}
     </group>
   )
 }
@@ -1733,6 +1736,109 @@ export function IslandGround({
     [snapshot, bounds, islandLayout]
   )
 
+  // Cache lofted island BufferGeometries per IslandPlan & terrainStyle so switching seawall <-> organic <-> plinth is instant.
+  const islandGeoCacheRef = useRef<{ plan: IslandPlan | null; entries: Map<number, CachedIslandGeos> }>({
+    plan: null,
+    entries: new Map(),
+  })
+
+  const islandGeos = useMemo(() => {
+    const cache = islandGeoCacheRef.current
+    if (cache.plan !== plan) {
+      disposeCachedGeos(cache.entries)
+      cache.plan = plan
+    }
+
+    return plan.islands.map((island) => {
+      let entry = cache.entries.get(island.id)
+      if (!entry) {
+        entry = {
+          deckGeo: buildLoftedGeometry(
+            [
+              { contour: island.deckContour, y: 0.0 },
+              { contour: scaleContour(island.deckContour, island.center, 1.008), y: -0.09 },
+            ],
+            true
+          ),
+        }
+        cache.entries.set(island.id, entry)
+      }
+
+      if (terrainStyle === "seawall" && !entry.seawall) {
+        const promenadeGeo = buildLoftedGeometry(
+          [
+            { contour: island.outerContour, y: -0.06 },
+            { contour: island.outerContour, y: -0.36 },
+          ],
+          true
+        )
+        const wallTop = scaleContour(island.outerContour, island.center, 0.99)
+        const wallNeck = scaleContour(island.outerContour, island.center, 0.994)
+        const wallMid = scaleContour(island.outerContour, island.center, 1.012)
+        const wallBottom = scaleContour(island.outerContour, island.center, 1.035)
+        const wallGeo = buildLoftedGeometry(
+          [
+            { contour: wallTop, y: -0.36 },
+            { contour: wallNeck, y: -0.46 },
+            { contour: wallMid, y: -1.4 },
+            { contour: wallBottom, y: -3.2 },
+          ],
+          false
+        )
+        entry.seawall = { promenadeGeo, wallGeo }
+      } else if (terrainStyle === "organic" && !entry.organic) {
+        const turfMid = island.organicTurfContour
+        const turfGeo = buildLoftedGeometry(
+          [
+            { contour: turfMid, y: -0.08 },
+            { contour: scaleContour(turfMid, island.center, 1.02), y: -0.32 },
+          ],
+          true
+        )
+        const submergedOuter = scaleContour(island.organicBeachContour, island.center, 1.08)
+        const beachGeo = buildLoftedGeometry(
+          [
+            { contour: turfMid, y: -0.26 },
+            { contour: island.organicBeachContour, y: -0.88 },
+            { contour: submergedOuter, y: -2.1 },
+          ],
+          false
+        )
+        entry.organic = { turfGeo, beachGeo }
+      } else if (terrainStyle === "plinth" && !entry.plinth) {
+        const capGeo = buildLoftedGeometry(
+          [
+            { contour: island.outerContour, y: -0.06 },
+            { contour: island.outerContour, y: -0.36 },
+          ],
+          true
+        )
+        const s = island.id + 1
+        const cliffNeck = scaleContour(island.outerContour, island.center, 0.99)
+        const strata1 = scaleContour(island.outerContour, island.center, 1.025, 0.03, s * 3)
+        const strata2 = scaleContour(island.outerContour, island.center, 0.94, 0.055, s * 7)
+        const strata3 = scaleContour(island.outerContour, island.center, 0.84, 0.06, s * 11)
+        const strata4 = scaleContour(island.outerContour, island.center, 0.72, 0.05, s * 17)
+        const cliffGeo = buildLoftedGeometry(
+          [
+            { contour: cliffNeck, y: -0.36 },
+            { contour: island.outerContour, y: -0.48 },
+            { contour: strata1, y: -1.45 },
+            { contour: strata2, y: -2.75 },
+            { contour: strata3, y: -4.2 },
+            { contour: strata4, y: -6.4 },
+          ],
+          false
+        )
+        entry.plinth = { capGeo, cliffGeo }
+      }
+
+      return { island, geos: entry }
+    })
+  }, [plan, terrainStyle])
+
+  useEffect(() => () => disposeCachedGeos(islandGeoCacheRef.current.entries), [])
+
   const waterY = WATER_Y[terrainStyle]
   const deckMaterial = useDeckMaterial(center, fadeStart, cell)
   const promenadeMaterial = usePromenadeMaterial()
@@ -1760,11 +1866,11 @@ export function IslandGround({
         staticPreview={staticPreview}
       />
 
-      {plan.islands.map((island) =>
+      {islandGeos.map(({ island, geos }) =>
         terrainStyle === "seawall" ? (
           <SeawallIsland
             key={island.id}
-            island={island}
+            geos={geos}
             deckMaterial={deckMaterial}
             promenadeMaterial={promenadeMaterial}
             seawallMaterial={seawallMaterial}
@@ -1772,7 +1878,7 @@ export function IslandGround({
         ) : terrainStyle === "organic" ? (
           <OrganicIsland
             key={island.id}
-            island={island}
+            geos={geos}
             deckMaterial={deckMaterial}
             turfMaterial={turfMaterial}
             sandMaterial={sandMaterial}
@@ -1780,7 +1886,7 @@ export function IslandGround({
         ) : (
           <PlinthIsland
             key={island.id}
-            island={island}
+            geos={geos}
             deckMaterial={deckMaterial}
             promenadeMaterial={promenadeMaterial}
             cliffMaterial={cliffMaterial}

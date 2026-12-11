@@ -1,5 +1,6 @@
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -137,135 +138,120 @@ fn fail_project(
     }
 }
 
-/// Recursively collect supported source files from a local directory
-fn collect_source_files(dir: &Path) -> Vec<PathBuf> {
-    let mut result = Vec::new();
-
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
+/// Single-pass directory traversal that collects both parseable source file
+/// paths (skipping hidden dot-dirs) and the full source-tree inventory (keeping
+/// dot-dirs like `.github` while skipping heavy build/vendor directories).
+fn collect_dir_inventory(base_dir: &Path) -> (Vec<PathBuf>, Vec<SourceTreeEntry>) {
+    fn visit(
+        base_dir: &Path,
+        dir: &Path,
+        in_hidden_dir: bool,
+        source_files: &mut Vec<PathBuf>,
+        entries: &mut Vec<SourceTreeEntry>,
+    ) {
+        let Ok(children) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for child in children.flatten() {
+            let path = child.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
             // file_type() does not follow symlinks; skipping them avoids
             // cycles and reading files outside the project.
-            let Ok(file_type) = entry.file_type() else { continue };
+            let Ok(file_type) = child.file_type() else {
+                continue;
+            };
+
             if file_type.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if !should_skip_dir(name) && !name.starts_with('.') {
-                        result.extend(collect_source_files(&path));
-                    }
-                }
-            } else if file_type.is_file() {
-                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if (is_supported_extension(ext) || is_supported_filename(file_name))
-                    && !should_skip_file(&path)
+                if path
+                    .strip_prefix(base_dir)
+                    .is_ok_and(|relative| !relative.as_os_str().is_empty())
                 {
-                    result.push(path);
-                }
-            }
-        }
-    }
-
-    result
-}
-
-fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
-    fn visit(base_dir: &Path, dir: &Path, entries: &mut Vec<SourceTreeEntry>) {
-        if let Ok(children) = std::fs::read_dir(dir) {
-            for child in children.flatten() {
-                let path = child.path();
-                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let Ok(file_type) = child.file_type() else { continue };
-
-                if file_type.is_dir() {
-                    if path
-                        .strip_prefix(base_dir)
-                        .is_ok_and(|relative| !relative.as_os_str().is_empty())
-                    {
-                        entries.push(SourceTreeEntry {
-                            path: relative_path(base_dir, &path),
-                            is_file: false,
-                            parsed: false,
-                        });
-                    }
-                    // Heavy build/vendor folders stay visible in Explorer and expand lazily on click.
-                    if !should_skip_dir(name) {
-                        visit(base_dir, &path, entries);
-                    }
-                } else if file_type.is_file() {
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                    let parsed = (is_supported_extension(ext) || is_supported_filename(name))
-                        && !should_skip_file(&path);
                     entries.push(SourceTreeEntry {
                         path: relative_path(base_dir, &path),
-                        is_file: true,
-                        parsed,
+                        is_file: false,
+                        parsed: false,
                     });
+                }
+                // Heavy build/vendor folders stay visible in Explorer and expand lazily on click.
+                if !should_skip_dir(name) {
+                    visit(
+                        base_dir,
+                        &path,
+                        in_hidden_dir || name.starts_with('.'),
+                        source_files,
+                        entries,
+                    );
+                }
+            } else if file_type.is_file() {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                let parsed = (is_supported_extension(ext) || is_supported_filename(name))
+                    && !should_skip_file(&path);
+                entries.push(SourceTreeEntry {
+                    path: relative_path(base_dir, &path),
+                    is_file: true,
+                    parsed,
+                });
+                if !in_hidden_dir && parsed {
+                    source_files.push(path);
                 }
             }
         }
     }
 
+    let mut source_files = Vec::new();
     let mut entries = Vec::new();
-    visit(base_dir, base_dir, &mut entries);
+    visit(base_dir, base_dir, false, &mut source_files, &mut entries);
+    source_files.sort();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
-    entries
+    (source_files, entries)
+}
+
+#[cfg(test)]
+fn collect_source_files(dir: &Path) -> Vec<PathBuf> {
+    collect_dir_inventory(dir).0
+}
+
+#[cfg(test)]
+fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
+    collect_dir_inventory(base_dir).1
 }
 
 /// Files bigger than this are kept in the city but not read (model weights,
 /// databases, generated bundles), so one huge file can't exhaust memory.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Read files from a local directory and return (relative_path, content) pairs
-fn read_local_files(base_dir: &Path) -> Vec<(String, String)> {
-    let files = collect_source_files(base_dir);
-    let mut result = Vec::new();
-
-    for path in files {
-        let relative = relative_path(base_dir, &path);
-
-        if std::fs::metadata(&path).map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(false) {
-            result.push((relative, UNDISPLAYABLE_FILE_CONTENT.to_string()));
-            continue;
-        }
-
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let content = if is_probably_binary(&bytes) {
-                    UNDISPLAYABLE_FILE_CONTENT.to_string()
-                } else {
-                    String::from_utf8(bytes)
-                        .unwrap_or_else(|_| UNDISPLAYABLE_FILE_CONTENT.to_string())
-                };
-                result.push((relative, content));
-            }
-            Err(e) => log::warn!("Skipping {}: {}", path.display(), e),
-        }
-    }
-
-    result
+fn is_tsconfig_name(name: &str) -> bool {
+    name == "tsconfig.json"
+        || name == "tsconfig.base.json"
+        || (name.starts_with("tsconfig.") && name.ends_with(".json"))
+        || name == "jsconfig.json"
 }
 
-fn top_level_folder(path: &str) -> String {
-    let mut parts = path.split('/');
-    match (parts.next(), parts.next()) {
-        (Some(first), Some(_)) if !first.is_empty() => first.to_string(),
-        _ => ".".to_string(),
+fn read_source_text(path: &Path) -> Option<String> {
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            log::warn!("Skipping {}: {}", path.display(), e);
+            return None;
+        }
+    };
+    if file.metadata().map(|m| m.len() > MAX_FILE_BYTES).unwrap_or(false) {
+        return Some(UNDISPLAYABLE_FILE_CONTENT.to_string());
     }
-}
-
-fn group_files_by_folder(files: Vec<(String, String)>) -> Vec<(String, Vec<(String, String)>)> {
-    let mut groups = BTreeMap::<String, Vec<(String, String)>>::new();
-
-    for file in files {
-        groups
-            .entry(top_level_folder(&file.0))
-            .or_default()
-            .push(file);
+    let mut bytes = Vec::new();
+    if let Err(e) = std::io::Read::take(file, MAX_FILE_BYTES + 1).read_to_end(&mut bytes) {
+        log::warn!("Skipping {}: {}", path.display(), e);
+        return None;
     }
-
-    groups.into_iter().collect()
+    if bytes.len() as u64 > MAX_FILE_BYTES || is_probably_binary(&bytes) {
+        return Some(UNDISPLAYABLE_FILE_CONTENT.to_string());
+    }
+    Some(
+        String::from_utf8(bytes)
+            .unwrap_or_else(|_| UNDISPLAYABLE_FILE_CONTENT.to_string()),
+    )
 }
 
 /// Get the repos cache directory
@@ -1283,10 +1269,10 @@ fn cancelled_result(project_id: &str) -> AnalyzeResult {
     }
 }
 
-/// Source files `(relative path, content)` and the full tree of a folder.
-type DirInputs = (Vec<(String, String)>, Vec<SourceTreeEntry>);
+/// Base folder, source file paths, and the full tree of a folder.
+type DirInputs = (PathBuf, Vec<PathBuf>, Vec<SourceTreeEntry>);
 
-/// Walk and read `dir` on a blocking thread.
+/// Walk `dir` once on a blocking thread to collect inventory.
 async fn read_dir_inputs(
     db: &Database,
     project: &super::db::ProjectRecord,
@@ -1306,10 +1292,13 @@ async fn read_dir_inputs(
         0,
     );
 
-    let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || (read_local_files(&dir), collect_source_tree_entries(&dir)))
-        .await
-        .map_err(|e| Box::new(fail_project(db, &project.id, format!("Reading files failed: {e}"), 0, 0)))
+    let dir_owned = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let (paths, tree) = collect_dir_inventory(&dir_owned);
+        (dir_owned, paths, tree)
+    })
+    .await
+    .map_err(|e| Box::new(fail_project(db, &project.id, format!("Reading files failed: {e}"), 0, 0)))
 }
 
 /// Shared: read files from dir, parse, compute layout, save to DB
@@ -1327,46 +1316,23 @@ async fn parse_and_save(
 async fn save_parsed(
     db: &Database,
     project: &super::db::ProjectRecord,
-    (files, source_tree): DirInputs,
+    (base_dir, file_paths, source_tree): DirInputs,
 ) -> AnalyzeResult {
-    let files_discovered = files.len() as i64;
+    let files_discovered = file_paths.len() as i64;
 
-    if files.is_empty() {
+    if file_paths.is_empty() {
         let msg = "No supported source files found";
         return fail_project(db, &project.id, msg, 0, 0);
     }
 
-    // Capture tsconfig.json contents before files get consumed by grouping.
-    // Used downstream to resolve TS path aliases (`@/*`, `@trpc/*`, etc.).
-    let tsconfigs: Vec<(String, String)> = files
-        .iter()
-        .filter(|(path, _)| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            name == "tsconfig.json"
-                || name == "tsconfig.base.json"
-                || (name.starts_with("tsconfig.") && name.ends_with(".json"))
-                || name == "jsconfig.json"
-        })
-        .map(|(p, c)| (p.clone(), c.clone()))
-        .collect();
-
-    // Same trick for Zig: capture every build.zig.zon so we can resolve
-    // `@import("name")` calls against declared dependencies.
-    let zon_files: Vec<(String, String)> = files
-        .iter()
-        .filter(|(path, _)| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            name == "build.zig.zon"
-        })
-        .map(|(p, c)| (p.clone(), c.clone()))
-        .collect();
-
-    let folder_batches = group_files_by_folder(files);
-    let folder_count = folder_batches.len().max(1);
-    let mut parsed = Vec::with_capacity(files_discovered as usize);
+    const PARSE_CHUNK_SIZE: usize = 256;
+    let total_chunks = file_paths.len().div_ceil(PARSE_CHUNK_SIZE).max(1);
+    let mut parsed = Vec::with_capacity(file_paths.len());
+    let mut tsconfigs: Vec<(String, String)> = Vec::new();
+    let mut zon_files: Vec<(String, String)> = Vec::new();
     let mut files_parsed = 0_i64;
 
-    for (index, (folder, batch)) in folder_batches.into_iter().enumerate() {
+    for (chunk_idx, chunk) in file_paths.chunks(PARSE_CHUNK_SIZE).enumerate() {
         if is_cancelled(&project.id) {
             return cancelled_result(&project.id);
         }
@@ -1374,28 +1340,64 @@ async fn save_parsed(
         report_progress(
             db,
             &project.id,
-            55.0 + (index as f64 / folder_count as f64) * 20.0,
+            55.0 + (chunk_idx as f64 / total_chunks as f64) * 20.0,
             "parse",
-            &format!("Parsing {} ({}/{})", folder, index + 1, folder_count),
+            &format!("Parsing files ({}/{})", files_parsed, files_discovered),
             files_discovered,
             files_parsed,
         );
 
-        let mut folder_parsed =
-            match tokio::task::spawn_blocking(move || parser::parse_file_batch(&batch)).await {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    return fail_project(
-                        db,
-                        &project.id,
-                        format!("Parsing {folder} failed: {e}"),
-                        files_discovered,
-                        files_parsed,
-                    )
+        let chunk_paths: Vec<PathBuf> = chunk.to_vec();
+        let base_dir_clone = base_dir.clone();
+        let chunk_results = match tokio::task::spawn_blocking(move || {
+            chunk_paths
+                .par_iter()
+                .map_init(parser::AnalysisParser::new, |parser_inst, abs_path| {
+                    let content = read_source_text(abs_path)?;
+                    let relative = relative_path(&base_dir_clone, abs_path);
+                    let parsed_file = parser_inst.parse_file(&relative, &content);
+                    let name = relative.rsplit('/').next().unwrap_or(&relative);
+                    let extra_config = if is_tsconfig_name(name) {
+                        Some((true, relative, content))
+                    } else if name == "build.zig.zon" {
+                        Some((false, relative, content))
+                    } else {
+                        None
+                    };
+                    Some((parsed_file, extra_config))
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        {
+            Ok(results) => results,
+            Err(e) => {
+                return fail_project(
+                    db,
+                    &project.id,
+                    format!("Parsing batch failed: {e}"),
+                    files_discovered,
+                    files_parsed,
+                )
+            }
+        };
+
+        for item in chunk_results.into_iter().flatten() {
+            let (parsed_file, extra_config) = item;
+            if let Some((is_ts, rel, content)) = extra_config {
+                if is_ts {
+                    tsconfigs.push((rel, content));
+                } else {
+                    zon_files.push((rel, content));
                 }
-            };
-        files_parsed += folder_parsed.len() as i64;
-        parsed.append(&mut folder_parsed);
+            }
+            parsed.push(parsed_file);
+            files_parsed += 1;
+        }
+    }
+
+    if parsed.is_empty() {
+        return fail_project(db, &project.id, "No readable source files found", 0, 0);
     }
 
     report_progress(
@@ -1457,7 +1459,26 @@ async fn save_parsed(
         files_parsed,
     );
 
-    if let Err(error) = db.save_parsed_files(&project.id, &parsed) {
+    let db_clone = db.clone();
+    let pid = project.id.clone();
+    let (parsed, save_parsed_res) = match tokio::task::spawn_blocking(move || {
+        let res = db_clone.save_parsed_files(&pid, &parsed);
+        (parsed, res)
+    })
+    .await
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            return fail_project(
+                db,
+                &project.id,
+                format!("Failed to save parsed file data: {e}"),
+                files_discovered,
+                files_parsed,
+            );
+        }
+    };
+    if let Err(error) = save_parsed_res {
         return fail_project(
             db,
             &project.id,
@@ -1513,7 +1534,26 @@ async fn save_parsed(
         files_parsed,
     );
 
-    if let Err(error) = db.save_snapshot(&project.id, &snapshot) {
+    let db_clone = db.clone();
+    let pid = project.id.clone();
+    let (snapshot, save_snap_res) = match tokio::task::spawn_blocking(move || {
+        let res = db_clone.save_snapshot(&pid, &snapshot);
+        (snapshot, res)
+    })
+    .await
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            return fail_project(
+                db,
+                &project.id,
+                format!("Failed to save analysis snapshot: {e}"),
+                files_discovered,
+                files_parsed,
+            );
+        }
+    };
+    if let Err(error) = save_snap_res {
         return fail_project(
             db,
             &project.id,

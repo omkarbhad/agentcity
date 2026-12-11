@@ -192,6 +192,8 @@ function updateSubDistrictBounds(
   return out
 }
 
+const READABLE_LAYOUT_CACHE = new WeakMap<CitySnapshot, Partial<Record<IslandLayout, CitySnapshot>>>()
+
 /**
  * Transform a CitySnapshot into a clean, code-comprehension urban layout:
  * - Breaks dense flat grids ("ice-cube trays") into readable city blocks with avenues
@@ -202,6 +204,10 @@ function updateSubDistrictBounds(
  */
 export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLayout): CitySnapshot {
   if (snapshot.districts.length === 0 || snapshot.files.length === 0) return snapshot
+
+  const cachedByLayout = READABLE_LAYOUT_CACHE.get(snapshot)
+  const hit = cachedByLayout?.[layout]
+  if (hit) return hit
 
   // Group file indices by district
   const filesByDistrict = new Map<string, number[]>()
@@ -562,9 +568,15 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
     })
   }
 
-  return {
+  const result: CitySnapshot = {
     ...snapshot,
     files: newFiles,
     districts: newDistricts,
   }
+  if (cachedByLayout) {
+    cachedByLayout[layout] = result
+  } else {
+    READABLE_LAYOUT_CACHE.set(snapshot, { [layout]: result })
+  }
+  return result
 }

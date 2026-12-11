@@ -328,13 +328,15 @@ function buildPavilion(maxInstances: number): THREE.BufferGeometry {
   return b.toGeometry(maxInstances)
 }
 
-export function createArchetypeGeometries(maxInstances: number): THREE.BufferGeometry[] {
+export function createArchetypeGeometries(maxInstances: number | readonly number[]): THREE.BufferGeometry[] {
+  const countFor = (arch: number) =>
+    typeof maxInstances === "number" ? maxInstances : (maxInstances[arch] ?? 1)
   return [
-    buildBeveledSkyscraper(maxInstances),
-    buildCylinderTower(maxInstances),
-    buildSlantedTower(maxInstances),
-    buildTerracedBlock(maxInstances),
-    buildPavilion(maxInstances),
+    buildBeveledSkyscraper(countFor(0)),
+    buildCylinderTower(countFor(1)),
+    buildSlantedTower(countFor(2)),
+    buildTerracedBlock(countFor(3)),
+    buildPavilion(countFor(4)),
   ]
 }
 

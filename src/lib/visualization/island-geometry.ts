@@ -662,6 +662,8 @@ function sculptHarborSilhouette(
   return roundPolygon(ensureCCWFromAbove(sculpted), 1.1, 3)
 }
 
+const ISLAND_PLAN_CACHE = new WeakMap<CitySnapshot, Partial<Record<IslandLayout, IslandPlan>>>()
+
 /**
  * Compute island polygons, archipelago bridges, and SDF bounds for a CitySnapshot.
  */
@@ -670,6 +672,11 @@ export function buildIslandPlan(
   cityBounds: CityBounds | null,
   layout: IslandLayout
 ): IslandPlan {
+  if (snapshot) {
+    const cachedByLayout = ISLAND_PLAN_CACHE.get(snapshot)
+    const hit = cachedByLayout?.[layout]
+    if (hit) return hit
+  }
   const spread = Math.max(cityBounds?.spread ?? 60, 30)
 
   const rawRects: Rect2D[] = []
@@ -803,7 +810,16 @@ export function buildIslandPlan(
     maxDist,
   }
 
-  return { islands, bridges, sdfBounds, spread }
+  const plan: IslandPlan = { islands, bridges, sdfBounds, spread }
+  if (snapshot) {
+    const existing = ISLAND_PLAN_CACHE.get(snapshot)
+    if (existing) {
+      existing[layout] = plan
+    } else {
+      ISLAND_PLAN_CACHE.set(snapshot, { [layout]: plan })
+    }
+  }
+  return plan
 }
 
 function pointInPolygon(px: number, pz: number, poly: Point2D[]): boolean {

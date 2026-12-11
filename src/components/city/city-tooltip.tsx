@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { CodeXmlIcon, FileTextIcon, PulseIcon, WaypointsIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { FileIcon } from "./file-icons"
@@ -12,21 +12,34 @@ interface CityTooltipProps {
   snapshot: CitySnapshot
 }
 
+function computeTooltipTransform(x: number, y: number): string {
+  const offsetX = x > window.innerWidth - 280 ? -240 : 16
+  const offsetY = y > window.innerHeight - 140 ? -120 : 16
+  return `translate3d(${x + offsetX}px, ${y + offsetY}px, 0)`
+}
+
 export function CityTooltip({ snapshot }: CityTooltipProps) {
   const hoveredFile = useCityStore((s) => s.hoveredFile)
   const selectedFile = useCityStore((s) => s.selectedFile)
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
+  const mousePosRef = useRef({ x: 0, y: 0 })
   const tooltipRef = useRef<HTMLDivElement>(null)
   const hoveredFileRef = useRef(hoveredFile)
   hoveredFileRef.current = hoveredFile
 
   useEffect(() => {
-    let rafId: number
+    let rafId = 0
     function handleMouseMove(e: MouseEvent) {
+      mousePosRef.current.x = e.clientX
+      mousePosRef.current.y = e.clientY
       if (!hoveredFileRef.current) return
       cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
-        setMousePos({ x: e.clientX, y: e.clientY })
+        if (tooltipRef.current) {
+          tooltipRef.current.style.transform = computeTooltipTransform(
+            mousePosRef.current.x,
+            mousePosRef.current.y
+          )
+        }
       })
     }
     window.addEventListener("mousemove", handleMouseMove, { passive: true })
@@ -36,20 +49,27 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
     }
   }, [])
 
-  const file = useMemo(() => {
-    if (!hoveredFile) return null
-    return snapshot.files.find((f) => f.path === hoveredFile) ?? null
-  }, [hoveredFile, snapshot.files])
+  const filesByPath = useMemo(() => {
+    const map = new Map<string, CitySnapshot["files"][number]>()
+    for (const f of snapshot.files) map.set(f.path, f)
+    return map
+  }, [snapshot.files])
 
-  const districtColor = useMemo(() => {
-    if (!file) return UNKNOWN_COLOR
-    return snapshot.districts.find((d) => d.name === file.district)?.color ?? UNKNOWN_COLOR
-  }, [file, snapshot.districts])
+  const districtColorByName = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const d of snapshot.districts) map.set(d.name, d.color)
+    return map
+  }, [snapshot.districts])
+
+  const file = hoveredFile ? filesByPath.get(hoveredFile) ?? null : null
+  const districtColor = file ? districtColorByName.get(file.district) ?? UNKNOWN_COLOR : UNKNOWN_COLOR
 
   if (!file || file.path === selectedFile) return null
 
-  const offsetX = mousePos.x > window.innerWidth - 280 ? -240 : 16
-  const offsetY = mousePos.y > window.innerHeight - 140 ? -120 : 16
+  const initialTransform =
+    typeof window !== "undefined"
+      ? computeTooltipTransform(mousePosRef.current.x, mousePosRef.current.y)
+      : "translate3d(16px, 16px, 0)"
 
   const cplxClass = file.complexity <= 10 ? "text-(--sev-ok)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
   const fileName = file.path.split("/").pop() ?? file.path
@@ -58,10 +78,9 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
   return (
     <div
       ref={tooltipRef}
-      className="pointer-events-none fixed z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) cc-fade-fast"
+      className="pointer-events-none fixed left-0 top-0 z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) cc-fade-fast will-change-transform"
       style={{
-        left: mousePos.x + offsetX,
-        top: mousePos.y + offsetY,
+        transform: initialTransform,
       }}
     >
       {/* Header */}

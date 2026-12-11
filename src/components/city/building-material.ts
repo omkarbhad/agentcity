@@ -27,7 +27,7 @@ varying float vCcPart;
 varying float vCcCurved;`
 
 const FACADE_FRAGMENT = /* glsl */ `
-float ccTone = 0.93 + 0.14 * ccHash(vec3(vCcSeed * 0.291, 5.0));
+float ccTone = 0.88 + 0.24 * ccHash(vec3(vCcSeed * 0.291, 5.0));
 vec3 ccBase = diffuseColor.rgb * ccTone;
 float ccH = (vCcObjPos.y + 0.5) * vCcScale.y;
 float ccHeightGrad = clamp(ccH / max(vCcScale.y, 0.01), 0.0, 1.0);
@@ -47,108 +47,87 @@ float ccFaceId = (abs(vCcObjNormal.x) + abs(vCcObjNormal.z)) > 1e-4
   ? floor(atan(vCcObjNormal.z, vCcObjNormal.x) * 1.273 + 4.5)
   : 0.0;
 
-// Window grid in world units, centered cleanly on planar faces so mullions align symmetrically
-const float CC_COL = 0.36;
+// Classic window grid in world units, dissolving smoothly below pixel size
+const float CC_COL = 0.38;
 const float CC_FLOOR = 0.42;
-float ccCols = max(1.0, floor((ccW - 0.12) / CC_COL));
+float ccCols = max(1.0, floor((ccW - 0.14) / CC_COL));
 float ccOff = mix((ccW - ccCols * CC_COL) * 0.5, 0.0, step(0.5, vCcCurved));
 vec2 ccCell = vec2((ccU - ccOff) / CC_COL, ccH / CC_FLOOR);
 vec2 ccId = floor(ccCell);
 vec2 ccFr = fract(ccCell);
 vec2 ccFw = max(fwidth(ccCell), vec2(1e-4));
-float ccFar = smoothstep(0.16, 0.48, max(ccFw.x, ccFw.y));
-float ccFarY = smoothstep(0.16, 0.48, ccFw.y);
+float ccFar = smoothstep(0.10, 0.38, max(ccFw.x, ccFw.y));
 
-// 0 = curtain wall (curved drums & tall glass towers), 1 = horizontal ribbon bands, 2 = classic punched windows
+// 0 = glass curtain wall, 1 = ribbon windows, 2 = classic punched windows
 float ccStyle = step(0.5, vCcCurved) > 0.5
   ? 0.0
-  : (vCcScale.y < 2.0 ? 2.0 : floor(ccHash(vec3(vCcSeed * 0.173, 1.0)) * 2.999));
+  : (vCcScale.y < 1.4 ? 2.0 : floor(ccHash(vec3(vCcSeed * 0.173, 1.0)) * 2.999));
 
 float isFacade = step(vCcPart, 0.5) * ccSide;
 float isTrim = step(0.5, vCcPart) * step(vCcPart, 1.5);
 float isLobby = step(1.5, vCcPart) * step(vCcPart, 2.5);
 float isRoof = max(step(2.5, vCcPart), step(0.65, vCcObjNormal.y) * (1.0 - isTrim));
 
-float ccMullion = ccBand(ccFr.x, 0.10, 0.90, ccFw.x);
-float ccFloorBand = ccBand(ccFr.y, 0.24, 0.88, ccFw.y);
-float ccHead = ccStyle < 0.5 ? 0.92 : (ccStyle < 1.5 ? 0.88 : 0.80);
+float ccMullion = ccBand(ccFr.x, 0.06, 0.94, ccFw.x);
+float ccHead = ccStyle < 0.5 ? 0.95 : (ccStyle < 1.5 ? 0.92 : 0.78);
 float ccGlassMask = 0.0;
 if (ccStyle < 0.5) {
-  ccGlassMask = mix(ccMullion * ccBand(ccFr.y, 0.12, 0.92, ccFw.y), 0.72, ccFar);
+  ccGlassMask = mix(ccMullion * ccBand(ccFr.y, 0.07, 0.95, ccFw.y), 0.82, ccFar);
 } else if (ccStyle < 1.5) {
-  ccGlassMask = mix(ccMullion * ccFloorBand, 0.54, ccFar);
+  ccGlassMask = mix(ccMullion * ccBand(ccFr.y, 0.36, 0.92, ccFw.y), 0.5, ccFar);
 } else {
-  ccGlassMask = mix(ccBand(ccFr.x, 0.22, 0.78, ccFw.x) * ccBand(ccFr.y, 0.26, 0.80, ccFw.y), 0.34, ccFar);
+  ccGlassMask = mix(ccBand(ccFr.x, 0.24, 0.76, ccFw.x) * ccBand(ccFr.y, 0.3, 0.78, ccFw.y), 0.25, ccFar);
 }
 ccGlassMask *= isFacade;
 
-// Crisp architectural lintel shadow reveal along the top of every window pane + floor spandrel rhythm
-float ccReveal = isFacade * (1.0 - ccFar) * ccBand(ccFr.y, ccHead - 0.09, ccHead, ccFw.y) * step(0.02, ccGlassMask);
-float ccSpandrel = isFacade * (1.0 - mix(ccFloorBand, 0.5, ccFarY));
-
+// Thin dark reveal along top of each window pane gives subtle facade depth
+float ccReveal = isFacade * (1.0 - ccFar) * ccBand(ccFr.y, ccHead - 0.07, ccHead, ccFw.y) * step(0.01, ccGlassMask);
 float ccGlass = clamp(ccGlassMask + isLobby * ccSide * 0.92, 0.0, 1.0);
 
-// Rich wall-to-window contrast so individual panes & frames pop crisply when zoomed in:
-// Dusk: vibrant district-tinted architectural cladding vs deep dark sapphire glass
-// Day: sunlit tinted limestone cladding vs crisp dark slate-blue reflective glass
-vec3 ccDuskWall = mix(vec3(0.14, 0.16, 0.21), ccBase, 0.88);
-vec3 ccDayWall  = mix(vec3(0.76, 0.80, 0.86), ccBase * 0.94, 0.92);
+// Harmonious low-contrast facade palette matching classic ad39e5d buildings
+vec3 ccDuskWall = mix(vec3(0.12, 0.125, 0.14), ccBase, 0.94);
+vec3 ccDayWall  = mix(vec3(0.84, 0.86, 0.90), ccBase, 0.90);
 vec3 ccWallCol  = mix(ccDuskWall, ccDayWall, uDayMode);
 
-float ccStreak = smoothstep(0.30, 0.0, abs(fract((ccU + ccH) * 0.15 + vCcSeed.x * 0.37) - 0.5));
+float ccStreak = smoothstep(0.35, 0.0, abs(fract((ccU + ccH) * 0.18 + vCcSeed.x * 0.37) - 0.5));
 float ccPaneY = mix(clamp(ccFr.y, 0.0, 1.0), 0.5, ccFar);
+vec3 ccSky = vec3(0.55, 0.68, 0.82);
 
-vec3 ccDuskGlass = ccBase * 0.24 + vec3(0.025, 0.042, 0.072) + vec3(0.03, 0.055, 0.10) * ccHeightGrad;
-ccDuskGlass += vec3(0.56, 0.76, 0.98) * (0.045 + 0.09 * smoothstep(0.3, 0.95, ccPaneY) + 0.05 * ccStreak) * (1.0 - ccFar * 0.4);
+vec3 ccDuskGlass = ccBase * 0.60 + vec3(0.02, 0.025, 0.035) + vec3(0.02, 0.03, 0.05) * ccHeightGrad;
+vec3 ccDayGlass  = ccBase * 0.56 + vec3(0.04, 0.07, 0.12) + vec3(0.04, 0.07, 0.12) * ccHeightGrad;
+vec3 ccGlassCol  = mix(ccDuskGlass, ccDayGlass, uDayMode);
+ccGlassCol += ccSky * (0.03 + 0.05 * smoothstep(0.35, 0.95, ccPaneY) + 0.02 * ccStreak) * (1.0 - ccFar * 0.5);
 
-vec3 ccDayGlass = mix(vec3(0.08, 0.17, 0.30), ccBase * 0.24, 0.25) + vec3(0.09, 0.16, 0.25) * ccHeightGrad;
-ccDayGlass += vec3(0.90, 0.96, 1.0) * (0.07 + 0.14 * smoothstep(0.3, 0.95, ccPaneY) + 0.10 * ccStreak) * (1.0 - ccFar * 0.32);
-
-vec3 ccGlassCol = mix(ccDuskGlass, ccDayGlass, uDayMode);
-
-// Protruding 3D cornices, spandrel rings, columns, and crown collars
-vec3 ccDuskTrim = mix(vec3(0.22, 0.26, 0.34), ccBase * 1.08, 0.80);
-vec3 ccDayTrim  = mix(vec3(0.86, 0.90, 0.95), ccBase * 0.96, 0.80);
+vec3 ccDuskTrim = mix(vec3(0.16, 0.17, 0.20), ccBase * 1.04, 0.88);
+vec3 ccDayTrim  = mix(vec3(0.86, 0.88, 0.92), ccBase * 0.96, 0.88);
 vec3 ccTrimCol  = mix(ccDuskTrim, ccDayTrim, uDayMode);
 
-// Roof decks & pavilion skylight roofs carry crisp district colour
-vec3 ccDuskRoof = mix(vec3(0.14, 0.17, 0.22), ccBase * 0.98, 0.92);
-vec3 ccDayRoof  = mix(vec3(0.84, 0.88, 0.93), ccBase * 0.95, 0.92);
+vec3 ccDuskRoof = ccBase * 0.90 + vec3(0.025);
+vec3 ccDayRoof  = mix(vec3(0.84, 0.87, 0.92), ccBase * 0.95, 0.92);
 vec3 ccRoofCol  = mix(ccDuskRoof, ccDayRoof, uDayMode);
 
 vec3 ccCol = mix(ccWallCol, ccGlassCol, ccGlass);
-ccCol *= 1.0 - mix(0.26, 0.28, uDayMode) * ccReveal;
-ccCol *= 1.0 - mix(0.14, 0.15, uDayMode) * ccSpandrel * (1.0 - ccGlassMask);
+ccCol *= 1.0 - 0.15 * ccReveal;
 ccCol = mix(ccCol, ccTrimCol, isTrim);
 ccCol = mix(ccCol, ccRoofCol, isRoof * (1.0 - isTrim));
 
 // Street-level ambient occlusion + vertical sky lift
-ccCol *= mix(1.0, mix(mix(0.52, 0.62, uDayMode), 1.0, smoothstep(0.0, 0.95, ccH)), ccSide);
-ccCol *= mix(1.0, mix(mix(0.78, 0.82, uDayMode), 1.06, smoothstep(0.0, 8.5, ccH)), ccSide);
+ccCol *= mix(1.0, mix(0.6, 1.0, smoothstep(0.0, 0.9, ccH)), ccSide);
+ccCol *= mix(1.0, mix(0.8, 1.04, smoothstep(0.0, 7.0, ccH)), ccSide);
 diffuseColor.rgb = ccCol;
 
-// Crisp dusk interior office lights (individual & clustered bays with dark mullions between panes)
+// Delicate classic interior office lights (a minority lit, dim, soft warm white)
 float ccR1 = ccHash(vec3(ccId, ccFaceId) + vec3(vCcSeed * 0.731, 0.0));
 float ccR2 = ccHash(vec3(ccId.yx, ccFaceId + 7.0) + vec3(vCcSeed.yx * 1.37, 3.0));
 float ccFloorBusy = ccHash(vec3(ccId.y, ccFaceId + 3.0, vCcSeed.x * 0.517));
-float ccBayCluster = ccHash(vec3(floor(ccId.x * 0.5), ccId.y, ccFaceId + vCcSeed.x * 0.23));
-float ccLitProb = 0.16 + 0.30 * ccFloorBusy * step(0.30, ccBayCluster);
-float ccLit = step(ccR1, ccLitProb) * (0.52 + 0.48 * ccR2);
-float ccFarLit = (0.16 + 0.22 * ccFloorBusy) * smoothstep(1.2, 4.5, vCcScale.y);
-ccLit = mix(ccLit, ccFarLit, ccFar);
+float ccLit = step(ccR1, 0.07 + 0.10 * ccFloorBusy) * (0.45 + 0.35 * ccR2);
+ccLit = mix(ccLit, 0.12 * 0.62, ccFar);
 
-vec3 ccWarmLight = vec3(1.0, 0.88, 0.64);
-vec3 ccCoolLight = vec3(0.84, 0.94, 1.0);
-vec3 ccBayLight = mix(ccWarmLight, ccCoolLight, step(0.76, ccR2) * 0.75);
-float ccCrownGlow = isTrim * step(0.88, ccHeightGrad) * step(6.5, vCcScale.y) * 0.45;
-vec3 ccEmit = (
-  ccBayLight * ccGlassMask * ccLit * 1.38 +
-  ccWarmLight * isLobby * ccSide * 0.26 +
-  mix(ccWarmLight, ccBase + vec3(0.25), 0.55) * ccCrownGlow
-) * uWindowGlow * vCcLit;`
+vec3 ccLight = vec3(1.0, 0.9, 0.74);
+vec3 ccEmit = (ccLight * ccGlassMask * ccLit + ccLight * isLobby * ccSide * 0.1) * uWindowGlow * vCcLit;`
 
 export function createBuildingMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.62, metalness: 0.14 })
+  const material = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.7, metalness: 0.1 })
   const uniforms = {
     uWindowGlow: { value: 0.65 },
     uDayMode: { value: 0.0 },
@@ -209,14 +188,12 @@ float ccBand(float x, float a, float b, float w) {
       .replace(
         "#include <metalnessmap_fragment>",
         `#include <metalnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, mix(0.14, 0.11, uDayMode), ccGlass);
-metalnessFactor = mix(metalnessFactor, mix(0.50, 0.38, uDayMode), ccGlass);
-roughnessFactor = mix(roughnessFactor, 0.36, isTrim);
-metalnessFactor = mix(metalnessFactor, 0.32, isTrim);`
+roughnessFactor = mix(roughnessFactor, 0.3, ccGlass);
+metalnessFactor = mix(metalnessFactor, 0.25, ccGlass);`
       )
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\ntotalEmissiveRadiance += ccEmit;`)
   }
 
-  material.customProgramCacheKey = () => "codecity-building-arch-v5"
+  material.customProgramCacheKey = () => "codecity-building-arch-v6"
   return material
 }

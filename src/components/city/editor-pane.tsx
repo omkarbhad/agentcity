@@ -1,18 +1,15 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
-import { languages } from "@codemirror/language-data"
-import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemirror/language"
-import { tags as t } from "@lezer/highlight"
+import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { ContextMenu, DropdownMenu } from "radix-ui"
-import { PlusIcon, TriangleAlertIcon, XIcon, Building2Icon, CopyIcon, Trash2Icon, PencilIcon, GithubIcon, LockIcon, CheckIcon, MoreIcon, PinIcon, FolderPlusIcon } from "@/components/ui/icons"
+import { PlusIcon, TriangleAlertIcon, Building2Icon, CopyIcon, Trash2Icon, PencilIcon, GithubIcon, LockIcon, CheckIcon, MoreIcon, PinIcon, FolderPlusIcon } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { Button } from "@/components/base/buttons/button"
-import { CloseButton } from "@/components/base/buttons/close-button"
 import { Input } from "@/components/base/input/input"
 import { AppIcon } from "@/components/ui/app-icon"
+import { Loader } from "@/components/ui/loader"
 import { useHorizontalWheel } from "@/lib/use-horizontal-wheel"
 import { ChromeTabs, type ChromeTabItem } from "./chrome-tabs"
 import { PathBar } from "./path-bar"
@@ -23,86 +20,45 @@ import {
 import { LogoMark } from "@/components/logo"
 import { fileCapabilities } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
-import { ArchiveViewer } from "./archive-viewer"
-import { DiffViewer } from "./diff-viewer"
-import { DocViewer } from "./doc-viewer"
-import { EpubViewer } from "./epub-viewer"
-import { FontViewer } from "./font-viewer"
-import { HarViewer } from "./har-viewer"
-import { HexViewer } from "./hex-viewer"
-import { LogViewer } from "./log-viewer"
-import { Model3DViewer } from "./model-3d-viewer"
-import { TensorViewer } from "./tensor-viewer"
 import { FileIcon } from "./file-icons"
-import { JsonViewer } from "./json-viewer"
-import { JsonlViewer } from "./jsonl-viewer"
-import { MarkdownPreview } from "./markdown-preview"
-import { MediaViewer } from "./media-viewer"
-import { MermaidDiagram } from "./mermaid-diagram"
-import { NotebookViewer } from "./notebook-viewer"
-import { PdfViewer } from "./pdf-viewer"
 import { SpeakButton } from "./speak-button"
-import { SqliteViewer } from "./sqlite-viewer"
-import { TableViewer } from "./table-viewer"
 import { ViewerBarProvider } from "./viewer-bar"
-import { WebpageViewer } from "./webpage-viewer"
-import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "./editor-utils"
+import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
 
-const baseName = (path: string) => path.split("/").pop() ?? path
-const errorText = (e: unknown) => cleanErrorMessage(e instanceof Error ? e.message : String(e))
+export { editorSyntax } from "./editor-syntax"
 
-// ── Editor theme on the app's tokens (works in light and dark) ──────────────
-
-const editorTheme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
-  ".cm-scroller": { fontFamily: "var(--font-mono-stack)", lineHeight: "1.65" },
-  ".cm-content": { caretColor: "var(--lime)", padding: "10px 0" },
-  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lime)", borderLeftWidth: "2px" },
-  ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--dim)", border: "none", paddingLeft: "6px" },
-  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--cream-dark)" },
-  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--cream) 4%, transparent)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
-    backgroundColor: "color-mix(in srgb, var(--lime) 24%, transparent) !important",
-  },
-  ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--sev-med) 30%, transparent)" },
-  ".cm-foldPlaceholder": { backgroundColor: "var(--bg-raised)", border: "none", color: "var(--muted)" },
-  ".cm-panels": { backgroundColor: "var(--bg-card)", color: "var(--cream)", borderColor: "var(--border-pixel)" },
-  ".cm-panels input, .cm-panels button": { fontFamily: "var(--font-display)" },
-  ".cm-tooltip": { backgroundColor: "var(--bg-card)", border: "1px solid var(--border-pixel)", borderRadius: "10px" },
-})
-
-export const editorSyntax = syntaxHighlighting(
-  HighlightStyle.define([
-    { tag: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword], color: "var(--syn-keyword)" },
-    { tag: [t.string, t.special(t.string), t.regexp], color: "var(--syn-string)" },
-    { tag: [t.number, t.bool, t.null, t.atom], color: "var(--syn-number)" },
-    { tag: [t.comment, t.lineComment, t.blockComment], color: "var(--syn-comment)", fontStyle: "italic" },
-    { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: "var(--syn-function)" },
-    { tag: [t.typeName, t.className, t.namespace], color: "var(--syn-type)" },
-    { tag: [t.propertyName, t.attributeName], color: "var(--syn-property)" },
-    { tag: [t.tagName, t.heading], color: "var(--syn-tag)", fontWeight: "600" },
-    { tag: [t.link, t.url], color: "var(--syn-string)", textDecoration: "underline" },
-    { tag: [t.punctuation, t.operator], color: "var(--muted)" },
-  ])
+const ViewerLoading = () => (
+  <div className="flex h-full items-center justify-center bg-(--bg)">
+    <Loader size="sm" text="Loading viewer…" />
+  </div>
 )
 
-const syntax = editorSyntax
+const CodeEditorView = dynamic(() => import("./code-editor-view").then((m) => ({ default: m.CodeEditorView })), { ssr: false, loading: ViewerLoading })
+const ArchiveViewer = dynamic(() => import("./archive-viewer").then((m) => ({ default: m.ArchiveViewer })), { ssr: false, loading: ViewerLoading })
+const DiffViewer = dynamic(() => import("./diff-viewer").then((m) => ({ default: m.DiffViewer })), { ssr: false, loading: ViewerLoading })
+const DocViewer = dynamic(() => import("./doc-viewer").then((m) => ({ default: m.DocViewer })), { ssr: false, loading: ViewerLoading })
+const EpubViewer = dynamic(() => import("./epub-viewer").then((m) => ({ default: m.EpubViewer })), { ssr: false, loading: ViewerLoading })
+const FontViewer = dynamic(() => import("./font-viewer").then((m) => ({ default: m.FontViewer })), { ssr: false, loading: ViewerLoading })
+const HarViewer = dynamic(() => import("./har-viewer").then((m) => ({ default: m.HarViewer })), { ssr: false, loading: ViewerLoading })
+const HexViewer = dynamic(() => import("./hex-viewer").then((m) => ({ default: m.HexViewer })), { ssr: false, loading: ViewerLoading })
+const LogViewer = dynamic(() => import("./log-viewer").then((m) => ({ default: m.LogViewer })), { ssr: false, loading: ViewerLoading })
+const Model3DViewer = dynamic(() => import("./model-3d-viewer").then((m) => ({ default: m.Model3DViewer })), { ssr: false, loading: ViewerLoading })
+const TensorViewer = dynamic(() => import("./tensor-viewer").then((m) => ({ default: m.TensorViewer })), { ssr: false, loading: ViewerLoading })
+const JsonViewer = dynamic(() => import("./json-viewer").then((m) => ({ default: m.JsonViewer })), { ssr: false, loading: ViewerLoading })
+const JsonlViewer = dynamic(() => import("./jsonl-viewer").then((m) => ({ default: m.JsonlViewer })), { ssr: false, loading: ViewerLoading })
+const MarkdownPreview = dynamic(() => import("./markdown-preview").then((m) => ({ default: m.MarkdownPreview })), { ssr: false, loading: ViewerLoading })
+const MediaViewer = dynamic(() => import("./media-viewer").then((m) => ({ default: m.MediaViewer })), { ssr: false, loading: ViewerLoading })
+const MermaidDiagram = dynamic(() => import("./mermaid-diagram").then((m) => ({ default: m.MermaidDiagram })), { ssr: false, loading: ViewerLoading })
+const NotebookViewer = dynamic(() => import("./notebook-viewer").then((m) => ({ default: m.NotebookViewer })), { ssr: false, loading: ViewerLoading })
+const PdfViewer = dynamic(() => import("./pdf-viewer").then((m) => ({ default: m.PdfViewer })), { ssr: false, loading: ViewerLoading })
+const SqliteViewer = dynamic(() => import("./sqlite-viewer").then((m) => ({ default: m.SqliteViewer })), { ssr: false, loading: ViewerLoading })
+const TableViewer = dynamic(() => import("./table-viewer").then((m) => ({ default: m.TableViewer })), { ssr: false, loading: ViewerLoading })
+const WebpageViewer = dynamic(() => import("./webpage-viewer").then((m) => ({ default: m.WebpageViewer })), { ssr: false, loading: ViewerLoading })
 
-function useLanguage(path: string): Extension[] {
-  const [ext, setExt] = useState<Extension[]>([])
-  useEffect(() => {
-    let live = true
-    setExt([])
-    const desc = LanguageDescription.matchFilename(languages, languageFilenameFor(path))
-    desc?.load().then((support) => live && setExt([support]))
-    return () => {
-      live = false
-    }
-  }, [path])
-  return ext
-}
+const baseName = (path: string) => path.split("/").pop() ?? path
+const errorText = (e: unknown) => cleanErrorMessage(e instanceof Error ? e.message : String(e))
 
 // ── Bridge: anything that "opens source" opens a tab ─────────────────────────
 
@@ -217,7 +173,6 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const clearReveal = useEditorStore((s) => s.clearReveal)
   const { editable, reason } = useFileCapabilities()
-  const language = useLanguage(tab.path)
   const lang = getLang(tab.path)
   const kind = getFileKind(tab.path)
   const isMedia = isMediaKind(kind)
@@ -229,14 +184,10 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const [copiedPath, setCopiedPath] = useState(false)
   const savingRef = useRef(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  // The live CodeMirror view; null while the Markdown preview shows instead.
-  const [view, setView] = useState<EditorView | null>(null)
   const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
   useHorizontalWheel(viewerBarTarget)
   const openTab = useEditorStore((s) => s.open)
   const dirty = isDirty(tab)
-
-  const extensions = useMemo(() => [editorTheme, syntax, EditorView.lineWrapping, ...language], [language])
 
   const doSave = useCallback(async () => {
     // One write at a time, so an older save can't land after a newer one.
@@ -268,27 +219,28 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
 
   // "View source" on a function or search match (`#L<1-based line>`): jump once loaded.
   // A Markdown tab in preview switches to the source first; the jump waits for the editor.
-  useEffect(() => {
-    if (tab.loading || !tab.revealFunction) return
+  const revealLine = useMemo(() => {
+    if (tab.loading || !tab.revealFunction) return null
     const lineMatch = /^#L(\d+)$/.exec(tab.revealFunction)
-    const line = lineMatch
+    return lineMatch
       ? Math.max(0, Number.parseInt(lineMatch[1], 10) - 1)
       : findFunctionLine(tab.content, tab.revealFunction, lang)
-    if (line === null) {
+  }, [tab.loading, tab.revealFunction, tab.content, lang])
+
+  useEffect(() => {
+    if (tab.loading || !tab.revealFunction) return
+    if (revealLine === null) {
       clearReveal(tab.path)
       return
     }
     if (preview && hasPreview) {
       setPreview(false)
-      return
     }
-    if (!view) return
-    if (line < view.state.doc.lines) {
-      const pos = view.state.doc.line(line + 1).from
-      view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) })
-    }
+  }, [tab.loading, tab.revealFunction, tab.path, revealLine, clearReveal, preview, hasPreview])
+
+  const handleRevealHandled = useCallback(() => {
     clearReveal(tab.path)
-  }, [tab.loading, tab.revealFunction, tab.content, tab.path, lang, clearReveal, preview, hasPreview, view])
+  }, [clearReveal, tab.path])
 
   const githubUrl = getGitHubFileUrl(repoUrl, tab.path, null)
   const menuItem =
@@ -380,7 +332,6 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
               const first = [...keys][0]
               if (first === "preview") {
                 setPreview(true)
-                setView(null)
               } else if (first === "source") {
                 setPreview(false)
               }
@@ -527,16 +478,12 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
         ) : preview && (kind === "webpage" || kind === "svg") ? (
           <WebpageViewer source={tab.content} isSvg={kind === "svg"} />
         ) : (
-          <CodeMirror
-            onCreateEditor={setView}
+          <CodeEditorView
+            path={tab.path}
             value={tab.content}
-            height="100%"
-            className="h-full"
-            theme="none"
             editable={editable}
-            readOnly={!editable}
-            extensions={extensions}
-            basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+            revealLine={preview ? null : revealLine}
+            onRevealHandled={handleRevealHandled}
             onChange={(value) => edit(tab.path, value)}
           />
         ))}
