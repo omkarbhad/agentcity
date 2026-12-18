@@ -19,6 +19,7 @@ import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { FileIcon } from "./file-icons"
+import { getExpandCollapseState, getHiddenItemsSummary } from "./file-tree-helpers"
 import { FileContextMenu, FileRowActionsMenu, useFileCapabilities } from "./editor-pane"
 import { useEditorStore, type FileGroup } from "./use-editor-store"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
@@ -26,6 +27,7 @@ import { useSettings } from "@/lib/settings"
 import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden as isStorePathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
+import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
 
 interface FileTreeProps {
   snapshot: CitySnapshot
@@ -257,6 +259,8 @@ const TreeNodeItem = memo(function TreeNodeItem({
   openCodeViewer,
   togglePathVisibility,
   onMultiSelectClick,
+  onMove,
+  getDragPaths,
 }: {
   node: TreeNode
   depth: number
@@ -277,9 +281,12 @@ const TreeNodeItem = memo(function TreeNodeItem({
   openCodeViewer: (path: string) => void
   togglePathVisibility: (path: string) => void
   onMultiSelectClick: (path: string, shiftKey: boolean) => void
+  onMove?: (paths: string[], destDir: string) => void
+  getDragPaths: (path: string) => string[]
 }) {
   // Indent: 8px base + 14px per depth level.
   const indent = depth * 14 + 8
+  const drag = useDragMove(onMove)
 
   const checkbox = showCheckbox && (
     <button
@@ -322,6 +329,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         title={node.path}
         data-file-path={node.path}
         data-selected-file={isRowActive ? "true" : undefined}
+        {...drag.source(() => getDragPaths(node.path))}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true })
           if (e.metaKey || e.ctrlKey || e.shiftKey || multiSelectMode) {
@@ -384,7 +392,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
               : isMatch
                 ? "text-primary"
                 : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-        }`}
+        } ${drag.over === node.path ? DROP_HIGHLIGHT : ""}`}
         style={{ paddingLeft: indent }}
         role="treeitem"
         tabIndex={0}
@@ -392,6 +400,8 @@ const TreeNodeItem = memo(function TreeNodeItem({
         aria-selected={isMultiChecked}
         title={node.path}
         data-folder-path={node.path}
+        {...drag.source(() => getDragPaths(node.path))}
+        {...drag.target(node.path)}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true })
           if (e.metaKey || e.ctrlKey || e.shiftKey) {
@@ -440,12 +450,15 @@ const TreeNodeItem = memo(function TreeNodeItem({
 
 export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, repoUrl, filterQuery, onFirstMatchChange }: FileTreeProps) {
   const [rootExpanded, setRootExpanded] = useState(true)
+  const [hiddenMenuOpen, setHiddenMenuOpen] = useState(false)
   const selectedFile = useCityStore((s) => s.selectedFile)
   const searchQuery = useCityStore((s) => s.searchQuery)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
   const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const showAllPaths = useCityStore((s) => s.showAllPaths)
   const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
+  const showAllExtensions = useCityStore((s) => s.showAllExtensions)
+  const toggleExtension = useCityStore((s) => s.toggleExtension)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const openTab = useEditorStore((s) => s.open)
@@ -721,6 +734,31 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [repoUrl, emptyFolderPaths]
   )
 
+  // Drag and drop: move files/folders into a folder ("" is the project root).
+  const [moveError, setMoveError] = useState<string | null>(null)
+  const moveInto = useCallback(async (paths: string[], destDir: string) => {
+    const { rename, filesChanged } = useEditorStore.getState()
+    // A child of a folder that is also moving goes along with it.
+    const tops = paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(`${q}/`)))
+    setMoveError(null)
+    try {
+      for (const from of tops) {
+        const name = from.slice(from.lastIndexOf("/") + 1)
+        const to = destDir ? `${destDir}/${name}` : name
+        if (to !== from) await rename(from, to)
+      }
+    } catch (e) {
+      setMoveError(e instanceof Error ? e.message.replace(/ \(-?\d+\)$/, "") : "Could not move")
+    } finally {
+      filesChanged?.()
+    }
+  }, [])
+  const getDragPaths = useCallback(
+    (path: string) => (multiSelected.has(path) && multiSelected.size > 1 ? [...multiSelected] : [path]),
+    [multiSelected],
+  )
+  const rootDrag = useDragMove(repoUrl ? moveInto : undefined)
+
   const handleMultiSelectClick = useCallback(
     (path: string, shiftKey: boolean) => {
       setMultiSelected((prev) => {
@@ -947,8 +985,47 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const topSpacerPx = visibleStart * ROW_HEIGHT_PX
   const bottomSpacerPx = Math.max(0, (flatTreeRows.length - visibleEnd) * ROW_HEIGHT_PX)
 
+  const hiddenSummary = useMemo(
+    () => getHiddenItemsSummary(hiddenPaths, hiddenExtensions),
+    [hiddenPaths, hiddenExtensions]
+  )
+  const expandCollapseState = useMemo(
+    () => getExpandCollapseState(allFolderPaths, expandedFolders, rootExpanded),
+    [allFolderPaths, expandedFolders, rootExpanded]
+  )
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {!isFiltering && allFolderPaths.length > 0 && (
+        <div className="flex shrink-0 items-center justify-end gap-1 border-b border-(--border-pixel)/60 px-2.5 py-1">
+          <Button
+            variant="quiet"
+            size="xs"
+            disabled={!expandCollapseState.canExpandAll}
+            title={expandCollapseState.disabledReason ?? "Expand all folders"}
+            onClick={() => {
+              setRootExpanded(true)
+              setExpandedFolders(new Set(allFolderPaths))
+            }}
+            className="h-6 px-2 text-[11px] text-(--muted) hover:text-(--cream)"
+          >
+            Expand all
+          </Button>
+          <Button
+            variant="quiet"
+            size="xs"
+            disabled={!expandCollapseState.canCollapseAll}
+            title="Collapse all folders"
+            onClick={() => {
+              setRootExpanded(false)
+              setExpandedFolders(new Set())
+            }}
+            className="h-6 px-2 text-[11px] text-(--muted) hover:text-(--cream)"
+          >
+            Collapse all
+          </Button>
+        </div>
+      )}
       {isFiltering && tree.children.length > 0 && (
         <div className="shrink-0 px-3.5 pb-1.5 text-[12px] text-(--muted)">
           <span className="tabular-nums text-(--cream-dark)">{tree.fileCount}</span> {tree.fileCount === 1 ? "match" : "matches"}
@@ -960,8 +1037,19 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         aria-label="Project files"
         aria-multiselectable="true"
         onKeyDown={handleTreeKeyDown}
-        className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain py-1.5"
+        {...rootDrag.target("")}
+        className={`no-scrollbar relative flex-1 overflow-y-auto overscroll-contain py-1.5 ${rootDrag.over === "" ? DROP_HIGHLIGHT : ""}`}
       >
+        {moveError && (
+          <button
+            type="button"
+            onClick={() => setMoveError(null)}
+            className="mx-3 mb-1.5 block w-[calc(100%-1.5rem)] rounded-md bg-(--sev-high)/10 px-2.5 py-1.5 text-left text-[11.5px] text-(--sev-high)"
+            title="Dismiss"
+          >
+            {moveError}
+          </button>
+        )}
         {isFiltering && tree.children.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
             <AppIcon icon={FileSearchIcon} className="size-5 text-(--dim)" />
@@ -1191,6 +1279,8 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                     openCodeViewer={openCodeViewer}
                     togglePathVisibility={togglePathVisibility}
                     onMultiSelectClick={handleMultiSelectClick}
+                    onMove={repoUrl ? moveInto : undefined}
+                    getDragPaths={getDragPaths}
                   />
                 )
               })}
@@ -1302,12 +1392,66 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           </div>
         </div>
       )}
-      {hiddenPaths.size > 0 && (
-        <div className="flex shrink-0 items-center justify-between border-t border-(--border-pixel) px-3.5 py-2">
-          <span className="text-[12px] text-(--sev-med)">
-            <span className="tabular-nums">{hiddenPaths.size}</span> hidden
-          </span>
-          <Button variant="secondary" size="xs" onClick={showAllPaths}>
+      {hiddenSummary.totalCount > 0 && (
+        <div className="relative flex shrink-0 items-center justify-between gap-2 border-t border-(--border-pixel) bg-(--bg-surface) px-3 py-2">
+          <Button
+            variant="quiet"
+            size="xs"
+            leadingIcon={EyeOffIcon}
+            aria-expanded={hiddenMenuOpen}
+            aria-haspopup="menu"
+            aria-label={`Inspect ${hiddenSummary.totalCount} hidden items`}
+            onClick={() => setHiddenMenuOpen((v) => !v)}
+            className="h-7 gap-1.5 px-2 text-[12px] text-(--cream-dark) hover:text-(--cream)"
+          >
+            <span className="tabular-nums">{hiddenSummary.totalCount}</span> hidden
+          </Button>
+          {hiddenMenuOpen && (
+            <div
+              role="menu"
+              aria-label="Hidden files and extensions"
+              className="absolute bottom-full left-2 z-30 mb-1.5 max-h-64 w-72 overflow-y-auto rounded-lg border border-(--border-pixel) bg-(--bg-surface) p-1.5 shadow-lg"
+            >
+              {hiddenSummary.items.map((item) => (
+                <button
+                  key={`${item.kind}:${item.value}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    if (item.kind === "extension") toggleExtension(item.value)
+                    else togglePathVisibility(item.value)
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[11.5px] text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream) focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <span className="truncate font-mono">{item.label}</span>
+                  <span className="shrink-0 text-[11px] text-(--muted)">Unhide</span>
+                </button>
+              ))}
+              <div className="my-1 border-t border-(--border-pixel)/60" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  showAllPaths()
+                  showAllExtensions()
+                  setHiddenMenuOpen(false)
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[11.5px] font-medium text-(--cream) hover:bg-(--bg-raised) focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <span>Show all</span>
+                <span className="tabular-nums text-(--muted)">{hiddenSummary.totalCount}</span>
+              </button>
+            </div>
+          )}
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={() => {
+              showAllPaths()
+              showAllExtensions()
+              setHiddenMenuOpen(false)
+            }}
+          >
             Show all
           </Button>
         </div>

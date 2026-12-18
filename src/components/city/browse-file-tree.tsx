@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/icons"
 import type { BrowseEntry } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
+import { DROP_HIGHLIGHT, parentPath, useDragMove } from "./drag-move"
 
 export interface BrowseFileTreeProps {
   rootPath: string
@@ -45,6 +46,8 @@ export interface BrowseFileTreeProps {
   onCreateCity: (dirPath: string) => void
   onRequestRename?: (path: string) => void
   onRequestTrash: (paths: string[]) => void
+  /** Drag and drop: move items into a folder. */
+  onMovePaths?: (paths: string[], destDir: string) => void
 }
 
 /**
@@ -70,7 +73,9 @@ export function BrowseFileTree({
   onCreateCity,
   onRequestRename,
   onRequestTrash,
+  onMovePaths,
 }: BrowseFileTreeProps) {
+  const drag = useDragMove(onMovePaths)
   const [multiSelectMode, setMultiSelectMode] = useState(false)
   const [multiSelected, setMultiSelected] = useState<Set<string>>(() => new Set())
   const [copiedMulti, setCopiedMulti] = useState(false)
@@ -277,6 +282,8 @@ export function BrowseFileTree({
                 aria-selected={isChecked || isTarget}
                 data-dir-path={entry.path}
                 tabIndex={0}
+                {...drag.source(() => (isChecked && selectedPaths.length > 1 ? selectedPaths : [entry.path]))}
+                {...drag.target(entry.path)}
                 onClick={(e) => {
                   e.currentTarget.focus({ preventScroll: true })
                   if (e.metaKey || e.ctrlKey || e.shiftKey || multiSelectMode) {
@@ -302,6 +309,7 @@ export function BrowseFileTree({
                     : isTarget
                       ? "bg-(--bg-on) text-(--cream)"
                       : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)",
+                  drag.over === entry.path && DROP_HIGHLIGHT,
                 )}
               >
                 {multiSelectMode ? (
@@ -373,6 +381,8 @@ export function BrowseFileTree({
             role="treeitem"
             aria-selected={isChecked || isActive}
             tabIndex={0}
+            {...drag.source(() => (isChecked && selectedPaths.length > 1 ? selectedPaths : [entry.path]))}
+            {...drag.target(parentPath(entry.path))}
             onClick={(e) => {
               e.currentTarget.focus({ preventScroll: true })
               if (e.metaKey || e.ctrlKey || e.shiftKey || multiSelectMode) {
@@ -471,6 +481,7 @@ export function BrowseFileTree({
                 aria-expanded={expandedDirs.has(rootPath)}
                 data-dir-path={rootPath}
                 tabIndex={0}
+                {...drag.target(rootPath)}
                 onClick={(e) => {
                   e.currentTarget.focus({ preventScroll: true })
                   onToggleFolder(rootPath)
@@ -488,6 +499,7 @@ export function BrowseFileTree({
                   activeFolder === rootPath && !activeTabPath
                     ? "bg-(--bg-on) text-(--cream)"
                     : "text-(--cream) hover:bg-(--bg-raised)",
+                  drag.over === rootPath && DROP_HIGHLIGHT,
                 )}
               >
                 <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">

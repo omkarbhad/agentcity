@@ -47,10 +47,10 @@ interface ResolvedWaypointAnchor {
   alpha: number
 }
 
-const MAX_PROJECTED_BADGES = 32
-const BADGE_HALF_W = 24
-const BADGE_HALF_H = 12
-const TOOLBAR_CLEARANCE_PX = 56
+const MAX_PROJECTED_BADGES = 8
+const BADGE_HALF_W = 48
+const BADGE_HALF_H = 22
+const TOOLBAR_CLEARANCE_PX = 64
 
 function AgentTrailsInner({
   snapshot,

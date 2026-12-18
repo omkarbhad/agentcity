@@ -1,12 +1,13 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { open } from "@tauri-apps/plugin-shell"
 import { Button } from "@/components/base/buttons/button"
 import { ArrowUpRightIcon, CopyIcon, GithubIcon, LogOutIcon, RefreshCwIcon } from "@/components/ui/icons"
 import type { Project } from "@/lib/projects"
 import {
+  getGithubProfile,
   githubImportCliSession,
   githubLoginPoll,
   githubLoginStart,
@@ -155,6 +156,12 @@ export function GitHubAccount({
   onRefresh: () => void
 }) {
   const queryClient = useQueryClient()
+  const { data: profile } = useQuery({
+    queryKey: ["github-profile", user?.login],
+    enabled: Boolean(user),
+    staleTime: 10 * 60 * 1000,
+    queryFn: () => getGithubProfile(),
+  })
 
   async function reloadAccount() {
     await Promise.all(["me", "github-user", "github-repos"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
@@ -163,6 +170,7 @@ export function GitHubAccount({
   async function signOut() {
     await logoutGithub()
     queryClient.removeQueries({ queryKey: ["github-repos"] })
+    queryClient.removeQueries({ queryKey: ["github-profile"] })
     await reloadAccount()
   }
 
@@ -184,7 +192,7 @@ export function GitHubAccount({
               {user.name && <span className="ml-1.5 font-normal text-text-tertiary">{user.login}</span>}
             </h2>
             <p className="truncate text-[12.5px] tabular-nums text-text-secondary">
-              {accountFacts(repos, projects).join(", ")}
+              {accountFacts(repos, projects, profile?.followers).join(", ")}
             </p>
           </div>
           <Button variant="quiet" size="small" leadingIcon={RefreshCwIcon} disabled={refreshing} onClick={onRefresh}>
@@ -194,7 +202,7 @@ export function GitHubAccount({
             variant="quiet"
             size="small"
             leadingIcon={ArrowUpRightIcon}
-            onClick={() => void open(`https://github.com/${user.login}`)}
+            onClick={() => void open(profile?.htmlUrl ?? `https://github.com/${user.login}`)}
           >
             Profile
           </Button>

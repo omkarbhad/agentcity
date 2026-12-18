@@ -4,11 +4,17 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ProjectVisualization } from "@/components/city/project-visualization"
+import {
+  AUTO_REFRESH_STORAGE_KEY,
+  createAutoRefreshController,
+} from "@/components/city/auto-refresh"
 import { TriangleAlertIcon, ChevronLeftIcon, FolderOpenIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { CityLoadingSkeleton } from "@/components/ui/loader"
 import type { CitySnapshot } from "@/lib/types/city"
 import {
   checkProjectStatus,
+  listenAutoRefresh,
+  setAutoRefreshProject,
   getProject,
   getProjectSnapshot,
   pickFolderDialog,
@@ -450,6 +456,48 @@ function ProjectContent() {
     )
   }
 
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false
+    return window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === "1"
+  })
+  // Remote URLs (github, ssh) have no local folder to watch; the toggle and
+  // the controller stay off for them, matching the backend's local check.
+  const isLocalProject = Boolean(
+    repoUrl &&
+      !repoUrl.startsWith("http://") &&
+      !repoUrl.startsWith("https://") &&
+      !repoUrl.startsWith("git@")
+  )
+  const handleReanalyzeRef = useRef<(() => Promise<void>) | null>(null)
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, autoRefresh ? "1" : "0")
+    }
+    if (!id || !isLocalProject || !autoRefresh) return
+    const controller = createAutoRefreshController({
+      projectId: id,
+      setAutoRefresh: setAutoRefreshProject,
+      listen: (_event, cb) => listenAutoRefresh(cb),
+      refresh: async () => {
+        await handleReanalyzeRef.current?.()
+      },
+    })
+    void controller.enable().catch(() => {
+      // Arming failed (e.g. remote-shaped URL the backend rejects): revert
+      // the toggle so UI/persistence never claim Auto is on while disarmed.
+      // The manual refresh path stays untouched.
+      setAutoRefresh(false)
+    })
+    return () => {
+      void controller.dispose()
+    }
+  }, [autoRefresh, id, isLocalProject])
+
+  useEffect(() => {
+    handleReanalyzeRef.current = handleReanalyze
+  })
+
   return (
     <div className="relative">
       <ProjectVisualization
@@ -464,6 +512,9 @@ function ProjectContent() {
             state={refreshState}
             repoStatus={repoStatus}
             disabled={!repoUrl}
+            autoRefresh={autoRefresh}
+            autoRefreshDisabled={!isLocalProject || !repoUrl}
+            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
             onRefresh={handleReanalyze}
             onRelocate={openPathDialog}
           />
@@ -478,12 +529,18 @@ function ProjectRefreshControl({
   state,
   repoStatus,
   disabled,
+  autoRefresh,
+  autoRefreshDisabled,
+  onToggleAutoRefresh,
   onRefresh,
   onRelocate,
 }: {
   state: RefreshState
   repoStatus: ProjectStatusResult | null
   disabled: boolean
+  autoRefresh: boolean
+  autoRefreshDisabled: boolean
+  onToggleAutoRefresh: () => void
   onRefresh: () => void
   onRelocate: () => void
 }) {
@@ -502,6 +559,23 @@ function ProjectRefreshControl({
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
+      <Button
+        variant={autoRefresh && !autoRefreshDisabled ? "secondary" : "quiet"}
+        size="xs"
+        disabled={autoRefreshDisabled}
+        aria-pressed={autoRefresh && !autoRefreshDisabled}
+        onClick={onToggleAutoRefresh}
+        title={
+          autoRefreshDisabled
+            ? "Auto-refresh is only available for local repositories"
+            : autoRefresh
+              ? "Auto-refresh city is on · Click to turn off"
+              : "Auto-refresh city is off · Click to turn on"
+        }
+        className="h-7 px-2 text-[11.5px]"
+      >
+        Auto
+      </Button>
       {isRunning && (
         <div className="hidden h-7 min-w-[160px] max-w-[224px] items-center gap-2 rounded-full bg-(--bg-card) px-3 sm:flex">
           <span className="min-w-0 flex-1">

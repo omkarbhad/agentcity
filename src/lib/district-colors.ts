@@ -114,10 +114,14 @@ function getColorMetrics(hex: string) {
   return m
 }
 
+type ColorMetrics = ReturnType<typeof getColorMetrics>
+
 /** Perceptual color distance mixing redmean RGB, circular hue separation, and lightness contrast. */
 export function colorDistanceSq(aHex: string, bHex: string): number {
-  const a = getColorMetrics(aHex)
-  const b = getColorMetrics(bHex)
+  return metricsDistanceSq(getColorMetrics(aHex), getColorMetrics(bHex))
+}
+
+function metricsDistanceSq(a: ColorMetrics, b: ColorMetrics): number {
   const rmean = (a.r + b.r) * 0.5
   const dr = a.r - b.r
   const dg = a.g - b.g
@@ -136,11 +140,28 @@ export function getInternalFolderKey(file: { path: string; district: string; sub
   return parts.slice(0, -1).join("/")
 }
 
-/** Assign maximally contrasting colors from the 48-color palette to internal folders per island. */
-export function buildIslandFolderColorMap(snapshot: {
+/** Palette candidates by index, with lowercase key and metrics, grown on demand. */
+const paletteCandidates: { color: string; low: string; metrics: ColorMetrics }[] = []
+
+function ensurePaletteCandidates(count: number) {
+  for (let i = paletteCandidates.length; i < count; i++) {
+    const color = getFolderPaletteColor(i)
+    paletteCandidates.push({ color, low: color.toLowerCase(), metrics: getColorMetrics(color) })
+  }
+}
+
+type FolderColorSnapshot = {
   districts: { name: string; color: string }[]
   files: { path: string; district: string; subFolder?: string; position?: { x: number; z: number } }[]
-}): Map<string, string> {
+}
+
+// Depends only on district names/order and file paths/positions, never on district colors.
+const folderColorMapCache = new WeakMap<FolderColorSnapshot, Map<string, string>>()
+
+/** Assign maximally contrasting colors from the 48-color palette to internal folders per island. */
+export function buildIslandFolderColorMap(snapshot: FolderColorSnapshot): Map<string, string> {
+  const cached = folderColorMapCache.get(snapshot)
+  if (cached) return cached
   const map = new Map<string, string>()
   const foldersByDistrict = new Map<
     string,
@@ -186,44 +207,47 @@ export function buildIslandFolderColorMap(snapshot: {
       })
 
     const usedOnIsland = new Set<string>()
-    const assignedOnIsland: { cx: number; cz: number; color: string }[] = []
+    const assignedOnIsland: { cx: number; cz: number; metrics: ColorMetrics }[] = []
     const candidateCount = Math.max(DISTRICT_COLORS.length + 48, sortedFolders.length * 2 + 24)
+    ensurePaletteCandidates(candidateCount)
+    const nearestNeighbors: { metrics: ColorMetrics; distSq: number }[] = []
 
     sortedFolders.forEach((folder, k) => {
       let chosen: string
       if (k === 0) {
         chosen = getFolderPaletteColor(dIdx)
       } else {
-        // Find up to 6 nearest already-colored spatial neighbor folders on the same island
-        const nearestNeighbors = assignedOnIsland
-          .map((item) => ({
-            color: item.color,
-            distSq: (item.cx - folder.cx) ** 2 + (item.cz - folder.cz) ** 2,
-          }))
-          .sort((a, b) => a.distSq - b.distSq)
-          .slice(0, 6)
+        // Up to 6 nearest already-colored neighbor folders on the same island, ties in assignment order
+        nearestNeighbors.length = 0
+        for (const item of assignedOnIsland) {
+          const distSq = (item.cx - folder.cx) ** 2 + (item.cz - folder.cz) ** 2
+          if (nearestNeighbors.length === 6 && distSq >= nearestNeighbors[5].distSq) continue
+          let pos = Math.min(nearestNeighbors.length, 5)
+          while (pos > 0 && nearestNeighbors[pos - 1].distSq > distSq) pos--
+          if (nearestNeighbors.length === 6) nearestNeighbors.pop()
+          nearestNeighbors.splice(pos, 0, { metrics: item.metrics, distSq })
+        }
 
         let bestCandidate = ""
         let bestScore = -Infinity
 
         for (let ci = 0; ci < candidateCount; ci++) {
-          const cand = getFolderPaletteColor(ci)
-          const candLow = cand.toLowerCase()
-          if (usedOnIsland.has(candLow)) continue
+          const cand = paletteCandidates[ci]
+          if (usedOnIsland.has(cand.low)) continue
 
           let minNeighborDist = Infinity
-          nearestNeighbors.forEach((nb, nIdx) => {
+          for (let nIdx = 0; nIdx < nearestNeighbors.length; nIdx++) {
             const weight = nIdx < 2 ? 1.0 : 1.12
-            const d = colorDistanceSq(cand, nb.color) * weight
+            const d = metricsDistanceSq(cand.metrics, nearestNeighbors[nIdx].metrics) * weight
             if (d < minNeighborDist) minNeighborDist = d
-          })
+          }
           if (!Number.isFinite(minNeighborDist)) minNeighborDist = 10
 
-          const globalUse = globalUsedCounts.get(candLow) ?? 0
+          const globalUse = globalUsedCounts.get(cand.low) ?? 0
           const score = minNeighborDist - 0.35 * globalUse
           if (score > bestScore) {
             bestScore = score
-            bestCandidate = cand
+            bestCandidate = cand.color
           }
         }
 
@@ -233,10 +257,11 @@ export function buildIslandFolderColorMap(snapshot: {
       const low = chosen.toLowerCase()
       usedOnIsland.add(low)
       globalUsedCounts.set(low, (globalUsedCounts.get(low) ?? 0) + 1)
-      assignedOnIsland.push({ cx: folder.cx, cz: folder.cz, color: chosen })
+      assignedOnIsland.push({ cx: folder.cx, cz: folder.cz, metrics: getColorMetrics(chosen) })
       map.set(`${district.name}::${folder.folderKey}`, chosen)
     })
   })
 
+  folderColorMapCache.set(snapshot, map)
   return map
 }

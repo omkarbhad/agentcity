@@ -323,8 +323,8 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     }
   })
 
-  // Generous limits — user should never hit invisible walls
-  const maxDist = Math.max(500, currentBounds.spread * 3)
+  // Keep zoom-out framed comfortably around the city/archipelago without drifting into empty void
+  const maxDist = Math.max(45, currentBounds.spread * 1.65)
 
   return (
     <OrbitControls

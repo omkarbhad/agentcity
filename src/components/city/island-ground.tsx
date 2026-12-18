@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from "react"
 import * as THREE from "three"
 import { useFrame, useThree } from "@react-three/fiber"
+import { LIGHTHOUSE_BEAM_LENGTH, LIGHTHOUSE_BEAM_OFFSET_Z, LIGHTHOUSE_BEAM_ROTATION } from "./lighthouse-beam"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
@@ -331,7 +332,7 @@ function OceanWater({
 
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center[0], waterY, center[1]]} material={material} renderOrder={-1}>
-      <planeGeometry args={[fadeEnd * 2.4, fadeEnd * 2.4]} />
+      <circleGeometry args={[fadeEnd * 1.8, 64]} />
     </mesh>
   )
 }
@@ -699,11 +700,14 @@ function WaterfrontLights({ islands, y }: { islands: IslandPolygon[]; y: number 
   )
 }
 
-/** Instanced low-poly coastal boulders clustered organically near headlands and rocky coves. */
+/** Instanced multi-tone coastal boulders + shoreline cobbles clustered near headlands and rocky coves. */
 function CoastalRocks({ islands, color }: { islands: IslandPolygon[]; color: string }) {
   const meshRef = useRef<THREE.InstancedMesh>(null)
-  const transforms = useMemo(() => {
-    const list: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number }[] = []
+  const cobbleRef = useRef<THREE.InstancedMesh>(null)
+
+  const { boulders, cobbles } = useMemo(() => {
+    const boulders: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; shade: number }[] = []
+    const cobbles: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; shade: number }[] = []
     for (const isl of islands) {
       const poly = isl.organicBeachContour
       const phase = seeded(isl.id * 43 + 7) * Math.PI * 2
@@ -715,56 +719,276 @@ function CoastalRocks({ islands, color }: { islands: IslandPolygon[]; color: str
         // Cluster boulders around 2–3 natural headland zones instead of evenly spacing around the shore
         const cluster = Math.sin(angle * 2 + phase) + 0.5 * Math.cos(angle * 3 - phase)
         if (cluster > 0.15 && seeded(s + 3) > 0.28) {
-          const rockCount = seeded(s + 7) > 0.62 ? 2 : 1
+          const rockCount = seeded(s + 7) > 0.55 ? 2 : 1
           for (let k = 0; k < rockCount; k++) {
             const sk = s + k * 53
-            const scale = (0.35 + seeded(sk + 11) * 0.95) * (k === 1 ? 0.65 : 1.0)
-            list.push({
-              x: p.x + (seeded(sk + 19) - 0.5) * 1.15,
+            const scale = (0.38 + seeded(sk + 11) * 0.98) * (k === 1 ? 0.65 : 1.0)
+            const rx = p.x + (seeded(sk + 19) - 0.5) * 1.15
+            const rz = p.z + (seeded(sk + 29) - 0.5) * 1.15
+            boulders.push({
+              x: rx,
               y: -0.78 + seeded(sk + 23) * 0.34,
-              z: p.z + (seeded(sk + 29) - 0.5) * 1.15,
+              z: rz,
               sx: scale * (0.8 + seeded(sk + 31) * 0.8),
               sy: scale * (0.45 + seeded(sk + 37) * 0.55),
               sz: scale * (0.8 + seeded(sk + 41) * 0.8),
               ry: seeded(sk + 43) * Math.PI * 2,
+              shade: 0.78 + seeded(sk + 47) * 0.42,
             })
+            // Tuck 2 smaller shoreline cobbles beside each headland boulder
+            for (let c = 0; c < 2; c++) {
+              const sc = sk + c * 97 + 13
+              const cs = 0.14 + seeded(sc + 3) * 0.22
+              cobbles.push({
+                x: rx + (seeded(sc + 5) - 0.5) * 1.35,
+                y: -0.88 + seeded(sc + 7) * 0.18,
+                z: rz + (seeded(sc + 11) - 0.5) * 1.35,
+                sx: cs * (0.9 + seeded(sc + 13) * 0.6),
+                sy: cs * 0.55,
+                sz: cs * (0.9 + seeded(sc + 17) * 0.6),
+                ry: seeded(sc + 19) * Math.PI * 2,
+                shade: 0.72 + seeded(sc + 23) * 0.45,
+              })
+            }
           }
         }
         i += 2 + Math.floor(seeded(s + 59) * 4)
       }
     }
-    return list
+    return { boulders, cobbles }
   }, [islands])
 
   useEffect(() => {
-    const mesh = meshRef.current
-    if (!mesh) return
     const dummy = new THREE.Object3D()
-    transforms.forEach((t, i) => {
-      dummy.position.set(t.x, t.y, t.z)
-      dummy.scale.set(t.sx, t.sy, t.sz)
-      dummy.rotation.set(0.18, t.ry, 0.12)
-      dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
-    })
-    mesh.instanceMatrix.needsUpdate = true
-  }, [transforms])
+    const baseCol = new THREE.Color(color)
+    const tmpCol = new THREE.Color()
 
-  if (transforms.length === 0) return null
+    const mesh = meshRef.current
+    if (mesh && boulders.length > 0) {
+      boulders.forEach((t, i) => {
+        dummy.position.set(t.x, t.y, t.z)
+        dummy.scale.set(t.sx, t.sy, t.sz)
+        dummy.rotation.set(0.18, t.ry, 0.12)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+        tmpCol.copy(baseCol).multiplyScalar(t.shade)
+        mesh.setColorAt(i, tmpCol)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    }
+
+    const cob = cobbleRef.current
+    if (cob && cobbles.length > 0) {
+      cobbles.forEach((t, i) => {
+        dummy.position.set(t.x, t.y, t.z)
+        dummy.scale.set(t.sx, t.sy, t.sz)
+        dummy.rotation.set(0.1, t.ry, 0.08)
+        dummy.updateMatrix()
+        cob.setMatrixAt(i, dummy.matrix)
+        tmpCol.copy(baseCol).multiplyScalar(t.shade)
+        cob.setColorAt(i, tmpCol)
+      })
+      cob.instanceMatrix.needsUpdate = true
+      if (cob.instanceColor) cob.instanceColor.needsUpdate = true
+    }
+  }, [boulders, cobbles, color])
+
+  if (boulders.length === 0) return null
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, transforms.length]} receiveShadow castShadow>
-      <dodecahedronGeometry args={[1, 0]} />
-      <meshStandardMaterial color={color} roughness={0.88} metalness={0.05} flatShading />
-    </instancedMesh>
+    <group>
+      <instancedMesh ref={meshRef} args={[undefined, undefined, boulders.length]} receiveShadow castShadow>
+        <dodecahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial roughness={0.88} metalness={0.05} flatShading />
+      </instancedMesh>
+      {cobbles.length > 0 && (
+        <instancedMesh ref={cobbleRef} args={[undefined, undefined, cobbles.length]} receiveShadow>
+          <dodecahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial roughness={0.92} metalness={0.03} flatShading />
+        </instancedMesh>
+      )}
+    </group>
+  )
+}
+
+/** Rustic timber cove jetties, weathered driftwood logs, and coastal headland shrubs for Coastal mode. */
+function CoastalCoveDetails({
+  islands,
+  waterY,
+  treeColor,
+}: {
+  islands: IslandPolygon[]
+  waterY: number
+  treeColor: string
+}) {
+  const isLight = useResolvedTheme() === "light"
+  const shrubRef = useRef<THREE.InstancedMesh>(null)
+  const driftRef = useRef<THREE.InstancedMesh>(null)
+
+  const { jetties, shrubs, driftwood } = useMemo(() => {
+    const jetties: { x: number; z: number; angle: number; length: number }[] = []
+    const shrubs: { x: number; z: number; r: number; h: number; ry: number; shade: number }[] = []
+    const driftwood: { x: number; z: number; len: number; ry: number }[] = []
+
+    for (const isl of islands) {
+      const beach = isl.organicBeachContour
+      const turf = isl.organicTurfContour
+      const grovePhase = seeded(isl.id * 97 + 5) * Math.PI * 2
+
+      // 1–2 rustic timber cove jetties on calm sandy coves of larger islands
+      if (isl.radius >= 8 && beach.length >= 12) {
+        const jettyCount = isl.radius > 16 ? 2 : 1
+        for (let j = 0; j < jettyCount; j++) {
+          const idx = Math.floor(((j + 0.35) / jettyCount) * beach.length) % beach.length
+          const pt = beach[idx]
+          const dx = pt.x - isl.center.x
+          const dz = pt.z - isl.center.z
+          const len = Math.hypot(dx, dz) || 1
+          const ux = dx / len
+          const uz = dz / len
+          const jettyLen = 2.1 + seeded(isl.id * 41 + j * 19) * 1.1
+          jetties.push({
+            x: pt.x + ux * (jettyLen * 0.42),
+            z: pt.z + uz * (jettyLen * 0.42),
+            angle: Math.atan2(uz, ux),
+            length: jettyLen,
+          })
+        }
+      }
+
+      // Coastal headland shrubs along the outer turf perimeter (never inside building blocks)
+      for (let i = 0; i < turf.length; i += 2) {
+        const s = isl.id * 313 + i * 11
+        if (seeded(s + 3) < 0.48) continue
+        const pt = turf[i]
+        const dx = isl.center.x - pt.x
+        const dz = isl.center.z - pt.z
+        const len = Math.hypot(dx, dz) || 1
+        const angle = Math.atan2(-dz, -dx)
+        const grove = Math.sin(angle * 2 + grovePhase)
+        if (grove < -0.15) continue
+        const inset = 0.2 + seeded(s + 7) * 0.55
+        shrubs.push({
+          x: pt.x + (dx / len) * inset,
+          z: pt.z + (dz / len) * inset,
+          r: 0.22 + seeded(s + 13) * 0.24,
+          h: 0.18 + seeded(s + 17) * 0.2,
+          ry: seeded(s + 19) * Math.PI * 2,
+          shade: 0.8 + seeded(s + 23) * 0.38,
+        })
+      }
+
+      // Weathered driftwood logs resting along open sandy coves
+      for (let i = 0; i < beach.length; i += 5) {
+        const s = isl.id * 419 + i * 13
+        if (seeded(s + 5) < 0.62) continue
+        const pt = beach[i]
+        const next = beach[(i + 1) % beach.length]
+        const dx = isl.center.x - pt.x
+        const dz = isl.center.z - pt.z
+        const len = Math.hypot(dx, dz) || 1
+        driftwood.push({
+          x: pt.x + (dx / len) * 0.35,
+          z: pt.z + (dz / len) * 0.35,
+          len: 0.75 + seeded(s + 9) * 0.75,
+          ry: Math.atan2(next.z - pt.z, next.x - pt.x) + (seeded(s + 11) - 0.5) * 0.35,
+        })
+      }
+    }
+
+    return { jetties, shrubs, driftwood }
+  }, [islands])
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D()
+    const baseCol = new THREE.Color(treeColor)
+    const tmpCol = new THREE.Color()
+
+    const sh = shrubRef.current
+    if (sh && shrubs.length > 0) {
+      shrubs.forEach((s, i) => {
+        dummy.position.set(s.x, -0.06 + s.h * 0.45, s.z)
+        dummy.scale.set(s.r, s.h, s.r * 0.88)
+        dummy.rotation.set(0, s.ry, 0)
+        dummy.updateMatrix()
+        sh.setMatrixAt(i, dummy.matrix)
+        tmpCol.copy(baseCol).multiplyScalar(s.shade)
+        sh.setColorAt(i, tmpCol)
+      })
+      sh.instanceMatrix.needsUpdate = true
+      if (sh.instanceColor) sh.instanceColor.needsUpdate = true
+    }
+
+    const dr = driftRef.current
+    if (dr && driftwood.length > 0) {
+      driftwood.forEach((d, i) => {
+        dummy.position.set(d.x, -0.76, d.z)
+        dummy.scale.set(1, d.len, 1)
+        dummy.rotation.set(0, d.ry, Math.PI / 2)
+        dummy.updateMatrix()
+        dr.setMatrixAt(i, dummy.matrix)
+      })
+      dr.instanceMatrix.needsUpdate = true
+    }
+  }, [shrubs, driftwood, treeColor])
+
+  const woodDeckCol = isLight ? "#9c7450" : "#5e4632"
+  const woodPostCol = isLight ? "#6e4e34" : "#3f2e21"
+  const driftCol = isLight ? "#b59d84" : "#6c5d4e"
+  const postH = Math.abs(waterY) + 0.55
+
+  return (
+    <group>
+      {/* Rustic cedar cove jetties */}
+      {jetties.map((j, i) => (
+        <group key={i} position={[j.x, 0, j.z]} rotation={[0, -j.angle, 0]}>
+          <mesh position={[0, -0.58, 0]} receiveShadow>
+            <boxGeometry args={[j.length, 0.1, 0.72]} />
+            <meshStandardMaterial color={woodDeckCol} roughness={0.88} metalness={0.04} />
+          </mesh>
+          {[-0.38, 0.05, 0.44].map((f, pi) => (
+            <group key={pi} position={[j.length * f, -0.58 - postH * 0.35, 0]}>
+              <mesh position={[0, 0, 0.32]}>
+                <cylinderGeometry args={[0.055, 0.065, postH, 6]} />
+                <meshStandardMaterial color={woodPostCol} roughness={0.92} />
+              </mesh>
+              <mesh position={[0, 0, -0.32]}>
+                <cylinderGeometry args={[0.055, 0.065, postH, 6]} />
+                <meshStandardMaterial color={woodPostCol} roughness={0.92} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      ))}
+
+      {/* Outer shoreline coastal shrubs */}
+      {shrubs.length > 0 && (
+        <instancedMesh ref={shrubRef} args={[undefined, undefined, shrubs.length]} receiveShadow>
+          <dodecahedronGeometry args={[1, 0]} />
+          <meshStandardMaterial roughness={0.9} metalness={0.02} flatShading />
+        </instancedMesh>
+      )}
+
+      {/* Weathered driftwood logs on sandy coves */}
+      {driftwood.length > 0 && (
+        <instancedMesh ref={driftRef} args={[undefined, undefined, driftwood.length]} receiveShadow>
+          <cylinderGeometry args={[0.06, 0.09, 1, 6]} />
+          <meshStandardMaterial color={driftCol} roughness={0.94} metalness={0.02} flatShading />
+        </instancedMesh>
+      )}
+    </group>
   )
 }
 
 /** Instanced stylized low-poly coastal pines grouped into 2-3 asymmetric headland groves per island. */
 function CoastalTrees({ islands, color }: { islands: IslandPolygon[]; color: string }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null)
+  const trunkRef = useRef<THREE.InstancedMesh>(null)
+  const lowerRef = useRef<THREE.InstancedMesh>(null)
+  const upperRef = useRef<THREE.InstancedMesh>(null)
+
   const transforms = useMemo(() => {
-    const list: { x: number; y: number; z: number; sx: number; sy: number; rx: number; ry: number; rz: number }[] = []
+    const list: { x: number; y: number; z: number; sx: number; sy: number; rx: number; ry: number; rz: number; shade: number }[] = []
     for (const isl of islands) {
       const turf = isl.organicTurfContour
       const grovePhase = seeded(isl.id * 97 + 5) * Math.PI * 2
@@ -780,17 +1004,18 @@ function CoastalTrees({ islands, color }: { islands: IslandPolygon[]; color: str
         if (grove <= 0.25 || seeded(s + 5) < 0.42) continue
 
         const inset = 0.45 + seeded(s + 9) * 0.75
-        const h = 0.7 + seeded(s + 13) * 1.6
-        const r = 0.36 + seeded(s + 17) * 0.4
+        const h = 0.8 + seeded(s + 13) * 1.65
+        const r = 0.34 + seeded(s + 17) * 0.36
         list.push({
           x: pt.x + (dx / len) * inset + (seeded(s + 27) - 0.5) * 0.4,
-          y: -0.08 + h * 0.5,
+          y: -0.08,
           z: pt.z + (dz / len) * inset + (seeded(s + 31) - 0.5) * 0.4,
           sx: r,
           sy: h,
-          rx: (seeded(s + 37) - 0.5) * 0.1,
+          rx: (seeded(s + 37) - 0.5) * 0.09,
           ry: seeded(s + 23) * Math.PI * 2,
-          rz: (seeded(s + 41) - 0.5) * 0.1,
+          rz: (seeded(s + 41) - 0.5) * 0.09,
+          shade: 0.82 + seeded(s + 53) * 0.34,
         })
       }
     }
@@ -798,26 +1023,70 @@ function CoastalTrees({ islands, color }: { islands: IslandPolygon[]; color: str
   }, [islands])
 
   useEffect(() => {
-    const mesh = meshRef.current
-    if (!mesh) return
+    const trunk = trunkRef.current
+    const lower = lowerRef.current
+    const upper = upperRef.current
+    if (!trunk || !lower || !upper) return
     const dummy = new THREE.Object3D()
+    const baseCol = new THREE.Color(color)
+    const tmpCol = new THREE.Color()
+    const crownCol = new THREE.Color()
+
     transforms.forEach((t, i) => {
-      dummy.position.set(t.x, t.y, t.z)
-      dummy.scale.set(t.sx, t.sy, t.sx)
+      // Tapered wood trunk
+      const trunkH = t.sy * 0.32
+      dummy.position.set(t.x, t.y + trunkH * 0.5, t.z)
+      dummy.scale.set(t.sx * 0.2, trunkH, t.sx * 0.2)
       dummy.rotation.set(t.rx, t.ry, t.rz)
       dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
+      trunk.setMatrixAt(i, dummy.matrix)
+
+      // Lower pine tier
+      const lowerH = t.sy * 0.56
+      dummy.position.set(t.x, t.y + trunkH * 0.72 + lowerH * 0.5, t.z)
+      dummy.scale.set(t.sx, lowerH, t.sx)
+      dummy.rotation.set(t.rx, t.ry, t.rz)
+      dummy.updateMatrix()
+      lower.setMatrixAt(i, dummy.matrix)
+
+      // Upper sunlit crown tier
+      const upperH = t.sy * 0.48
+      dummy.position.set(t.x, t.y + trunkH * 0.72 + lowerH * 0.62 + upperH * 0.5, t.z)
+      dummy.scale.set(t.sx * 0.74, upperH, t.sx * 0.74)
+      dummy.rotation.set(t.rx, t.ry + 0.5, t.rz)
+      dummy.updateMatrix()
+      upper.setMatrixAt(i, dummy.matrix)
+
+      tmpCol.copy(baseCol).multiplyScalar(t.shade * 0.92)
+      crownCol.copy(baseCol).multiplyScalar(Math.min(1.28, t.shade * 1.08))
+      lower.setColorAt(i, tmpCol)
+      upper.setColorAt(i, crownCol)
     })
-    mesh.instanceMatrix.needsUpdate = true
-  }, [transforms])
+
+    trunk.instanceMatrix.needsUpdate = true
+    lower.instanceMatrix.needsUpdate = true
+    upper.instanceMatrix.needsUpdate = true
+    if (lower.instanceColor) lower.instanceColor.needsUpdate = true
+    if (upper.instanceColor) upper.instanceColor.needsUpdate = true
+  }, [transforms, color])
 
   if (transforms.length === 0) return null
 
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, transforms.length]} receiveShadow castShadow>
-      <coneGeometry args={[1, 1, 6]} />
-      <meshStandardMaterial color={color} roughness={0.9} metalness={0.02} flatShading />
-    </instancedMesh>
+    <group>
+      <instancedMesh ref={trunkRef} args={[undefined, undefined, transforms.length]} receiveShadow>
+        <cylinderGeometry args={[0.65, 1, 1, 6]} />
+        <meshStandardMaterial color="#5c4033" roughness={0.95} metalness={0.02} flatShading />
+      </instancedMesh>
+      <instancedMesh ref={lowerRef} args={[undefined, undefined, transforms.length]} receiveShadow castShadow>
+        <coneGeometry args={[1, 1, 7]} />
+        <meshStandardMaterial roughness={0.9} metalness={0.02} flatShading />
+      </instancedMesh>
+      <instancedMesh ref={upperRef} args={[undefined, undefined, transforms.length]} receiveShadow>
+        <coneGeometry args={[1, 1, 7]} />
+        <meshStandardMaterial roughness={0.86} metalness={0.02} flatShading />
+      </instancedMesh>
+    </group>
   )
 }
 
@@ -877,13 +1146,36 @@ function HarborPiers({ islands, deckColor, wallColor, waterY }: { islands: Islan
     <group>
       {piers.map((p, i) => (
         <group key={i} position={[p.x, 0, p.z]} rotation={[0, -p.angle, 0]}>
-          <mesh position={[0, -0.35, 0]} castShadow receiveShadow material={deckMat}>
+          <mesh position={[0, -0.35, 0]} receiveShadow material={deckMat}>
             <boxGeometry args={[p.length, 0.16, p.width]} />
           </mesh>
           {p.hasTHead && (
-            <mesh position={[p.length * 0.48, -0.35, 0]} castShadow receiveShadow material={deckMat}>
-              <boxGeometry args={[p.width * 0.9, 0.16, p.width * 2.4]} />
-            </mesh>
+            <>
+              <mesh position={[p.length * 0.48, -0.35, 0]} receiveShadow material={deckMat}>
+                <boxGeometry args={[p.width * 0.9, 0.16, p.width * 2.4]} />
+              </mesh>
+              {/* Dockside shipping containers & mooring cleats */}
+              <mesh position={[p.length * 0.46, -0.17, p.width * 0.65]} receiveShadow>
+                <boxGeometry args={[p.width * 0.42, 0.2, p.width * 0.72]} />
+                <meshStandardMaterial
+                  color={["#d97706", "#0284c7", "#dc2626", "#059669"][i % 4]}
+                  roughness={0.62}
+                  metalness={0.22}
+                />
+              </mesh>
+              <mesh position={[p.length * 0.46, -0.17, -p.width * 0.68]} receiveShadow>
+                <boxGeometry args={[p.width * 0.36, 0.18, p.width * 0.56]} />
+                <meshStandardMaterial
+                  color={["#0284c7", "#dc2626", "#059669", "#d97706"][i % 4]}
+                  roughness={0.62}
+                  metalness={0.22}
+                />
+              </mesh>
+              <mesh position={[p.length * 0.46, 0.01, p.width * 0.65]}>
+                <boxGeometry args={[p.width * 0.38, 0.16, p.width * 0.64]} />
+                <meshStandardMaterial color="#e2e8f0" roughness={0.58} metalness={0.25} />
+              </mesh>
+            </>
           )}
           {[-0.35, 0.35].map((f, j) => (
             <mesh key={j} position={[p.length * f, -0.35 - pylonH * 0.5, 0]} material={wallMat}>
@@ -991,10 +1283,10 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
               </mesh>
             )}
             {/* Side curbs / guardrails */}
-            <mesh position={[0, 0.1, railOffset]} castShadow material={mats.rail}>
+            <mesh position={[0, 0.1, railOffset]} material={mats.rail}>
               <boxGeometry args={[b.length, 0.15, 0.12]} />
             </mesh>
-            <mesh position={[0, 0.1, -railOffset]} castShadow material={mats.rail}>
+            <mesh position={[0, 0.1, -railOffset]} material={mats.rail}>
               <boxGeometry args={[b.length, 0.15, 0.12]} />
             </mesh>
 
@@ -1004,10 +1296,10 @@ function ArchipelagoBridges({ bridges, waterY }: { bridges: BridgeSpan[]; waterY
                 const segW = b.length * 0.34
                 return (
                   <group key={`arch-${rIdx}`}>
-                    <mesh position={[-b.length * 0.16, -0.34, rz]} rotation={[0, 0, 0.2]} castShadow material={mats.seawall}>
+                    <mesh position={[-b.length * 0.16, -0.34, rz]} rotation={[0, 0, 0.2]} material={mats.seawall}>
                       <boxGeometry args={[segW, 0.13, 0.11]} />
                     </mesh>
-                    <mesh position={[b.length * 0.16, -0.34, rz]} rotation={[0, 0, -0.2]} castShadow material={mats.seawall}>
+                    <mesh position={[b.length * 0.16, -0.34, rz]} rotation={[0, 0, -0.2]} material={mats.seawall}>
                       <boxGeometry args={[segW, 0.13, 0.11]} />
                     </mesh>
                   </group>
@@ -1083,7 +1375,7 @@ interface BoatSpec {
   scale: number
 }
 
-/** Minimalist architectural ferries gliding smoothly around the outer ocean ring. */
+/** Sleek sculpted coastal yachts & harbor vessels gliding around the archipelago. */
 function HarborBoats({
   center,
   safeRadius,
@@ -1098,27 +1390,99 @@ function HarborBoats({
   const invalidate = useThree((s) => s.invalidate)
   const groupRefs = useRef<(THREE.Group | null)[]>([])
 
-  const boatMats = useMemo(() => {
-    const hull = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.12 })
-    const cabin = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 })
-    const win = new THREE.MeshBasicMaterial({ color: "#ffdca8", toneMapped: false })
-    const wake = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false })
-    return { hull, cabin, win, wake }
+  // Sculpted pointed yacht hull geometry (extruded & centered along +Z bow)
+  const hullGeo = useMemo(() => {
+    const shape = new THREE.Shape()
+    shape.moveTo(0, 1.55)
+    shape.quadraticCurveTo(0.46, 0.85, 0.44, -0.35)
+    shape.lineTo(0.36, -1.25)
+    shape.lineTo(-0.36, -1.25)
+    shape.lineTo(-0.44, -0.35)
+    shape.quadraticCurveTo(-0.46, 0.85, 0, 1.55)
+    const g = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.28,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.04,
+      bevelSegments: 2,
+    })
+    g.rotateX(Math.PI / 2)
+    return g
   }, [])
+  useEffect(() => () => hullGeo.dispose(), [hullGeo])
+
+  // Feathered radial-V foam wake texture (zero harsh rectangle edges)
+  const wakeTex = useMemo(() => {
+    const w = 128
+    const h = 256
+    const canvas = document.createElement("canvas")
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext("2d")!
+    ctx.clearRect(0, 0, w, h)
+    // Soft twin V-ribbons fading cleanly from stern (top) to open water (bottom)
+    for (const side of [-1, 1]) {
+      const grad = ctx.createLinearGradient(w / 2, 0, w / 2 + side * w * 0.44, h)
+      grad.addColorStop(0, "rgba(255,255,255,0.75)")
+      grad.addColorStop(0.4, "rgba(255,255,255,0.28)")
+      grad.addColorStop(1, "rgba(255,255,255,0)")
+      ctx.strokeStyle = grad
+      ctx.lineWidth = 10
+      ctx.lineCap = "round"
+      ctx.beginPath()
+      ctx.moveTo(w / 2 + side * 6, 8)
+      ctx.quadraticCurveTo(w / 2 + side * 26, h * 0.45, w / 2 + side * 52, h - 12)
+      ctx.stroke()
+    }
+    const centerGrad = ctx.createLinearGradient(w / 2, 0, w / 2, h * 0.72)
+    centerGrad.addColorStop(0, "rgba(255,255,255,0.45)")
+    centerGrad.addColorStop(1, "rgba(255,255,255,0)")
+    ctx.fillStyle = centerGrad
+    ctx.beginPath()
+    ctx.moveTo(w / 2 - 9, 6)
+    ctx.lineTo(w / 2 + 9, 6)
+    ctx.lineTo(w / 2 + 24, h * 0.72)
+    ctx.lineTo(w / 2 - 24, h * 0.72)
+    ctx.closePath()
+    ctx.fill()
+    return new THREE.CanvasTexture(canvas)
+  }, [])
+  useEffect(() => () => wakeTex.dispose(), [wakeTex])
+
+  const boatMats = useMemo(() => {
+    const hull = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.15 })
+    const stripe = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.2 })
+    const teak = new THREE.MeshStandardMaterial({ color: "#b68352", roughness: 0.72, metalness: 0.05 })
+    const cabin = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.12 })
+    const glass = new THREE.MeshStandardMaterial({ roughness: 0.12, metalness: 0.65 })
+    const win = new THREE.MeshBasicMaterial({ color: "#ffe0a3", toneMapped: false })
+    const wake = new THREE.MeshBasicMaterial({
+      map: wakeTex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    return { hull, stripe, teak, cabin, glass, win, wake }
+  }, [wakeTex])
   useEffect(
     () => () => {
       boatMats.hull.dispose()
+      boatMats.stripe.dispose()
+      boatMats.teak.dispose()
       boatMats.cabin.dispose()
+      boatMats.glass.dispose()
       boatMats.win.dispose()
       boatMats.wake.dispose()
     },
     [boatMats]
   )
   useEffect(() => {
-    boatMats.hull.color.set(isLight ? "#f8fafc" : "#1e2636")
-    boatMats.cabin.color.set(isLight ? "#334155" : "#475569")
+    boatMats.hull.color.set(isLight ? "#f8fafc" : "#e2e8f0")
+    boatMats.stripe.color.set(isLight ? "#1e3a5f" : "#0f172a")
+    boatMats.cabin.color.set(isLight ? "#ffffff" : "#cbd5e1")
+    boatMats.glass.color.set(isLight ? "#1e293b" : "#0f172a")
     boatMats.wake.color.set(look.island.waterFoam)
-    boatMats.wake.opacity = isLight ? 0.28 : 0.16
+    boatMats.wake.opacity = isLight ? 0.55 : 0.34
     invalidate()
   }, [boatMats, isLight, look.island.waterFoam, invalidate])
 
@@ -1128,9 +1492,9 @@ function HarborBoats({
       return {
         rx: r * (0.94 + seeded(i * 23 + 5) * 0.16),
         rz: r * (0.94 + seeded(i * 29 + 7) * 0.16),
-        speed: (i % 2 === 0 ? 1 : -1) * (0.045 + seeded(i * 31 + 11) * 0.025),
+        speed: (i % 2 === 0 ? 1 : -1) * (0.042 + seeded(i * 31 + 11) * 0.022),
         phase: (i / 6) * Math.PI * 2 + seeded(i * 37) * 0.5,
-        scale: 0.85 + seeded(i * 41 + 13) * 0.35,
+        scale: 1.45 + seeded(i * 41 + 13) * 0.45,
       }
     })
   }, [safeRadius])
@@ -1147,9 +1511,9 @@ function HarborBoats({
       // Velocity vector along ellipse: (-rx*sin*speed, rz*cos*speed)
       const vx = -b.rx * Math.sin(angle) * b.speed
       const vz = b.rz * Math.cos(angle) * b.speed
-      const bob = Math.sin(t * 1.9 + i * 1.3) * 0.035
-      g.position.set(x, waterY + 0.09 + bob, z)
-      g.rotation.set(0, Math.atan2(vx, vz), Math.sin(t * 1.4 + i) * 0.025)
+      const bob = Math.sin(t * 1.9 + i * 1.3) * 0.04
+      g.position.set(x, waterY + 0.16 + bob, z)
+      g.rotation.set(Math.sin(t * 1.5 + i) * 0.02, Math.atan2(vx, vz), Math.sin(t * 1.3 + i) * 0.03)
     }
   })
 
@@ -1163,27 +1527,52 @@ function HarborBoats({
           }}
           scale={b.scale}
         >
-          {/* Tapered hull */}
-          <mesh position={[0, 0.05, 0]} castShadow receiveShadow material={boatMats.hull}>
-            <boxGeometry args={[0.62, 0.22, 2.05]} />
+          {/* Sculpted pointed yacht hull */}
+          <mesh geometry={hullGeo} position={[0, 0.14, 0]} castShadow receiveShadow material={boatMats.hull} />
+          {/* Dark navy waterline trim stripe */}
+          <mesh geometry={hullGeo} position={[0, -0.02, 0]} scale={[1.02, 0.35, 1.01]} material={boatMats.stripe} />
+          {/* Warm teak aft deck */}
+          <mesh position={[0, 0.2, -0.68]} material={boatMats.teak}>
+            <boxGeometry args={[0.66, 0.04, 0.96]} />
           </mesh>
-          {/* Bow prow */}
-          <mesh position={[0, 0.06, 1.16]} rotation={[0, Math.PI / 4, 0]} castShadow material={boatMats.hull}>
-            <boxGeometry args={[0.42, 0.2, 0.42]} />
+          {/* Main saloon deckhouse */}
+          <mesh position={[0, 0.34, 0.08]} material={boatMats.cabin}>
+            <boxGeometry args={[0.62, 0.24, 1.28]} />
           </mesh>
-          {/* Minimalist bridge cabin */}
-          <mesh position={[0, 0.25, -0.18]} castShadow material={boatMats.cabin}>
-            <boxGeometry args={[0.44, 0.22, 0.72]} />
+          {/* Panoramic wrap-around bridge glass (lit warm at dusk) */}
+          <mesh position={[0, 0.36, 0.24]} material={isLight ? boatMats.glass : boatMats.win}>
+            <boxGeometry args={[0.65, 0.1, 0.84]} />
           </mesh>
-          {/* Warm lit cabin window strip at dusk */}
+          {/* Upper flybridge / sun-deck */}
+          <mesh position={[0, 0.51, -0.05]} material={boatMats.cabin}>
+            <boxGeometry args={[0.46, 0.12, 0.72]} />
+          </mesh>
+          {/* Swept radar arch & mast */}
+          <mesh position={[0, 0.66, -0.22]} rotation={[-0.25, 0, 0]} material={boatMats.cabin}>
+            <boxGeometry args={[0.48, 0.05, 0.08]} />
+          </mesh>
+          <mesh position={[0, 0.74, -0.24]} material={boatMats.stripe}>
+            <cylinderGeometry args={[0.015, 0.022, 0.24, 6]} />
+          </mesh>
+          {/* Masthead + port/starboard nav lights at dusk */}
           {!isLight && (
-            <mesh position={[0, 0.27, 0.05]} material={boatMats.win}>
-              <boxGeometry args={[0.46, 0.07, 0.28]} />
-            </mesh>
+            <>
+              <mesh position={[0, 0.87, -0.24]} material={boatMats.win}>
+                <sphereGeometry args={[0.04, 6, 6]} />
+              </mesh>
+              <mesh position={[-0.34, 0.44, 0.22]}>
+                <sphereGeometry args={[0.03, 6, 6]} />
+                <meshBasicMaterial color="#ef4444" toneMapped={false} />
+              </mesh>
+              <mesh position={[0.34, 0.44, 0.22]}>
+                <sphereGeometry args={[0.03, 6, 6]} />
+                <meshBasicMaterial color="#22c55e" toneMapped={false} />
+              </mesh>
+            </>
           )}
-          {/* Subtle translucent foam wake behind stern */}
-          <mesh position={[0, -0.05, -2.15]} rotation={[-Math.PI / 2, 0, 0]} material={boatMats.wake}>
-            <planeGeometry args={[0.68, 2.2]} />
+          {/* Soft feathered V-wake fading smoothly into ocean */}
+          <mesh position={[0, -0.09, -2.55]} rotation={[-Math.PI / 2, 0, 0]} material={boatMats.wake}>
+            <planeGeometry args={[1.9, 3.2]} />
           </mesh>
         </group>
       ))}
@@ -1243,6 +1632,17 @@ function HarborLighthouses({
 
   const towerCol = isLight ? "#f1f5f9" : "#cbd5e1"
   const trimCol = isLight ? "#334155" : "#1e293b"
+  const stripeCol = isLight ? "#dc2626" : "#b91c1c"
+  const beamRefs = useRef<(THREE.Group | null)[]>([])
+
+  useFrame(({ clock }) => {
+    if (isLight) return
+    const t = clock.elapsedTime
+    for (let i = 0; i < beamRefs.current.length; i++) {
+      const g = beamRefs.current[i]
+      if (g) g.rotation.y = t * (i % 2 === 0 ? 0.55 : -0.48) + i * 2.1
+    }
+  })
 
   return (
     <group>
@@ -1258,9 +1658,14 @@ function HarborLighthouses({
             <cylinderGeometry args={[0.22, 0.36, 2.2, 10]} />
             <meshStandardMaterial color={towerCol} roughness={0.65} metalness={0.08} />
           </mesh>
+          {/* Classic marine red stripe band */}
+          <mesh position={[0, 1.56, 0]}>
+            <cylinderGeometry args={[0.275, 0.305, 0.44, 10]} />
+            <meshStandardMaterial color={stripeCol} roughness={0.62} metalness={0.08} />
+          </mesh>
           {/* Lantern gallery ring */}
-          <mesh position={[0, 2.5, 0]} castShadow>
-            <cylinderGeometry args={[0.3, 0.28, 0.1, 10]} />
+          <mesh position={[0, 2.5, 0]}>
+            <cylinderGeometry args={[0.31, 0.28, 0.1, 10]} />
             <meshStandardMaterial color={trimCol} roughness={0.5} metalness={0.3} />
           </mesh>
           {/* Lantern glass */}
@@ -1272,13 +1677,298 @@ function HarborLighthouses({
               <meshBasicMaterial color="#ffe0a3" toneMapped={false} />
             )}
           </mesh>
+          {/* Rotating translucent golden searchlight beam at dusk */}
+          {!isLight && (
+            <group
+              ref={(el) => {
+                beamRefs.current[i] = el
+              }}
+              position={[0, 2.7, 0]}
+            >
+              <mesh position={[0, -0.05, LIGHTHOUSE_BEAM_OFFSET_Z]} rotation={LIGHTHOUSE_BEAM_ROTATION}>
+                <coneGeometry args={[0.95, LIGHTHOUSE_BEAM_LENGTH, 12, 1, true]} />
+                <meshBasicMaterial
+                  color="#ffe4a8"
+                  transparent
+                  opacity={0.14}
+                  depthWrite={false}
+                  blending={THREE.AdditiveBlending}
+                  side={THREE.DoubleSide}
+                  toneMapped={false}
+                />
+              </mesh>
+            </group>
+          )}
           {/* Conical roof cap */}
-          <mesh position={[0, 2.96, 0]} castShadow>
+          <mesh position={[0, 2.96, 0]}>
             <coneGeometry args={[0.25, 0.26, 10]} />
             <meshStandardMaterial color={trimCol} roughness={0.45} metalness={0.35} />
           </mesh>
         </group>
       ))}
+    </group>
+  )
+}
+
+/** Instanced channel-marker navigation buoys lining the outer harbor approach. */
+function HarborBuoys({
+  center,
+  safeRadius,
+  waterY,
+}: {
+  center: readonly [number, number]
+  safeRadius: number
+  waterY: number
+}) {
+  const isLight = useResolvedTheme() === "light"
+  const bodyRef = useRef<THREE.InstancedMesh>(null)
+  const lightRef = useRef<THREE.InstancedMesh>(null)
+
+  const buoys = useMemo(() => {
+    const count = 10
+    return Array.from({ length: count }, (_, i) => {
+      const angle = (i / count) * Math.PI * 2 + 0.35
+      const r = safeRadius + 5.2 + (i % 2) * 2.6 + seeded(i * 43 + 9) * 1.8
+      return {
+        x: center[0] + Math.cos(angle) * r,
+        z: center[1] + Math.sin(angle) * r,
+        isPort: i % 2 === 0,
+      }
+    })
+  }, [center, safeRadius])
+
+  useEffect(() => {
+    const body = bodyRef.current
+    const light = lightRef.current
+    if (!body || !light) return
+    const dummy = new THREE.Object3D()
+    const portCol = new THREE.Color("#ef4444")
+    const stbdCol = new THREE.Color("#10b981")
+
+    buoys.forEach((b, i) => {
+      dummy.position.set(b.x, waterY + 0.12, b.z)
+      dummy.scale.set(1, 1, 1)
+      dummy.rotation.set(0, 0, 0)
+      dummy.updateMatrix()
+      body.setMatrixAt(i, dummy.matrix)
+      body.setColorAt(i, b.isPort ? portCol : stbdCol)
+
+      dummy.position.set(b.x, waterY + 0.42, b.z)
+      dummy.updateMatrix()
+      light.setMatrixAt(i, dummy.matrix)
+      light.setColorAt(i, b.isPort ? portCol : stbdCol)
+    })
+
+    body.instanceMatrix.needsUpdate = true
+    light.instanceMatrix.needsUpdate = true
+    if (body.instanceColor) body.instanceColor.needsUpdate = true
+    if (light.instanceColor) light.instanceColor.needsUpdate = true
+  }, [buoys, waterY])
+
+  return (
+    <group>
+      <instancedMesh ref={bodyRef} args={[undefined, undefined, buoys.length]}>
+        <cylinderGeometry args={[0.12, 0.22, 0.34, 8]} />
+        <meshStandardMaterial roughness={0.5} metalness={0.2} />
+      </instancedMesh>
+      <instancedMesh ref={lightRef} args={[undefined, undefined, buoys.length]}>
+        <sphereGeometry args={[isLight ? 0.065 : 0.085, 8, 6]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+    </group>
+  )
+}
+
+/** Instanced miniature vehicles gliding across archipelago bridges with headlights & taillights. */
+function BridgeTraffic({ bridges }: { bridges: BridgeSpan[] }) {
+  const isLight = useResolvedTheme() === "light"
+  const bodyRef = useRef<THREE.InstancedMesh>(null)
+  const headRef = useRef<THREE.InstancedMesh>(null)
+  const tailRef = useRef<THREE.InstancedMesh>(null)
+  const dummy = useMemo(() => new THREE.Object3D(), [])
+
+  const cars = useMemo(() => {
+    const list: {
+      mx: number
+      mz: number
+      length: number
+      cos: number
+      sin: number
+      angle: number
+      laneOffset: number
+      dir: 1 | -1
+      speed: number
+      phase: number
+      color: string
+    }[] = []
+    const palette = ["#e2e8f0", "#94a3b8", "#38bdf8", "#f59e0b", "#f43f5e", "#cbd5e1"]
+    bridges.forEach((b, bi) => {
+      if (b.length < 4.5) return
+      const mx = (b.start.x + b.end.x) * 0.5
+      const mz = (b.start.z + b.end.z) * 0.5
+      const cos = Math.cos(b.angle)
+      const sin = Math.sin(b.angle)
+      const carsPerBridge = Math.min(4, Math.max(2, Math.floor(b.length / 4.8)))
+      for (let ci = 0; ci < carsPerBridge; ci++) {
+        const dir: 1 | -1 = ci % 2 === 0 ? 1 : -1
+        list.push({
+          mx,
+          mz,
+          length: b.length * 0.9,
+          cos,
+          sin,
+          angle: b.angle,
+          laneOffset: dir * Math.max(0.24, b.width * 0.22),
+          dir,
+          speed: 0.14 + seeded(bi * 31 + ci * 13) * 0.1,
+          phase: seeded(bi * 17 + ci * 29),
+          color: palette[(bi + ci) % palette.length],
+        })
+      }
+    })
+    return list
+  }, [bridges])
+
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body || cars.length === 0) return
+    const col = new THREE.Color()
+    cars.forEach((c, i) => {
+      col.set(c.color)
+      body.setColorAt(i, col)
+    })
+    if (body.instanceColor) body.instanceColor.needsUpdate = true
+  }, [cars])
+
+  useFrame(({ clock }) => {
+    const body = bodyRef.current
+    const head = headRef.current
+    const tail = tailRef.current
+    if (!body || !head || !tail || cars.length === 0) return
+    const t = clock.elapsedTime
+
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i]
+      const u = ((c.phase + t * c.speed) % 1) - 0.5
+      const along = u * c.length * c.dir
+      const nx = -c.sin
+      const nz = c.cos
+      const x = c.mx + c.cos * along + nx * c.laneOffset
+      const z = c.mz + c.sin * along + nz * c.laneOffset
+      const rotY = -c.angle + (c.dir === 1 ? 0 : Math.PI)
+
+      dummy.position.set(x, 0.12, z)
+      dummy.rotation.set(0, rotY, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      body.setMatrixAt(i, dummy.matrix)
+
+      const fx = c.cos * 0.22 * c.dir
+      const fz = c.sin * 0.22 * c.dir
+      dummy.position.set(x + fx, 0.115, z + fz)
+      dummy.updateMatrix()
+      head.setMatrixAt(i, dummy.matrix)
+
+      dummy.position.set(x - fx, 0.115, z - fz)
+      dummy.updateMatrix()
+      tail.setMatrixAt(i, dummy.matrix)
+    }
+
+    body.instanceMatrix.needsUpdate = true
+    head.instanceMatrix.needsUpdate = true
+    tail.instanceMatrix.needsUpdate = true
+  })
+
+  if (cars.length === 0) return null
+
+  return (
+    <group>
+      <instancedMesh ref={bodyRef} args={[undefined, undefined, cars.length]}>
+        <boxGeometry args={[0.42, 0.14, 0.22]} />
+        <meshStandardMaterial roughness={0.45} metalness={0.35} />
+      </instancedMesh>
+      <instancedMesh ref={headRef} args={[undefined, undefined, cars.length]}>
+        <boxGeometry args={[0.05, 0.05, 0.16]} />
+        <meshBasicMaterial color={isLight ? "#fef9c3" : "#fff7d6"} toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh ref={tailRef} args={[undefined, undefined, cars.length]}>
+        <boxGeometry args={[0.04, 0.05, 0.15]} />
+        <meshBasicMaterial color="#ef4444" toneMapped={false} />
+      </instancedMesh>
+    </group>
+  )
+}
+
+/** High-altitude soaring coastal birds (Day) / softly blinking sky-drones (Dusk). */
+function SkyTraffic({
+  center,
+  safeRadius,
+}: {
+  center: readonly [number, number]
+  safeRadius: number
+}) {
+  const isLight = useResolvedTheme() === "light"
+  const meshRef = useRef<THREE.InstancedMesh>(null)
+  const beaconRef = useRef<THREE.InstancedMesh>(null)
+  const dummy = useMemo(() => new THREE.Object3D(), [])
+
+  const flyers = useMemo(() => {
+    const count = 12
+    return Array.from({ length: count }, (_, i) => {
+      const r = Math.max(14, safeRadius * (0.55 + seeded(i * 19 + 3) * 0.72))
+      return {
+        rx: r * (0.88 + seeded(i * 23) * 0.24),
+        rz: r * (0.88 + seeded(i * 29) * 0.24),
+        y: 12 + seeded(i * 31 + 7) * 14,
+        speed: (i % 2 === 0 ? 1 : -1) * (0.065 + seeded(i * 37) * 0.045),
+        phase: (i / count) * Math.PI * 2,
+        bobAmp: 0.4 + seeded(i * 41) * 0.6,
+      }
+    })
+  }, [safeRadius])
+
+  useFrame(({ clock }) => {
+    const mesh = meshRef.current
+    const beacon = beaconRef.current
+    if (!mesh) return
+    const t = clock.elapsedTime
+    for (let i = 0; i < flyers.length; i++) {
+      const f = flyers[i]
+      const ang = f.phase + t * f.speed
+      const x = center[0] + Math.cos(ang) * f.rx
+      const z = center[1] + Math.sin(ang) * f.rz
+      const y = f.y + Math.sin(t * 1.1 + i * 1.7) * f.bobAmp
+      const vx = -f.rx * Math.sin(ang) * f.speed
+      const vz = f.rz * Math.cos(ang) * f.speed
+      dummy.position.set(x, y, z)
+      dummy.rotation.set(0, Math.atan2(vx, vz), Math.sin(t * 2.5 + i) * 0.15)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      mesh.setMatrixAt(i, dummy.matrix)
+
+      if (beacon) {
+        const pulse = Math.sin(t * 4.5 + i * 2.3) > 0.3 ? 1 : 0.35
+        dummy.scale.set(pulse, pulse, pulse)
+        dummy.updateMatrix()
+        beacon.setMatrixAt(i, dummy.matrix)
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    if (beacon) beacon.instanceMatrix.needsUpdate = true
+  })
+
+  return (
+    <group>
+      <instancedMesh ref={meshRef} args={[undefined, undefined, flyers.length]}>
+        <boxGeometry args={[isLight ? 0.52 : 0.36, 0.05, isLight ? 0.16 : 0.36]} />
+        <meshStandardMaterial color={isLight ? "#f8fafc" : "#334155"} roughness={0.6} metalness={0.3} />
+      </instancedMesh>
+      {!isLight && (
+        <instancedMesh ref={beaconRef} args={[undefined, undefined, flyers.length]}>
+          <sphereGeometry args={[0.09, 6, 6]} />
+          <meshBasicMaterial color="#7dd3fc" toneMapped={false} />
+        </instancedMesh>
+      )}
     </group>
   )
 }
@@ -1526,12 +2216,16 @@ function WaterfrontDetails({
   const capRef = useRef<THREE.InstancedMesh>(null)
   const postRef = useRef<THREE.InstancedMesh>(null)
   const lanternRef = useRef<THREE.InstancedMesh>(null)
+  const cornerPlinthRef = useRef<THREE.InstancedMesh>(null)
+  const cornerPostRef = useRef<THREE.InstancedMesh>(null)
+  const cornerBeaconRef = useRef<THREE.InstancedMesh>(null)
   const apronRef = useRef<THREE.InstancedMesh>(null)
   const stripeRef = useRef<THREE.InstancedMesh>(null)
 
-  const { bollards, lamps, crosswalks } = useMemo(() => {
+  const { bollards, lamps, corners, crosswalks } = useMemo(() => {
     const bollards: { x: number; z: number }[] = []
     const lamps: { x: number; z: number }[] = []
+    const corners: { x: number; z: number }[] = []
     const nearBridge = (x: number, z: number) =>
       bridges.some(
         (b) => Math.hypot(x - b.start.x, z - b.start.z) < 2.2 || Math.hypot(x - b.end.x, z - b.end.z) < 2.2
@@ -1539,6 +2233,32 @@ function WaterfrontDetails({
 
     for (const isl of islands) {
       const poly = isl.outerContour
+      // Detect architectural harbor corner bastions where the quay turns sharply
+      for (let i = 0; i < poly.length; i++) {
+        const prev = poly[(i - 1 + poly.length) % poly.length]
+        const cur = poly[i]
+        const next = poly[(i + 1) % poly.length]
+        const v1x = cur.x - prev.x
+        const v1z = cur.z - prev.z
+        const v2x = next.x - cur.x
+        const v2z = next.z - cur.z
+        const l1 = Math.hypot(v1x, v1z)
+        const l2 = Math.hypot(v2x, v2z)
+        if (l1 < 0.25 || l2 < 0.25) continue
+        const dot = (v1x * v2x + v1z * v2z) / (l1 * l2)
+        if (dot < 0.84) {
+          const dx = isl.center.x - cur.x
+          const dz = isl.center.z - cur.z
+          const dl = Math.hypot(dx, dz) || 1
+          const cx = cur.x + (dx / dl) * 0.52
+          const cz = cur.z + (dz / dl) * 0.52
+          const tooClose = corners.some((c) => Math.hypot(c.x - cx, c.z - cz) < 2.8)
+          if (!tooClose && !nearBridge(cx, cz)) {
+            corners.push({ x: cx, z: cz })
+          }
+        }
+      }
+
       let carry = 0
       let stepIdx = 0
       for (let i = 0; i < poly.length; i++) {
@@ -1556,7 +2276,8 @@ function WaterfrontDetails({
           const ix = px + (dx / dl) * 0.44
           const iz = pz + (dz / dl) * 0.44
 
-          if (!nearBridge(ix, iz)) {
+          const nearCorner = corners.some((c) => Math.hypot(c.x - ix, c.z - iz) < 1.35)
+          if (!nearBridge(ix, iz) && !nearCorner) {
             if (stepIdx % 2 === 0) {
               lamps.push({ x: ix, z: iz })
             } else {
@@ -1591,7 +2312,7 @@ function WaterfrontDetails({
       })
     }
 
-    return { bollards, lamps, crosswalks }
+    return { bollards, lamps, corners, crosswalks }
   }, [islands, bridges])
 
   useEffect(() => {
@@ -1651,7 +2372,29 @@ function WaterfrontDetails({
       apronRef.current.instanceMatrix.needsUpdate = true
       stripeRef.current.instanceMatrix.needsUpdate = true
     }
-  }, [bollards, lamps, crosswalks])
+
+    if (cornerPlinthRef.current && cornerPostRef.current && cornerBeaconRef.current && corners.length > 0) {
+      corners.forEach((c, i) => {
+        dummy.rotation.set(0, Math.PI / 8, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.position.set(c.x, 0.08, c.z)
+        dummy.updateMatrix()
+        cornerPlinthRef.current!.setMatrixAt(i, dummy.matrix)
+
+        dummy.rotation.set(0, 0, 0)
+        dummy.position.set(c.x, 0.42, c.z)
+        dummy.updateMatrix()
+        cornerPostRef.current!.setMatrixAt(i, dummy.matrix)
+
+        dummy.position.set(c.x, 0.78, c.z)
+        dummy.updateMatrix()
+        cornerBeaconRef.current!.setMatrixAt(i, dummy.matrix)
+      })
+      cornerPlinthRef.current.instanceMatrix.needsUpdate = true
+      cornerPostRef.current.instanceMatrix.needsUpdate = true
+      cornerBeaconRef.current.instanceMatrix.needsUpdate = true
+    }
+  }, [bollards, lamps, corners, crosswalks])
 
   const metalColor = isLight ? "#394457" : "#222b3d"
   const stripeColor = isLight ? "#f1f5f9" : "#94a3b8"
@@ -1685,6 +2428,28 @@ function WaterfrontDetails({
               <meshStandardMaterial color="#f8fafc" roughness={0.25} metalness={0.1} />
             ) : (
               <meshBasicMaterial color="#ffdca8" toneMapped={false} />
+            )}
+          </instancedMesh>
+        </>
+      )}
+
+      {/* Architectural harbor corner bastions (octagonal stone plinth + mooring obelisk + amber beacon) */}
+      {corners.length > 0 && (
+        <>
+          <instancedMesh ref={cornerPlinthRef} args={[undefined, undefined, corners.length]} receiveShadow>
+            <cylinderGeometry args={[0.38, 0.44, 0.16, 8]} />
+            <meshStandardMaterial color={seawallColor} roughness={0.78} metalness={0.08} />
+          </instancedMesh>
+          <instancedMesh ref={cornerPostRef} args={[undefined, undefined, corners.length]} receiveShadow>
+            <cylinderGeometry args={[0.075, 0.12, 0.56, 8]} />
+            <meshStandardMaterial color={metalColor} roughness={0.5} metalness={0.45} />
+          </instancedMesh>
+          <instancedMesh ref={cornerBeaconRef} args={[undefined, undefined, corners.length]}>
+            <sphereGeometry args={[0.125, 10, 8]} />
+            {isLight ? (
+              <meshStandardMaterial color="#f59e0b" roughness={0.28} metalness={0.3} />
+            ) : (
+              <meshBasicMaterial color="#fbbf24" toneMapped={false} />
             )}
           </instancedMesh>
         </>
@@ -1914,9 +2679,11 @@ export function IslandGround({
         <>
           <CoastalRocks islands={plan.islands} color={look.island.cliff} />
           {showTrees && <CoastalTrees islands={plan.islands} color={look.island.tree} />}
+          <CoastalCoveDetails islands={plan.islands} waterY={waterY} treeColor={look.island.tree} />
         </>
       )}
       <ArchipelagoBridges bridges={plan.bridges} waterY={waterY} />
+      {!staticPreview && <BridgeTraffic bridges={plan.bridges} />}
       {plan.islands.length > 1 && (terrainStyle === "seawall" || terrainStyle === "organic") && (
         <HarborLighthouses islands={plan.islands} center={center} terrainStyle={terrainStyle} />
       )}

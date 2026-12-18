@@ -1,7 +1,7 @@
 <!-- generated-by: gsd-doc-writer -->
 # Configuration
 
-CodeCity is a Tauri 2 desktop application with a Next.js frontend and a Rust workspace
+Agentcity is a Tauri 2 desktop application with a Next.js frontend and a Rust workspace
 backend. Its configuration is split across three layers:
 
 - **Build-time configuration** — Tauri (`src-tauri/tauri.conf.json`), Next.js
@@ -51,14 +51,14 @@ runtime-only and have no `.env.example` entry.
 
 Top-level fields that govern how the desktop app is built and packaged:
 
-- `productName`: `CodeCity`
+- `productName`: `Agentcity`
 - `version`: `0.1.2`
 - `identifier`: `com.codecity.desktop`
 - `build.beforeDevCommand`: `pnpm dev`
 - `build.devUrl`: `http://localhost:3000/dashboard`
 - `build.beforeBuildCommand`: `pnpm build`
 - `build.frontendDist`: `../out` (Next.js static export output)
-- `app.windows[0]`: title `CodeCity`, `1280x800`, resizable, centered, not
+- `app.windows[0]`: title `Agentcity`, `1280x800`, resizable, centered, not
   fullscreen.
 - `app.security.csp`: `null` — no Content Security Policy is enforced. Change
   this before shipping to production users handling untrusted content.

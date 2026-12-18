@@ -1,6 +1,6 @@
 # Features
 
-What CodeCity does today, grouped the way the app is laid out. Items marked
+What Agentcity does today, grouped the way the app is laid out. Items marked
 **Beta** work but are still being improved.
 
 ## See the shape of a codebase
@@ -37,7 +37,6 @@ What CodeCity does today, grouped the way the app is laid out. Items marked
 
 ## Find problems
 
-- **Security scan (Beta).** Runs opengrep rules over the project and lists findings by severity, with the file and line.
 - **Complexity and unused code.** Colour the city by complexity or by exports nothing imports, to see where to look first.
 
 ## Bring in a project
@@ -45,7 +44,7 @@ What CodeCity does today, grouped the way the app is laid out. Items marked
 - **Local folders and GitHub repositories.** Open a folder, or paste a repository URL. Sign in with GitHub's device flow to list your own repositories.
 - **A dashboard of cities.** Every project you have analysed, as a live preview you click to open. Progress is shown while a city is being built.
 - **Commit history.** For GitHub projects, a timeline of commits and the files each one touched.
-- **40+ languages.** Parsed with tree-sitter grammars.
+- **40+ languages.** Parsed with tree-sitter grammars: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Emacs Lisp, HCL, Protobuf, CSS, HTML, JSON, YAML, Markdown and TOML.
 
 ## For terminals and agents
 

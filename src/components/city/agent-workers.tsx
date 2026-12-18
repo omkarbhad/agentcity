@@ -243,6 +243,7 @@ export function AgentWorkerCharacter({
   const group = useRef<THREE.Group>(null)
   const body = useRef<THREE.Group>(null)
   const head = useRef<THREE.Group>(null)
+  const badgeDivRef = useRef<HTMLDivElement>(null)
   const eyesGroup = useRef<THREE.Group>(null)
   const browL = useRef<THREE.Mesh>(null)
   const browR = useRef<THREE.Mesh>(null)
@@ -348,9 +349,13 @@ export function AgentWorkerCharacter({
     }
   }, [stand])
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame(({ clock, camera }, rawDelta) => {
     const g = group.current
     if (!g) return
+    if (badgeDivRef.current) {
+      const camDist = camera.position.distanceTo(g.position)
+      badgeDivRef.current.style.opacity = camDist > 78 ? "0" : "1"
+    }
     const dt = Math.min(rawDelta, 0.05)
     if (!position.current) {
       position.current = stand.clone()
@@ -848,25 +853,25 @@ export function AgentWorkerCharacter({
         const isLeft = side < 0
         return (
           <group key={side} ref={isLeft ? legL : legR} position={[side * 0.098, 0.43, 0]}>
-            <mesh position={[0, -0.09, 0]} castShadow>
+            <mesh position={[0, -0.09, 0]}>
               <capsuleGeometry args={[0.068, 0.1, 6, 14]} />
               <meshStandardMaterial color={TROUSERS} roughness={0.8} />
             </mesh>
             <group ref={isLeft ? shinL : shinR} position={[0, -0.18, 0]}>
-              <RoundedBox args={[0.105, 0.088, 0.045]} radius={0.018} smoothness={3} position={[0, 0, 0.062]}>
+              <RoundedBox args={[0.105, 0.088, 0.045]} radius={0.018} smoothness={2} position={[0, 0, 0.062]}>
                 <meshStandardMaterial color={headgear.hatColor} roughness={0.4} metalness={0.22} />
               </RoundedBox>
-              <mesh position={[0, -0.085, 0]} castShadow>
+              <mesh position={[0, -0.085, 0]}>
                 <capsuleGeometry args={[0.06, 0.09, 6, 14]} />
                 <meshStandardMaterial color={TROUSERS} roughness={0.8} />
               </mesh>
-              <RoundedBox args={[0.14, 0.115, 0.22]} radius={0.032} smoothness={4} position={[0, -0.18, 0.036]} castShadow>
+              <RoundedBox args={[0.14, 0.115, 0.22]} radius={0.032} smoothness={2} position={[0, -0.18, 0.036]}>
                 <meshStandardMaterial color={BOOTS} roughness={0.5} metalness={0.28} />
               </RoundedBox>
-              <RoundedBox args={[0.15, 0.036, 0.236]} radius={0.012} smoothness={3} position={[0, -0.238, 0.038]}>
+              <RoundedBox args={[0.15, 0.036, 0.236]} radius={0.012} smoothness={2} position={[0, -0.238, 0.038]}>
                 <meshStandardMaterial color={BOOT_SOLE} roughness={0.9} />
               </RoundedBox>
-              <RoundedBox args={[0.125, 0.072, 0.055]} radius={0.022} smoothness={3} position={[0, -0.184, 0.136]}>
+              <RoundedBox args={[0.125, 0.072, 0.055]} radius={0.022} smoothness={2} position={[0, -0.184, 0.136]}>
                 <meshStandardMaterial color="#94a3b8" roughness={0.25} metalness={0.85} />
               </RoundedBox>
               <mesh position={[0, -0.19, -0.076]}>
@@ -885,7 +890,7 @@ export function AgentWorkerCharacter({
           <capsuleGeometry args={[0.205, 0.24, 8, 20]} />
           <meshStandardMaterial color={SHIRT_INNER} roughness={0.72} />
         </mesh>
-        <mesh position={[0, 0.65, 0]} castShadow>
+        <mesh position={[0, 0.65, 0]}>
           <capsuleGeometry args={[0.22, 0.22, 8, 20]} />
           <meshStandardMaterial color={color} roughness={0.4} metalness={0.1} />
         </mesh>
@@ -928,7 +933,7 @@ export function AgentWorkerCharacter({
         </mesh>
 
         {/* Recessed RoundedBox chest reactor plate */}
-        <RoundedBox args={[0.165, 0.112, 0.045]} radius={0.018} smoothness={3} position={[0, 0.71, 0.2]}>
+        <RoundedBox args={[0.165, 0.112, 0.045]} radius={0.018} smoothness={2} position={[0, 0.71, 0.2]}>
           <meshStandardMaterial color="#12161f" roughness={0.28} metalness={0.6} />
         </RoundedBox>
         <RoundedBox args={[0.108, 0.052, 0.014]} radius={0.008} smoothness={2} position={[0, 0.71, 0.224]}>
@@ -938,7 +943,7 @@ export function AgentWorkerCharacter({
         {/* Layered shoulder pauldrons */}
         {[-0.255, 0.255].map((x) => (
           <group key={x} position={[x, 0.87, 0]}>
-            <mesh castShadow>
+            <mesh>
               <sphereGeometry args={[0.105, 16, 14]} />
               <meshStandardMaterial color={headgear.hatColor} roughness={0.34} metalness={0.24} />
             </mesh>
@@ -954,7 +959,7 @@ export function AgentWorkerCharacter({
           <cylinderGeometry args={[0.23, 0.23, 0.082, 20]} />
           <meshStandardMaterial color="#362b22" roughness={0.76} />
         </mesh>
-        <RoundedBox args={[0.11, 0.09, 0.046]} radius={0.014} smoothness={3} position={[0, 0.48, 0.222]}>
+        <RoundedBox args={[0.11, 0.09, 0.046]} radius={0.014} smoothness={2} position={[0, 0.48, 0.222]}>
           <meshStandardMaterial color="#e5bd52" roughness={0.24} metalness={0.85} />
         </RoundedBox>
         <RoundedBox args={[0.056, 0.044, 0.014]} radius={0.008} smoothness={2} position={[0, 0.48, 0.245]}>
@@ -962,7 +967,7 @@ export function AgentWorkerCharacter({
         </RoundedBox>
         {[-0.225, 0.225].map((x) => (
           <group key={x} position={[x, 0.465, 0.02]}>
-            <RoundedBox args={[0.072, 0.125, 0.125]} radius={0.016} smoothness={3}>
+            <RoundedBox args={[0.072, 0.125, 0.125]} radius={0.016} smoothness={2}>
               <meshStandardMaterial color="#4a392c" roughness={0.8} />
             </RoundedBox>
             <mesh position={[0, 0.036, 0.064]}>
@@ -985,7 +990,7 @@ export function AgentWorkerCharacter({
 
         {/* Chamfered Twin-Thruster Jetpack with Flaring Winglets */}
         <group position={[0, 0.72, -0.235]}>
-          <RoundedBox args={[0.31, 0.35, 0.135]} radius={0.03} smoothness={4} castShadow>
+          <RoundedBox args={[0.31, 0.35, 0.135]} radius={0.03} smoothness={2} castShadow>
             <meshStandardMaterial color="#1b212e" roughness={0.34} metalness={0.65} />
           </RoundedBox>
           {/* Side fuel canisters */}
@@ -1155,7 +1160,7 @@ export function AgentWorkerCharacter({
           )}
           {headgear.style === "visor" && (
             <group>
-              <RoundedBox args={[0.31, 0.095, 0.125]} radius={0.032} smoothness={4} position={[0, 0.028, 0.16]}>
+              <RoundedBox args={[0.31, 0.095, 0.125]} radius={0.032} smoothness={2} position={[0, 0.028, 0.16]}>
                 <meshStandardMaterial color="#0f172a" roughness={0.12} metalness={0.88} transparent opacity={0.88} />
               </RoundedBox>
               <mesh position={[0, 0.028, 0.224]}>
@@ -1184,7 +1189,7 @@ export function AgentWorkerCharacter({
           )}
           {headgear.style === "ar-cap" && (
             <group>
-              <RoundedBox args={[0.3, 0.032, 0.185]} radius={0.012} smoothness={3} position={[0, 0.072, 0.182]}>
+              <RoundedBox args={[0.3, 0.032, 0.185]} radius={0.012} smoothness={2} position={[0, 0.072, 0.182]}>
                 <meshStandardMaterial color={headgear.accent} roughness={0.3} />
               </RoundedBox>
               <mesh position={[0, 0.288, 0]}>
@@ -1202,7 +1207,7 @@ export function AgentWorkerCharacter({
           )}
           {headgear.style === "ridge" && (
             <group>
-              <RoundedBox args={[0.072, 0.145, 0.41]} radius={0.018} smoothness={3} position={[0, 0.18, 0]}>
+              <RoundedBox args={[0.072, 0.145, 0.41]} radius={0.018} smoothness={2} position={[0, 0.18, 0]}>
                 <meshStandardMaterial color="#18181b" roughness={0.28} metalness={0.65} />
               </RoundedBox>
               <RoundedBox args={[0.036, 0.082, 0.36]} radius={0.01} smoothness={2} position={[0, 0.222, 0]}>
@@ -1262,7 +1267,7 @@ export function AgentWorkerCharacter({
 
         {/* Left articulated arm + cuffed glove */}
         <group ref={armL} position={[-0.278, 0.84, 0]}>
-          <mesh position={[0, -0.1, 0]} castShadow>
+          <mesh position={[0, -0.1, 0]}>
             <capsuleGeometry args={[0.058, 0.13, 6, 14]} />
             <meshStandardMaterial color={color} roughness={0.44} />
           </mesh>
@@ -1271,7 +1276,7 @@ export function AgentWorkerCharacter({
               <sphereGeometry args={[0.05, 10, 10]} />
               <meshStandardMaterial color="#1e2430" roughness={0.48} />
             </mesh>
-            <mesh position={[0, -0.09, 0]} castShadow>
+            <mesh position={[0, -0.09, 0]}>
               <capsuleGeometry args={[0.052, 0.12, 6, 14]} />
               <meshStandardMaterial color={color} roughness={0.44} />
             </mesh>
@@ -1292,7 +1297,7 @@ export function AgentWorkerCharacter({
 
         {/* Right articulated arm + cuffed glove + action prop */}
         <group ref={armR} position={[0.278, 0.84, 0]}>
-          <mesh position={[0, -0.1, 0]} castShadow>
+          <mesh position={[0, -0.1, 0]}>
             <capsuleGeometry args={[0.058, 0.13, 6, 14]} />
             <meshStandardMaterial color={color} roughness={0.44} />
           </mesh>
@@ -1301,7 +1306,7 @@ export function AgentWorkerCharacter({
               <sphereGeometry args={[0.05, 10, 10]} />
               <meshStandardMaterial color="#1e2430" roughness={0.48} />
             </mesh>
-            <mesh position={[0, -0.09, 0]} castShadow>
+            <mesh position={[0, -0.09, 0]}>
               <capsuleGeometry args={[0.052, 0.12, 6, 14]} />
               <meshStandardMaterial color={color} roughness={0.44} />
             </mesh>
@@ -1329,7 +1334,7 @@ export function AgentWorkerCharacter({
                   <cylinderGeometry args={[0.048, 0.048, 0.042, 14]} />
                   <meshStandardMaterial color="#e5bd52" roughness={0.25} metalness={0.85} />
                 </mesh>
-                <RoundedBox args={[0.155, 0.25, 0.145]} radius={0.026} smoothness={4} position={[0, 0, 0.36]}>
+                <RoundedBox args={[0.155, 0.25, 0.145]} radius={0.026} smoothness={2} position={[0, 0, 0.36]}>
                   <meshStandardMaterial color="#cbd5e1" roughness={0.2} metalness={0.88} />
                 </RoundedBox>
                 <RoundedBox args={[0.162, 0.115, 0.072]} radius={0.014} smoothness={2} position={[0, 0, 0.36]}>
@@ -1358,7 +1363,7 @@ export function AgentWorkerCharacter({
         {action === "read" && (
           <group>
             <group position={[0, 0.69, 0.44]} rotation={[-0.3, 0, 0]}>
-              <RoundedBox args={[0.44, 0.28, 0.032]} radius={0.018} smoothness={3}>
+              <RoundedBox args={[0.44, 0.28, 0.032]} radius={0.018} smoothness={2}>
                 <meshStandardMaterial color="#0f172a" roughness={0.25} metalness={0.6} />
               </RoundedBox>
               <mesh position={[0, 0, 0.019]}>
@@ -1384,7 +1389,7 @@ export function AgentWorkerCharacter({
         {/* Dual-pane Floating Holo-Console (Command) */}
         {action === "command" && (
           <group position={[0, 0.72, 0.48]} rotation={[-0.2, 0, 0]}>
-            <RoundedBox args={[0.58, 0.34, 0.028]} radius={0.018} smoothness={3}>
+            <RoundedBox args={[0.58, 0.34, 0.028]} radius={0.018} smoothness={2}>
               <meshStandardMaterial color="#090d16" roughness={0.24} metalness={0.65} />
             </RoundedBox>
             <mesh position={[0, 0, 0.017]}>
@@ -1503,19 +1508,21 @@ export function AgentWorkerCharacter({
         />
       </mesh>
 
-      {showBadge && (
-        <Html position={[0, 2.08, 0]} zIndexRange={[14, 14]} style={{ pointerEvents: "none" }}>
-          <div
-            className="flex w-max -translate-x-1/2 -translate-y-full items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-2 pr-2.5 text-[11.5px] font-medium leading-none shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
-            style={{ backgroundColor: badgeBg, color: badgeText }}
-          >
-            <span className="size-1.5 rounded-full" style={{ backgroundColor: badgeText }} />
-            <span>{name}</span>
-            <span className="font-normal opacity-75">· {ACTION_LABEL[action]}</span>
-            {fileName && <span className="font-normal opacity-80">{fileName}</span>}
-          </div>
-        </Html>
-      )}
+      <Html
+        position={[0, 2.08, 0]}
+        zIndexRange={[14, 14]}
+        style={{ pointerEvents: "none", visibility: showBadge ? "visible" : "hidden" }}
+      >
+        <div
+          ref={badgeDivRef}
+          className="flex w-max -translate-x-1/2 -translate-y-full items-center gap-1 whitespace-nowrap rounded-full py-0.5 pl-1.5 pr-2 text-[10px] font-medium leading-none shadow-[0_2px_8px_rgba(0,0,0,0.4)] transition-opacity duration-200"
+          style={{ backgroundColor: badgeBg, color: badgeText }}
+        >
+          <span className="size-1.5 rounded-full" style={{ backgroundColor: badgeText }} />
+          <span>{name}</span>
+          <span className="font-normal opacity-75">· {ACTION_LABEL[action]}</span>
+        </div>
+      </Html>
     </group>
   )
 }

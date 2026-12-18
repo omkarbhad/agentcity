@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use once_cell::sync::Lazy;
+use rayon::prelude::*;
 
 use crate::agents::providers::{strip_verbatim_prefix, ProviderPollOutput, SESSION_WINDOW_MS};
 use crate::agents::types::{
@@ -55,104 +56,77 @@ pub fn activity(db: &Database, project_id: Option<&str>, root: &Path) -> AgentAc
         .map(|p| p.id.as_str())
         .collect();
 
-    // 2. Parse all enabled providers completely off-lock.
-    let mut combined = ProviderPollOutput::default();
-    if enabled_builtins.contains("claude") {
-        combined.extend(providers::claude::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("codex") {
-        combined.extend(providers::codex::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("cursor") {
-        combined.extend(providers::cursor::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("opencode") {
-        combined.extend(providers::opencode::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("antigravity") {
-        combined.extend(providers::antigravity::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("gemini-cli") {
-        combined.extend(providers::gemini_cli::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("cline") {
-        combined.extend(providers::vscode_ext::poll_cline_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("roo-code") {
-        combined.extend(providers::vscode_ext::poll_roo_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("windsurf") {
-        combined.extend(providers::vscode_ext::poll_windsurf_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("copilot") {
-        combined.extend(providers::copilot::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("aider") {
-        combined.extend(providers::aider::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("goose") {
-        combined.extend(providers::goose::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("amp") {
-        combined.extend(providers::amp::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
-    if enabled_builtins.contains("zed") {
-        combined.extend(providers::zed::poll_default(
-            project_id, &root, &cursors, now_ms,
-        ));
-    }
+    // 2. Parse all enabled providers in parallel completely off-lock.
+    let builtin_ids: Vec<&str> = enabled_builtins.iter().copied().collect();
+    let custom_profiles: Vec<&AgentProfile> = profiles
+        .iter()
+        .filter(|profile| {
+            !profile.builtin
+                && profile.enabled
+                && matches!(
+                    profile.source_kind,
+                    AgentSourceKind::Jsonl | AgentSourceKind::Regex | AgentSourceKind::Sqlite
+                )
+        })
+        .collect();
 
-    combined.extend(providers::dropfolder::poll_default(
+    let mut builtin_outputs: Vec<ProviderPollOutput> = builtin_ids
+        .par_iter()
+        .map(|&id| match id {
+            "claude" => providers::claude::poll_default(project_id, &root, &cursors, now_ms),
+            "codex" => providers::codex::poll_default(project_id, &root, &cursors, now_ms),
+            "cursor" => providers::cursor::poll_default(project_id, &root, &cursors, now_ms),
+            "opencode" => providers::opencode::poll_default(project_id, &root, &cursors, now_ms),
+            "antigravity" => {
+                providers::antigravity::poll_default(project_id, &root, &cursors, now_ms)
+            }
+            "gemini-cli" => {
+                providers::gemini_cli::poll_default(project_id, &root, &cursors, now_ms)
+            }
+            "cline" => providers::vscode_ext::poll_cline_default(project_id, &root, &cursors, now_ms),
+            "roo-code" => {
+                providers::vscode_ext::poll_roo_default(project_id, &root, &cursors, now_ms)
+            }
+            "windsurf" => {
+                providers::vscode_ext::poll_windsurf_default(project_id, &root, &cursors, now_ms)
+            }
+            "copilot" => providers::copilot::poll_default(project_id, &root, &cursors, now_ms),
+            "aider" => providers::aider::poll_default(project_id, &root, &cursors, now_ms),
+            "goose" => providers::goose::poll_default(project_id, &root, &cursors, now_ms),
+            "amp" => providers::amp::poll_default(project_id, &root, &cursors, now_ms),
+            "zed" => providers::zed::poll_default(project_id, &root, &cursors, now_ms),
+            _ => ProviderPollOutput::default(),
+        })
+        .collect();
+
+    let dropfolder_out = providers::dropfolder::poll_default(
         project_id,
         &root,
         &all_projects,
         &cursors,
         now_ms,
-    ));
-
-    for profile in &profiles {
-        if !profile.builtin
-            && profile.enabled
-            && matches!(
-                profile.source_kind,
-                AgentSourceKind::Jsonl | AgentSourceKind::Regex | AgentSourceKind::Sqlite
-            )
-        {
-            combined.extend(providers::custom::poll_custom_profile(
+    );
+    let custom_outputs: Vec<ProviderPollOutput> = custom_profiles
+        .par_iter()
+        .map(|profile| {
+            providers::custom::poll_custom_profile(
                 profile,
                 project_id,
                 &root,
                 &cursors,
                 now_ms,
                 true,
-            ));
-        }
+            )
+        })
+        .collect();
+
+    let mut combined = ProviderPollOutput::default();
+    for out in builtin_outputs.drain(..) {
+        combined.extend(out);
+    }
+    combined.extend(dropfolder_out);
+    for out in custom_outputs {
+        combined.extend(out);
     }
 
     // 3. Persist new events + cursor updates in a single short BEGIN IMMEDIATE transaction.

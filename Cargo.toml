@@ -103,3 +103,8 @@ opt-level = 3
 
 [profile.dev.package.codecity-core]
 opt-level = 3
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

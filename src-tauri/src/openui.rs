@@ -1438,11 +1438,11 @@ pub fn chat_completions_url(base_url: &str) -> String {
     }
 }
 
-fn sanitize_api_key(raw: &str) -> String {
+pub(crate) fn sanitize_api_key(raw: &str) -> String {
     raw.chars().filter(|c| !c.is_control() && !c.is_whitespace()).collect()
 }
 
-fn format_reqwest_error(e: &reqwest::Error) -> String {
+pub(crate) fn format_reqwest_error(e: &reqwest::Error) -> String {
     let mut parts = vec![e.to_string()];
     let mut cur = std::error::Error::source(e);
     while let Some(src) = cur {
@@ -1452,7 +1452,7 @@ fn format_reqwest_error(e: &reqwest::Error) -> String {
     parts.join(" → ")
 }
 
-fn build_http_client(timeout_secs: Option<u64>) -> Result<reqwest::Client, String> {
+pub(crate) fn build_http_client(timeout_secs: Option<u64>) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
         .user_agent("CodeCity/0.1.2")

@@ -1,7 +1,7 @@
 <!-- generated-by: gsd-doc-writer -->
 # Testing
 
-CodeCity is a Tauri 2 desktop app with a Next.js/React frontend and a Rust
+Agentcity is a Tauri 2 desktop app with a Next.js/React frontend and a Rust
 workspace backend. **At the time of writing, the test surface is intentionally
 small and Rust-only**: a handful of focused unit tests live alongside the
 modules they cover (`#[cfg(test)] mod tests { ... }`), there are no

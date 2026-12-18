@@ -3,7 +3,7 @@
 
 ## System overview
 
-CodeCity is a Tauri 2 desktop application that visualizes a codebase as an interactive 3D city.
+Agentcity is a Tauri 2 desktop application that visualizes a codebase as an interactive 3D city.
 Given a local directory or a GitHub repository, the Rust backend walks the corpus, parses every
 supported source file with tree-sitter, resolves imports, runs network analysis (Louvain
 communities, entry points, hubs) and a spatial layout, then persists the result as a

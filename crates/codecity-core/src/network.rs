@@ -61,7 +61,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     // within a file are deduped by name (we keep the first declaration).
 
     let mut nodes_build: Vec<NodeBuild> = Vec::with_capacity(files.len() * 4);
-    let mut id_to_idx: HashMap<String, usize> = HashMap::new();
+    let mut id_to_idx: HashMap<String, usize> = HashMap::with_capacity(files.len() * 4);
     let mut file_node_idx: Vec<usize> = vec![usize::MAX; files.len()];
 
     // Pass A: file nodes first, so they get low indices and stable ids.
@@ -178,7 +178,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     // ── 2. Build edges ───────────────────────────────────────────────────
     // file → imported file (kind: imports)
     // file → owned symbol     (kind: contains)
-    let mut edges: Vec<(usize, usize, NetworkEdgeKind)> = Vec::new();
+    let mut edges: Vec<(usize, usize, NetworkEdgeKind)> = Vec::with_capacity(nodes_build.len() * 2);
 
     for (i, file) in files.iter().enumerate() {
         let from = file_node_idx[i];
@@ -203,11 +203,15 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     }
 
     // ── Calls edges (graphify-style bare-name matching) ─────────────────
-    // Build a global label index: lowercase symbol name → set of node indices.
-    // Same name in multiple files maps to multiple targets — we'll emit an
-    // edge to each (call resolution is intentionally fuzzy at this scale,
-    // which is what produces graphify's dense semantic graph).
-    let mut label_index: HashMap<String, Vec<usize>> = HashMap::new();
+    // Single pass over `nodes_build` builds both:
+    //  1. `label_index`: lowercase symbol name → set of node indices (same name
+    //     in multiple files maps to multiple targets).
+    //  2. `local_callers_per_file`: per-file caller lookup table in O(N).
+    // Computing the normalized lowercase key once per symbol halves string
+    // allocations and normalization work.
+    let mut label_index: HashMap<String, Vec<usize>> = HashMap::with_capacity(nodes_build.len() / 2);
+    let mut local_callers_per_file: Vec<HashMap<String, usize>> =
+        vec![HashMap::new(); files.len()];
     for (idx, node) in nodes_build.iter().enumerate() {
         if matches!(node.kind, NetworkNodeKind::File) {
             continue;
@@ -218,33 +222,13 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             .trim_end_matches("()")
             .trim_start_matches('.')
             .to_lowercase();
-        if !key.is_empty() {
-            label_index.entry(key).or_default().push(idx);
-        }
-    }
-
-    // Pre-build per-file caller indices ONCE rather than rebuilding per
-    // file. The old code was O(F · N) where F = file count, N = node count
-    // — on openclaw (42k files, 115k nodes) that's ~5B comparisons and
-    // dominated the network pipeline (~1s of phase 2). Single pass over
-    // `nodes_build` now gives us the same lookup table in O(N).
-    let mut local_callers_per_file: Vec<HashMap<String, usize>> =
-        vec![HashMap::new(); files.len()];
-    for (idx, node) in nodes_build.iter().enumerate() {
-        if matches!(node.kind, NetworkNodeKind::File) {
-            continue;
-        }
-        let key = node
-            .label
-            .trim_end_matches("()")
-            .trim_start_matches('.')
-            .to_lowercase();
         if key.is_empty() {
             continue;
         }
-        local_callers_per_file[node.file_idx]
-            .entry(key)
-            .or_insert(idx);
+        if !local_callers_per_file[node.file_idx].contains_key(&key) {
+            local_callers_per_file[node.file_idx].insert(key.clone(), idx);
+        }
+        label_index.entry(key).or_default().push(idx);
     }
 
     // Per-file: locate the caller node (by file + function name) and emit
@@ -467,7 +451,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     phase!("7.public_nodes");
     // ── 8. Public edges ──────────────────────────────────────────────────
     let network_edges: Vec<NetworkEdge> = edges
-        .iter()
+        .par_iter()
         .map(|&(s, t, kind)| NetworkEdge {
             source: nodes_build[s].id.clone(),
             target: nodes_build[t].id.clone(),
@@ -623,7 +607,7 @@ fn bfs_reach_files(
     visited_nodes[start] = true;
     let mut visited_files = vec![false; num_files];
     let mut reached_files = 0u32;
-    let mut queue = VecDeque::new();
+    let mut queue = VecDeque::with_capacity(64);
     queue.push_back(start);
     while let Some(cur) = queue.pop_front() {
         let cur_file = nodes_build[cur].file_idx;

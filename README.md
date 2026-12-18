@@ -1,278 +1,109 @@
 <div align="center">
-  <img src="public/brand/app-icon.png" width="96" height="96" alt="Agentcity logo" />
+  <img src="public/brand/app-icon.png" width="88" height="88" alt="Agentcity logo" />
   <h1>Agentcity</h1>
-  <p><strong>A visual tool for your codebase.</strong></p>
-  <p>See its shape as a 3D city, discover how its files connect, and read any file in the built-in viewer.<br />A desktop app, a CLI and an MCP server on one Rust analysis engine.</p>
+  <h3>Watch your AI coding agents work, live, inside a 3D city of your code.</h3>
+  <p>Every file is a building. Every agent is a builder on its roof.<br />See where Claude Code, Codex, Cursor and 11 more agents are working, then replay exactly what they changed before you merge.</p>
 
   <p>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-ef4444.svg" alt="PolyForm Noncommercial license" /></a>
-    <img src="https://img.shields.io/badge/version-0.1.2-ef4444.svg" alt="Version 0.1.2" />
-    <a href="https://github.com/omkarbhad/agentcity/actions/workflows/ci.yml"><img src="https://github.com/omkarbhad/agentcity/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-    <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg" alt="macOS and Windows, Linux coming soon" />
+    <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
+    &nbsp;
+    <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
   </p>
-
-  <p>
-    <a href="#quick-start">Quick start</a>&nbsp;&nbsp;&nbsp;
-    <a href="docs/GETTING-STARTED.md">Getting started</a>&nbsp;&nbsp;&nbsp;
-    <a href="docs/ARCHITECTURE.md">Architecture</a>&nbsp;&nbsp;&nbsp;
-    <a href="CONTRIBUTING.md">Contributing</a>
-  </p>
+  <p><sub>Free for personal use &middot; Runs on your computer &middot; No account</sub></p>
 </div>
 
-![A codebase shown as a 3D city in Agentcity](docs/assets/city-3d-dark.webp)
+<p align="center">
+  <img src="docs/assets/hero.gif" width="900" alt="Agentcity: coding agents hopping between buildings in a 3D city of the Excalidraw codebase" />
+</p>
 
-## What it does
+## Your agent changed 30 files. Which ones, and in what order?
 
-- **Shows the shape of the code.** Every file is a building: its height is its line count and its footprint grows with its functions. Folders are districts with streets between them. The same city is also a flat 2D map.
-- **Shows how files connect.** The network view draws every import and call, labels the best connected files, and lists entry points, hubs and clusters. Trace from an entry point to see everything it reaches.
-- **Opens the files.** Pick a building to see its functions, types, imports and what imports it, then read or edit the source in the built-in file viewer.
-- **Answers a question with colour.** Switch between dependencies, complexity, unused exports, file size and type count.
-- **Shows coding agents at work (beta).** Agent mode puts a builder on the file Claude Code or Codex is editing, and lists what each agent edited and which edits are not committed yet. It reads only local session logs and git.
-- **Scans for security findings (beta)** with opengrep.
-- **Works on local folders and GitHub repositories**, and serves the same snapshot to agents over MCP and to scripts as JSON.
+Coding agents work fast and out of sight. You find out what they did when the diff lands.
 
-The full list is in [docs/FEATURES.md](docs/FEATURES.md).
+Agentcity shows it while it happens. A builder stands on the roof of the file each agent is editing. Arcs trace the path it took from file to file, numbered in order, so you can see that it read the config, opened the router, then rewrote the tests. Drag the timeline back to replay a whole session step by step.
 
-| File viewer | Network |
+<p align="center">
+  <img src="docs/assets/agent-mode.webp" width="800" alt="A builder on the roof of the file Claude Code is editing, with scaffolding on files it changed" />
+</p>
+
+## Works with the agents you already use
+
+Claude Code · Codex · Cursor · Gemini CLI · Antigravity · OpenCode · GitHub Copilot CLI · Cline · Roo Code · Windsurf · Aider · Goose · Amp · Zed
+
+Agentcity finds them on your computer by itself. Click **Scan PC** and they show up. Using something else? Point Agentcity at its log file and it joins the city.
+
+## Know a new codebase before you read a line of it
+
+Open a folder or paste a GitHub link. Agentcity turns it into a city of islands:
+
+- **Tall towers are big files.** You spot the 3,000-line monsters from across the map.
+- **Islands are folders.** You see how the project is laid out at a glance.
+- **Arcs show who depends on whom.** Click a building and see everything it imports and everything that imports it.
+
+Switch to the network view to find the files everything leans on, or color the city by complexity to see where the hard parts are.
+
+| Network view | 2D map |
 | --- | --- |
-| ![The built-in file viewer beside the file tree and file panel](docs/assets/file-viewer.webp) | ![The network view with hubs labelled and listed](docs/assets/view-network.webp) |
+| ![The network view with the most-connected files labelled](docs/assets/view-network.webp) | ![The city as a flat 2D map](docs/assets/view-2d.webp) |
 
-| Agent mode | 2D map | Light theme |
-| --- | --- | --- |
-| ![Agent mode: a builder on the file Claude is editing](docs/assets/agent-mode.webp) | ![The 2D map view](docs/assets/view-2d.webp) | ![The 3D city in the light theme](docs/assets/city-3d-light.webp) |
+## Open anything without leaving the city
 
-## Quick start
+Double-click a building to read it. Code comes with syntax highlighting for 40+ languages, and the same viewer opens Markdown, PDFs, Word and Excel files, Jupyter notebooks, SQLite databases, 3D models and ML model files.
 
-You need Node.js 20.9 or newer, pnpm 9.15 and stable Rust. The desktop app also needs the
-[Tauri 2 system libraries](https://v2.tauri.app/start/prerequisites/); the CLI and MCP server need Rust alone.
+<p align="center">
+  <img src="docs/assets/file-viewer.webp" width="800" alt="The file viewer next to the file tree" />
+</p>
 
-```bash
-git clone https://github.com/omkarbhad/agentcity.git
-cd codecity
-pnpm install
-pnpm desktop
-```
+## Ask about the code
 
-`pnpm desktop` opens the app. Choose a local folder or paste a Git URL, and the city is built from it.
+Cody, the built-in assistant, answers questions about the project you have open and links its answers to the files. Use any OpenAI-compatible model, or a local one if you want everything offline.
+
+## Your code stays on your computer
+
+Agentcity runs entirely on your machine. It needs no account, sends no analytics, and only reads your agents' logs; it never changes them.
+
+## FAQ
 
 <details>
-<summary><strong>Setting up from scratch on macOS</strong></summary>
+<summary><strong>Is it free?</strong></summary>
 
-1. Install the Xcode command line tools (compiler and linker):
-
-   ```bash
-   xcode-select --install
-   ```
-
-2. Install Homebrew if you do not have it, then Node.js and Rust:
-
-   ```bash
-   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   brew install node
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-   source "$HOME/.cargo/env"
-   ```
-
-3. Turn on pnpm through Corepack (it ships with Node.js):
-
-   ```bash
-   corepack enable
-   corepack prepare pnpm@9.15.0 --activate
-   ```
-
-4. Clone the repository and install packages:
-
-   ```bash
-   git clone https://github.com/omkarbhad/agentcity.git
-   cd codecity
-   pnpm install
-   ```
-
-5. Start the desktop app in development mode:
-
-   ```bash
-   pnpm desktop
-   ```
-
+Yes, for personal, educational, research and nonprofit use. Commercial use isn't allowed under the current [license](LICENSE).
 </details>
 
 <details>
-<summary><strong>Setting up from scratch on Windows (PowerShell)</strong></summary>
+<summary><strong>Can I use it at work?</strong></summary>
 
-1. Install the **Microsoft C++ Build Tools** with the "Desktop development with C++" workload, and
-   the **WebView2 runtime** (already present on Windows 11). Both are listed on the
-   [Tauri prerequisites page](https://v2.tauri.app/start/prerequisites/). With winget:
-
-   ```powershell
-   winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-   winget install --id Microsoft.EdgeWebView2Runtime
-   ```
-
-2. Install Node.js, Rust and Git, then open a **new** PowerShell window so they are on your `PATH`:
-
-   ```powershell
-   winget install --id OpenJS.NodeJS.LTS
-   winget install --id Rustlang.Rustup
-   winget install --id Git.Git
-   ```
-
-3. Turn on pnpm through Corepack (run PowerShell as Administrator for this one step):
-
-   ```powershell
-   corepack enable
-   corepack prepare pnpm@9.15.0 --activate
-   ```
-
-4. Clone the repository and install packages:
-
-   ```powershell
-   git clone https://github.com/omkarbhad/agentcity.git
-   cd codecity
-   pnpm install
-   ```
-
-5. Start the desktop app in development mode:
-
-   ```powershell
-   pnpm desktop
-   ```
-
-The same `pnpm` and `cargo` commands work in Command Prompt (`cmd.exe`). Use `copy` instead of
-`cp` and backslashes in paths, for example `.\target\release\codecity-cli.exe`.
-
+Not yet. The current license covers personal and non-commercial use only. If your team wants Agentcity, [open an issue and say so](https://github.com/omkarbhad/agentcity/issues/new/choose). That tells us a work license is worth offering.
 </details>
 
 <details>
-<summary><strong>Setting up from scratch on Linux</strong></summary>
+<summary><strong>macOS says the app can't be opened. What do I do?</strong></summary>
 
-Install the WebKitGTK and build packages from the
-[Tauri prerequisites page](https://v2.tauri.app/start/prerequisites/#linux) for your distribution,
-then follow the macOS steps from step 2 with your package manager in place of Homebrew.
-
+The app isn't notarized by Apple yet. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to Agentcity. You only need to do this once. On Windows, click **More info → Run anyway** if SmartScreen appears.
 </details>
 
-No environment variables are required. `.env.example` lists two optional development switches
-(`CODECITY_TIMING`, `CODECITY_MCP_NO_CACHE`).
+<details>
+<summary><strong>Does it work on Linux?</strong></summary>
 
-## Verify a download
+Not as a download yet. You can [build it from source](docs/GETTING-STARTED.md) on Linux today.
+</details>
 
-Every release file is attested by GitHub, a signed record that it was built from this repository by the
-release workflow. With the [GitHub CLI](https://cli.github.com/):
+<details>
+<summary><strong>Can my agent use it too?</strong></summary>
 
-```bash
-gh attestation verify AgentCity_0.1.2_universal.dmg --repo omkarbhad/agentcity
-```
+Yes. Agentcity includes an MCP server, so Claude Code, Cursor and other MCP clients can ask it things like "who calls this function?" or "what's the shortest path between these two files?". There's also a command-line tool. See [CLI and MCP setup](docs/GETTING-STARTED.md#first-run--cli-codecity-cli).
+</details>
 
-This checks that a file is genuine and unaltered. It does not remove the macOS or Windows warning about an
-unsigned app; that needs a paid certificate.
+<details>
+<summary><strong>Which languages does it understand?</strong></summary>
 
-## Command line
+40+, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift and Kotlin. The full list is in [Features](docs/FEATURES.md#bring-in-a-project).
+</details>
 
-Build the CLI once, then point it at a project:
+## Like it?
 
-```bash
-cargo build -p codecity-cli --release
-./target/release/codecity-cli analyze /path/to/your/repo
-```
+Star the repo so more people find it. Post a screenshot of your own repo's city, because nobody's codebase looks like anyone else's. And [tell us what to build next](https://github.com/omkarbhad/agentcity/issues/new/choose).
 
-```bash
-# The full snapshot as JSON
-codecity-cli analyze ./my-project --json -o snapshot.json
+---
 
-# One file from a saved snapshot
-codecity-cli inspect snapshot.json --node src/lib/foo.ts
-
-# Import network only
-codecity-cli network ./my-project --communities
-codecity-cli network ./my-project --entries
-codecity-cli network ./my-project --hubs
-```
-
-| Flag | What it does |
-| --- | --- |
-| `--json`, `-o <file>` | Write the full `CitySnapshot` as JSON instead of a summary |
-| `--timeout <secs>` | Stop if the analysis takes longer (default `60`, `0` turns it off) |
-| `--no-gitskip` | Include files that `.gitignore` hides |
-| `--exclude '<glob>'` | Leave out extra paths (repeatable, gitignore-style) |
-
-On Windows the binary is `.\target\release\codecity-cli.exe`.
-
-## MCP server
-
-`codecity-mcp` gives an LLM agent the same snapshot over stdio:
-
-```bash
-# Analyze a repository on startup
-codecity-mcp --repo /path/to/repo
-
-# Or load a snapshot written by the CLI
-codecity-mcp --snapshot snapshot.json --source-root /path/to/repo
-```
-
-It speaks JSON-RPC on stdout and logs to stderr. From a checkout, run it with
-`cargo run -p codecity-mcp -- --repo /path/to/your/repo`.
-
-## Supported languages
-
-Parsed with tree-sitter: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Emacs Lisp, HCL, Protobuf, CSS, HTML, JSON, YAML, Markdown, TOML.
-
-## Repository layout
-
-```
-codecity/
-├─ src/                  Desktop app frontend (Next.js 16, React 19)
-├─ src-tauri/            Desktop shell (Tauri 2, Rust): database, GitHub, file access
-├─ crates/
-│  ├─ codecity-core/     Analysis engine: parsing, import resolution, layout, network
-│  ├─ codecity-cli/      The `codecity-cli` binary
-│  └─ codecity-mcp/      The `codecity-mcp` binary (MCP over stdio)
-├─ homepage/             Marketing site (Astro)
-├─ docs/                 Guides and architecture notes
-├─ public/               App icons, fonts and brand files
-├─ scripts/              Maintenance scripts
-└─ licenses/             Third-party licence notices
-```
-
-All four programs sit on `codecity-core`, which does no I/O of its own.
-
-## Development
-
-| Command | What it does |
-| --- | --- |
-| `pnpm desktop` | The full desktop app in development mode |
-| `pnpm dev` | The frontend alone, at <http://localhost:3000> |
-| `pnpm type-check` | `tsc --noEmit` |
-| `pnpm build:desktop` | A debug desktop build, not bundled |
-| `pnpm bundle:desktop` | The desktop bundle for distribution |
-| `cargo test -p codecity-core` | The analysis engine's tests |
-| `pnpm dev:homepage` | The marketing site, on port 3001 |
-
-More in the docs:
-
-- [Getting started](docs/GETTING-STARTED.md): install, first run, common setup problems
-- [Development](docs/DEVELOPMENT.md): build commands, adding a language or an RPC command
-- [Architecture](docs/ARCHITECTURE.md): how the crates and the frontend fit together
-- [Configuration](docs/CONFIGURATION.md) and [testing](docs/TESTING.md)
-- [Features](docs/FEATURES.md)
-
-## Built with
-
-- **Frontend:** Next.js 16, React 19, TypeScript, Tailwind CSS 4, Zustand, TanStack Query, Radix UI, Phosphor icons
-- **3D:** three.js with `@react-three/fiber` and `@react-three/drei`
-- **Desktop shell:** Tauri 2
-- **Storage:** SQLite through `rusqlite`
-- **Analysis:** tree-sitter grammars, `rayon` for parallel parsing, `ignore` and `globset` for walking files
-- **MCP:** `rmcp`, the official Rust SDK
-- **Security scan:** `opengrep`, bundled as a sidecar (see `licenses/LICENSE.opengrep`)
-
-## Contributing
-
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[code of conduct](CODE_OF_CONDUCT.md) first. Report security problems privately, as described in
-[SECURITY.md](SECURITY.md).
-
-## License
-
-[PolyForm Noncommercial License 1.0.0](LICENSE). The source is public and free to use for personal, research, educational and
-nonprofit purposes. Commercial use, including using it in a business or selling it or a service built on it, is not
-allowed. Versions up to and including 0.1.2 were published under the MIT License and stay under it.
+<sub>**For developers:** [Build from source](docs/GETTING-STARTED.md) · [CLI and MCP server](docs/GETTING-STARTED.md#first-run--cli-codecity-cli) · [All features](docs/FEATURES.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) (PolyForm Noncommercial 1.0.0)</sub>

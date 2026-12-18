@@ -1,5 +1,6 @@
 use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
@@ -214,16 +215,16 @@ pub fn search_workspace(
                             let name = rel
                                 .file_name()
                                 .and_then(|n| n.to_str())
-                                .unwrap_or(&rel_posix)
-                                .to_string();
-                            let dir = rel.parent().map(to_posix).unwrap_or_default();
+                                .unwrap_or(&rel_posix);
                             if let Some(score) = score_path(
                                 &rel_posix,
-                                &name,
+                                name,
                                 self.ctx.query_cmp,
                                 self.ctx.term_refs,
                                 self.ctx.case_sensitive,
                             ) {
+                                let dir = rel.parent().map(to_posix).unwrap_or_default();
+                                let name = name.to_string();
                                 self.folder_hits.push(FileSearchHit {
                                     path: rel_posix,
                                     name,
@@ -262,22 +263,21 @@ pub fn search_workspace(
             let name = rel
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(&rel_posix)
-                .to_string();
-            let dir = rel.parent().map(to_posix).unwrap_or_default();
+                .unwrap_or(&rel_posix);
 
             if self.ctx.want_files {
                 if let Some(score) = score_path(
                     &rel_posix,
-                    &name,
+                    name,
                     self.ctx.query_cmp,
                     self.ctx.term_refs,
                     self.ctx.case_sensitive,
                 ) {
+                    let dir = rel.parent().map(to_posix).unwrap_or_default();
                     self.file_hits.push(FileSearchHit {
                         path: rel_posix.clone(),
-                        name: name.clone(),
-                        dir: dir.clone(),
+                        name: name.to_string(),
+                        dir,
                         score,
                     });
                 }
@@ -292,9 +292,9 @@ pub fn search_workspace(
                         let prev_len = self.content_candidates.len();
                         collect_content_candidates(
                             abs_path,
+                            rel,
                             &rel_posix,
-                            &name,
-                            &dir,
+                            name,
                             self.ctx.query_cmp,
                             self.ctx.term_refs,
                             self.ctx.case_sensitive,
@@ -323,9 +323,9 @@ pub fn search_workspace(
             Box::new(SearchWorker {
                 ctx: self.ctx,
                 read_buf: Vec::with_capacity(64 * 1024),
-                folder_hits: Vec::new(),
-                file_hits: Vec::new(),
-                content_candidates: Vec::new(),
+                folder_hits: Vec::with_capacity(16),
+                file_hits: Vec::with_capacity(32),
+                content_candidates: Vec::with_capacity(16),
                 term_doc_freq: HashMap::new(),
             })
         }
@@ -412,6 +412,16 @@ pub fn search_workspace(
         truncated = true;
     }
     let n_docs = (scanned_files.max(1)) as f32;
+    let terms_lower: Vec<Cow<'_, str>> = term_refs
+        .iter()
+        .map(|&t| {
+            if case_sensitive {
+                Cow::Owned(t.to_lowercase())
+            } else {
+                Cow::Borrowed(t)
+            }
+        })
+        .collect();
     let mut ranked_content: Vec<(f32, ContentSearchHit)> = content_candidates
         .into_iter()
         .map(|cand| {
@@ -432,11 +442,10 @@ pub fn search_workspace(
             }
 
             // Path/filename relevance boost
-            for t in &term_refs {
-                let t_low = t.to_lowercase();
-                if cand.name_lower.contains(&t_low) {
+            for t_low in &terms_lower {
+                if cand.name_lower.contains(t_low.as_ref()) {
                     score += 18.0;
-                } else if cand.path_lower.contains(&t_low) {
+                } else if cand.path_lower.contains(t_low.as_ref()) {
                     score += 7.0;
                 }
             }
@@ -548,7 +557,7 @@ fn is_likely_binary_ext(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    BINARY_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+    BINARY_EXTENSIONS.iter().any(|&b| ext.eq_ignore_ascii_case(b))
 }
 
 fn score_path(
@@ -558,21 +567,24 @@ fn score_path(
     terms: &[&str],
     case_sensitive: bool,
 ) -> Option<i32> {
-    let name_cmp = if case_sensitive {
-        name.to_string()
+    let name_cmp: Cow<'_, str> = if case_sensitive {
+        Cow::Borrowed(name)
     } else {
-        name.to_lowercase()
+        Cow::Owned(name.to_lowercase())
     };
-    let path_cmp = if case_sensitive {
-        rel_path.to_string()
+    let path_cmp: Cow<'_, str> = if case_sensitive {
+        Cow::Borrowed(rel_path)
     } else {
-        rel_path.to_lowercase()
+        Cow::Owned(rel_path.to_lowercase())
     };
-    let stem_cmp = name_cmp.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name_cmp);
+    let stem_cmp = name_cmp
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(name_cmp.as_ref());
 
     let mut raw_score: Option<f32> = None;
 
-    if name_cmp == query_cmp || stem_cmp == query_cmp {
+    if name_cmp.as_ref() == query_cmp || stem_cmp == query_cmp {
         raw_score = Some(1300.0 - (rel_path.len() as f32).min(200.0));
     } else if name_cmp.starts_with(query_cmp) {
         raw_score = Some(950.0 - (name_cmp.len() as f32).min(150.0));
@@ -615,7 +627,11 @@ fn score_path(
     }
 
     let score = raw_score?;
-    let mult = path_quality_multiplier(&rel_path.to_lowercase(), &name.to_lowercase());
+    let mult = if case_sensitive {
+        path_quality_multiplier(&rel_path.to_lowercase(), &name.to_lowercase())
+    } else {
+        path_quality_multiplier(&path_cmp, &name_cmp)
+    };
     Some((score * mult).round() as i32)
 }
 
@@ -666,9 +682,9 @@ fn fuzzy_score(haystack: &str, needle: &str) -> Option<i32> {
 #[allow(clippy::too_many_arguments)]
 fn collect_content_candidates(
     abs_path: &Path,
+    rel: &Path,
     rel_posix: &str,
     name: &str,
-    dir: &str,
     query_cmp: &str,
     terms: &[&str],
     case_sensitive: bool,
@@ -689,15 +705,15 @@ fn collect_content_candidates(
     }
 
     let text = String::from_utf8_lossy(buf);
-    let text_cmp = if case_sensitive {
-        text.as_ref().to_string()
+    let text_cmp: Cow<'_, str> = if case_sensitive {
+        Cow::Borrowed(text.as_ref())
     } else {
-        text.to_lowercase()
+        Cow::Owned(text.to_lowercase())
     };
 
     // Fast reject: file must contain the query or at least one meaningful term
     let has_phrase = text_cmp.contains(query_cmp);
-    let mut file_terms: Vec<usize> = Vec::new();
+    let mut file_terms: Vec<usize> = Vec::with_capacity(terms.len());
     for (ti, &t) in terms.iter().enumerate() {
         if !t.is_empty() && text_cmp.contains(t) {
             file_terms.push(ti);
@@ -711,7 +727,8 @@ fn collect_content_candidates(
     }
 
     // Score each line in the file and pick up to MAX_MATCHES_PER_FILE best lines
-    let mut best_lines: Vec<(f32, usize, usize, usize, Vec<usize>)> = Vec::new();
+    let mut best_lines: Vec<(f32, usize, &str, usize, usize, Vec<usize>)> = Vec::new();
+    let check_phrase = has_phrase && query_cmp.len() >= 2;
 
     for (li, line) in text.lines().enumerate() {
         if line.is_empty() || line.len() > 2000 {
@@ -721,7 +738,7 @@ fn collect_content_candidates(
         let mut highlight: Option<(usize, usize)> = None;
         let mut line_terms: Vec<usize> = Vec::new();
 
-        if query_cmp.len() >= 2 {
+        if check_phrase {
             let m = if case_sensitive {
                 line.find(query_cmp).map(|s| (s, s + query_cmp.len()))
             } else {
@@ -733,10 +750,8 @@ fn collect_content_candidates(
             }
         }
 
-        for (ti, &t) in terms.iter().enumerate() {
-            if t.is_empty() {
-                continue;
-            }
+        for &ti in &file_terms {
+            let t = terms[ti];
             let m = if case_sensitive {
                 line.find(t).map(|s| (s, s + t.len()))
             } else {
@@ -763,19 +778,19 @@ fn collect_content_candidates(
             line_score += (line_terms.len() as f32) * 10.0;
         }
 
-        // Boost symbol definitions & headings
-        let trimmed_low = line.trim_start().to_lowercase();
-        if trimmed_low.starts_with("pub fn ")
-            || trimmed_low.starts_with("fn ")
-            || trimmed_low.starts_with("export ")
-            || trimmed_low.starts_with("function ")
-            || trimmed_low.starts_with("class ")
-            || trimmed_low.starts_with("def ")
-            || trimmed_low.starts_with("struct ")
-            || trimmed_low.starts_with("interface ")
-            || trimmed_low.starts_with("type ")
-            || trimmed_low.starts_with("# ")
-            || trimmed_low.starts_with("## ")
+        // Boost symbol definitions & headings (zero-alloc ASCII prefix check)
+        let trimmed_start = line.trim_start();
+        if starts_with_ascii_ignore_case(trimmed_start, "pub fn ")
+            || starts_with_ascii_ignore_case(trimmed_start, "fn ")
+            || starts_with_ascii_ignore_case(trimmed_start, "export ")
+            || starts_with_ascii_ignore_case(trimmed_start, "function ")
+            || starts_with_ascii_ignore_case(trimmed_start, "class ")
+            || starts_with_ascii_ignore_case(trimmed_start, "def ")
+            || starts_with_ascii_ignore_case(trimmed_start, "struct ")
+            || starts_with_ascii_ignore_case(trimmed_start, "interface ")
+            || starts_with_ascii_ignore_case(trimmed_start, "type ")
+            || trimmed_start.starts_with("# ")
+            || trimmed_start.starts_with("## ")
         {
             line_score += 9.0;
         }
@@ -785,7 +800,7 @@ fn collect_content_candidates(
             line_score *= 0.65;
         }
 
-        best_lines.push((line_score, li, start, end, line_terms));
+        best_lines.push((line_score, li, line, start, end, line_terms));
     }
 
     if best_lines.is_empty() {
@@ -793,17 +808,16 @@ fn collect_content_candidates(
     }
 
     best_lines.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let lines_vec: Vec<&str> = text.lines().collect();
+    let dir = rel.parent().map(to_posix).unwrap_or_default();
     let path_lower = rel_posix.to_lowercase();
     let name_lower = name.to_lowercase();
 
-    for (line_score, li, start, end, line_terms) in best_lines.into_iter().take(MAX_MATCHES_PER_FILE) {
+    for (line_score, li, line, start, end, line_terms) in
+        best_lines.into_iter().take(MAX_MATCHES_PER_FILE)
+    {
         if out.len() >= MAX_CONTENT_CANDIDATES {
             break;
         }
-        let Some(line) = lines_vec.get(li) else {
-            continue;
-        };
         let safe_start = start.min(line.len());
         let column = if line.is_char_boundary(safe_start) {
             line[..safe_start].chars().count() + 1
@@ -820,7 +834,7 @@ fn collect_content_candidates(
             hit: ContentSearchHit {
                 path: rel_posix.to_string(),
                 name: name.to_string(),
-                dir: dir.to_string(),
+                dir: dir.clone(),
                 line: li + 1,
                 column,
                 before,
@@ -835,6 +849,13 @@ fn collect_content_candidates(
     }
 }
 
+#[inline]
+fn starts_with_ascii_ignore_case(s: &str, prefix: &str) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// ASCII fast-path case-insensitive search with UTF-8 fallback.
 fn find_case_insensitive(line: &str, needle_lower: &str) -> Option<(usize, usize)> {
     if line.is_ascii() && needle_lower.is_ascii() {
@@ -843,11 +864,10 @@ fn find_case_insensitive(line: &str, needle_lower: &str) -> Option<(usize, usize
         if ned.is_empty() || ned.len() > hay.len() {
             return None;
         }
+        let first = ned[0];
         for i in 0..=hay.len() - ned.len() {
-            if hay[i..i + ned.len()]
-                .iter()
-                .zip(ned.iter())
-                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+            if hay[i].to_ascii_lowercase() == first
+                && hay[i + 1..i + ned.len()].eq_ignore_ascii_case(&ned[1..])
             {
                 return Some((i, i + ned.len()));
             }

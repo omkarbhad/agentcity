@@ -25,7 +25,6 @@ import {
   LayoutGridIcon,
   WaypointsIcon,
   SearchIcon,
-  ShieldCheckIcon,
   SettingsIcon,
   PanelLeftIcon,
   PaletteIcon,
@@ -35,10 +34,8 @@ import type { AppIconType } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
-import type { SecurityScanResult } from "@/lib/tauri"
-import { checkProjectStatus, startSecurityScan, isTauri } from "@/lib/tauri"
+import { checkProjectStatus, isTauri } from "@/lib/tauri"
 import { fetchProjects } from "@/lib/projects"
-import { pollSecurityScan } from "@/lib/security"
 import { isTypingTarget } from "@/lib/keyboard"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
@@ -52,7 +49,6 @@ import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
-import { SecuritySidebar } from "./security-sidebar"
 import { HelpDialog } from "./help-dialog"
 import { SETTINGS_TABS, SettingsPanel, type SettingsTab } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
@@ -377,6 +373,39 @@ function CanvasToolbar() {
 
 // ── Project Shell ───────────────────────────────────────────────────────────
 
+function AgentsHeaderButton({
+  active,
+  onClick,
+}: {
+  active: boolean
+  onClick: () => void
+}) {
+  const agentMode = useCityStore((s) => s.agentMode)
+  const { sessions } = useAgentActivity()
+  const hasActiveAgent = sessions.some((s) => s.active)
+
+  return (
+    <Button
+      variant="quiet"
+      size="xs"
+      onClick={onClick}
+      aria-pressed={active}
+      title="Agents · Live activity & trails"
+      aria-label="Agents"
+      className={cx(
+        "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
+        active && "bg-primary/12 text-text-primary hover:bg-primary/16"
+      )}
+    >
+      <AppIcon icon={RobotIcon} active={active} className="size-3.5" />
+      <span className="hidden sm:inline">Agents</span>
+      {agentMode && (
+        <StatusDot color={hasActiveAgent ? "green" : "yellow"} halo={false} />
+      )}
+    </Button>
+  )
+}
+
 export function ProjectShell({
   snapshot,
   explorerSnapshot = snapshot,
@@ -421,11 +450,9 @@ export function ProjectShell({
   const [assistantExpanded, setAssistantExpanded] = useState(false)
   const [assistantWidth, setAssistantWidth] = useState(420)
   const [agentsOpen, setAgentsOpen] = useState(false)
-  const agentMode = useCityStore((s) => s.agentMode)
-  const { sessions: agentSessions } = useAgentActivity()
-  const hasActiveAgent = agentSessions.some((s) => s.active)
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
+  const filePaths = useMemo(() => snapshot.files.map((f) => f.path), [snapshot.files])
   const openTabs = useEditorStore((s) => s.tabs)
   const activeTab = useEditorStore((s) => s.active)
   const activateTab = useEditorStore((s) => s.activate)
@@ -440,13 +467,6 @@ export function ProjectShell({
     staleTime: 30_000,
   })
 
-  // Security scan state
-  const [securityOpen, setSecurityOpen] = useState(false)
-  const [securityResult, setSecurityResult] = useState<SecurityScanResult | null>(null)
-  const [securityLoading, setSecurityLoading] = useState(false)
-  const [securityError, setSecurityError] = useState<string | null>(null)
-  const stopPollRef = useRef<(() => void) | null>(null)
-
   const isDesktop = isTauri()
   const { data: projectStatus } = useQuery({
     queryKey: ["project-status", projectId],
@@ -456,67 +476,15 @@ export function ProjectShell({
   })
   const activeBranch = projectStatus?.branch || undefined
 
-  const canScan = isDesktop && !!projectId && !!projectRoot
-
-  const runSecurityScan = useCallback(async () => {
-    if (!canScan || !projectId || !projectRoot || securityLoading) return
-    stopPollRef.current?.()
-    setSecurityLoading(true)
-    setSecurityError(null)
-    try {
-      await startSecurityScan(projectId, projectRoot)
-      stopPollRef.current = pollSecurityScan(
-        projectId,
-        (result) => setSecurityResult(result),
-        (result) => { setSecurityResult(result); setSecurityLoading(false) },
-        (err) => { setSecurityError(err.message); setSecurityLoading(false) }
-      )
-    } catch (err) {
-      setSecurityError(err instanceof Error ? err.message : String(err))
-      setSecurityLoading(false)
-    }
-  }, [securityLoading, canScan, projectId, projectRoot])
-
-  const handleSecurityClick = useCallback(() => {
-    if (securityOpen) {
-      setSecurityOpen(false)
-      return
-    }
-    setAssistantOpen(false)
-    setAgentsOpen(false)
-    setSecurityOpen(true)
-    void runSecurityScan()
-  }, [securityOpen, runSecurityScan])
-
   const handleAgentsClick = useCallback(() => {
     setAgentsOpen((v) => {
       const next = !v
       if (next) {
         setAssistantOpen(false)
-        setSecurityOpen(false)
       }
       return next
     })
   }, [])
-
-  const handleSecurityClose = useCallback(() => {
-    setSecurityOpen(false)
-  }, [])
-
-  useEffect(() => {
-    setSecurityResult(null)
-    setSecurityLoading(false)
-    setSecurityError(null)
-    setSecurityOpen(false)
-    return () => {
-      stopPollRef.current?.()
-      stopPollRef.current = null
-    }
-  }, [projectId])
-
-  useEffect(() => {
-    if (selectedFile) setSecurityOpen(false)
-  }, [selectedFile])
 
   const openSearch = useCallback(() => {
     setSearchOpen(true)
@@ -554,7 +522,6 @@ export function ProjectShell({
           setAssistantOpen((v) => {
             const next = !v
             if (next) {
-              setSecurityOpen(false)
               setAgentsOpen(false)
             }
             return next
@@ -582,9 +549,8 @@ export function ProjectShell({
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [openSearch])
 
-  const showSecurityPanel = securityOpen && canScan
   const showDockedAssistant = assistantOpen && !assistantExpanded
-  const rightOpen = showDockedAssistant || agentsOpen || showSecurityPanel || Boolean(selectedFile)
+  const rightOpen = showDockedAssistant || agentsOpen || Boolean(selectedFile)
 
   const clampAssistant = useCallback(
     (w: number) => {
@@ -743,7 +709,6 @@ export function ProjectShell({
               setAssistantOpen((v) => {
                 const next = !v
                 if (next) {
-                  setSecurityOpen(false)
                   setAgentsOpen(false)
                 }
                 return next
@@ -760,41 +725,7 @@ export function ProjectShell({
             <AssistantMascot className="size-3.5 rounded-[4px]" />
             <span className="hidden sm:inline">Cody</span>
           </Button>
-          <Button
-            variant="quiet"
-            size="xs"
-            onClick={handleAgentsClick}
-            aria-pressed={agentsOpen}
-            title="Agents · Live activity & trails"
-            aria-label="Agents"
-            className={cx(
-              "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
-              agentsOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
-            )}
-          >
-            <AppIcon icon={RobotIcon} active={agentsOpen} className="size-3.5" />
-            <span className="hidden sm:inline">Agents</span>
-            {agentMode && (
-              <StatusDot color={hasActiveAgent ? "green" : "yellow"} halo={false} />
-            )}
-          </Button>
-          {canScan && (
-            <Button
-              variant="quiet"
-              size="xs"
-              iconOnly
-              leadingIcon={ShieldCheckIcon}
-              onClick={handleSecurityClick}
-              title={securityLoading ? "Security scan running" : "Security scan"}
-              aria-label="Security scan"
-              aria-pressed={securityOpen}
-              className={cx("relative rounded-full overflow-visible", securityOpen && "bg-background-tertiary-default")}
-            >
-              {securityLoading && (
-                <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary" />
-              )}
-            </Button>
-          )}
+          <AgentsHeaderButton active={agentsOpen} onClick={handleAgentsClick} />
           <ThemeToggle size="xs" className="rounded-full" />
         </div>
       </header>
@@ -850,21 +781,20 @@ export function ProjectShell({
                   projectId={projectId}
                   projectName={projectName}
                   branch={activeBranch}
-                  filePaths={snapshot.files.map((f) => f.path)}
+                  filePaths={filePaths}
                   expanded
                   onToggleExpand={() => setAssistantExpanded(false)}
                   onClose={() => {
                     setAssistantOpen(false)
                     setAssistantExpanded(false)
                   }}
-                  onRunSecurityScan={canScan ? handleSecurityClick : undefined}
                 />
               </div>
             )}
           </div>
         </section>
 
-        {/* Right-hand sculpted panel: Assistant (docked) > Agents > Security > File Details */}
+        {/* Right-hand sculpted panel: Assistant (docked) > Agents > File Details */}
         {showDockedAssistant ? (
           <>
             <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize Cody panel" />
@@ -873,11 +803,10 @@ export function ProjectShell({
                 projectId={projectId}
                 projectName={projectName}
                 branch={activeBranch}
-                filePaths={snapshot.files.map((f) => f.path)}
+                filePaths={filePaths}
                 expanded={false}
                 onToggleExpand={() => setAssistantExpanded(true)}
                 onClose={() => setAssistantOpen(false)}
-                onRunSecurityScan={canScan ? handleSecurityClick : undefined}
               />
             </div>
           </>
@@ -887,19 +816,6 @@ export function ProjectShell({
             <aside style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <AgentsPanel snapshot={snapshot} onClose={() => setAgentsOpen(false)} />
             </aside>
-          </>
-        ) : showSecurityPanel ? (
-          <>
-            <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} label="Resize details panel" />
-            <div style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
-              <SecuritySidebar
-                result={securityResult}
-                loading={securityLoading}
-                error={securityError}
-                onRetry={canScan ? runSecurityScan : undefined}
-                onClose={handleSecurityClose}
-              />
-            </div>
           </>
         ) : (
           <SecondaryPanel snapshot={snapshot} width={secondaryWidth} onWidthChange={clampSecondary} />

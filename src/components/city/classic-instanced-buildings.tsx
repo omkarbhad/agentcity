@@ -409,13 +409,14 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
 
   const relatedFiles = useMemo(() => {
     if (!selectedFile) return null
-    const file = snapshot.files.find((f) => f.path === selectedFile)
+    const idx = fileIndexByPath.get(selectedFile)
+    const file = idx !== undefined ? snapshot.files[idx] : undefined
     if (!file) return null
     const related = new Set<string>([selectedFile])
     file.imports.forEach((imp) => related.add(imp))
     file.importedBy.forEach((dep) => related.add(dep))
     return related
-  }, [selectedFile, snapshot.files])
+  }, [selectedFile, fileIndexByPath, snapshot.files])
 
   // Escape / Tab keyboard
   useEffect(() => {
@@ -470,7 +471,8 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
   useLayoutEffect(() => {
     if (!meshRef.current) return
 
-    const dummy = new THREE.Object3D()
+    const dummy = _dummy.current
+    dummy.rotation.set(0, 0, 0)
     const prevKey = lastMatrixLayoutKeyRef.current
     const layoutChanged =
       !prevKey ||
@@ -744,7 +746,7 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
     const dummy = _dummy.current
 
     // Aircraft-warning beacons: a short flash every 1.6 s
-    if (beaconMatRef.current) {
+    if (beaconMatRef.current && decorationData.antennas.length > 0) {
       const flash = Math.pow(Math.max(0, Math.sin(t * 3.9)), 6)
       beaconMatRef.current.color.setRGB(0.45 + 0.55 * flash, 0.08 + 0.2 * flash, 0.06 + 0.14 * flash)
     }
@@ -824,8 +826,9 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
 
     // Scales are static, so only rewrite them when the selection/hover changed or the
     // layout effect rewrote every matrix (which resets them to 1)
-    const changed =
-      prevSel !== selectedIndex || prevHov !== hoveredIndex || appliedMatrixVersion.current !== matrixVersion.current
+    const selectionOrLayoutChanged =
+      prevSel !== selectedIndex || appliedMatrixVersion.current !== matrixVersion.current
+    const changed = selectionOrLayoutChanged || prevHov !== hoveredIndex
     prevSelectedIndex.current = selectedIndex
     prevHoveredIndex.current = hoveredIndex
     appliedMatrixVersion.current = matrixVersion.current
@@ -863,7 +866,9 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
 
     if (needsUpdate) {
       meshRef.current.instanceMatrix.needsUpdate = true
-      gl.shadowMap.needsUpdate = true
+      if (selectionOrLayoutChanged) {
+        gl.shadowMap.needsUpdate = true
+      }
       invalidate()
     }
   })

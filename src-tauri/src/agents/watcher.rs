@@ -19,10 +19,56 @@ use crate::agents::providers::{file_identity, file_mtime_ms};
 use crate::agents::registry;
 use crate::analysis::Database;
 
-const POLL_TICK: Duration = Duration::from_millis(350);
+const ACTIVE_POLL_TICK: Duration = Duration::from_millis(1_500);
+const WARM_POLL_TICK: Duration = Duration::from_secs(5);
+const IDLE_POLL_TICK: Duration = Duration::from_secs(15);
+const SLEEP_SLICE: Duration = Duration::from_millis(250);
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(250);
-const MAX_WATCH_DEPTH: usize = 4;
-const MAX_TRACKED_FILES: usize = 4096;
+const MAX_WATCH_DEPTH: usize = 3;
+const MAX_TRACKED_FILES: usize = 1024;
+
+fn is_watchable_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".jsonl")
+        || lower.ends_with(".json")
+        || lower.ends_with(".db")
+        || lower.ends_with(".db-wal")
+        || lower.ends_with(".vscdb")
+        || lower.ends_with(".vscdb-wal")
+        || lower.ends_with(".md")
+        || lower.ends_with(".log")
+}
+
+fn is_ignored_dir(name: &str) -> bool {
+    matches!(
+        name,
+        ".git"
+            | "node_modules"
+            | "target"
+            | "browser_sandbox"
+            | "browser_evidence"
+            | "scratch"
+            | "Cache"
+            | "CachedData"
+            | "GPUCache"
+            | "Code Cache"
+            | "DawnCache"
+            | "ShaderCache"
+            | ".user_uploaded"
+    )
+}
+
+fn sleep_interruptible(duration: Duration, stop_flag: &AtomicBool) -> bool {
+    let deadline = Instant::now() + duration;
+    while !stop_flag.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        std::thread::sleep(SLEEP_SLICE.min(deadline - now));
+    }
+    false
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FileStamp {
@@ -58,20 +104,22 @@ fn scan_dir_stamps(
         if out.len() >= MAX_TRACKED_FILES {
             break;
         }
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        let Ok(file_type) = entry.file_type() else {
             continue;
         };
-        if meta.is_dir() {
-            let name = entry.file_name();
-            let name_s = name.to_string_lossy();
-            if name_s == ".git" || name_s == "node_modules" || name_s == "target" {
+        if file_type.is_dir() {
+            if is_ignored_dir(&name_s) {
                 continue;
             }
-            scan_dir_stamps(&path, depth + 1, out);
-        } else if meta.is_file() {
+            scan_dir_stamps(&entry.path(), depth + 1, out);
+        } else if file_type.is_file() && is_watchable_file(&name_s) {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
             out.insert(
-                path,
+                entry.path(),
                 FileStamp {
                     size: meta.len(),
                     mtime_ms: file_mtime_ms(&meta),
@@ -144,12 +192,25 @@ impl AgentTracker {
                     }
                 }
 
+                let mut curr_stamps: HashMap<PathBuf, FileStamp> =
+                    HashMap::with_capacity(prev_stamps.len());
                 let mut pending: HashSet<String> = HashSet::new();
                 let mut debounce_deadline: Option<Instant> = None;
+                let mut last_activity_at = Instant::now();
 
                 while !stop_bg.load(Ordering::Relaxed) {
-                    std::thread::sleep(POLL_TICK);
-                    if stop_bg.load(Ordering::Relaxed) {
+                    let idle_for = last_activity_at.elapsed();
+                    let tick = if debounce_deadline.is_some() {
+                        DEBOUNCE_WINDOW
+                    } else if idle_for < Duration::from_secs(15) {
+                        ACTIVE_POLL_TICK
+                    } else if idle_for < Duration::from_secs(60) {
+                        WARM_POLL_TICK
+                    } else {
+                        IDLE_POLL_TICK
+                    };
+
+                    if !sleep_interruptible(tick, &stop_bg) {
                         break;
                     }
 
@@ -158,7 +219,7 @@ impl AgentTracker {
                         .map(|g| g.watched_paths.iter().cloned().collect())
                         .unwrap_or_default();
 
-                    let mut curr_stamps = HashMap::new();
+                    curr_stamps.clear();
                     for root in &roots_snapshot {
                         if root.is_dir() {
                             scan_dir_stamps(root, 0, &mut curr_stamps);
@@ -166,9 +227,10 @@ impl AgentTracker {
                     }
 
                     let delta = diff_stamps(&prev_stamps, &curr_stamps);
-                    prev_stamps = curr_stamps;
+                    std::mem::swap(&mut prev_stamps, &mut curr_stamps);
 
                     if !delta.is_empty() {
+                        last_activity_at = Instant::now();
                         for p in delta {
                             pending.insert(p);
                         }

@@ -380,7 +380,7 @@ export function City2DCanvas({ snapshot }: Props) {
   }, [agentMode, badgesKey, profilesKey])
 
   // Pass 2: paint node colours when visualizationMode changes without recomputing positions
-  const nodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
+  const baseNodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
     const tmp = new THREE.Color()
     const out: Array<Node<FileNodeData> | Node<DistrictNodeData>> = []
 
@@ -407,7 +407,6 @@ export function City2DCanvas({ snapshot }: Props) {
           UNKNOWN_COLOR
         const colorObj = getBuildingColor(child.file, visualizationMode, baseColor, false, tmp)
         const colorHex = `#${colorObj.getHexString()}`
-        const badges = nodeBadges.get(child.file.path)
 
         out.push({
           id: child.file.path,
@@ -418,7 +417,6 @@ export function City2DCanvas({ snapshot }: Props) {
             label: child.label,
             path: child.file.path,
             showLabel: child.size >= LABEL_MIN_SIZE,
-            ...(badges && badges.length > 0 ? { agentBadges: badges } : {}),
           },
           style: { width: child.size, height: child.size },
           width: child.size,
@@ -430,7 +428,26 @@ export function City2DCanvas({ snapshot }: Props) {
       }
     }
     return out
-  }, [layoutState, visualizationMode, districtColorMap, subDistrictColorMap, nodeBadges])
+  }, [layoutState, visualizationMode, districtColorMap, subDistrictColorMap])
+
+  // Pass 3: overlay agent badges onto only the touched file nodes, preserving
+  // object identity for untouched nodes so memo(FileNode) skips them.
+  const nodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
+    if (nodeBadges.size === 0) return baseNodes
+    return baseNodes.map((node) => {
+      if (node.type !== "file") return node
+      const badges = nodeBadges.get(node.id)
+      if (!badges || badges.length === 0) return node
+      const fileNode = node as Node<FileNodeData>
+      return {
+        ...fileNode,
+        data: {
+          ...fileNode.data,
+          agentBadges: badges,
+        },
+      }
+    })
+  }, [baseNodes, nodeBadges])
 
   const handleNodeClick = useCallback<NodeMouseHandler>(
     (_event, node) => {

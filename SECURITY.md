@@ -10,7 +10,7 @@ Security fixes go into the latest release. Update through the app or from the
 Please do not open a public issue. Report it privately through
 [GitHub security advisories](https://github.com/omkarbhad/agentcity/security/advisories/new)
 
-## What CodeCity does with your code
+## What Agentcity does with your code
 
 Analysis runs on your machine. Local folders are read in place; GitHub
 repositories are downloaded to a local cache. The GitHub token from sign-in is

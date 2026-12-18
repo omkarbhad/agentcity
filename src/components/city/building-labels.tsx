@@ -41,6 +41,7 @@ const LANG_ABBR: Record<string, string> = {
 }
 
 const MAX_VISIBLE_LABELS = 11
+const MAX_CANDIDATE_LABELS = 300
 const LABEL_HEIGHT_PX = 24
 const LABEL_CHAR_PX = 7.2
 const LABEL_CHROME_PX = 36
@@ -157,6 +158,7 @@ export function BuildingLabelsProjector({
     width: 0,
     height: 0,
     visible: null as boolean[] | null,
+    candidateIndices: null as number[] | null,
     selectedIndex: null as number | null,
     hoveredIndex: null as number | null,
     snapshotRef: null as CitySnapshot | null,
@@ -265,6 +267,39 @@ export function BuildingLabelsProjector({
     })
   }, [snapshot.files, hiddenPaths, hiddenExtensions, searchQuery])
 
+  const { candidateIndices, candidateSet } = useMemo(() => {
+    const ranked: { index: number; district: string; baseScore: number }[] = []
+    for (let i = 0; i < snapshot.files.length; i++) {
+      if (!visible[i]) continue
+      ranked.push({
+        index: i,
+        district: snapshot.files[i].district,
+        baseScore: (heights[i] + 1) * fileWeights[i],
+      })
+    }
+    ranked.sort((a, b) => b.baseScore - a.baseScore)
+
+    const picked = new Set<number>()
+    const districtCounts = new Map<string, number>()
+
+    // Guarantee at least the top 3 visible buildings per district
+    for (const item of ranked) {
+      const count = districtCounts.get(item.district) ?? 0
+      if (count < 3) {
+        picked.add(item.index)
+        districtCounts.set(item.district, count + 1)
+      }
+    }
+
+    // Fill remaining slots up to MAX_CANDIDATE_LABELS with globally top-ranked buildings
+    for (const item of ranked) {
+      if (picked.size >= MAX_CANDIDATE_LABELS) break
+      picked.add(item.index)
+    }
+
+    return { candidateIndices: Array.from(picked), candidateSet: picked }
+  }, [snapshot.files, visible, heights, fileWeights])
+
   useEffect(() => {
     return () => channel.emit({ districts: [], files: [] })
   }, [channel])
@@ -286,6 +321,7 @@ export function BuildingLabelsProjector({
       !prev.shown ||
       prev.snapshotRef !== snapshot ||
       prev.visible !== visible ||
+      prev.candidateIndices !== candidateIndices ||
       prev.selectedIndex !== selectedIndex ||
       prev.isPlain !== isPlain ||
       prev.width !== size.width ||
@@ -342,6 +378,7 @@ export function BuildingLabelsProjector({
     prev.shown = true
     prev.snapshotRef = snapshot
     prev.visible = visible
+    prev.candidateIndices = candidateIndices
     prev.selectedIndex = selectedIndex
     prev.hoveredIndex = hoveredIndex
     prev.isPlain = isPlain
@@ -377,15 +414,16 @@ export function BuildingLabelsProjector({
       })
     }
 
-    // 2. Rank every on-screen building: favour real source code hubs over UUID logs & data blobs
+    // 2. Rank candidate on-screen buildings: favour real source code hubs over UUID logs & data blobs
     const scored: { index: number; district: string; score: number; x: number; y: number }[] = []
     const cam = camera.position
-    for (let i = 0; i < snapshot.files.length; i++) {
-      if (!visible[i]) continue
+    const projectCandidate = (i: number) => {
+      if (!visible[i]) return
       const f = snapshot.files[i]
+      if (!f) return
       const top = heights[i] + 0.4
       scratch.set(f.position.x, top, f.position.z).project(camera)
-      if (scratch.z > 1 || scratch.x < -1.05 || scratch.x > 1.05 || scratch.y < -1.05 || scratch.y > 1.1) continue
+      if (scratch.z > 1 || scratch.x < -1.05 || scratch.x > 1.05 || scratch.y < -1.05 || scratch.y > 1.1) return
       const dx = f.position.x - cam.x
       const dy = top - cam.y
       const dz = f.position.z - cam.z
@@ -397,6 +435,16 @@ export function BuildingLabelsProjector({
         x: (scratch.x * 0.5 + 0.5) * size.width,
         y: (-scratch.y * 0.5 + 0.5) * size.height,
       })
+    }
+
+    for (let k = 0; k < candidateIndices.length; k++) {
+      projectCandidate(candidateIndices[k])
+    }
+    if (selectedIndex !== null && !candidateSet.has(selectedIndex)) {
+      projectCandidate(selectedIndex)
+    }
+    if (hoveredIndex !== null && hoveredIndex !== selectedIndex && !candidateSet.has(hoveredIndex)) {
+      projectCandidate(hoveredIndex)
     }
     scored.sort((a, b) => b.score - a.score)
 

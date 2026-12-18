@@ -250,7 +250,8 @@
   --color-border-sidebar-profile-hover: var(--color-neutral-300);
   --color-separator-border:        var(--color-neutral-200);
   --color-separator-border-strong: var(--color-neutral-200);
-  --color-border-focus-ring:       var(--color-accent-500);
+  /* Neutral, not the brand red: focus and selection outlines read as gray. */
+  --color-border-focus-ring:       var(--color-neutral-400);
 
   /* State */
   --color-state-success-text: var(--color-lime-800);
@@ -578,6 +579,7 @@
   --color-border-sidebar-profile-hover: var(--color-neutral-600);
   --color-separator-border:        var(--color-neutral-800);
   --color-separator-border-strong: color-mix(in srgb, var(--color-neutral-700) 60%, transparent);
+  --color-border-focus-ring:       var(--color-neutral-500);
 
   /* Figma's dark table status pairs. */
   --color-status-lime-background:   color-mix(in srgb, var(--color-lime-950) 60%, transparent);

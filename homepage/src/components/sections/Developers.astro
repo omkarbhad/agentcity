@@ -2,7 +2,7 @@
 import Icon from "../ui/Icon.astro"
 import { SITE } from "../../lib/site"
 
-const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "find_callees", "find_path", "community", "search_symbols", "recent_changes"]
+const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "find_callees", "find_path", "community", "search_symbols", "recent_changes", "report_activity"]
 ---
 <section id="developers" class="section" aria-labelledby="dev-title">
   <div class="container dev">
@@ -26,7 +26,9 @@ discovered 176 files
 parsed 176 files in 4.74s
 resolved imports in 0.01s
 built snapshot (layout + network + FCoSE) in 0.07s
-<span class="lime">snapshot: 176 files, 28 districts, 156 communities, 9 entry points</span></code></pre>
+<span class="lime">snapshot: 176 files, 28 districts, 156 communities, 9 entry points</span>
+
+<span class="lime">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' | codecity-cli hook --agent claude</code></pre>
     </div>
   </div>
 </section>

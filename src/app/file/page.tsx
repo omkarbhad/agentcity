@@ -55,7 +55,7 @@ import { TensorViewer } from "@/components/city/tensor-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
-import { MarkdownPreview } from "@/components/city/markdown-preview"
+import { TranslatableMarkdown } from "@/components/city/translatable-markdown"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { NotebookViewer } from "@/components/city/notebook-viewer"
@@ -901,7 +901,7 @@ function FileViewer() {
           ) : kind === "har" && preview ? (
             <HarViewer source={content} fileName={name} />
           ) : (kind === "markdown" || kind === "mdx") && preview ? (
-            <MarkdownPreview source={content} mdx={kind === "mdx"} absolutePath={path} />
+            <TranslatableMarkdown source={content} mdx={kind === "mdx"} absolutePath={path} />
           ) : kind === "mermaid" && preview ? (
             <MermaidDiagram code={content} variant="standalone" />
           ) : kind === "jsonl" && preview ? (

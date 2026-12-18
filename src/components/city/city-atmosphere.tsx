@@ -63,41 +63,71 @@ export function NightSky({ centerX, centerZ, radius }: { centerX: number; center
           void main() {
             vec3 d = normalize(vDir);
             float h = max(d.y, 0.0);
+            float az = atan(d.z, d.x);
             vec3 col = mix(uHorizon, uZenith, smoothstep(0.0, 0.58, h));
 
             // Horizon atmospheric haze band (zero at h=0 so it matches fog/ocean seamlessly)
-            col += uGlow * smoothstep(0.0, 0.055, h) * (1.0 - smoothstep(0.055, 0.30, h)) * mix(0.42, 0.62, uStars);
+            col += uGlow * smoothstep(0.0, 0.055, h) * (1.0 - smoothstep(0.055, 0.32, h)) * mix(0.45, 0.68, uStars);
 
             // Celestial key direction matching Lighting's KEY_DIR
             vec3 sunDir = normalize(vec3(52.0, 74.0, 34.0));
             float sunDot = max(dot(d, sunDir), 0.0);
             float isDay = 1.0 - uStars;
 
-            // Dusk: crisp twinkling stars with subtle brightness variation + soft moonlight halo
+            // Dusk: two-tier starfield + subtle aurora ribbon + crisp moon disc with corona
             if (uStars > 0.01) {
-              vec2 sp = vec2(atan(d.z, d.x) * 105.0, h * 210.0);
+              // Subtle high-altitude aurora / twilight nebula ribbon
+              vec2 auUv = vec2(az * 1.45, h * 3.8);
+              float auWave = fbm(auUv + vec2(0.0, sin(az * 2.3) * 0.35));
+              float auCurtain = smoothstep(0.48, 0.82, auWave)
+                * smoothstep(0.14, 0.34, h) * (1.0 - smoothstep(0.42, 0.78, h));
+              vec3 auCol = mix(vec3(0.10, 0.36, 0.44), vec3(0.28, 0.22, 0.52), fbm(auUv * 1.6 + vec2(5.1, -2.3)));
+              col += auCol * auCurtain * 0.24 * uStars;
+
+              // Dense faint star dust layer
+              vec2 spFine = vec2(az * 175.0, h * 350.0);
+              vec2 idFine = floor(spFine);
+              float dustStar = step(0.986, hash(idFine + 11.7))
+                * smoothstep(0.45, 0.0, length(fract(spFine) - 0.5))
+                * smoothstep(0.10, 0.48, h);
+              col += vec3(0.75, 0.84, 0.98) * dustStar * 0.28 * uStars;
+
+              // Crisp hero stars with warm/cool spectral tint
+              vec2 sp = vec2(az * 105.0, h * 210.0);
               vec2 id = floor(sp);
               float starRand = hash(id + 3.1);
-              float star = step(0.990, hash(id)) * smoothstep(0.4, 0.0, length(fract(sp) - 0.5)) * smoothstep(0.07, 0.42, h);
-              vec3 starTint = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.94, 0.86), step(0.75, starRand));
-              col += starTint * star * (0.3 + 0.7 * starRand) * uStars;
-              float moonHalo = pow(sunDot, 22.0) * 0.22 + pow(sunDot, 220.0) * 0.5;
-              col += vec3(0.76, 0.88, 1.0) * moonHalo * uStars;
+              float star = step(0.989, hash(id)) * smoothstep(0.42, 0.0, length(fract(sp) - 0.5)) * smoothstep(0.06, 0.40, h);
+              vec3 starTint = mix(vec3(0.82, 0.90, 1.0), vec3(1.0, 0.93, 0.82), step(0.72, starRand));
+              col += starTint * star * (0.35 + 0.75 * starRand) * uStars;
+
+              // Moon disc + subtle lunar mare shading + soft corona
+              float moonDisc = smoothstep(0.9991, 0.99955, sunDot);
+              float mare = fbm(vec2(az * 42.0, h * 42.0));
+              vec3 moonCol = mix(vec3(0.84, 0.89, 0.96), vec3(0.99, 0.98, 0.95), smoothstep(0.32, 0.68, mare));
+              float moonHalo = pow(sunDot, 20.0) * 0.24 + pow(sunDot, 180.0) * 0.42;
+              col += vec3(0.74, 0.86, 1.0) * moonHalo * uStars;
+              col = mix(col, moonCol, moonDisc * 0.92 * uStars);
             }
 
-            // Day: soft coastal mist horizon + sunlit halo + layered wispy clouds
+            // Day: soft coastal mist + crisp solar disc + volumetric two-tone clouds
             if (isDay > 0.01) {
-              float mistBand = smoothstep(0.0, 0.03, h) * (1.0 - smoothstep(0.03, 0.16, h));
-              col = mix(col, uHorizon * 1.02 + vec3(0.02, 0.02, 0.015), mistBand * 0.45 * isDay);
-              float sunHalo = pow(sunDot, 7.0) * 0.18 + pow(sunDot, 64.0) * 0.25;
-              col += vec3(1.0, 0.97, 0.90) * sunHalo * isDay;
-              vec2 cloudUv = d.xz / (h + 0.18) * 0.82;
+              float mistBand = smoothstep(0.0, 0.032, h) * (1.0 - smoothstep(0.032, 0.17, h));
+              col = mix(col, uHorizon * 1.02 + vec3(0.025, 0.022, 0.016), mistBand * 0.48 * isDay);
+              float sunDisc = smoothstep(0.9992, 0.99965, sunDot);
+              float sunHalo = pow(sunDot, 7.0) * 0.20 + pow(sunDot, 64.0) * 0.30;
+              col += vec3(1.0, 0.97, 0.89) * sunHalo * isDay;
+              col = mix(col, vec3(1.0, 0.99, 0.95), sunDisc * 0.95 * isDay);
+
+              vec2 cloudUv = d.xz / (h + 0.17) * 0.78;
               float c1 = fbm(cloudUv);
-              float c2 = fbm(cloudUv * 1.7 + vec2(4.2, -2.6));
-              float c = c1 * 0.68 + c2 * 0.32;
-              float cloudMask = smoothstep(0.50, 0.76, c) * smoothstep(0.04, 0.22, h) * (1.0 - smoothstep(0.65, 0.95, h));
-              vec3 cloudCol = mix(vec3(0.95, 0.97, 1.0), vec3(1.0, 0.995, 0.98), smoothstep(0.55, 0.82, c1));
-              col = mix(col, cloudCol, cloudMask * 0.42 * isDay);
+              float c2 = fbm(cloudUv * 1.85 + vec2(4.2, -2.6));
+              float cShade = fbm(cloudUv + vec2(0.08, -0.06));
+              float c = c1 * 0.64 + c2 * 0.36;
+              float cloudMask = smoothstep(0.47, 0.75, c) * smoothstep(0.045, 0.20, h) * (1.0 - smoothstep(0.66, 0.95, h));
+              vec3 cloudBase = vec3(0.84, 0.89, 0.95);
+              vec3 cloudLit = vec3(1.0, 0.995, 0.975);
+              vec3 cloudCol = mix(cloudBase, cloudLit, smoothstep(0.44, 0.76, c1 * 0.7 + (1.0 - cShade) * 0.3));
+              col = mix(col, cloudCol, cloudMask * 0.52 * isDay);
             }
 
             gl_FragColor = vec4(col, 1.0);

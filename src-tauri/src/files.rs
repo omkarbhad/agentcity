@@ -655,6 +655,9 @@ pub fn rename(root: &Path, from_path: &str, to_path: &str) -> Result<(), String>
     if std::fs::symlink_metadata(&from).is_err() {
         return Err(format!("File not found: {from_path}"));
     }
+    if to.starts_with(&from) && to != from {
+        return Err(format!("Can't move {from_path} into itself."));
+    }
     if std::fs::symlink_metadata(&to).is_ok() {
         // A case-only rename on a case-insensitive disk sees the file itself.
         let same = from.canonicalize().ok() == to.canonicalize().ok();
@@ -708,6 +711,65 @@ pub fn rename_local_path(raw_path: &str, new_name: &str) -> Result<String, Strin
     Ok(to.to_string_lossy().to_string())
 }
 
+/// Moves local files and folders into `dest_dir` (drag and drop in the file manager).
+/// Nothing is overwritten: an item whose name is already taken in `dest_dir` stops the move
+/// before anything changes. Returns the new absolute paths.
+pub fn move_local_paths(paths: &[String], dest_dir: &str) -> Result<Vec<String>, String> {
+    let dest = Path::new(dest_dir)
+        .canonicalize()
+        .map_err(|error| format!("Folder not found: {dest_dir} ({error})"))?;
+    if !dest.is_dir() {
+        return Err(format!("{dest_dir} is not a folder."));
+    }
+    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+
+    // Check everything first so a bad item doesn't leave a half-done move.
+    let mut plan = Vec::new();
+    for raw in paths {
+        let from = Path::new(raw)
+            .canonicalize()
+            .map_err(|_| format!("Path not found: {raw}"))?;
+        let Some(name) = from.file_name() else {
+            return Err("Refusing to move the filesystem root.".into());
+        };
+        if Some(&from) == home.as_ref() {
+            return Err("Refusing to move your home directory.".into());
+        }
+        if dest.starts_with(&from) {
+            return Err(format!("Can't move {} into itself.", name.to_string_lossy()));
+        }
+        if from.parent() == Some(dest.as_path()) {
+            continue; // already there
+        }
+        let to = dest.join(name);
+        if std::fs::symlink_metadata(&to).is_ok() {
+            return Err(format!(
+                "\"{}\" already exists in {}.",
+                name.to_string_lossy(),
+                dest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            ));
+        }
+        if plan.iter().any(|(_, t): &(PathBuf, PathBuf)| t == &to) {
+            return Err(format!("Two items are named \"{}\".", name.to_string_lossy()));
+        }
+        plan.push((from, to));
+    }
+
+    let mut moved = Vec::new();
+    for (from, to) in plan {
+        std::fs::rename(&from, &to).map_err(|error| {
+            let name = from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if error.raw_os_error() == Some(18) {
+                format!("Can't move {name} to another drive yet. Copy it instead.")
+            } else {
+                format!("Could not move {name}: {error}")
+            }
+        })?;
+        moved.push(to.to_string_lossy().to_string());
+    }
+    Ok(moved)
+}
+
 /// Writes UTF-8 text content to an existing local regular file.
 pub fn write_local_file(raw_path: &str, content: &str) -> Result<(), String> {
     let target = Path::new(raw_path);
@@ -718,6 +780,30 @@ pub fn write_local_file(raw_path: &str, content: &str) -> Result<(), String> {
     }
     let canonical = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
     std::fs::write(&canonical, content.as_bytes())
+        .map_err(|error| format!("Could not save {raw_path}: {error}"))
+}
+
+/// Write a new file next to existing ones (e.g. a translated `README.es.md`).
+/// Fails if something is already at `raw_path`, so nothing is overwritten.
+pub fn create_local_file(raw_path: &str, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let target = Path::new(raw_path);
+    let parent = target
+        .parent()
+        .filter(|p| p.is_dir())
+        .is_some();
+    if !parent {
+        return Err(format!("The folder for {raw_path} does not exist"));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{raw_path} already exists"),
+            _ => format!("Could not create {raw_path}: {error}"),
+        })?;
+    file.write_all(content.as_bytes())
         .map_err(|error| format!("Could not save {raw_path}: {error}"))
 }
 
@@ -3411,5 +3497,65 @@ mod tests {
         assert!(rename(&root, "new/b.ts", "src/a.ts").is_err());
         rename(&root, "new/b.ts", "moved/c.ts").unwrap();
         assert_eq!(std::fs::read_to_string(root.join("moved/c.ts")).unwrap(), "two");
+    }
+}
+
+#[cfg(test)]
+mod move_tests {
+    use super::*;
+
+    fn tmp() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cc-move-{}-{}", std::process::id(), rand_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+    fn rand_suffix() -> usize {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+    fn s(p: &Path) -> String {
+        p.to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn moves_files_and_folders() {
+        let root = tmp();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::create_dir_all(root.join("src/inner")).unwrap();
+        std::fs::create_dir_all(root.join("dest")).unwrap();
+        let moved = move_local_paths(&[s(&root.join("a.txt")), s(&root.join("src"))], &s(&root.join("dest"))).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(root.join("dest/a.txt").is_file());
+        assert!(root.join("dest/src/inner").is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_overwrite_and_self_nesting_without_changing_anything() {
+        let root = tmp();
+        std::fs::write(root.join("a.txt"), "new").unwrap();
+        std::fs::create_dir_all(root.join("dest")).unwrap();
+        std::fs::write(root.join("dest/a.txt"), "old").unwrap();
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        let err = move_local_paths(&[s(&root.join("b.txt")), s(&root.join("a.txt"))], &s(&root.join("dest"))).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(root.join("b.txt").is_file(), "nothing moves when one item is blocked");
+        assert_eq!(std::fs::read_to_string(root.join("dest/a.txt")).unwrap(), "old");
+
+        std::fs::create_dir_all(root.join("dest/sub")).unwrap();
+        let err = move_local_paths(&[s(&root.join("dest"))], &s(&root.join("dest/sub"))).unwrap_err();
+        assert!(err.contains("into itself"), "{err}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_rename_refuses_moving_folder_into_itself() {
+        let root = tmp();
+        std::fs::create_dir_all(root.join("lib/sub")).unwrap();
+        let err = rename(&root, "lib", "lib/sub/lib").unwrap_err();
+        assert!(err.contains("into itself"), "{err}");
+        rename(&root, "lib/sub", "sub").unwrap();
+        assert!(root.join("sub").is_dir());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

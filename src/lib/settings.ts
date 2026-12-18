@@ -5,13 +5,11 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
 /** Icon set used by the file tree. */
-export type FileIconTheme = "material" | "vscode" | "modern" | "minimal"
+export type FileIconTheme = "material" | "bearded"
 
 export const FILE_ICON_THEMES: { key: FileIconTheme; label: string; description: string }[] = [
   { key: "material", label: "Material", description: "Material Icon Theme, crisp full colour" },
-  { key: "vscode", label: "VS Code", description: "vscode-icons, full colour" },
-  { key: "modern", label: "Modern", description: "Duotone glyphs with calm semantic tints" },
-  { key: "minimal", label: "Minimal", description: "Outline glyphs tinted by district" },
+  { key: "bearded", label: "Bearded", description: "Bearded Icons, colourful glyphs" },
 ]
 
 /** Primary UI font. */
@@ -124,6 +122,9 @@ interface SettingsState {
   setShowTrees: (on: boolean) => void
   fileIconTheme: FileIconTheme
   indentGuides: boolean
+  /** Light highlighting for plain-text code blocks in Markdown. */
+  textHighlight: boolean
+  setTextHighlight: (on: boolean) => void
   uiFont: UiFont
   monoFont: MonoFont
   setFileIconTheme: (theme: FileIconTheme) => void
@@ -146,6 +147,8 @@ export const useSettings = create<SettingsState>()(
       setShowTrees: (showTrees) => set({ showTrees }),
       fileIconTheme: "material",
       indentGuides: true,
+      textHighlight: true,
+      setTextHighlight: (textHighlight) => set({ textHighlight }),
       uiFont: "instrument",
       monoFont: "jetbrains",
       setFileIconTheme: (fileIconTheme) => set({ fileIconTheme }),

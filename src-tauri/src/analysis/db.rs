@@ -213,7 +213,13 @@ fn direct_keychain_entry() -> Option<keyring::Entry> {
 /// `foreign_keys` makes the schema's `ON DELETE CASCADE` clauses take effect.
 fn configure(conn: &Connection) -> SqlResult<()> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
-    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -16000;",
+    )
 }
 
 fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
@@ -1128,6 +1134,23 @@ impl Database {
         conn.execute("DELETE FROM settings WHERE key = ?1", params![key])
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn set_project_git_fingerprint(
+        &self,
+        project_id: &str,
+        fp: &crate::analysis::pipeline::git_fingerprint::GitFingerprint,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(fp).map_err(|e| e.to_string())?;
+        self.set_setting(&format!("project_git_fp:{project_id}"), &json)
+    }
+
+    pub fn get_project_git_fingerprint(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<crate::analysis::pipeline::git_fingerprint::GitFingerprint>, String> {
+        let raw = self.get_setting(&format!("project_git_fp:{project_id}"))?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
     // ---- security scans ----

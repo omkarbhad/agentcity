@@ -1,15 +1,14 @@
-<!-- generated-by: gsd-doc-writer -->
 # Getting Started
 
 This guide walks you from a fresh checkout to a running 3D city, including the CLI and MCP server. For a high-level overview see [README.md](../README.md); for environment variables see [docs/CONFIGURATION.md](CONFIGURATION.md); for how the pieces fit together see [docs/ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Prerequisites
 
-CodeCity is a Tauri 2 desktop app with a Cargo workspace and a Next.js frontend. You need all three toolchains installed.
+Agentcity is a Tauri 2 desktop app with a Cargo workspace and a Next.js frontend. You need all three toolchains installed.
 
 | Tool | Required version | Why |
 | --- | --- | --- |
-| Node.js | `>=18` (Next.js 16 + React 19 baseline) | Frontend dev server and build | <!-- VERIFY: minimum Node.js version not pinned in the repo via .nvmrc or package.json engines -->
+| Node.js | `>=20.9` (Next.js 16 + React 19 baseline) | Frontend dev server and build |
 | pnpm | `9.15.0` (pinned via `packageManager` in `package.json`) | JS package manager |
 | Rust (stable) | `cargo` with edition 2021 support | Builds `codecity-core`, `codecity-cli`, `codecity-mcp`, and the Tauri backend |
 | Tauri 2 system deps | Platform-specific (see below) | Native webview, build toolchain |
@@ -18,7 +17,7 @@ Install Rust via [rustup](https://rustup.rs/) if you don't have it. Install pnpm
 
 ### Tauri 2 platform requirements
 
-Tauri ships native bundles, so the system dependencies differ per OS. Full reference: <https://v2.tauri.app/start/prerequisites/> <!-- VERIFY: Tauri 2 prerequisites URL -->
+Tauri ships native bundles, so the system dependencies differ per OS. Full reference: <https://v2.tauri.app/start/prerequisites/>
 
 - **macOS** — Xcode Command Line Tools: `xcode-select --install`.
 - **Linux** — WebKitGTK, GTK, libsoup, and build essentials. On Debian/Ubuntu:
@@ -27,41 +26,21 @@ Tauri ships native bundles, so the system dependencies differ per OS. Full refer
   sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
     libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
   ```
-  <!-- VERIFY: exact Linux package list for Tauri 2 may vary by distro -->
-- **Windows** — Microsoft C++ Build Tools (MSVC) and the WebView2 runtime (preinstalled on Windows 11). <!-- VERIFY: Windows toolchain requirements not declared in repo -->
-
-### Optional: opengrep sidecar (security scan feature)
-
-The desktop app's security-scan feature shells out to a bundled [opengrep](https://github.com/opengrep/opengrep) binary loaded as a Tauri sidecar (`externalBin: ["binaries/opengrep"]` in `src-tauri/tauri.conf.json`). The binaries aren't committed; only the macOS arm64 build is present locally. If you need security scans during dev on Apple Silicon, install opengrep and copy it into place:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/opengrep/opengrep/main/install.sh | sh
-cp ~/.opengrep/cli/latest/opengrep \
-   src-tauri/binaries/opengrep-aarch64-apple-darwin
-chmod +x src-tauri/binaries/opengrep-aarch64-apple-darwin
-```
-
-See `src-tauri/binaries/README.md` for the full list of target triples (CI populates the rest during release packaging).
+- **Windows** — Microsoft C++ Build Tools (MSVC) and the WebView2 runtime (preinstalled on Windows 11).
 
 ## Installation
 
 ```bash
 git clone https://github.com/omkarbhad/agentcity.git
-cd codecity
+cd agentcity
 pnpm install
 ```
 
-`pnpm install` only fetches Node dependencies. The Rust workspace compiles on demand the first time you run `pnpm desktop`, `cargo build`, or `cargo run`. Expect a slow first build (tree-sitter pulls in ~45 language grammars).
+`pnpm install` only fetches Node dependencies. The Rust workspace compiles on demand the first time you run `pnpm desktop`, `cargo build`, or `cargo run`. Expect a slow first build (tree-sitter pulls in 40+ language grammars).
 
-### Environment variables (optional for local dev)
+### Environment variables (optional)
 
-`.env.example` lists the variables the dashboard's hosted features look at (Neon Postgres, Firebase auth, GitHub token, Upstash Redis). For local desktop development none of them are required — the app reads from local SQLite. If you want to mirror the hosted setup, copy the template:
-
-```bash
-cp .env.example .env.local
-```
-
-Full reference: [docs/CONFIGURATION.md](CONFIGURATION.md).
+No environment variables are required for local development; Agentcity stores everything in local SQLite. `.env.example` lists optional developer switches (`CODECITY_TIMING`, `CODECITY_MCP_NO_CACHE`). Full reference: [docs/CONFIGURATION.md](CONFIGURATION.md).
 
 ## First run — desktop app
 
@@ -163,9 +142,20 @@ To wire it into an MCP-aware client (Claude Desktop, etc.), configure the client
 - **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged — check the Tauri prerequisites page linked above. <!-- VERIFY: webkit2gtk version requirement -->
 - **MCP server output is garbled on the wire.** Something is writing to stdout. The `codecity-mcp` binary explicitly routes `env_logger` to stderr; if you're embedding `codecity-core` directly, make sure your logger is configured the same way.
 
+## Verify a release download
+
+Every release file is attested by GitHub Actions. To check one you downloaded:
+
+```bash
+gh attestation verify <file-you-downloaded> --repo omkarbhad/agentcity
+```
+
+Replace `<file-you-downloaded>` with the installer or archive name.
+
 ## Next steps
 
-- [README.md](../README.md) — project overview, supported languages, full CLI/MCP examples.
+- [README.md](../README.md) — what Agentcity is and how to download it.
+- [docs/FEATURES.md](FEATURES.md) — every feature, and the full list of supported languages.
 - [docs/ARCHITECTURE.md](ARCHITECTURE.md) — how `codecity-core`, the Tauri shell, the frontend, the CLI, and the MCP server fit together.
 - [docs/CONFIGURATION.md](CONFIGURATION.md) — environment variables, CLI flags, MCP arguments.
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — checks to run before opening a PR.

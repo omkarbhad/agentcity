@@ -14,7 +14,11 @@ export const FAQ = [
   },
   {
     q: "Which file formats can I open in the viewer?",
-    a: "Beyond 40+ programming languages, Agentcity includes built-in viewers for GitHub-flavored Markdown, Mermaid diagrams, PDFs, Office documents (DOCX/PPTX/XLSX), Jupyter notebooks (.ipynb), CSV/TSV tables, JSON/JSONL, SQLite databases, ZIP/TAR archives, and media files — both inside a city and in the standalone File Explorer.",
+    a: "Beyond 40+ programming languages, Agentcity includes built-in viewers for GitHub-flavored Markdown, Mermaid diagrams, PDFs, Office documents (DOCX/PPTX/XLSX), Jupyter notebooks (.ipynb), ML tensors (.gguf, .safetensors, .npy, .parquet), 3D models, CSV/TSV tables, JSON/JSONL, SQLite databases, ZIP/TAR archives, and media files inside a city or in the standalone File Explorer.",
+  },
+  {
+    q: "Which coding agents can Agentcity track?",
+    a: "Agentcity detects 14 local coding agents (Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed), supports custom JSONL, Regex, and read-only SQLite profiles, and accepts live events over loopback HTTP/OTLP, codecity-cli hook, and MCP report_activity.",
   },
   {
     q: "Can I analyze private repositories?",

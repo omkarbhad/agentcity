@@ -17,8 +17,8 @@ import ProofLine from "../ui/ProofLine.astro"
   <div class="container hero-inner">
     <h1 id="hero-title" class="heading-1 hero-title">See how your code fits together<br /> <span class="grad-text">before you read a line</span></h1>
     <p class="title-2 hero-sub">
-      Agentcity maps any repository into an interactive 3D city with a universal file workspace beside it — code,
-      Markdown, PDFs, Office docs, notebooks, SQLite, archives, and Cody AI. Local-first and free for noncommercial use.
+      Agentcity turns any repository into a 3D island city, tracks 14+ local coding agents across its rooftops,
+      and opens code, docs, notebooks, and data files beside it. Runs locally and free for noncommercial use.
     </p>
     <div class="hero-cta"><Downloads /></div>
     <ProofLine />
@@ -84,8 +84,7 @@ import ProofLine from "../ui/ProofLine.astro"
     filter: blur(40px);
     pointer-events: none;
   }
-  .hero-shot img { border-radius: var(--r-lg); }
-  .hero-shot img { width: 100%; }
+  .hero-shot img { width: 100%; border-radius: var(--r-lg); }
   @media (max-width: 767px) {
     .hero-backdrop { aspect-ratio: 4 / 3; }
     .hero-backdrop img { opacity: 0.5; object-position: 50% 60%; }

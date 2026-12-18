@@ -1,61 +1,11 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import {
-  BookOpen,
-  BracketsCurly,
-  Code,
-  Database,
-  File,
-  FileArchive,
-  FileCode,
-  FileCss,
-  FileDoc,
-  FileHtml,
-  FileJs,
-  FilePdf,
-  FilePy,
-  FileRs,
-  FileText,
-  FileTs,
-  Folder,
-  FolderOpen,
-  GearSix,
-  GitBranch,
-  Graph,
-  Image as ImageIcon,
-  LockSimple,
-  MusicNotes,
-  Notebook,
-  Package,
-  Table,
-  TerminalWindow,
-  VideoCamera,
-  type Icon as PhosphorIcon,
-} from "@phosphor-icons/react"
 import { FileIcon as LucideFile, FolderIcon, FolderOpenIcon } from "@/components/ui/icons"
-import {
-  getIconForFile as vsFile,
-  getIconForFolder as vsFolder,
-  getIconForOpenFolder as vsOpenFolder,
-} from "vscode-icons-js"
 import { AppIcon } from "@/components/ui/app-icon"
 import { useSettings, type FileIconTheme } from "@/lib/settings"
 
-// ── VS Code icons ───────────────────────────────────────────────────────────
-
-// vscode-icons-js returns "light_" variants by default, which are invisible on
-// dark backgrounds. Remap to the dark variants.
-const dark = (icon: string) => icon.replace("_light_", "_")
-
-function vscodeSrc(name: string, folder: boolean, expanded: boolean): string {
-  const icon = folder ? (expanded ? vsOpenFolder(name) : vsFolder(name)) : (vsFile(name) ?? "default_file.svg")
-  return `/icons/vscode/${dark(icon)}`
-}
-
-// ── Material Icon Theme ─────────────────────────────────────────────────────
-
-interface MaterialManifest {
+interface IconManifest {
   file: string
   folder: string
   folderExpanded: string
@@ -66,8 +16,8 @@ interface MaterialManifest {
   folderNamesExpanded: Record<string, string>
 }
 
-// Material maps most languages through VS Code language ids rather than
-// extensions, so common extensions need their id here.
+// Both Material and Bearded map many languages through VS Code language ids
+// rather than extensions, so common extensions need their id here.
 const LANGUAGE_IDS: Record<string, string> = {
   ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact",
   js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascriptreact",
@@ -85,18 +35,24 @@ const LANGUAGE_IDS: Record<string, string> = {
   diff: "diff", tex: "latex", vb: "vb", fs: "fsharp", clj: "clojure", ml: "ocaml",
 }
 
-let manifest: MaterialManifest | null = null
-let manifestPromise: Promise<MaterialManifest | null> | null = null
+const manifestCache: Partial<Record<FileIconTheme, IconManifest | null>> = {}
+const manifestPromises: Partial<Record<FileIconTheme, Promise<IconManifest | null>>> = {}
 
-function loadMaterial(): Promise<MaterialManifest | null> {
-  manifestPromise ??= fetch("/icons/material/manifest.json")
-    .then((r) => (r.ok ? (r.json() as Promise<MaterialManifest>) : null))
-    .then((m) => (manifest = m))
+function loadManifest(pack: FileIconTheme): Promise<IconManifest | null> {
+  manifestPromises[pack] ??= fetch(`/icons/${pack}/manifest.json`)
+    .then((r) => (r.ok ? (r.json() as Promise<IconManifest>) : null))
+    .then((m) => (manifestCache[pack] = m))
     .catch(() => null)
-  return manifestPromise
+  return manifestPromises[pack]!
 }
 
-function materialSrc(m: MaterialManifest, rawName: string, folder: boolean, expanded: boolean): string {
+function resolveIconSrc(
+  pack: FileIconTheme,
+  m: IconManifest,
+  rawName: string,
+  folder: boolean,
+  expanded: boolean,
+): string {
   const name = rawName.toLowerCase()
   let icon: string | undefined
   if (folder) {
@@ -116,201 +72,32 @@ function materialSrc(m: MaterialManifest, rawName: string, folder: boolean, expa
     }
     icon ??= m.file
   }
-  return `/icons/material/${icon}`
+  return `/icons/${pack}/${icon}`
 }
 
-function useMaterialManifest(enabled: boolean) {
-  const [m, setM] = useState(manifest)
+function useIconManifest(pack: FileIconTheme) {
+  const [m, setM] = useState<IconManifest | null>(() => manifestCache[pack] ?? null)
   useEffect(() => {
-    if (!enabled || m) return
+    const cached = manifestCache[pack]
+    if (cached) {
+      setM(cached)
+      return
+    }
     let live = true
-    loadMaterial().then((loaded) => { if (live) setM(loaded) })
-    return () => { live = false }
-  }, [enabled, m])
+    loadManifest(pack).then((loaded) => {
+      if (live) setM(loaded)
+    })
+    return () => {
+      live = false
+    }
+  }, [pack])
   return m
 }
 
-// ── Modern duotone icon pack (Phosphor) ─────────────────────────────────────
-
-function pickModernIcon(rawName: string, folder: boolean, expanded: boolean): { icon: PhosphorIcon; color: string } {
-  const name = rawName.toLowerCase()
-
-  if (folder) {
-    const folderColor =
-      name === "src" || name === "app" || name === "crates" || name === "src-tauri"
-        ? "#60a5fa"
-        : name === "docs"
-          ? "#79c0ff"
-          : name === "public" || name === "assets"
-            ? "#34d399"
-            : name.startsWith(".")
-              ? "#71717a"
-              : "#94a3b8"
-    return { icon: expanded ? FolderOpen : Folder, color: folderColor }
-  }
-
-  if (name === "package.json" || name === "cargo.toml" || name === "build.zig.zon") {
-    return { icon: Package, color: "#fbbf24" }
-  }
-  if (name.endsWith(".lock") || name.endsWith("-lock.yaml") || name === "package-lock.json") {
-    return { icon: LockSimple, color: "#71717a" }
-  }
-  if (name.startsWith(".git")) {
-    return { icon: GitBranch, color: "#f97316" }
-  }
-  if (name.startsWith(".env") || name === "dockerfile" || name.includes("config")) {
-    return { icon: GearSix, color: "#94a3b8" }
-  }
-
-  const ext = name.includes(".") ? name.split(".").pop() ?? "" : ""
-  switch (ext) {
-    case "md":
-    case "markdown":
-    case "mdx":
-    case "txt":
-      return { icon: FileText, color: "#79c0ff" }
-    case "mmd":
-    case "mermaid":
-    case "puml":
-      return { icon: Graph, color: "#c4b5fd" }
-    case "ts":
-    case "tsx":
-    case "mts":
-    case "cts":
-      return { icon: FileTs, color: "#60a5fa" }
-    case "js":
-    case "jsx":
-    case "mjs":
-    case "cjs":
-      return { icon: FileJs, color: "#fbbf24" }
-    case "rs":
-      return { icon: FileRs, color: "#fb923c" }
-    case "py":
-      return { icon: FilePy, color: "#4ade80" }
-    case "ipynb":
-      return { icon: Notebook, color: "#f97316" }
-    case "css":
-    case "scss":
-    case "sass":
-    case "less":
-      return { icon: FileCss, color: "#a78bfa" }
-    case "html":
-    case "htm":
-    case "astro":
-    case "vue":
-    case "svelte":
-      return { icon: FileHtml, color: "#fb7185" }
-    case "json":
-    case "jsonc":
-    case "jsonl":
-    case "ndjson":
-    case "yaml":
-    case "yml":
-    case "toml":
-    case "xml":
-      return { icon: BracketsCurly, color: "#e5c07b" }
-    case "csv":
-    case "tsv":
-    case "psv":
-    case "ssv":
-    case "xlsx":
-      return { icon: Table, color: "#34d399" }
-    case "pdf":
-      return { icon: FilePdf, color: "#f87171" }
-    case "epub":
-      return { icon: BookOpen, color: "#34d399" }
-    case "docx":
-    case "pptx":
-    case "odt":
-    case "rtf":
-      return { icon: FileDoc, color: "#60a5fa" }
-    case "zip":
-    case "tar":
-    case "gz":
-    case "tgz":
-    case "jar":
-    case "whl":
-    case "apk":
-      return { icon: FileArchive, color: "#fbbf24" }
-    case "sh":
-    case "bash":
-    case "zsh":
-    case "fish":
-    case "ps1":
-      return { icon: TerminalWindow, color: "#4ade80" }
-    case "sql":
-    case "db":
-    case "sqlite":
-    case "parquet":
-      return { icon: Database, color: "#38bdf8" }
-    case "safetensors":
-    case "gguf":
-    case "npy":
-    case "npz":
-    case "glb":
-    case "gltf":
-    case "stl":
-    case "obj":
-    case "ply":
-      return { icon: Package, color: "#f97316" }
-    case "ttf":
-    case "otf":
-    case "woff":
-    case "woff2":
-      return { icon: FileText, color: "#a78bfa" }
-    case "diff":
-    case "patch":
-      return { icon: GitBranch, color: "#34d399" }
-    case "log":
-    case "har":
-      return { icon: TerminalWindow, color: "#fbbf24" }
-    case "mp4":
-    case "webm":
-    case "mov":
-    case "m4v":
-    case "ogv":
-      return { icon: VideoCamera, color: "#f472b6" }
-    case "mp3":
-    case "wav":
-    case "ogg":
-    case "m4a":
-    case "flac":
-    case "aac":
-    case "opus":
-      return { icon: MusicNotes, color: "#38bdf8" }
-    case "png":
-    case "jpg":
-    case "jpeg":
-    case "webp":
-    case "gif":
-    case "svg":
-    case "ico":
-    case "icns":
-      return { icon: ImageIcon, color: "#34d399" }
-    case "go":
-    case "java":
-    case "kt":
-    case "swift":
-    case "c":
-    case "h":
-    case "cpp":
-    case "hpp":
-    case "zig":
-    case "rb":
-    case "php":
-    case "lua":
-      return { icon: FileCode, color: "#93c5fd" }
-    case "graphql":
-    case "gql":
-    case "proto":
-      return { icon: Code, color: "#f472b6" }
-    default:
-      return { icon: File, color: "#8f8f96" }
-  }
-}
-
-// ── Component ───────────────────────────────────────────────────────────────
-
+/**
+ * File or folder icon rendered from the active icon pack (Material or Bearded).
+ * Falls back to Material if Bearded hasn't been synced yet, or a crisp outline glyph while loading.
+ */
 export function FileIcon({
   name,
   folder = false,
@@ -322,38 +109,67 @@ export function FileIcon({
   name: string
   folder?: boolean
   expanded?: boolean
-  /** District colour, used by the minimal set. */
+  /** Optional accent colour for loading fallback. */
   color?: string
   /** Render a specific set (settings previews); defaults to the user's choice. */
   theme?: FileIconTheme
   className?: string
 }) {
   const userTheme = useSettings((s) => s.fileIconTheme)
-  const theme = themeOverride ?? userTheme
-  const material = useMaterialManifest(theme === "material")
+  const desired: FileIconTheme = (themeOverride ?? userTheme) === "bearded" ? "bearded" : "material"
+  const primary = useIconManifest(desired)
+  const fallbackMaterial = useIconManifest("material")
   const box = `size-4 shrink-0 ${className}`
 
-  if (theme === "modern") {
-    const { icon: Icon, color: tint } = pickModernIcon(name, folder, expanded)
-    return (
-      <span className={`flex items-center justify-center ${box}`} style={{ color: tint }}>
-        <Icon size={15} weight="duotone" aria-hidden="true" />
-      </span>
-    )
-  }
+  const activePack: FileIconTheme = primary ? desired : "material"
+  const activeManifest = primary ?? fallbackMaterial
 
-  if (theme === "minimal") {
+  if (!activeManifest) {
     return (
-      <span className={`flex items-center justify-center ${box}`} style={{ color: folder ? "var(--cream-dark)" : color ?? "var(--muted)" }}>
+      <span
+        className={`flex items-center justify-center ${box}`}
+        style={{ color: folder ? "var(--cream-dark)" : color ?? "var(--muted)" }}
+      >
         <AppIcon icon={folder ? (expanded ? FolderOpenIcon : FolderIcon) : LucideFile} size={14} />
       </span>
     )
   }
 
-  // Material waits for its manifest; vscode icons stand in meanwhile.
-  const src = theme === "material" && material
-    ? materialSrc(material, name, folder, expanded)
-    : vscodeSrc(name, folder, expanded)
+  return (
+    <img
+      src={resolveIconSrc(activePack, activeManifest, name, folder, expanded)}
+      alt=""
+      draggable={false}
+      className={box}
+    />
+  )
+}
 
-  return <img src={src} alt="" draggable={false} className={box} />
+/** GitHub language name → a file the icon pack knows, so languages share the file icons. */
+const LANGUAGE_FILES: Record<string, string> = {
+  python: "a.py", "jupyter notebook": "a.ipynb", "c++": "a.cpp", c: "a.c", "c#": "a.cs", "objective-c": "a.m",
+  java: "a.java", kotlin: "a.kt", scala: "a.scala", groovy: "a.groovy", javascript: "a.js", typescript: "a.ts",
+  go: "a.go", rust: "a.rs", zig: "a.zig", ruby: "a.rb", php: "a.php", swift: "a.swift", dart: "a.dart",
+  shell: "a.sh", powershell: "a.ps1", html: "a.html", css: "a.css", scss: "a.scss", vue: "a.vue",
+  svelte: "a.svelte", astro: "a.astro", lua: "a.lua", haskell: "a.hs", elixir: "a.ex", erlang: "a.erl",
+  julia: "a.jl", r: "a.r", ocaml: "a.ml", "f#": "a.fs", clojure: "a.clj", perl: "a.pl", nim: "a.nim",
+  crystal: "a.cr", elm: "a.elm", solidity: "a.sol", nix: "a.nix", hcl: "a.tf", tex: "a.tex", cuda: "a.cu",
+  assembly: "a.asm", dockerfile: "Dockerfile", makefile: "Makefile", markdown: "a.md", mdx: "a.mdx",
+  matlab: "a.mat", "vim script": "a.vim", "emacs lisp": "a.el", sql: "a.sql", graphql: "a.graphql",
+  toml: "a.toml", yaml: "a.yaml", json: "a.json", "protocol buffer": "a.proto", wasm: "a.wasm",
+  webassembly: "a.wasm", gdscript: "a.gd", mojo: "a.mojo", odin: "a.odin", v: "a.v", d: "a.d",
+  fortran: "a.f90", cobol: "a.cob", pascal: "a.pas", prolog: "a.pro", racket: "a.rkt", scheme: "a.scm",
+  "common lisp": "a.lisp", smalltalk: "a.st", apex: "a.cls", hack: "a.hack", haxe: "a.hx", reason: "a.re",
+  rescript: "a.res", purescript: "a.purs", gleam: "a.gleam", typst: "a.typ", just: "justfile",
+}
+
+export function hasLanguageIcon(language: string | null | undefined): boolean {
+  return Boolean(language && LANGUAGE_FILES[language.trim().toLowerCase()])
+}
+
+/** Icon for a programming language name ("Python", "C++", "TypeScript"…); nothing for unknown ones. */
+export function LanguageIcon({ language, className = "" }: { language: string | null | undefined; className?: string }) {
+  const file = language ? LANGUAGE_FILES[language.trim().toLowerCase()] : undefined
+  if (!file) return null
+  return <FileIcon name={file} className={className} />
 }

@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           tag="v$(jq -r .version src-tauri/tauri.conf.json)"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "CodeCity $tag" --notes "CodeCity desktop release for macOS and Windows.
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Agentcity $tag" --notes "Agentcity desktop release for macOS and Windows.
 
           Download the .dmg for macOS (one file for Apple silicon and Intel) or the setup .exe for Windows. The other small files are what the app uses to update itself."
           fi
@@ -60,49 +60,12 @@ jobs:
             platform: windows-latest
             args: --bundles nsis
             rust-targets: ""
-            triple: x86_64-pc-windows-msvc
-            opengrep-asset: opengrep_windows_x86.zip
-            opengrep-sha256: 899a17e2b15863367cfd15032c93cdf482fd4e7ec8719c69de46f4f38b227864
 
     runs-on: ${{ matrix.platform }}
-
-    env:
-      OPENGREP_VERSION: v2.0.0
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      # The security scan runs opengrep as a sidecar, and Tauri refuses to build without
-      # the file for the target. Each download is pinned to a checksum.
-      # A universal build needs the sidecar for each chip and for the combined binary.
-      - name: Fetch opengrep sidecar (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          base="https://github.com/opengrep/opengrep/releases/download/${OPENGREP_VERSION}"
-          bin=src-tauri/binaries
-          curl -fsSL -o "$bin/opengrep-aarch64-apple-darwin" "$base/opengrep_osx_arm64"
-          curl -fsSL -o "$bin/opengrep-x86_64-apple-darwin" "$base/opengrep_osx_x86"
-          echo "b51b3d83f165a2e0934497b8f1b08abb1c3041ef20ef911c97e04cb39af1ad55  $bin/opengrep-aarch64-apple-darwin" | shasum -a 256 -c -
-          echo "51d2f918d7aad0afc1426bb4fbf56e32fc70c3ffd5ddb78e32e7d61e51c029a2  $bin/opengrep-x86_64-apple-darwin" | shasum -a 256 -c -
-          lipo -create "$bin/opengrep-aarch64-apple-darwin" "$bin/opengrep-x86_64-apple-darwin" -output "$bin/opengrep-universal-apple-darwin"
-          chmod +x "$bin"/opengrep-*
-
-      # The Windows build is a zip: opengrep.exe plus the DLLs it loads from its own folder.
-      # The exe becomes the sidecar; the DLLs ship beside it (see src-tauri/tauri.windows.conf.json).
-      - name: Fetch opengrep sidecar (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          Invoke-WebRequest -Uri "https://github.com/opengrep/opengrep/releases/download/$env:OPENGREP_VERSION/${{ matrix.opengrep-asset }}" -OutFile opengrep.zip
-          $hash = (Get-FileHash opengrep.zip -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne "${{ matrix.opengrep-sha256 }}") { throw "opengrep checksum mismatch: $hash" }
-          Expand-Archive opengrep.zip -DestinationPath opengrep-unpacked
-          New-Item -ItemType Directory -Force src-tauri/binaries/windows-dlls | Out-Null
-          Move-Item opengrep-unpacked/opengrep.exe "src-tauri/binaries/opengrep-${{ matrix.triple }}.exe"
-          Move-Item opengrep-unpacked/*.dll src-tauri/binaries/windows-dlls/
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -175,7 +138,7 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release-id }}
           prerelease: false
           args: ${{ matrix.args }}
-          releaseAssetNamePattern: CodeCity-[version]-[platform]-[arch][setup].[ext]
+          releaseAssetNamePattern: Agentcity-[version]-[platform]-[arch][setup].[ext]
 
       # One signed statement per installer and updater file, recorded in GitHub's
       # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity

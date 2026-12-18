@@ -1975,6 +1975,8 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
   const setFileIconTheme = useSettings((s) => s.setFileIconTheme)
   const indentGuides = useSettings((s) => s.indentGuides)
   const setIndentGuides = useSettings((s) => s.setIndentGuides)
+  const textHighlight = useSettings((s) => s.textHighlight)
+  const setTextHighlight = useSettings((s) => s.setTextHighlight)
 
   useEffect(() => {
     setTab(initialTab)
@@ -2215,6 +2217,16 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
                 description="Show vertical nesting lines in Explorer"
                 isSelected={indentGuides}
                 onChange={setIndentGuides}
+              />
+            </section>
+
+            <section>
+              <SectionHeader title="Markdown" />
+              <SwitchCard
+                title="Highlight plain text"
+                description="Color headings, list labels, numbers and quotes in text blocks that have no language"
+                isSelected={textHighlight}
+                onChange={setTextHighlight}
               />
             </section>
           </div>

@@ -131,6 +131,11 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   const networkRef = useRef<Network | null>(null)
   const nodesDsRef = useRef<DataSet<NodeRecord> | null>(null)
   const edgesDsRef = useRef<DataSet<EdgeRecord> | null>(null)
+  const paintedModeRef = useRef<{
+    mode: "rest" | "search" | "selection" | "trace"
+    palette: typeof palette
+    nodesDs: DataSet<NodeRecord> | null
+  }>({ mode: "rest", palette, nodesDs: null })
   const [phase, setPhase] = useState<"stabilizing" | "ready">("stabilizing")
   const [progress, setProgress] = useState(0)
   const [expandedCommunity, setExpandedCommunity] = useState<number | null>(null)
@@ -568,6 +573,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       return
     }
     const timer = setInterval(() => {
+      if (document.hidden) return
       networkRef.current?.redraw()
     }, 50)
     return () => clearInterval(timer)
@@ -626,6 +632,19 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     const edgesDs = new DataSet<EdgeRecord>(dataset.edges)
     nodesDsRef.current = nodesDs
     edgesDsRef.current = edgesDs
+    paintedModeRef.current = { mode: "rest", palette: paletteRef.current, nodesDs }
+
+    const landmarkIds = dataset.landmarks.map((l) => l.id)
+    const textWidthCache = new Map<string, number>()
+    const measureTextCached = (ctx: CanvasRenderingContext2D, fontSizeKey: string, label: string): number => {
+      const key = `${fontSizeKey}:${label}`
+      const cached = textWidthCache.get(key)
+      if (cached !== undefined) return cached
+      if (textWidthCache.size > 2000) textWidthCache.clear()
+      const width = ctx.measureText(label).width
+      textWidthCache.set(key, width)
+      return width
+    }
 
     const isLarge = dataset.nodes.length > 400
     const isHuge = dataset.nodes.length > 800
@@ -720,9 +739,11 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       const palette = paletteRef.current
       const scale = network.getScale()
       if (scale <= 0.85 && dataset.landmarks.length > 0) {
-        const positions = network.getPositions(dataset.landmarks.map((l) => l.id))
+        const positions = network.getPositions(landmarkIds)
+        const landmarkFontSize = 12 / scale
+        const landmarkFontKey = landmarkFontSize.toFixed(2)
         ctx.save()
-        ctx.font = `600 ${12 / scale}px ${UI_FONT}`
+        ctx.font = `600 ${landmarkFontSize}px ${UI_FONT}`
         ctx.textAlign = "center"
         ctx.textBaseline = "top"
         ctx.lineJoin = "round"
@@ -735,7 +756,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         for (const landmark of dataset.landmarks) {
           const at = positions[landmark.id]
           if (!at) continue
-          const half = ctx.measureText(landmark.label).width / 2 + 4 / scale
+          const half = measureTextCached(ctx, landmarkFontKey, landmark.label) / 2 + 4 / scale
           const y = at.y + landmark.size + 3 / scale
           const box = { x0: at.x - half, x1: at.x + half, y0: y, y1: y + lineHeight }
           if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
@@ -829,7 +850,9 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
 
       // 2. Numbered step badges (#1, #1, #3) — newest first so recent steps win collisions
       if (badgeAnchors.length > 0) {
-        ctx.font = `600 ${10 * invScale}px ${UI_FONT}`
+        const badgeFontSize = 10 * invScale
+        const badgeFontKey = badgeFontSize.toFixed(2)
+        ctx.font = `600 ${badgeFontSize}px ${UI_FONT}`
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
         const placedBadges: { x0: number; x1: number; y0: number; y1: number }[] = []
@@ -838,7 +861,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
 
         for (let i = badgeAnchors.length - 1; i >= 0; i--) {
           const { seg, mx, my } = badgeAnchors[i]
-          const textW = ctx.measureText(seg.label).width
+          const textW = measureTextCached(ctx, badgeFontKey, seg.label)
           const pillW = textW + padX * 2
           const box = {
             x0: mx - pillW / 2,
@@ -962,8 +985,9 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
     const visited = new Set<string>([traceFrom])
     const depths = new Map<string, number>([[traceFrom, 0]])
     const queue: string[] = [traceFrom]
-    while (queue.length > 0) {
-      const cur = queue.shift()!
+    let head = 0
+    while (head < queue.length) {
+      const cur = queue[head++]
       const d = depths.get(cur) ?? 0
       if (d >= traceDepth) continue
       const targets = adj.get(cur)
@@ -1005,7 +1029,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
           })
         }
       })
-      nodes.update(nodeUpdates)
+      if (nodeUpdates.length > 0) nodes.update(nodeUpdates)
 
       const edgeUpdates: Partial<EdgeRecord>[] = []
       edges.forEach((e) => {
@@ -1016,12 +1040,18 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
           edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
         }
       })
-      edges.update(edgeUpdates)
+      if (edgeUpdates.length > 0) edges.update(edgeUpdates)
+      paintedModeRef.current = { mode: "trace", palette, nodesDs: nodes }
       return
     }
 
     // No selection: paint everything at rest state, with search non-matches dimmed.
     if (!selectedFile) {
+      const nextMode = searchMatches ? "search" : "rest"
+      const prev = paintedModeRef.current
+      if (nextMode === "rest" && prev.mode === "rest" && prev.palette === palette && prev.nodesDs === nodes) {
+        return
+      }
       const idToPath = dataset.nodeIdToPath
       const matches = (id: string) => !searchMatches || searchMatches.has(idToPath.get(id) ?? id)
       const nodeRestore: Partial<NodeRecord>[] = []
@@ -1032,14 +1062,15 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
           color: { background: c, border: c, highlight: { background: palette.cream, border: n.baseColor } },
         })
       })
-      nodes.update(nodeRestore)
+      if (nodeRestore.length > 0) nodes.update(nodeRestore)
 
       const edgeRestore: Partial<EdgeRecord>[] = []
       edges.forEach((e) => {
         const lit = matches(e.from) && matches(e.to)
         edgeRestore.push({ id: e.id, color: { color: e.baseColor, opacity: lit ? 0.5 : 0.04 }, width: lit ? 0.8 : 0.3 })
       })
-      edges.update(edgeRestore)
+      if (edgeRestore.length > 0) edges.update(edgeRestore)
+      paintedModeRef.current = { mode: nextMode, palette, nodesDs: nodes }
       return
     }
 
@@ -1089,7 +1120,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         })
       }
     })
-    nodes.update(nodeUpdates)
+    if (nodeUpdates.length > 0) nodes.update(nodeUpdates)
 
     // Paint edges: red outgoing, blue incoming, dimmed gray for the rest.
     const edgeUpdates: Partial<EdgeRecord>[] = []
@@ -1102,7 +1133,8 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
         edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
       }
     })
-    edges.update(edgeUpdates)
+    if (edgeUpdates.length > 0) edges.update(edgeUpdates)
+    paintedModeRef.current = { mode: "selection", palette, nodesDs: nodes }
   }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath, searchMatches, palette, ACCENT])
 
   // Real clusters only: groups of one or two files are not worth a row

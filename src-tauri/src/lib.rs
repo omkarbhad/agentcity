@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use codecity_core::{
@@ -13,7 +16,9 @@ mod files;
 mod inspect_ml;
 mod openui;
 mod openui_trace;
+mod project_watcher;
 mod search;
+mod translate;
 
 pub struct AppState {
     db: analysis::Database,
@@ -21,7 +26,43 @@ pub struct AppState {
     openui_streams: openui::ActiveStreams,
     agent_tracker: agents::watcher::AgentTracker,
     ingest_server: agents::ingest::IngestServer,
+    project_watcher: project_watcher::ProjectWatcher,
+    status_cache: Arc<StatusCache>,
 }
+
+/// Which tier of `check_project_status_impl` produced the verdict. Stale
+/// verdicts are served from cache, so repeated checks do no disk work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StaleCheck {
+    /// No saved fingerprint (or git unavailable): the pre-fingerprint rule.
+    Fallback,
+    /// Served from the in-memory cache; no git call or file scan was made.
+    Cached,
+    /// `HEAD` differs from the saved fingerprint.
+    HeadChanged,
+    /// `git status` hash differs from the saved fingerprint.
+    StatusChanged,
+    /// A file is newer than the analysis start.
+    FilesChanged,
+    /// Everything matches; not stale.
+    Clean,
+}
+
+#[derive(Debug)]
+pub(crate) struct CachedVerdict {
+    /// The saved fingerprint's `started_at`; a new refresh changes it and
+    /// invalidates the entry by key mismatch.
+    key: String,
+    result: ProjectStatusResult,
+    checked_at: Instant,
+}
+
+/// Clean verdicts are reused for this long so window-focus storms do not
+/// rescan; stale verdicts are kept until the next completed refresh.
+pub(crate) type StatusCache = Mutex<HashMap<String, CachedVerdict>>;
+const CLEAN_CACHE_TTL: Duration = Duration::from_secs(5);
+const AUTO_REFRESH_EVENT: &str = "project:auto-refresh";
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -91,6 +132,7 @@ struct ProjectStatusResult {
     head_commit: Option<String>,
     branch: Option<String>,
     analyzed_at: String,
+    stale_check: StaleCheck,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,20 +272,6 @@ struct DeviceCodeParams {
 #[serde(rename_all = "camelCase")]
 struct AnalyzeCodeParams {
     files: Vec<(String, String)>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SecurityScanParams {
-    // The scan root is derived from the stored project; any `projectRoot`
-    // the client still sends is ignored.
-    project_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ScanIdParams {
-    scan_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -470,6 +498,48 @@ async fn dispatch_rpc(
             .map_err(|error| internal_error(error.to_string()))?
             .map_err(invalid_params)?;
             to_value(renamed)
+        }
+        "files.moveLocal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct MoveLocalParams {
+                paths: Vec<String>,
+                dest_dir: String,
+            }
+            let params: MoveLocalParams = parse_params(params)?;
+            let moved = tokio::task::spawn_blocking(move || files::move_local_paths(&params.paths, &params.dest_dir))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(moved)
+        }
+        "files.createLocal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct CreateLocalParams {
+                path: String,
+                content: String,
+            }
+            let params: CreateLocalParams = parse_params(params)?;
+            tokio::task::spawn_blocking(move || files::create_local_file(&params.path, &params.content))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            Ok(Value::Null)
+        }
+        "markdown.translate" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TranslateParams {
+                text: String,
+                language: String,
+            }
+            let params: TranslateParams = parse_params(params)?;
+            let config = translate::model_config(&state.db).map_err(invalid_params)?;
+            let translated = translate::translate_markdown(config, &params.text, &params.language)
+                .await
+                .map_err(internal_error)?;
+            Ok(json!({ "text": translated }))
         }
         "files.writeLocal" => {
             #[derive(Deserialize)]
@@ -1082,10 +1152,48 @@ async fn dispatch_rpc(
                 .get_project(&params.project_id)
                 .map_err(internal_error)?
                 .ok_or_else(|| invalid_params(format!("Project not found: {}", params.project_id)))?;
-            let status = tokio::task::spawn_blocking(move || check_project_status_impl(&project))
-                .await
-                .map_err(|error| internal_error(error.to_string()))?;
+            let saved_fp = state
+                .db
+                .get_project_git_fingerprint(&project.id)
+                .ok()
+                .flatten();
+            let cache = Arc::clone(&state.status_cache);
+            let status = tokio::task::spawn_blocking(move || {
+                check_project_status_impl(&project, saved_fp, &cache, Instant::now())
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))?;
             to_value(status)
+        }
+        "project.setAutoRefresh" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct SetAutoRefreshParams {
+                project_id: String,
+                enabled: bool,
+            }
+            let params: SetAutoRefreshParams = parse_params(params)?;
+            if !params.enabled {
+                state.project_watcher.set_target(None);
+                return to_value(json!({ "enabled": false }));
+            }
+            let project = state
+                .db
+                .get_project(&params.project_id)
+                .map_err(internal_error)?
+                .ok_or_else(|| invalid_params(format!("Project not found: {}", params.project_id)))?;
+            // Resolve `~` and relative paths the same way the status check and
+            // analysis pipeline do, so a project entered as `~/code/x` arms.
+            let dir = PathBuf::from(expand_local_path(project.repo_url.trim()));
+            if !dir.is_dir() {
+                return Err(invalid_params(
+                    "Auto-refresh is only supported for local projects".into(),
+                ));
+            }
+            state
+                .project_watcher
+                .set_target(Some((project.id, dir)));
+            to_value(json!({ "enabled": true }))
         }
         "projects.updatePath" => {
             let params: UpdateProjectPathParams = parse_params(params)?;
@@ -1195,11 +1303,95 @@ async fn dispatch_rpc(
                 .map_err(|error| internal_error(error.to_string()))?;
             to_value(repos)
         }
+        "github.profile" => {
+            #[derive(Deserialize, Default)]
+            struct ProfileParams {
+                #[serde(default)]
+                login: Option<String>,
+            }
+            let params: ProfileParams = parse_params(params).unwrap_or_default();
+            let token = state.db.github_token();
+            if token.is_none() && params.login.is_none() {
+                return Ok(Value::Null);
+            }
+            let profile = analysis::github_search::fetch_profile(token.as_deref(), params.login.as_deref())
+                .await
+                .map_err(internal_error)?;
+            to_value(profile)
+        }
+        // Quick look at a repo without cloning it
+        "github.peek" => {
+            #[derive(Deserialize)]
+            struct PeekParams {
+                repo: String,
+            }
+            let params: PeekParams = parse_params(params)?;
+            let token = state.db.github_token();
+            let peek = analysis::github_search::peek_repo(token.as_deref(), &params.repo)
+                .await
+                .map_err(invalid_params)?;
+            to_value(peek)
+        }
+        "github.peekContents" => {
+            #[derive(Deserialize)]
+            struct PeekContentsParams {
+                repo: String,
+                #[serde(default)]
+                path: String,
+            }
+            let params: PeekContentsParams = parse_params(params)?;
+            let token = state.db.github_token();
+            let contents = analysis::github_search::peek_contents(token.as_deref(), &params.repo, &params.path)
+                .await
+                .map_err(invalid_params)?;
+            to_value(contents)
+        }
+        // Natural-language repository search, re-ranked by the user's words
+        "github.search" => {
+            #[derive(Deserialize)]
+            struct SearchParams {
+                query: String,
+            }
+            let params: SearchParams = parse_params(params)?;
+            let token = state.db.github_token();
+            // The configured AI model (if any) rewrites queries that find little: typos, descriptions.
+            let model = translate::model_config(&state.db).ok();
+            let result = analysis::github_search::search_repositories(token.as_deref(), &params.query, model)
+                .await
+                .map_err(invalid_params)?;
+            to_value(result)
+        }
         "github.trendingRepos" => {
             let repos = analysis::fetch_trending_repositories()
                 .await
                 .unwrap_or_default();
             to_value(repos)
+        }
+        // The full Trending section: repositories or developers for a period and language
+        "github.trending" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct TrendingParams {
+                kind: String,
+                #[serde(default)]
+                since: Option<String>,
+                #[serde(default)]
+                language: Option<String>,
+            }
+            let params: TrendingParams = parse_params(params)?;
+            let since = params.since.as_deref().unwrap_or("daily");
+            let language = params.language.as_deref();
+            if params.kind == "developers" {
+                let developers = analysis::fetch_trending_developers(since, language)
+                    .await
+                    .map_err(|error| internal_error(error.to_string()))?;
+                to_value(developers)
+            } else {
+                let repos = analysis::fetch_trending(since, language)
+                    .await
+                    .map_err(|error| internal_error(error.to_string()))?;
+                to_value(repos)
+            }
         }
         "github.logout" => {
             state.db.clear_github_token().map_err(internal_error)?;
@@ -1210,40 +1402,6 @@ async fn dispatch_rpc(
             Ok(Value::Null)
         }
         "user.current" => to_value(state.db.get_setting("github_user_login").ok().flatten()),
-
-        // Security scanning
-        "security.scan" => {
-            let params: SecurityScanParams = parse_params(params)?;
-            let scan_id = analysis::enqueue_security_scan(
-                &state.db,
-                &params.project_id,
-                app_handle.clone(),
-            )
-            .map_err(internal_error)?;
-            Ok(json!({ "scanId": scan_id }))
-        }
-        "security.get" => {
-            let params: ProjectIdParams = parse_params(params)?;
-            let scan = state
-                .db
-                .get_latest_security_scan(&params.project_id)
-                .map_err(internal_error)?;
-            match scan {
-                None => Ok(Value::Null),
-                Some(s) => {
-                    let findings = state
-                        .db
-                        .get_security_findings_for_scan(&s.id)
-                        .map_err(internal_error)?;
-                    to_value(json!({ "scan": s, "findings": findings }))
-                }
-            }
-        }
-        "security.cancel" => {
-            let params: ScanIdParams = parse_params(params)?;
-            analysis::cancel_security_scan(&params.scan_id);
-            Ok(Value::Null)
-        }
 
         // OpenUI Assistant (Built-in Demo / Direct Qwen / Gemini / OpenUI Gateway + SQLite threads)
         "openui.status" => {
@@ -1600,9 +1758,120 @@ fn is_commit_sha(sha: &str) -> bool {
     (4..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Fast check on whether a project's repo path still exists on disk and whether
-/// files or git state have changed since the city was last analyzed.
-fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectStatusResult {
+/// Synchronous `git` with the same hardened settings as `git_command`: repo
+/// settings that could run programs are switched off.
+fn git_std_command(repo_dir: &Path) -> std::process::Command {
+    let mut command = analysis::pipeline::process::std_command("git");
+    command.current_dir(repo_dir).args([
+        "-c",
+        "core.quotepath=off",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]);
+    command
+}
+
+fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+    let output = git_std_command(dir).args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Count status records in `git status --porcelain=v1 -z` output: rename and
+/// copy records are followed by an extra NUL-separated source-path record.
+fn count_status_records(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut skip_next = false;
+    for record in bytes.split(|b| *b == 0) {
+        if record.is_empty() {
+            continue;
+        }
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if record.starts_with(b"R") || record.starts_with(b"C") {
+            skip_next = true;
+        }
+        count += 1;
+    }
+    count
+}
+
+const STATUS_SCAN_SKIP: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".next",
+    "dist",
+    "build",
+    "__pycache__",
+    ".venv",
+];
+
+/// Walk `dir`, counting files modified after `since`, stopping at `limit`.
+/// The walk mirrors what the analyzer actually indexes
+/// (`collect_dir_inventory`): gitignore is NOT applied (gitignored
+/// analyzable files are parsed), build/vendor directories are skipped, and
+/// hidden directories are skipped (files inside them are never parsed).
+fn count_files_newer_than(dir: &Path, since: std::time::SystemTime, limit: usize) -> usize {
+    let mut builder = ignore::WalkBuilder::new(dir);
+    builder
+        .hidden(false)
+        .git_ignore(false)
+        .git_global(false)
+        .git_exclude(false)
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                if let Some(name) = entry.file_name().to_str() {
+                    if STATUS_SCAN_SKIP.contains(&name) || name.starts_with('.') {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    let mut found = 0;
+    for entry in builder.build().flatten() {
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        if entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .is_some_and(|mtime| mtime > since)
+        {
+            found += 1;
+            if found >= limit {
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Lazy, change-driven staleness check. The cheapest test runs first
+/// and the check stops at the first sign of change; the verdict is cached per
+/// project under the saved fingerprint's `started_at`, so a stale verdict is
+/// served without any git call or walk until the next completed refresh, and
+/// a clean verdict is reused for `CLEAN_CACHE_TTL` so repeated window focus
+/// does not rescan. The watcher's change handler flips cached verdicts
+/// directly.
+fn check_project_status_impl(
+    project: &analysis::db::ProjectRecord,
+    saved_fp: Option<analysis::pipeline::git_fingerprint::GitFingerprint>,
+    cache: &StatusCache,
+    now: Instant,
+) -> ProjectStatusResult {
     let repo_url = project.repo_url.trim();
     let is_remote = repo_url.starts_with("http://")
         || repo_url.starts_with("https://")
@@ -1637,6 +1906,7 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
             head_commit: None,
             branch: None,
             analyzed_at,
+            stale_check: StaleCheck::Fallback,
         };
     }
 
@@ -1653,108 +1923,135 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
             head_commit: None,
             branch: None,
             analyzed_at,
+            stale_check: StaleCheck::Fallback,
         };
     };
 
     let resolved_path = Some(dir.to_string_lossy().to_string());
 
-    // Fast git status / HEAD check if this is a git checkout
-    let mut head_commit: Option<String> = None;
-    let mut branch: Option<String> = None;
-    let mut dirty_count: usize = 0;
-    if dir.join(".git").exists() {
-        if let Ok(out) = analysis::pipeline::process::std_command("git")
-            .args(["rev-parse", "--short", "HEAD"])
-            .current_dir(&dir)
-            .output()
-        {
-            if out.status.success() {
-                let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !sha.is_empty() {
-                    head_commit = Some(sha);
-                }
-            }
-        }
-        if let Ok(out) = analysis::pipeline::process::std_command("git")
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(&dir)
-            .output()
-        {
-            if out.status.success() {
-                let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !name.is_empty() && name != "HEAD" {
-                    branch = Some(name);
-                }
-            } else if let Ok(sym) = analysis::pipeline::process::std_command("git")
-                .args(["symbolic-ref", "--short", "HEAD"])
-                .current_dir(&dir)
-                .output()
-            {
-                if sym.status.success() {
-                    let name = String::from_utf8_lossy(&sym.stdout).trim().to_string();
-                    if !name.is_empty() {
-                        branch = Some(name);
-                    }
-                }
-            }
-        }
-        if let Ok(out) = analysis::pipeline::process::std_command("git")
-            .args(["status", "--porcelain"])
-            .current_dir(&dir)
-            .output()
-        {
-            if out.status.success() {
-                dirty_count = String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .filter(|l| !l.trim().is_empty())
-                    .count();
-            }
-        }
-    }
-
-    // Fast mtime scan against `project.updated_at`
-    let mut changed_files: usize = 0;
-    if let Some(since) = analyzed_sys {
-        const SKIP: &[&str] = &[
-            ".git", "node_modules", "target", ".next", "dist", "build", "__pycache__", ".venv",
-        ];
-        let mut builder = ignore::WalkBuilder::new(&dir);
-        builder
-            .hidden(false)
-            .git_ignore(true)
-            .git_global(true)
-            .git_exclude(true)
-            .filter_entry(|entry| {
-                if entry.depth() == 0 {
-                    return true;
-                }
-                if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                    if let Some(name) = entry.file_name().to_str() {
-                        if SKIP.contains(&name) {
-                            return false;
-                        }
-                    }
-                }
-                true
-            });
-        for entry in builder.build().flatten() {
-            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-                continue;
-            }
-            if let Ok(meta) = entry.metadata() {
-                if let Ok(mtime) = meta.modified() {
-                    if mtime > since {
-                        changed_files += 1;
-                        if changed_files >= 200 {
-                            break;
-                        }
-                    }
+    // Tier 1 — cached verdict. Keyed by the saved fingerprint's start time; a
+    // completed refresh changes the key, so the entry invalidates itself.
+    let key = saved_fp
+        .as_ref()
+        .map(|fp| fp.started_at.clone())
+        .filter(|started| !started.is_empty());
+    if let Some(key) = key.as_deref() {
+        if let Ok(guard) = cache.lock() {
+            if let Some(verdict) = guard.get(&project.id) {
+                if verdict.key == key
+                    && (verdict.result.stale
+                        || now.duration_since(verdict.checked_at) < CLEAN_CACHE_TTL)
+                {
+                    let mut result = verdict.result.clone();
+                    result.stale_check = StaleCheck::Cached;
+                    return result;
                 }
             }
         }
     }
 
-    let stale = changed_files > 0 || dirty_count > 0;
+    // One `status` call feeds both the fingerprint digest and the displayed
+    // dirty count; one `rev-parse HEAD` feeds the tier comparison and display.
+    let status_bytes = git_std_command(&dir)
+        .args(["status", "--porcelain=v1", "-z"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| out.stdout);
+    let head_now = git_stdout(&dir, &["rev-parse", "HEAD"]);
+    let dirty_count = status_bytes
+        .as_deref()
+        .map(count_status_records)
+        .unwrap_or(0);
+    let branch = git_stdout(&dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .filter(|name| name != "HEAD")
+        .or_else(|| git_stdout(&dir, &["symbolic-ref", "--short", "HEAD"]));
+    let head_commit = head_now
+        .as_ref()
+        .map(|sha| sha.chars().take(7).collect::<String>());
+
+    // Tiers 2–4 run only with a saved fingerprint and a readable git repo.
+    if let (Some(saved), Some(status_bytes), Some(key)) =
+        (saved_fp.as_ref(), status_bytes.as_deref(), key.as_ref())
+    {
+        let current = (
+            head_now.clone(),
+            analysis::pipeline::git_fingerprint::status_hash(status_bytes),
+        );
+
+        let (stale, reason, changed_files, tier) = if current.0 != saved.head {
+            // Tier 2: one comparison decides it, no file scan.
+            (
+                true,
+                Some("New commits since last analysis".to_string()),
+                0,
+                StaleCheck::HeadChanged,
+            )
+        } else if current.1 != saved.status_hash {
+            // Tier 3: status digest differs, no file scan.
+            (
+                true,
+                Some("Git status changed since last analysis".to_string()),
+                0,
+                StaleCheck::StatusChanged,
+            )
+        } else {
+            // Tier 4: git looks unchanged; walk against the analysis *start*,
+            // not completion, so an edit made while the analysis ran counts.
+            let since = chrono::DateTime::parse_from_rfc3339(&saved.started_at)
+                .ok()
+                .map(std::time::SystemTime::from)
+                .or(analyzed_sys)
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            if count_files_newer_than(&dir, since, 1) > 0 {
+                (
+                    true,
+                    Some("Files modified since last analysis".to_string()),
+                    1,
+                    StaleCheck::FilesChanged,
+                )
+            } else {
+                (false, None, 0, StaleCheck::Clean)
+            }
+        };
+
+        let result = ProjectStatusResult {
+            exists: true,
+            is_local: !is_remote,
+            resolved_path,
+            stale,
+            reason,
+            changed_files,
+            dirty_count,
+            head_commit,
+            branch,
+            analyzed_at,
+            stale_check: tier,
+        };
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(
+                project.id.clone(),
+                CachedVerdict {
+                    key: key.clone(),
+                    result: result.clone(),
+                    checked_at: now,
+                },
+            );
+        }
+        return result;
+    }
+
+    // Fallback tier: no saved fingerprint (pre-upgrade projects) or git could
+    // not be read. The pre-fingerprint rule, uncached.
+    let changed_files = analyzed_sys
+        .map(|since| count_files_newer_than(&dir, since, 200))
+        .unwrap_or(0);
+    let stale = analysis::pipeline::git_fingerprint::compute_project_staleness(
+        changed_files,
+        dirty_count,
+        None,
+        None,
+    );
     let reason = if changed_files > 0 {
         let count_str = if changed_files >= 200 {
             "200+".to_string()
@@ -1763,8 +2060,12 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
         };
         let noun = if changed_files == 1 { "file" } else { "files" };
         Some(format!("{count_str} {noun} modified since last analysis"))
-    } else if dirty_count > 0 {
-        let noun = if dirty_count == 1 { "uncommitted change" } else { "uncommitted changes" };
+    } else if stale && dirty_count > 0 {
+        let noun = if dirty_count == 1 {
+            "uncommitted change"
+        } else {
+            "uncommitted changes"
+        };
         Some(format!("{dirty_count} {noun} in working tree"))
     } else {
         None
@@ -1781,6 +2082,7 @@ fn check_project_status_impl(project: &analysis::db::ProjectRecord) -> ProjectSt
         head_commit,
         branch,
         analyzed_at,
+        stale_check: StaleCheck::Fallback,
     }
 }
 
@@ -2116,7 +2418,34 @@ fn show_main_window(app: &AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Hide Apple's Writing Tools button that pops up beside selected text.
+/// Neither Tauri nor wry exposes `WKWebViewConfiguration.writingToolsBehavior`,
+/// so its getter is replaced to answer `NSWritingToolsBehaviorNone` (-1)
+/// before any webview is made. A no-op on macOS without Writing Tools.
+#[cfg(target_os = "macos")]
+fn disable_writing_tools() {
+    use objc2::runtime::{AnyClass, Imp, Sel};
+    use objc2::sel;
+
+    extern "C-unwind" fn behavior_none(_this: *mut std::ffi::c_void, _cmd: Sel) -> isize {
+        -1
+    }
+    let Some(class) = AnyClass::get(c"WKWebViewConfiguration") else { return };
+    let selector = sel!(writingToolsBehavior);
+    if class.instance_method(selector).is_none() {
+        return;
+    }
+    // SAFETY: same signature as the method it replaces (NSInteger, self, _cmd).
+    unsafe {
+        let imp: Imp = std::mem::transmute(behavior_none as extern "C-unwind" fn(*mut std::ffi::c_void, Sel) -> isize);
+        objc2::ffi::class_replaceMethod(class as *const AnyClass as *mut AnyClass, selector, imp, c"q@:".as_ptr());
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    disable_writing_tools();
+
     let app = tauri::Builder::default()
         // First, so a second launch hands its files to this one and exits before
         // anything else starts (it would otherwise mark our running jobs failed).
@@ -2157,12 +2486,34 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 ingest_boot.start_if_enabled().await;
             });
+            let status_cache: Arc<StatusCache> = Arc::new(Mutex::new(HashMap::new()));
+            let watcher_cache = Arc::clone(&status_cache);
+            let watcher_handle = handle.clone();
+            let on_change = Arc::new(move |project_id: String| {
+                // Push, don't poll: flip the cached verdict so status checks
+                // never walk the tree while the watcher runs, then notify UI.
+                if let Ok(mut guard) = watcher_cache.lock() {
+                    if let Some(verdict) = guard.get_mut(&project_id) {
+                        verdict.result.stale = true;
+                        verdict.result.stale_check = StaleCheck::FilesChanged;
+                        verdict.result.reason =
+                            Some("Files modified since last analysis".to_string());
+                    }
+                }
+                let _ = watcher_handle.emit(AUTO_REFRESH_EVENT, json!({ "projectId": project_id }));
+            });
+            let project_watcher = project_watcher::ProjectWatcher::new(
+                analysis::pipeline::git_fingerprint::status_fingerprint_in_dir,
+                on_change,
+            );
             app.manage(AppState {
                 db,
                 app_handle: handle.clone(),
                 openui_streams: openui::ActiveStreams::default(),
                 agent_tracker,
                 ingest_server,
+                project_watcher,
+                status_cache,
             });
             if let Ok(cwd) = std::env::current_dir() {
                 open_files(&handle, paths_from_args(std::env::args(), &cwd));
@@ -2188,4 +2539,252 @@ pub fn run() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod check_project_status_tests {
+    use super::{check_project_status_impl, StaleCheck, StatusCache};
+    use crate::analysis::pipeline::git_fingerprint;
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?} failed in {}", dir.display());
+    }
+
+    fn temp_repo(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "codecity_status_{}_{}_{}",
+            tag,
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "t@t.local"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        fs::write(dir.join("a.txt"), "hello\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        git(&dir, &["commit", "-q", "--no-verify", "-m", "init"]);
+        dir
+    }
+
+    fn record(dir: &Path, tag: &str) -> crate::analysis::db::ProjectRecord {
+        let now = chrono::Utc::now().to_rfc3339();
+        crate::analysis::db::ProjectRecord {
+            id: format!("proj_{tag}_{}", std::process::id()),
+            name: tag.to_string(),
+            repo_url: dir.to_string_lossy().to_string(),
+            visibility: "PRIVATE".to_string(),
+            status: "COMPLETED".to_string(),
+            file_count: 1,
+            line_count: 1,
+            progress: 100.0,
+            progress_stage: String::new(),
+            progress_message: String::new(),
+            files_discovered: 1,
+            files_parsed: 1,
+            user_id: "local".to_string(),
+            error: None,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
+    fn fresh_cache() -> StatusCache {
+        Mutex::new(HashMap::new())
+    }
+
+    #[test]
+    fn check_project_status_dirty_tree_is_not_stale_after_refresh() {
+        // The shipped regression: uncommitted edits must not read as stale
+        // right after `analysis.refresh`, because the fingerprint captured at
+        // analysis start already includes them.
+        let dir = temp_repo("dirty_ok");
+        fs::write(dir.join("a.txt"), "edited\n").unwrap();
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        let project = record(&dir, "dirty_ok");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(!result.stale, "dirty tree after refresh must not be stale: {:?}", result.reason);
+        assert_eq!(result.stale_check, StaleCheck::Clean);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_edit_after_fingerprint_reports_files_changed() {
+        // A rewrite with identical content leaves HEAD and the status digest
+        // unchanged (git compares contents), but the mtime is newer than the
+        // analysis start — only tier 4's walk can see it.
+        let dir = temp_repo("files");
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+
+        fs::write(dir.join("a.txt"), "hello\n").unwrap();
+        let project = record(&dir, "files");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(result.stale);
+        assert_eq!(result.stale_check, StaleCheck::FilesChanged);
+        assert_eq!(result.changed_files, 1, "walk stops at the first newer file");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_edit_to_gitignored_file_reports_files_changed() {
+        // Regression: the Tauri analyzer's
+        // `collect_dir_inventory` never consults `.gitignore`, so a
+        // gitignored-but-analyzable file IS part of the snapshot. Tier 4
+        // must therefore not apply gitignore either, or edits to such
+        // files are silently missed. HEAD and status digest are unchanged
+        // here (the file is ignored), so only the walk can decide.
+        let dir = temp_repo("ignored_edit");
+        fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
+        git(&dir, &["add", ".gitignore"]);
+        git(&dir, &["commit", "-q", "--no-verify", "-m", "ignore"]);
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        fs::write(dir.join("ignored.txt"), "x\n").unwrap();
+        let project = record(&dir, "ignored_edit");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(result.stale, "edit to gitignored analyzable file must be stale: {:?}", result.reason);
+        assert_eq!(result.stale_check, StaleCheck::FilesChanged);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_edit_inside_hidden_dir_is_not_files_changed() {
+        // Mirror image: files inside hidden directories are never parsed
+        // by the analyzer (`in_hidden_dir`), so an mtime-only rewrite
+        // there (same content, HEAD/status unchanged) is not a change.
+        let dir = temp_repo("hidden_edit");
+        fs::create_dir_all(dir.join(".hidden")).unwrap();
+        fs::write(dir.join(".hidden/keep.txt"), "x\n").unwrap();
+        git(&dir, &["add", ".hidden/keep.txt"]);
+        git(&dir, &["commit", "-q", "--no-verify", "-m", "hidden"]);
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        fs::write(dir.join(".hidden/keep.rs"), "fn main() {}\n").unwrap();
+        // Remove again so git status stays clean; only mtimes could differ.
+        fs::remove_file(dir.join(".hidden/keep.rs")).unwrap();
+        fs::write(dir.join(".hidden/keep.txt"), "x\n").unwrap();
+        let project = record(&dir, "hidden_edit");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(!result.stale, "hidden-dir rewrite must not read stale: {:?}", result.reason);
+        assert_eq!(result.stale_check, StaleCheck::Clean);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_new_commit_decides_before_walk() {
+        let dir = temp_repo("head");
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        fs::write(dir.join("b.txt"), "new\n").unwrap();
+        git(&dir, &["add", "b.txt"]);
+        git(&dir, &["commit", "-q", "--no-verify", "-m", "second"]);
+        let project = record(&dir, "head");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(result.stale);
+        assert_eq!(result.stale_check, StaleCheck::HeadChanged);
+        assert_eq!(result.reason.as_deref(), Some("New commits since last analysis"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_new_untracked_file_decides_status_changed() {
+        let dir = temp_repo("status");
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        fs::write(dir.join("loose.txt"), "untracked\n").unwrap();
+        let project = record(&dir, "status");
+
+        let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
+        assert!(result.stale);
+        assert_eq!(result.stale_check, StaleCheck::StatusChanged);
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("Git status changed since last analysis")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_stale_verdict_is_cached_until_new_fingerprint() {
+        let dir = temp_repo("cached");
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        fs::write(dir.join("loose.txt"), "untracked\n").unwrap();
+        let project = record(&dir, "cached");
+        let cache = fresh_cache();
+
+        let first = check_project_status_impl(&project, Some(saved.clone()), &cache, Instant::now());
+        assert_eq!(first.stale_check, StaleCheck::StatusChanged);
+
+        // Revert the change; the stale verdict is still served, no scanning.
+        fs::remove_file(dir.join("loose.txt")).unwrap();
+        let second = check_project_status_impl(&project, Some(saved.clone()), &cache, Instant::now());
+        assert!(second.stale);
+        assert_eq!(second.stale_check, StaleCheck::Cached);
+
+        // A new refresh (new fingerprint key) resets the cache by itself.
+        let saved2 = git_fingerprint::capture(&dir).expect("capture2");
+        assert_ne!(saved.started_at, saved2.started_at);
+        let third = check_project_status_impl(&project, Some(saved2), &cache, Instant::now());
+        assert!(!third.stale);
+        assert_eq!(third.stale_check, StaleCheck::Clean);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_clean_verdict_reuses_ttl_then_recomputes() {
+        let dir = temp_repo("ttl");
+        let saved = git_fingerprint::capture(&dir).expect("capture");
+        let project = record(&dir, "ttl");
+        let cache = fresh_cache();
+        let t0 = Instant::now();
+
+        let first = check_project_status_impl(&project, Some(saved.clone()), &cache, t0);
+        assert_eq!(first.stale_check, StaleCheck::Clean);
+        let within = check_project_status_impl(
+            &project,
+            Some(saved.clone()),
+            &cache,
+            t0 + Duration::from_secs(1),
+        );
+        assert_eq!(within.stale_check, StaleCheck::Cached, "clean verdict reused < 5s");
+        let after = check_project_status_impl(
+            &project,
+            Some(saved),
+            &cache,
+            t0 + Duration::from_secs(6),
+        );
+        assert_eq!(after.stale_check, StaleCheck::Clean, "recomputed past the TTL");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_project_status_without_saved_fingerprint_uses_fallback_rule() {
+        let dir = temp_repo("fallback");
+        fs::write(dir.join("a.txt"), "edited\n").unwrap();
+        let project = record(&dir, "fallback");
+
+        let result = check_project_status_impl(&project, None, &fresh_cache(), Instant::now());
+        assert!(result.stale, "dirty tree + no fingerprint → old rule says stale");
+        assert_eq!(result.stale_check, StaleCheck::Fallback);
+        assert!(result
+            .reason
+            .as_deref()
+            .is_some_and(|r| r.contains("working tree")));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

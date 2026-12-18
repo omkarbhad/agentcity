@@ -190,7 +190,8 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
-  ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--cream); }
+  /* Neutral selection, not the brand red. */
+  ::selection { background: color-mix(in srgb, var(--muted) 32%, transparent); color: inherit; }
 
   /* Keyboard focus is always visible. Components that draw their own
      focus ring (outline-none + ring) keep it: utilities beat this layer. */

@@ -1,14 +1,14 @@
 <!-- generated-by: gsd-doc-writer -->
 # Development
 
-This guide is the working reference for hacking on CodeCity locally. It assumes you have already
+This guide is the working reference for hacking on Agentcity locally. It assumes you have already
 read [README.md](../README.md) for prerequisites and [docs/ARCHITECTURE.md](./ARCHITECTURE.md)
 for the system overview. For env vars and build-time config, see
 [docs/CONFIGURATION.md](./CONFIGURATION.md).
 
 ## Local setup
 
-CodeCity is a Cargo workspace plus a Next.js app sharing a single tree. There is one frontend
+Agentcity is a Cargo workspace plus a Next.js app sharing a single tree. There is one frontend
 package and four Rust crates (`codecity-core`, `codecity-cli`, `codecity-mcp`, `src-tauri`). One
 install bootstraps everything; pnpm pulls JS deps, and `cargo` pulls Rust deps the first time you
 build.
@@ -348,7 +348,7 @@ parser.
 
 ## Debug logging
 
-CodeCity uses the standard Rust `log` facade with `env_logger`. Two switches matter day-to-day:
+Agentcity uses the standard Rust `log` facade with `env_logger`. Two switches matter day-to-day:
 
 - **`RUST_LOG`** — global log level filter. The CLI and MCP binaries default to `info`
   (`env_logger::Env::default().default_filter_or("info")`). Override per-module to focus:

@@ -6,6 +6,8 @@ import remarkGfm from "remark-gfm"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
 import rehypeHighlight from "rehype-highlight"
+import { useSettings } from "@/lib/settings"
+import { highlightPlainText, isPlainTextLang } from "./plain-text-highlight"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon } from "@/components/ui/icons"
@@ -339,6 +341,11 @@ function CodeBlock({ children }: { children: ReactNode }) {
   const lang = getCodeBlockLang(children)
   const raw = useMemo(() => extractText(children).replace(/\n$/, ""), [children])
   const isBoxDiagram = useMemo(() => /[┌┐└┘├┤┬┴┼─│═║╔╗╚╝╠╣╦╩╬╭╮╰╯]/.test(raw), [raw])
+  const textHighlight = useSettings((s) => s.textHighlight)
+  const highlighted = useMemo(
+    () => (textHighlight && !isBoxDiagram && isPlainTextLang(lang) ? highlightPlainText(raw) : null),
+    [textHighlight, isBoxDiagram, lang, raw],
+  )
 
   const handleCopy = useCallback(() => {
     void navigator.clipboard.writeText(raw)
@@ -366,7 +373,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
           isBoxDiagram ? "cc-md-pre-diagram leading-[1.25]" : "leading-[1.5]"
         }`}
       >
-        {children}
+        {highlighted ? <code>{highlighted}</code> : children}
       </pre>
     </div>
   )

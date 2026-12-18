@@ -53,11 +53,14 @@ function SidebarSection({
   label,
   badge,
   defaultOpen = true,
+  more,
   children,
 }: {
   label: string
   badge?: React.ReactNode
   defaultOpen?: boolean
+  /** Shown under the items: a link to the full list. */
+  more?: { href: string; label: string }
   children: React.ReactNode
 }) {
   const [open, setOpen] = React.useState(defaultOpen)
@@ -79,6 +82,15 @@ function SidebarSection({
         />
       </button>
       {open && children}
+      {open && more && (
+        <Link
+          href={more.href}
+          className="mt-0.5 flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12px] text-(--muted) transition-colors hover:bg-(--bg-raised)/75 hover:text-(--cream)"
+        >
+          {more.label}
+          <AppIcon icon={ChevronRightIcon} className="size-3" />
+        </Link>
+      )}
     </SidebarGroup>
   )
 }
@@ -130,6 +142,7 @@ export function AppSidebar({
   const isRepos = pathname.startsWith("/repos") || pathname.startsWith("/explore")
   const isDashboard = pathname.startsWith("/dashboard")
   const isBrowse = pathname.startsWith("/browse")
+  const isTrending = pathname.startsWith("/trending")
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["projects"],
@@ -213,6 +226,15 @@ export function AppSidebar({
               className={railButton(isBrowse)}
             >
               <AppIcon icon={FolderOpenIcon} className="size-[17px]" />
+            </Link>
+            <Link
+              href="/trending"
+              title="Trending"
+              aria-label="Trending"
+              aria-current={isTrending ? "page" : undefined}
+              className={railButton(isTrending)}
+            >
+              <AppIcon icon={FlameIcon} className="size-[17px]" />
             </Link>
           </nav>
           <div data-tauri-drag-region className="flex-1" />
@@ -302,6 +324,15 @@ export function AppSidebar({
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
+
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild isActive={isTrending} className={navItemClass}>
+                <Link href="/trending">
+                  <AppIcon icon={FlameIcon} className="size-4 shrink-0" />
+                  <span className="truncate">Trending</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
 
@@ -369,6 +400,7 @@ export function AppSidebar({
           <SidebarSection
             label="Trending"
             badge={<AppIcon icon={FlameIcon} className="size-3 text-primary" />}
+            more={{ href: "/trending", label: "See all trending" }}
           >
             <div className="space-y-0.5">
               {freshTrending.map((repo) => {

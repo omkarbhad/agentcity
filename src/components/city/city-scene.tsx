@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber"
 import { PerformanceMonitor } from "@react-three/drei"
 import * as THREE from "three"
@@ -160,6 +160,25 @@ function ContextLossHandler({ onLost }: { onLost: () => void }) {
   return null
 }
 
+function AmbientFrameDriver({ enabled, fps = 20 }: { enabled: boolean; fps?: number }) {
+  const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => {
+    if (!enabled) return
+    const intervalMs = Math.max(16, Math.round(1000 / fps))
+    const id = window.setInterval(() => invalidate(), intervalMs)
+    return () => window.clearInterval(id)
+  }, [enabled, fps, invalidate])
+  return null
+}
+
+const MemoLighting = memo(Lighting)
+const MemoGround = memo(Ground)
+const MemoSceneEnvironment = memo(SceneEnvironment)
+const MemoDistrictGround = memo(DistrictGround)
+const MemoInstancedBuildings = memo(InstancedBuildings)
+const MemoNightSky = memo(NightSky)
+const MemoStreetLights = memo(StreetLights)
+
 /** Canvas-only scene — zustand store is global, no provider needed. */
 export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false, demoAgents = null }: CitySceneProps) {
   const look = useSceneLook()
@@ -177,7 +196,10 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
   const hasSelection = useCityStore((s) => s.selectedFile !== null)
   const liveAgents = useAgentActivity()
   const agents = demoAgents ?? liveAgents
-  const needsContinuousLoop = isIsland || hasSelection || agentMode
+  const hasLiveAgents = agentMode && agents.sessions.some((s) => s.active)
+  // Full 60fps only when active agents are animating; idle island water/selection ticks at 20fps on demand.
+  const needsContinuousLoop = hasLiveAgents
+  const needsAmbientTick = !needsContinuousLoop && (isIsland || hasSelection || agentMode)
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
   const labelChannel = useMemo(() => createLabelChannel(), [])
@@ -253,6 +275,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
       eventSource={containerRef as React.RefObject<HTMLElement>}
     >
       <ContextLossHandler onLost={handleContextLost} />
+      <AmbientFrameDriver enabled={needsAmbientTick && !paused && !docHidden} fps={20} />
       <ShadowMapManager
         snapshot={snapshot}
         terrainStyle={terrainStyle}
@@ -262,14 +285,14 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
       <color attach="background" args={[look.fog]} />
       <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 1.5])} flipflops={3} onFallback={() => setDpr(1)} />
       <Suspense fallback={null}>
-        <Lighting snapshot={snapshot} cityBounds={cityBounds} />
-        <Ground snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} />
-        <SceneEnvironment intensity={look.envIntensity} />
+        <MemoLighting snapshot={snapshot} cityBounds={cityBounds} />
+        <MemoGround snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} />
+        <MemoSceneEnvironment intensity={look.envIntensity} />
         <ClickCatcher />
 
-        <DistrictGround districts={groundDistricts} files={snapshot.files} />
+        <MemoDistrictGround districts={groundDistricts} files={snapshot.files} />
 
-        <InstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
+        <MemoInstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
         {showSecondaryDetails && (
           <>
             <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} channel={labelChannel} />
@@ -297,8 +320,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
         <CameraFarPlane far={farPlane} />
 
         {/* Sky atmosphere; dotted street lamps stay on Infinite plain mode only */}
-        <NightSky centerX={cityBounds.centerX} centerZ={cityBounds.centerZ} radius={farPlane * 0.8} />
-        {terrainStyle === "plain" && <StreetLights districts={snapshot.districts} />}
+        <MemoNightSky centerX={cityBounds.centerX} centerZ={cityBounds.centerZ} radius={farPlane * 0.8} />
+        {terrainStyle === "plain" && <MemoStreetLights districts={snapshot.districts} />}
       </Suspense>
 
       <fogExp2 attach="fog" args={[look.fog, cityMetrics.fogDensity * look.fogScale]} />

@@ -11,7 +11,7 @@ import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 
 export function isTauri(): boolean {
   if (typeof window === "undefined") return false
-  return !!(window as any).__TAURI_INTERNALS__
+  return "__TAURI_INTERNALS__" in window
 }
 
 type JsonRpcId = number
@@ -399,8 +399,24 @@ export async function renameFile(repoUrl: string, fromPath: string, toPath: stri
   await rpc<null>("files.rename", { repoUrl, fromPath, toPath })
 }
 
+/** Move local files/folders into `destDir`. Never overwrites; returns the new paths. */
+export async function moveLocalPaths(paths: string[], destDir: string): Promise<string[]> {
+  return rpc<string[]>("files.moveLocal", { paths, destDir })
+}
+
 export async function renameLocalPath(path: string, newName: string): Promise<string> {
   return rpc<string>("files.renameLocal", { path, newName })
+}
+
+/** Create a new local file; fails if the path already exists. */
+export async function createLocalFile(path: string, content: string): Promise<void> {
+  await rpc<null>("files.createLocal", { path, content })
+}
+
+/** Translate Markdown with the AI model chosen in Assistant settings. Code blocks stay as written. */
+export async function translateMarkdown(text: string, language: string): Promise<string> {
+  const result = await rpc<{ text: string }>("markdown.translate", { text, language })
+  return result.text
 }
 
 export async function writeLocalFile(path: string, content: string): Promise<void> {
@@ -490,55 +506,300 @@ export async function listTrendingGithubRepos(): Promise<GitHubRepoSummary[]> {
   return rpc<GitHubRepoSummary[]>("github.trendingRepos").catch(emptyWhenBackendUnavailable([]))
 }
 
+export interface GitHubProfile {
+  login: string
+  name: string | null
+  avatarUrl: string
+  htmlUrl: string
+  bio: string | null
+  company: string | null
+  location: string | null
+  blog: string | null
+  email: string | null
+  twitterUsername: string | null
+  hireable: boolean | null
+  followers: number
+  following: number
+  publicRepos: number
+  publicGists: number
+  createdAt: string
+  totalStars: number
+  topLanguages: { language: string; repos: number }[]
+  topRepos: { fullName: string; htmlUrl: string; description: string | null; language: string | null; stars: number }[]
+  orgs: { login: string; avatarUrl: string }[]
+}
+
+/** Full profile of the signed-in user (or `login`), via octocrab. Null when signed out. */
+export async function getGithubProfile(login?: string): Promise<GitHubProfile | null> {
+  return rpc<GitHubProfile | null>("github.profile", login ? { login } : {})
+}
+
+export interface RepoSearchHit {
+  fullName: string
+  htmlUrl: string
+  description: string | null
+  language: string | null
+  topics: string[]
+  stars: number
+  forks: number
+  pushedAt: string | null
+  ownerAvatar: string | null
+  score: number
+  /** The user's words this repo matched. */
+  matched: string[]
+}
+
+export interface RepoSearchResult {
+  /** How the words were read, as a GitHub search string. */
+  githubQuery: string
+  /** The words actually searched, when the AI model rewrote them (typos, descriptions). */
+  correctedQuery?: string | null
+  totalCount: number
+  hits: RepoSearchHit[]
+}
+
+/** Natural-language GitHub search, re-ranked by the user's words. */
+export async function searchGithubRepos(query: string): Promise<RepoSearchResult> {
+  if (isTauri()) return rpc<RepoSearchResult>("github.search", { query })
+  return searchGithubInBrowser(query)
+}
+
+export interface RepoPeek {
+  fullName: string
+  htmlUrl: string
+  description: string | null
+  homepage: string | null
+  ownerAvatar: string | null
+  stars: number
+  forks: number
+  openIssues: number
+  language: string | null
+  license: string | null
+  topics: string[]
+  pushedAt: string | null
+  defaultBranch: string | null
+  archived: boolean
+  languages: { name: string; bytes: number }[]
+  readme: string | null
+  readmePath: string | null
+}
+
+export interface PeekEntry {
+  name: string
+  path: string
+  kind: "file" | "dir" | "symlink" | "submodule" | string
+  size: number
+}
+
+export interface PeekContents {
+  entries: PeekEntry[] | null
+  text: string | null
+  tooLargeOrBinary: boolean
+  size: number
+}
+
+/** "owner/repo" from a GitHub link, `owner/repo`, or an SSH remote. */
+export function toOwnerRepo(input: string): string {
+  return input
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "")
+    .replace(/^(ssh:\/\/)?git@github\.com[:/]/i, "")
+    .replace(/\.git$/i, "")
+    .split(/[/?#]/)
+    .slice(0, 2)
+    .join("/")
+}
+
+/** Look at a GitHub repo without cloning it: details, README and languages. */
+export async function peekRepo(repo: string): Promise<RepoPeek> {
+  if (isTauri()) return rpc<RepoPeek>("github.peek", { repo })
+  const name = toOwnerRepo(repo)
+  const [info, languages, readme] = await Promise.all([
+    githubJson<{
+      full_name: string
+      html_url: string
+      description: string | null
+      homepage: string | null
+      owner?: { avatar_url?: string }
+      stargazers_count: number
+      forks_count: number
+      open_issues_count: number
+      language: string | null
+      license: { spdx_id?: string; name?: string } | null
+      topics?: string[]
+      pushed_at: string | null
+      default_branch: string | null
+      archived: boolean
+    }>(`repos/${name}`),
+    githubJson<Record<string, number>>(`repos/${name}/languages`).catch(() => ({})),
+    githubJson<{ path: string; content: string }>(`repos/${name}/readme`).catch(() => null),
+  ])
+  const license = info.license
+    ? info.license.spdx_id && info.license.spdx_id !== "NOASSERTION"
+      ? info.license.spdx_id
+      : (info.license.name ?? null)
+    : null
+  return {
+    fullName: info.full_name,
+    htmlUrl: info.html_url,
+    description: info.description,
+    homepage: info.homepage || null,
+    ownerAvatar: info.owner?.avatar_url ?? null,
+    stars: info.stargazers_count,
+    forks: info.forks_count,
+    openIssues: info.open_issues_count,
+    language: info.language,
+    license,
+    topics: info.topics ?? [],
+    pushedAt: info.pushed_at,
+    defaultBranch: info.default_branch,
+    archived: info.archived,
+    languages: Object.entries(languages)
+      .map(([n, bytes]) => ({ name: n, bytes }))
+      .sort((a, b) => b.bytes - a.bytes),
+    readme: readme ? decodeBase64Text(readme.content) : null,
+    readmePath: readme?.path ?? null,
+  }
+}
+
+/** A folder listing or a file's text inside a GitHub repo. */
+export async function peekRepoContents(repo: string, path: string): Promise<PeekContents> {
+  if (isTauri()) return rpc<PeekContents>("github.peekContents", { repo, path })
+  const clean = path.replace(/^\/+|\/+$/g, "")
+  const data = await githubJson<
+    | { type: string; path: string; size: number; content?: string; encoding?: string }
+    | { type: string; name: string; path: string; size: number }[]
+  >(`repos/${toOwnerRepo(repo)}/contents/${clean.split("/").map(encodeURIComponent).join("/")}`)
+  if (Array.isArray(data)) {
+    const entries = data
+      .map((e) => ({ name: e.name, path: e.path, kind: e.type, size: e.size }))
+      .sort((a, b) => Number(a.kind !== "dir") - Number(b.kind !== "dir") || a.name.localeCompare(b.name))
+    return { entries, text: null, tooLargeOrBinary: false, size: 0 }
+  }
+  const text = data.content && data.encoding === "base64" ? decodeBase64Text(data.content) : null
+  return { entries: null, text, tooLargeOrBinary: text === null, size: data.size }
+}
+
+async function githubJson<T>(path: string): Promise<T> {
+  const res = await fetch(`https://api.github.com/${path}`, { headers: { Accept: "application/vnd.github+json" } })
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub limit reached. Wait a minute and try again.")
+  if (res.status === 404) throw new Error("Not found on GitHub (private repos need the desktop app and sign-in).")
+  if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`)
+  return (await res.json()) as T
+}
+
+/** Base64 → UTF-8 text, or null for binary content. */
+function decodeBase64Text(b64: string): string | null {
+  const bytes = Uint8Array.from(atob(b64.replace(/\s/g, "")), (c) => c.charCodeAt(0))
+  if (bytes.includes(0)) return null
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+const BROWSER_STOPWORDS = new Set(
+  "a an the and or for with that to of on in is are my i we find show search repo repos repository project projects github using written built based good best".split(" "),
+)
+
+/**
+ * Outside the desktop app there is no backend, so ask GitHub directly
+ * (public API, no sign-in) and rank by how many of the user's words each repo matches.
+ * The desktop app does the full reading of the sentence (language, stars, owner…).
+ */
+async function searchGithubInBrowser(query: string): Promise<RepoSearchResult> {
+  const terms = [...new Set(query.toLowerCase().split(/[^a-z0-9+#.-]+/).filter((w) => w && !BROWSER_STOPWORDS.has(w)))]
+  const githubQuery = (terms.length ? terms.slice(0, 6).join(" OR ") : query.trim()) + " archived:false"
+  const res = await fetch(`https://api.github.com/search/repositories?per_page=50&q=${encodeURIComponent(githubQuery)}`, {
+    headers: { Accept: "application/vnd.github+json" },
+  })
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub search limit reached. Wait a minute and try again.")
+  if (!res.ok) throw new Error(`GitHub search failed (HTTP ${res.status})`)
+  const data = (await res.json()) as {
+    total_count: number
+    items: {
+      full_name: string
+      name: string
+      html_url: string
+      description: string | null
+      language: string | null
+      topics?: string[]
+      stargazers_count: number
+      forks_count: number
+      pushed_at: string | null
+      owner?: { avatar_url?: string }
+    }[]
+  }
+  const hits: RepoSearchHit[] = data.items.map((r) => {
+    const name = r.name.toLowerCase()
+    const hay = `${(r.topics ?? []).join(" ")} ${r.description ?? ""}`.toLowerCase()
+    const matched = terms.filter((t) => name.includes(t) || hay.includes(t))
+    const nameHits = terms.filter((t) => name.includes(t)).length
+    const coverage = terms.length ? (matched.length + 0.5 * nameHits) / (terms.length * 1.5) : 0.5
+    const popularity = Math.min(1, Math.log10(r.stargazers_count + 1) / 5)
+    const exactName = terms.length > 0 && name.replace(/[^a-z0-9]/g, "") === terms.join("") ? 0.25 : 0
+    return {
+      fullName: r.full_name,
+      htmlUrl: r.html_url,
+      description: r.description,
+      language: r.language,
+      topics: r.topics ?? [],
+      stars: r.stargazers_count,
+      forks: r.forks_count,
+      pushedAt: r.pushed_at,
+      ownerAvatar: r.owner?.avatar_url ?? null,
+      score: Math.round((0.7 * coverage + 0.3 * popularity + exactName) * 1000) / 1000,
+      matched,
+    }
+  })
+  // GitHub's fuzzy match brings in repos sharing none of the words ("codecity" → codecs); drop them.
+  const relevant = hits.some((h) => h.matched.length > 0) ? hits.filter((h) => h.matched.length > 0) : hits
+  relevant.sort((a, b) => b.score - a.score)
+  return { githubQuery, totalCount: data.total_count, hits: relevant.slice(0, 20) }
+}
+
+export type TrendingSince = "daily" | "weekly" | "monthly"
+
+export interface TrendingRepo {
+  rank: number
+  owner: string
+  name: string
+  fullName: string
+  htmlUrl: string
+  description: string | null
+  language: string | null
+  languageColor: string | null
+  stars: number
+  forks: number
+  /** Stars gained in the chosen period. */
+  starsInPeriod: number
+  /** Avatar URLs of the top contributors. */
+  builtBy: string[]
+}
+
+export interface TrendingDeveloper {
+  rank: number
+  login: string
+  name: string | null
+  avatarUrl: string | null
+  htmlUrl: string
+  /** `owner/repo` GitHub highlights for this developer. */
+  popularRepo: string | null
+  popularRepoDescription: string | null
+}
+
+export async function listTrending(since: TrendingSince, language?: string): Promise<TrendingRepo[]> {
+  return rpc<TrendingRepo[]>("github.trending", { kind: "repositories", since, language })
+}
+
+export async function listTrendingDevelopers(since: TrendingSince, language?: string): Promise<TrendingDeveloper[]> {
+  return rpc<TrendingDeveloper[]>("github.trending", { kind: "developers", since, language })
+}
+
 
 export async function logoutGithub(): Promise<void> {
   await rpc<null>("github.logout")
-}
-
-// ── Security ──
-
-export type Severity = "ERROR" | "WARNING" | "INFO"
-
-export interface SecurityFinding {
-  id: string
-  scan_id: string
-  project_id: string
-  severity: Severity
-  rule_id: string
-  file_path: string
-  start_line: number
-  end_line: number
-  message: string
-  snippet: string | null
-}
-
-export interface SecurityScanRecord {
-  id: string
-  project_id: string
-  status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED"
-  ruleset: string
-  total_findings: number
-  error: string | null
-  started_at: string
-  finished_at: string | null
-}
-
-export interface SecurityScanResult {
-  scan: SecurityScanRecord
-  findings: SecurityFinding[]
-}
-
-export async function startSecurityScan(
-  projectId: string,
-  projectRoot: string
-): Promise<{ scanId: string }> {
-  return rpc<{ scanId: string }>("security.scan", { projectId, projectRoot })
-}
-
-export async function getSecurityScan(projectId: string): Promise<SecurityScanResult | null> {
-  return rpc<SecurityScanResult | null>("security.get", { projectId }).catch(
-    emptyWhenBackendUnavailable(null)
-  )
 }
 
 export async function findProjectIcon(repoUrl: string): Promise<string | null> {
@@ -853,12 +1114,39 @@ export interface ProjectStatusResult {
   headCommit: string | null
   branch?: string | null
   analyzedAt: string
+  /** Which tier decided this verdict (see `check_project_status_impl`). */
+  staleCheck?: "fallback" | "cached" | "head_changed" | "status_changed" | "files_changed" | "clean"
 }
 
 export async function checkProjectStatus(projectId: string): Promise<ProjectStatusResult | null> {
   return rpc<ProjectStatusResult>("projects.checkStatus", { projectId }).catch(
     emptyWhenBackendUnavailable<ProjectStatusResult | null>(null)
   )
+}
+
+export async function setAutoRefreshProject(
+  projectId: string,
+  enabled: boolean
+): Promise<{ enabled: boolean }> {
+  return rpc<{ enabled: boolean }>("project.setAutoRefresh", { projectId, enabled })
+}
+
+/** Event name emitted by the Rust `ProjectWatcher` once a burst settles. */
+export const AUTO_REFRESH_EVENT = "project:auto-refresh"
+
+export interface AutoRefreshPayload {
+  projectId: string
+}
+
+/** Subscribe to auto-refresh events; resolves to the unlisten function. */
+export async function listenAutoRefresh(
+  cb: (payload: AutoRefreshPayload) => void
+): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event")
+  const unlisten = await listen<AutoRefreshPayload>(AUTO_REFRESH_EVENT, (event) =>
+    cb(event.payload)
+  )
+  return unlisten
 }
 
 export async function updateProjectPath(

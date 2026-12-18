@@ -15,12 +15,9 @@ use codecity_core::layout::{CitySnapshot, SourceTreeEntry};
 use codecity_core::parser;
 
 pub mod cancellation;
+pub mod git_fingerprint;
 use cancellation::{is_cancelled, mark as mark_cancelled, track, Tracked};
 pub(crate) mod process;
-
-mod security;
-pub use security::run_security_scan;
-mod security_types;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +114,7 @@ fn fail_project(
     files_parsed: i64,
 ) -> AnalyzeResult {
     let message = message.into();
+
     if let Err(error) = db.update_project_status(project_id, "FAILED", 0, 0, Some(&message)) {
         log::error!("Failed to store analysis failure: {}", error);
     }
@@ -927,120 +925,6 @@ pub fn enqueue_refresh(
     }
 }
 
-/// Return the path to the bundled opengrep sidecar binary.
-///
-/// Tauri places sidecar binaries next to the main executable with a
-/// target-triple suffix (e.g. `opengrep-aarch64-apple-darwin`). We strip the
-/// suffix to get the platform-agnostic stem that Tauri resolves at runtime.
-fn opengrep_binary_path() -> Result<std::path::PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate exe: {}", e))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| "Executable has no parent directory".to_string())?;
-
-    // Tauri appends the target triple as a suffix; try with the current triple
-    // first, then fall back to the plain name for dev builds.
-    // Windows binaries carry `.exe`; without it the file is never found there.
-    let suffix = std::env::consts::EXE_SUFFIX;
-    let triple = env!("TAURI_ENV_TARGET_TRIPLE");
-    let with_triple = dir.join(format!("opengrep-{}{}", triple, suffix));
-    if with_triple.exists() {
-        return Ok(with_triple);
-    }
-
-    let plain = dir.join(format!("opengrep{}", suffix));
-    if plain.exists() {
-        return Ok(plain);
-    }
-
-    Err(format!(
-        "opengrep binary not found next to executable at {}",
-        dir.display()
-    ))
-}
-
-/// The folder a project's code lives in: the local directory it was analysed
-/// from, or the cached download of its GitHub repo. Derived from the stored
-/// project, never from the caller, so a scan can't be pointed anywhere else.
-fn project_root_dir(db: &Database, project_id: &str) -> Result<PathBuf, String> {
-    let project = db
-        .get_project(project_id)?
-        .ok_or_else(|| "Project not found".to_string())?;
-    let local = PathBuf::from(expand_input_path(&project.repo_url));
-    if local.is_dir() {
-        return Ok(local);
-    }
-    if is_github_url(&project.repo_url) {
-        let (owner, repo) =
-            github::parse_github_url(&project.repo_url).map_err(|e| e.to_string())?;
-        let cached = repo_cache_dir(&owner, &repo)?;
-        if cached.is_dir() {
-            return Ok(cached);
-        }
-    }
-    Err(format!(
-        "The code for {} is not available locally. Re-analyze the project first.",
-        project.name
-    ))
-}
-
-/// Kick off a background security scan for `project_id`.
-///
-/// - Cancels a scan still running for the project and deletes prior scans
-///   (replace-on-rescan).
-/// - Inserts a new scan row and spawns a Tokio task that runs opengrep.
-///
-/// Returns the new `scan_id` on success.
-pub fn enqueue_security_scan(
-    db: &Database,
-    project_id: &str,
-    _app_handle: tauri::AppHandle,
-) -> Result<String, String> {
-    let opengrep_bin = opengrep_binary_path()?;
-    let project_root = project_root_dir(db, project_id)?;
-
-    // Replace-on-rescan: stop the running scan (no-op if finished), then
-    // remove old results.
-    if let Ok(Some(previous)) = db.get_latest_security_scan(project_id) {
-        mark_cancelled(&previous.id);
-    }
-    db.delete_security_scans_for_project(project_id)?;
-
-    let scan_id = uuid::Uuid::new_v4().to_string();
-    db.insert_security_scan(&scan_id, project_id, "auto")?;
-
-    let tracked = track(&scan_id);
-    let scan_id_clone = scan_id.clone();
-    let project_id_owned = project_id.to_string();
-
-    tokio::spawn(async move {
-        let _tracked = tracked;
-        let worker_db = match Database::new() {
-            Ok(db) => db,
-            Err(e) => {
-                log::error!("Failed to open DB for security scan {}: {}", scan_id_clone, e);
-                return;
-            }
-        };
-        run_security_scan(
-            &worker_db,
-            &scan_id_clone,
-            &project_id_owned,
-            &project_root,
-            &opengrep_bin,
-        )
-        .await;
-    });
-
-    Ok(scan_id)
-}
-
-/// Cancel an in-flight security scan; the scanner kills opengrep and marks
-/// the scan CANCELLED. A no-op for scans that already finished.
-pub fn cancel_security_scan(scan_id: &str) {
-    mark_cancelled(scan_id);
-}
-
 enum QueuedSource {
     GitHub(String),
     Local(String),
@@ -1071,6 +955,14 @@ async fn run_queued_analysis(
         return;
     }
 
+    // Capture what the analyzer is about to see, before any file is read. The
+    // fingerprint is persisted only when the run reaches COMPLETED (see
+    // `parse_and_save`), so a failed or cancelled run leaves the previous one.
+    let start_fp = match &source {
+        QueuedSource::Local(path) => git_fingerprint::capture(Path::new(path)),
+        QueuedSource::GitHub(_) => None,
+    };
+
     if let Err(error) = db.update_project_status(&project.id, "PROCESSING", 0, 0, None) {
         log::error!("Failed to mark queued analysis as processing: {}", error);
         return;
@@ -1082,7 +974,7 @@ async fn run_queued_analysis(
         }
         QueuedSource::Local(path) => {
             report_progress(db, &project.id, 12.0, "scan", "Scanning local folder", 0, 0);
-            parse_and_save(db, &project, Path::new(&path)).await
+            parse_and_save(db, &project, Path::new(&path), start_fp.as_ref()).await
         }
     };
 
@@ -1210,7 +1102,7 @@ async fn run_github_analysis(
         Err(result) => return *result,
     };
     drop(_cache_guard);
-    save_parsed(db, project, inputs).await
+    save_parsed(db, project, inputs, None).await
 }
 
 /// Analyze a local directory directly — no cloning needed
@@ -1257,7 +1149,10 @@ async fn analyze_from_dir(
     let _tracked = track(&project.id);
     report_progress(db, &project.id, 12.0, "scan", "Scanning local folder", 0, 0);
 
-    parse_and_save(db, &project, dir).await
+    // Same rule as `run_queued_analysis`: capture before reading, persist on
+    // the COMPLETED path only.
+    let start_fp = git_fingerprint::capture(dir);
+    parse_and_save(db, &project, dir, start_fp.as_ref()).await
 }
 
 fn cancelled_result(project_id: &str) -> AnalyzeResult {
@@ -1306,9 +1201,10 @@ async fn parse_and_save(
     db: &Database,
     project: &super::db::ProjectRecord,
     dir: &Path,
+    start_fp: Option<&git_fingerprint::GitFingerprint>,
 ) -> AnalyzeResult {
     match read_dir_inputs(db, project, dir).await {
-        Ok(inputs) => save_parsed(db, project, inputs).await,
+        Ok(inputs) => save_parsed(db, project, inputs, start_fp).await,
         Err(result) => *result,
     }
 }
@@ -1317,6 +1213,7 @@ async fn save_parsed(
     db: &Database,
     project: &super::db::ProjectRecord,
     (base_dir, file_paths, source_tree): DirInputs,
+    start_fp: Option<&git_fingerprint::GitFingerprint>,
 ) -> AnalyzeResult {
     let files_discovered = file_paths.len() as i64;
 
@@ -1563,6 +1460,12 @@ async fn save_parsed(
         );
     }
 
+    // Late cancel check: a cancel landing during layout/snapshot-save must
+    // not complete the run or persist the start fingerprint.
+    if is_cancelled(&project.id) {
+        return cancelled_result(&project.id);
+    }
+
     if let Err(error) = db.update_project_status(
         &project.id,
         "COMPLETED",
@@ -1577,6 +1480,16 @@ async fn save_parsed(
             files_discovered,
             files_parsed,
         );
+    }
+
+    // Persist the fingerprint captured at run start ONLY after the
+    // COMPLETED write succeeded. Re-capturing here would hide edits made
+    // while the analysis ran. A persist failure leaves the
+    // project on the no-fingerprint fallback rule, never a wrong baseline.
+    if let Some(fp) = start_fp {
+        if let Err(error) = db.set_project_git_fingerprint(&project.id, fp) {
+            log::warn!("Failed to save git fingerprint for {}: {}", project.id, error);
+        }
     }
 
     report_progress(

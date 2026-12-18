@@ -7,6 +7,7 @@ import type { DistrictData, FileData, SubDistrictData } from "@/lib/types/city"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { getInternalFolderKey } from "@/lib/district-colors"
 import { getBuildingWidth, ISLAND_PLAZA_Y } from "@/lib/visualization/building-dimensions"
+import { buildCentroidMst } from "@/lib/visualization/road-network"
 import {
   buildLoftedGeometry,
   buildRoundedHullContour,
@@ -160,9 +161,10 @@ float ccPlFbm(vec2 p) {
           "#include <color_fragment>",
           `#include <color_fragment>
 float plGrain = ccPlFbm(vPlazaXZ * 0.48);
-diffuseColor.rgb = mix(diffuseColor.rgb, uGrainCol, (plGrain - 0.5) * 0.44);
+float plMicro = ccPlNoise(vPlazaXZ * 5.2);
+diffuseColor.rgb = mix(diffuseColor.rgb, uGrainCol, (plGrain - 0.5) * 0.46 + (plMicro - 0.5) * 0.10);
 
-// Staggered running-bond stone pavers fading cleanly before Nyquist limit at far distance
+// Staggered running-bond stone pavers with subtle warm/cool slab variation and crisp bevel joints
 float isTop = smoothstep(0.82, 0.96, vPlazaNormal.y);
 vec2 pUv = vPlazaXZ * 1.45;
 float rowId = floor(pUv.y);
@@ -170,18 +172,20 @@ pUv.x += mod(rowId, 2.0) * 0.5;
 vec2 pId = floor(pUv);
 vec2 pFr = fract(pUv);
 vec2 pFw = max(fwidth(pUv), vec2(1e-4));
-float farFade = 1.0 - smoothstep(0.14, 0.36, max(pFw.x, pFw.y));
-float slabTone = (ccPlHash(pId) - 0.5) * 0.09 * farFade * isTop;
-float lineX = smoothstep(0.0, pFw.x * 1.5, pFr.x) * smoothstep(1.0, 1.0 - pFw.x * 1.5, pFr.x);
-float lineY = smoothstep(0.0, pFw.y * 1.5, pFr.y) * smoothstep(1.0, 1.0 - pFw.y * 1.5, pFr.y);
-float joint = (1.0 - lineX * lineY) * 0.14 * farFade * isTop;
-diffuseColor.rgb *= (1.0 + slabTone - joint);
+float farFade = 1.0 - smoothstep(0.14, 0.38, max(pFw.x, pFw.y));
+float slabHash = ccPlHash(pId);
+float slabTone = (slabHash - 0.5) * 0.13 * farFade * isTop;
+float lineX = smoothstep(0.0, pFw.x * 1.6, pFr.x) * smoothstep(1.0, 1.0 - pFw.x * 1.6, pFr.x);
+float lineY = smoothstep(0.0, pFw.y * 1.6, pFr.y) * smoothstep(1.0, 1.0 - pFw.y * 1.6, pFr.y);
+float joint = (1.0 - lineX * lineY) * 0.19 * farFade * isTop;
+float bevel = smoothstep(0.04, 0.14, pFr.x) * smoothstep(0.04, 0.14, pFr.y) * (1.0 - smoothstep(0.14, 0.28, min(pFr.x, pFr.y))) * 0.055 * farFade * isTop;
+diffuseColor.rgb *= (1.0 + slabTone + bevel - joint);
 
 float isSide = 1.0 - smoothstep(0.75, 0.92, vPlazaNormal.y);
-diffuseColor.rgb *= mix(1.0, 0.72, isSide);`
+diffuseColor.rgb *= mix(1.0, 0.68, isSide);`
         )
     }
-    m.customProgramCacheKey = () => "codecity-plaza-stone-v3"
+    m.customProgramCacheKey = () => "codecity-plaza-stone-v4"
     return m
   }, [])
 
@@ -247,12 +251,15 @@ float ccPkFbm(vec2 p) {
           "#include <color_fragment>",
           `#include <color_fragment>
 float meadow = ccPkFbm(vLawnWorldXZ * 1.45);
-diffuseColor.rgb = mix(diffuseColor.rgb, uTuftCol, (meadow - 0.45) * 0.55);
-float edgeShade = 1.0 - smoothstep(0.65, 1.06, length(vLawnLocalXZ)) * 0.20;
+float mowStripe = sin((vLawnWorldXZ.x + vLawnWorldXZ.y) * 2.2) * 0.045;
+float clover = smoothstep(0.72, 0.92, ccPkNoise(vLawnWorldXZ * 5.8)) * 0.08;
+diffuseColor.rgb = mix(diffuseColor.rgb, uTuftCol, (meadow - 0.42) * 0.62 + clover);
+diffuseColor.rgb *= (1.0 + mowStripe);
+float edgeShade = 1.0 - smoothstep(0.62, 1.05, length(vLawnLocalXZ)) * 0.24;
 diffuseColor.rgb *= edgeShade;`
         )
     }
-    m.customProgramCacheKey = () => "codecity-park-lawn-v1"
+    m.customProgramCacheKey = () => "codecity-park-lawn-v2"
     return m
   }, [])
 
@@ -339,11 +346,29 @@ function UrbanNeighborhoods({
   const broadleafRef = useRef<THREE.InstancedMesh>(null)
   const pineRef = useRef<THREE.InstancedMesh>(null)
   const shrubRef = useRef<THREE.InstancedMesh>(null)
+  const fountainRimRef = useRef<THREE.InstancedMesh>(null)
+  const fountainWaterRef = useRef<THREE.InstancedMesh>(null)
+  const fountainSpireRef = useRef<THREE.InstancedMesh>(null)
+  const benchRef = useRef<THREE.InstancedMesh>(null)
+  const streetLampPostRef = useRef<THREE.InstancedMesh>(null)
+  const streetLampGlobeRef = useRef<THREE.InstancedMesh>(null)
   const plazaMaterial = usePlazaMaterial()
   const lawnMaterial = useParkLawnMaterial()
   const dashMaterial = useRoadDashMaterial()
 
-  const { plazaGeo, roads, intersections, parks, trees, broadleafTrees, pineTrees, shrubs } = useMemo(() => {
+  const {
+    plazaGeo,
+    roads,
+    intersections,
+    parks,
+    trees,
+    broadleafTrees,
+    pineTrees,
+    shrubs,
+    fountains,
+    benches,
+    streetLamps,
+  } = useMemo(() => {
     const plazaParts: THREE.BufferGeometry[] = []
     const roads: RoadSegment[] = []
     const roadLines: { ax: number; az: number; bx: number; bz: number }[] = []
@@ -478,41 +503,22 @@ function UrbanNeighborhoods({
         }
       }
 
-      if (centroids.length >= 2) {
-        const inTree = new Set<number>([0])
-        while (inTree.size < centroids.length) {
-          let bestA = -1
-          let bestB = -1
-          let bestD = Infinity
-          for (const a of inTree) {
-            for (let bIdx = 0; bIdx < centroids.length; bIdx++) {
-              if (inTree.has(bIdx)) continue
-              const d = Math.hypot(centroids[bIdx].x - centroids[a].x, centroids[bIdx].z - centroids[a].z)
-              if (d < bestD) {
-                bestD = d
-                bestA = a
-                bestB = bIdx
-              }
-            }
-          }
-          if (bestA === -1 || bestB === -1) break
-          inTree.add(bestB)
-          const pA = centroids[bestA]
-          const pB = centroids[bestB]
-          if (bestD > 1.5) {
-            if (Math.abs(pB.x - pA.x) > 1.2 && Math.abs(pB.z - pA.z) > 1.2) {
-              const e1 = { x: pB.x, z: pA.z }
-              const e2 = { x: pA.x, z: pB.z }
-              const elbow =
-                minClearanceToBuildings(e1.x, e1.z, distFiles) >= minClearanceToBuildings(e2.x, e2.z, distFiles)
-                  ? e1
-                  : e2
-              pushRoadSeg(pA, elbow)
-              pushRoadSeg(elbow, pB)
-              intersections.push(elbow)
-            } else {
-              pushRoadSeg(pA, pB)
-            }
+      for (const { a, b, length } of buildCentroidMst(centroids)) {
+        const pA = centroids[a]
+        const pB = centroids[b]
+        if (length > 1.5) {
+          if (Math.abs(pB.x - pA.x) > 1.2 && Math.abs(pB.z - pA.z) > 1.2) {
+            const e1 = { x: pB.x, z: pA.z }
+            const e2 = { x: pA.x, z: pB.z }
+            const elbow =
+              minClearanceToBuildings(e1.x, e1.z, distFiles) >= minClearanceToBuildings(e2.x, e2.z, distFiles)
+                ? e1
+                : e2
+            pushRoadSeg(pA, elbow)
+            pushRoadSeg(elbow, pB)
+            intersections.push(elbow)
+          } else {
+            pushRoadSeg(pA, pB)
           }
         }
       }
@@ -665,7 +671,58 @@ function UrbanNeighborhoods({
     const broadleafTrees = trees.filter((t) => t.species === 0)
     const pineTrees = trees.filter((t) => t.species === 1)
 
-    return { plazaGeo, roads, intersections, parks, trees, broadleafTrees, pineTrees, shrubs }
+    // Park focal fountains & benches on roomy neighborhood pocket-parks
+    const fountains: { x: number; z: number; r: number }[] = []
+    const benches: { x: number; z: number; ry: number }[] = []
+    for (const p of parks) {
+      const minR = Math.min(p.rx, p.rz)
+      if (minR >= 1.05 && fountains.length < 24) {
+        fountains.push({ x: p.x, z: p.z, r: Math.min(0.46, minR * 0.34) })
+      }
+      if (minR >= 0.8 && benches.length < 64) {
+        const ang = p.ry + 0.6
+        const dist = minR * 0.72
+        benches.push({ x: p.x + Math.cos(ang) * dist, z: p.z + Math.sin(ang) * dist, ry: -ang + Math.PI / 2 })
+        if (minR >= 1.2) {
+          const ang2 = ang + Math.PI
+          benches.push({ x: p.x + Math.cos(ang2) * dist, z: p.z + Math.sin(ang2) * dist, ry: -ang2 + Math.PI / 2 })
+        }
+      }
+    }
+
+    // Sleek boulevard streetlamps alternating along longer avenues
+    const streetLamps: { x: number; z: number }[] = []
+    for (let ri = 0; ri < roads.length && streetLamps.length < 240; ri++) {
+      const r = roads[ri]
+      if (r.length < 3.6) continue
+      const cos = Math.cos(r.angle)
+      const sin = Math.sin(r.angle)
+      const nx = -sin
+      const nz = cos
+      const count = Math.min(5, Math.floor(r.length / 4.2))
+      for (let k = 0; k < count && streetLamps.length < 240; k++) {
+        const along = ((k + 0.5) / count - 0.5) * (r.length - 1.4)
+        const side = (ri + k) % 2 === 0 ? 0.72 : -0.72
+        streetLamps.push({
+          x: r.mx + cos * along + nx * side,
+          z: r.mz + sin * along + nz * side,
+        })
+      }
+    }
+
+    return {
+      plazaGeo,
+      roads,
+      intersections,
+      parks,
+      trees,
+      broadleafTrees,
+      pineTrees,
+      shrubs,
+      fountains,
+      benches,
+      streetLamps,
+    }
   }, [districts, files])
 
   useEffect(() => () => plazaGeo?.dispose(), [plazaGeo])
@@ -727,7 +784,25 @@ function UrbanNeighborhoods({
       })
       jctMesh.instanceMatrix.needsUpdate = true
     }
-  }, [roads, intersections])
+
+    const lampPost = streetLampPostRef.current
+    const lampGlobe = streetLampGlobeRef.current
+    if (lampPost && lampGlobe && streetLamps.length > 0) {
+      streetLamps.forEach((l, i) => {
+        dummy.rotation.set(0, 0, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.position.set(l.x, 0.34, l.z)
+        dummy.updateMatrix()
+        lampPost.setMatrixAt(i, dummy.matrix)
+
+        dummy.position.set(l.x, 0.68, l.z)
+        dummy.updateMatrix()
+        lampGlobe.setMatrixAt(i, dummy.matrix)
+      })
+      lampPost.instanceMatrix.needsUpdate = true
+      lampGlobe.instanceMatrix.needsUpdate = true
+    }
+  }, [roads, intersections, streetLamps])
 
   useEffect(() => {
     if (!showTrees) return
@@ -808,8 +883,46 @@ function UrbanNeighborhoods({
       })
       shrub.instanceMatrix.needsUpdate = true
     }
+
+    const fRim = fountainRimRef.current
+    const fWater = fountainWaterRef.current
+    const fSpire = fountainSpireRef.current
+    if (fRim && fWater && fSpire && fountains.length > 0) {
+      fountains.forEach((f, i) => {
+        dummy.rotation.set(0, 0, 0)
+        dummy.position.set(f.x, 0.11, f.z)
+        dummy.scale.set(f.r, 1, f.r)
+        dummy.updateMatrix()
+        fRim.setMatrixAt(i, dummy.matrix)
+
+        dummy.position.set(f.x, 0.145, f.z)
+        dummy.scale.set(f.r * 0.82, 1, f.r * 0.82)
+        dummy.updateMatrix()
+        fWater.setMatrixAt(i, dummy.matrix)
+
+        dummy.position.set(f.x, 0.25, f.z)
+        dummy.scale.set(f.r * 0.26, 1, f.r * 0.26)
+        dummy.updateMatrix()
+        fSpire.setMatrixAt(i, dummy.matrix)
+      })
+      fRim.instanceMatrix.needsUpdate = true
+      fWater.instanceMatrix.needsUpdate = true
+      fSpire.instanceMatrix.needsUpdate = true
+    }
+
+    const bench = benchRef.current
+    if (bench && benches.length > 0) {
+      benches.forEach((b, i) => {
+        dummy.position.set(b.x, 0.11, b.z)
+        dummy.rotation.set(0, b.ry, 0)
+        dummy.scale.set(1, 1, 1)
+        dummy.updateMatrix()
+        bench.setMatrixAt(i, dummy.matrix)
+      })
+      bench.instanceMatrix.needsUpdate = true
+    }
     invalidate()
-  }, [parks, trees, broadleafTrees, pineTrees, shrubs, showTrees, invalidate])
+  }, [parks, trees, broadleafTrees, pineTrees, shrubs, fountains, benches, showTrees, invalidate])
 
   // Theme-only color update: avoid rebuilding instance matrices when toggling Light/Dark
   useEffect(() => {
@@ -881,48 +994,22 @@ function UrbanNeighborhoods({
         </instancedMesh>
       )}
 
-      {/* Organic landscaped meadow pocket-park lawns + stone garden rims */}
-      {showTrees && parks.length > 0 && (
+      {/* Boulevard streetlamps (dark iron poles + warm glowing globes) */}
+      {streetLamps.length > 0 && (
         <>
-          <instancedMesh ref={parkRimRef} args={[undefined, undefined, parks.length]} receiveShadow>
-            <cylinderGeometry args={[1, 1.04, 0.04, 14]} />
-            <meshStandardMaterial color={rimColor} roughness={0.86} metalness={0.05} />
+          <instancedMesh ref={streetLampPostRef} args={[undefined, undefined, streetLamps.length]}>
+            <cylinderGeometry args={[0.022, 0.032, 0.64, 6]} />
+            <meshStandardMaterial color={isLight ? "#475569" : "#1e293b"} roughness={0.55} metalness={0.45} />
           </instancedMesh>
-          <instancedMesh
-            ref={parkLawnRef}
-            args={[undefined, undefined, parks.length]}
-            material={lawnMaterial}
-            receiveShadow
-          >
-            <cylinderGeometry args={[1, 1.08, 0.065, 14]} />
+          <instancedMesh ref={streetLampGlobeRef} args={[undefined, undefined, streetLamps.length]}>
+            <sphereGeometry args={[0.068, 8, 6]} />
+            {isLight ? (
+              <meshStandardMaterial color="#fef3c7" roughness={0.25} metalness={0.1} />
+            ) : (
+              <meshBasicMaterial color="#ffdf9e" toneMapped={false} />
+            )}
           </instancedMesh>
         </>
-      )}
-
-      {/* Multi-species architectural tree groves (broadleaf + cypress/pine + garden shrubs) */}
-      {showTrees && trees.length > 0 && (
-        <instancedMesh ref={trunkRef} args={[undefined, undefined, trees.length]} receiveShadow>
-          <cylinderGeometry args={[0.14, 0.2, 1, 6]} />
-          <meshStandardMaterial color={trunkColor} roughness={0.94} metalness={0.02} />
-        </instancedMesh>
-      )}
-      {showTrees && broadleafTrees.length > 0 && (
-        <instancedMesh ref={broadleafRef} args={[undefined, undefined, broadleafTrees.length]} castShadow receiveShadow>
-          <dodecahedronGeometry args={[1, 1]} />
-          <meshStandardMaterial color="#ffffff" roughness={0.88} metalness={0.02} flatShading />
-        </instancedMesh>
-      )}
-      {showTrees && pineTrees.length > 0 && (
-        <instancedMesh ref={pineRef} args={[undefined, undefined, pineTrees.length]} castShadow receiveShadow>
-          <coneGeometry args={[0.85, 1, 6]} />
-          <meshStandardMaterial color="#ffffff" roughness={0.88} metalness={0.02} flatShading />
-        </instancedMesh>
-      )}
-      {showTrees && shrubs.length > 0 && (
-        <instancedMesh ref={shrubRef} args={[undefined, undefined, shrubs.length]} receiveShadow>
-          <dodecahedronGeometry args={[1, 0]} />
-          <meshStandardMaterial color="#ffffff" roughness={0.9} metalness={0.02} flatShading />
-        </instancedMesh>
       )}
     </group>
   )

@@ -11,10 +11,20 @@ const GITHUB_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const GITHUB_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 const GITHUB_API_USER_URL: &str = "https://api.github.com/user";
 
-/// GitHub OAuth App client ID — register one at https://github.com/settings/applications/new
-/// For the desktop app, use the "Native application" type.
-/// The client secret is NOT needed for the device flow.
-const GITHUB_CLIENT_ID: &str = "Ov23li9F2c6j3q2MQb8I";
+/// Client ID of the Agentcity GitHub OAuth App, baked in at build time from
+/// `AGENTCITY_GITHUB_CLIENT_ID`. The app must have "Enable Device Flow" ticked
+/// (github.com/settings/developers → OAuth Apps). No client secret is needed.
+/// Without it, sign-in uses the GitHub CLI login instead.
+const GITHUB_CLIENT_ID: Option<&str> = option_env!("AGENTCITY_GITHUB_CLIENT_ID");
+
+const NO_DEVICE_FLOW: &str = "Sign in with the GitHub CLI: run `gh auth login --web --scopes repo,read:org` in Terminal, then click Continue with GitHub again.";
+
+fn client_id() -> Result<&'static str, String> {
+    GITHUB_CLIENT_ID
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| NO_DEVICE_FLOW.to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceCodeResponse {
@@ -66,11 +76,12 @@ fn github_error_from_body(context: &str, status: reqwest::StatusCode, body: &str
 
 /// Step 1: Request a device code from GitHub
 pub async fn request_device_code() -> Result<DeviceCodeResponse, String> {
+    let client_id = client_id()?;
     let resp = CLIENT
         .post(GITHUB_DEVICE_CODE_URL)
         .header("Accept", "application/json")
         .header("User-Agent", "CodeCity-Desktop")
-        .form(&[("client_id", GITHUB_CLIENT_ID), ("scope", "repo read:org")])
+        .form(&[("client_id", client_id), ("scope", "repo read:org")])
         .send()
         .await
         .map_err(|e| format!("Failed to request device code: {}", e))?;
@@ -81,6 +92,12 @@ pub async fn request_device_code() -> Result<DeviceCodeResponse, String> {
         .await
         .map_err(|e| format!("Failed to read device code response: {}", e))?;
 
+    // GitHub answers 404 when the client ID is unknown or Device Flow is off for the app.
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(format!(
+            "GitHub rejected this app's sign-in ID (Device Flow is off or the OAuth App was removed). {NO_DEVICE_FLOW}"
+        ));
+    }
     if !status.is_success() {
         return Err(github_error_from_body(
             "Failed to request device code",
@@ -107,7 +124,7 @@ pub async fn poll_for_token(device_code: &str) -> Result<TokenResponse, String> 
         .header("Accept", "application/json")
         .header("User-Agent", "CodeCity-Desktop")
         .form(&[
-            ("client_id", GITHUB_CLIENT_ID),
+            ("client_id", client_id()?),
             ("device_code", device_code),
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ])
@@ -162,8 +179,34 @@ pub async fn get_github_user(token: &str) -> Result<GitHubUser, String> {
     Ok(user)
 }
 
+/// Where `gh` lives. Apps opened from Finder or the Dock get a minimal PATH
+/// (/usr/bin:/bin:…), which misses Homebrew and other install locations.
+fn gh_program() -> std::path::PathBuf {
+    let exe = if cfg!(windows) { "gh.exe" } else { "gh" };
+    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"] {
+        dirs.push(dir.into());
+    }
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join("bin"));
+    }
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push(std::path::PathBuf::from(&base).join("GitHub CLI"));
+            dirs.push(std::path::PathBuf::from(base).join("Programs").join("GitHub CLI"));
+        }
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join(exe))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| exe.into())
+}
+
 pub async fn get_github_cli_token() -> Result<String, String> {
-    let output = super::pipeline::process::command("gh")
+    let output = super::pipeline::process::command(gh_program())
         .args(["auth", "token"])
         .output()
         .await
@@ -193,4 +236,16 @@ pub async fn get_github_cli_token() -> Result<String, String> {
     }
 
     Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_gh_outside_a_minimal_path() {
+        // Only meaningful on a machine with gh installed; run with PATH=/usr/bin:/bin.
+        let gh = super::gh_program();
+        if std::path::Path::new("/opt/homebrew/bin/gh").is_file() {
+            assert_eq!(gh, std::path::PathBuf::from("/opt/homebrew/bin/gh"));
+        }
+    }
 }

@@ -1,7 +1,7 @@
 <!-- generated-by: gsd-doc-writer -->
-# Contributing to CodeCity
+# Contributing to Agentcity
 
-Thanks for your interest in contributing. CodeCity is a Tauri desktop app
+Thanks for your interest in contributing. Agentcity is a Tauri desktop app
 with a Next.js frontend and a Rust backend (workspace crates plus the Tauri
 shell). This document covers how to file issues, the development workflow,
 the lint/format checks we run, and the licensing rules to follow.
@@ -129,7 +129,7 @@ Keep TypeScript focused on UI and thin Tauri command wrappers — see
 
 ## Adding a New Language or Tool
 
-CodeCity's analysis pipeline is centered in `crates/codecity-core`. When
+Agentcity's analysis pipeline is centered in `crates/codecity-core`. When
 adding support for a new language or external tool, do all of the following:
 
 1. **Parser registration** — wire up the relevant tree-sitter grammar (or
@@ -153,7 +153,7 @@ adding support for a new language or external tool, do all of the following:
 
 ## Third-Party Licenses
 
-CodeCity itself is licensed under the PolyForm Noncommercial License 1.0.0 (`LICENSE` at the repo root); contributions are accepted under the same terms. The bundled
+Agentcity itself is licensed under the PolyForm Noncommercial License 1.0.0 (`LICENSE` at the repo root); contributions are accepted under the same terms. The bundled
 [opengrep](https://github.com/opengrep/opengrep) sidecar is distributed
 under **LGPL-2.1**; its license text is shipped at
 `licenses/LICENSE.opengrep` and bundled into Tauri builds via

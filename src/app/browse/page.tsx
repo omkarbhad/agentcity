@@ -45,7 +45,7 @@ import { Model3DViewer } from "@/components/city/model-3d-viewer"
 import { TensorViewer } from "@/components/city/tensor-viewer"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { JsonlViewer } from "@/components/city/jsonl-viewer"
-import { MarkdownPreview } from "@/components/city/markdown-preview"
+import { TranslatableMarkdown } from "@/components/city/translatable-markdown"
 import { MediaViewer } from "@/components/city/media-viewer"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { NotebookViewer } from "@/components/city/notebook-viewer"
@@ -83,6 +83,7 @@ import {
   enqueueAnalysis,
   estimateFolderSize,
   openLocalFileInViewer,
+  moveLocalPaths,
   renameLocalPath,
   trashLocalPaths,
   writeLocalFile,
@@ -690,24 +691,15 @@ export default function BrowseWorkspacePage() {
     setRenameError(null)
   }, [])
 
-  const handleConfirmRename = useCallback(async () => {
-    if (!pendingRename || renaming) return
-    const nextName = renameValue.trim()
-    if (!nextName) return
-    const oldPath = pendingRename
-    const oldClean = oldPath.replace(/\/+$/, "")
-    setRenaming(true)
-    setRenameError(null)
-    try {
-      const newPath = await renameLocalPath(oldPath, nextName)
-      const newClean = newPath.replace(/\/+$/, "")
-      if (newClean === oldClean) {
-        setPendingRename(null)
-        return
-      }
+  /** After a rename or move: point open tabs, pins, recents and cached listings at the new paths. */
+  const applyPathMoves = useCallback(
+    async (pairs: Array<[string, string]>) => {
+      const moves = pairs.map(([from, to]) => [from.replace(/\/+$/, ""), to.replace(/\/+$/, "")] as const)
       const remapPath = (p: string) => {
-        if (p === oldClean) return newClean
-        if (p.startsWith(`${oldClean}/`)) return `${newClean}${p.slice(oldClean.length)}`
+        for (const [from, to] of moves) {
+          if (p === from) return to
+          if (p.startsWith(`${from}/`)) return `${to}${p.slice(from.length)}`
+        }
         return p
       }
 
@@ -726,59 +718,86 @@ export default function BrowseWorkspacePage() {
         })
       )
       setActiveTabPath((curr) => (curr ? remapPath(curr) : curr))
-      setPinnedPaths((prev) => {
+      const remapStored = (key: string) => (prev: string[]) => {
         const next = prev.map(remapPath)
         try {
-          localStorage.setItem("codecity:browse-pinned-tabs", JSON.stringify(next))
+          localStorage.setItem(key, JSON.stringify(next))
         } catch {}
         return next
-      })
-      setPinnedFolders((prev) => {
-        const next = prev.map(remapPath)
-        try {
-          localStorage.setItem("codecity:browse-pinned-folders", JSON.stringify(next))
-        } catch {}
-        return next
-      })
-      setRecentFolders((prev) => {
-        const next = prev.map(remapPath)
-        try {
-          localStorage.setItem("codecity:browse-recent-folders", JSON.stringify(next))
-        } catch {}
-        return next
-      })
+      }
+      setPinnedPaths(remapStored("codecity:browse-pinned-tabs"))
+      setPinnedFolders(remapStored("codecity:browse-pinned-folders"))
+      setRecentFolders(remapStored("codecity:browse-recent-folders"))
       setPreviewByPath((prev) => {
         const next: Record<string, boolean> = {}
         for (const [k, v] of Object.entries(prev)) next[remapPath(k)] = v
         return next
       })
       setExpandedDirs((prev) => new Set([...prev].map(remapPath)))
-      if (activeFolder) setActiveFolder(remapPath(activeFolder))
+      setActiveFolder((curr) => (curr ? remapPath(curr) : curr))
 
-      // Refresh parent directory listing and remap cached child folders
-      const slash = oldClean.lastIndexOf("/")
-      const parentDir = slash > 0 ? oldClean.slice(0, slash) : "/"
-      const refreshed = await browseLocalDir(parentDir).catch(() => null)
+      // Refresh the folders items left and arrived in, and remap cached child folders
+      const parentDir = (p: string) => {
+        const slash = p.lastIndexOf("/")
+        return slash > 0 ? p.slice(0, slash) : "/"
+      }
+      const dirs = new Set(moves.flatMap(([from, to]) => [parentDir(from), parentDir(to)]))
+      const refreshed: Record<string, BrowseEntry[]> = {}
+      for (const dir of dirs) {
+        const res = await browseLocalDir(dir).catch(() => null)
+        if (res) refreshed[dir] = res.entries
+      }
       setChildrenByDir((prev) => {
         const next: Record<string, BrowseEntry[]> = {}
         for (const [dir, list] of Object.entries(prev)) {
-          const mappedDir = remapPath(dir)
-          next[mappedDir] = list.map((e) => {
+          next[remapPath(dir)] = list.map((e) => {
             const mp = remapPath(e.path)
             return mp === e.path ? e : { ...e, path: mp, name: baseName(mp) }
           })
         }
-        if (refreshed) next[parentDir] = refreshed.entries
-        return next
+        return { ...next, ...refreshed }
       })
+    },
+    [],
+  )
 
+  const handleConfirmRename = useCallback(async () => {
+    if (!pendingRename || renaming) return
+    const nextName = renameValue.trim()
+    if (!nextName) return
+    const oldPath = pendingRename
+    setRenaming(true)
+    setRenameError(null)
+    try {
+      const newPath = await renameLocalPath(oldPath, nextName)
+      if (newPath.replace(/\/+$/, "") !== oldPath.replace(/\/+$/, "")) {
+        await applyPathMoves([[oldPath, newPath]])
+      }
       setPendingRename(null)
     } catch (err) {
       setRenameError(err instanceof Error ? err.message : "Could not rename item")
     } finally {
       setRenaming(false)
     }
-  }, [pendingRename, renameValue, renaming, activeFolder])
+  }, [pendingRename, renameValue, renaming, applyPathMoves])
+
+  /** Drag and drop: move items into a folder. */
+  const handleMovePaths = useCallback(
+    async (paths: string[], destDir: string) => {
+      setActionError(null)
+      try {
+        const moved = await moveLocalPaths(paths, destDir)
+        const pairs = moved.flatMap((to): Array<[string, string]> => {
+          const from = paths.find((p) => baseName(p) === baseName(to))
+          return from ? [[from, to]] : []
+        })
+        if (pairs.length) await applyPathMoves(pairs)
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message.replace(/ \(-?\d+\)$/, "") : "Could not move")
+      }
+    },
+    [applyPathMoves],
+  )
 
   const handleConfirmTrash = useCallback(async () => {
     if (!pendingTrash || pendingTrash.length === 0 || trashing) return
@@ -1207,6 +1226,7 @@ export default function BrowseWorkspacePage() {
                     onOpenRoot={(dirPath) => void loadRoot(dirPath)}
                     onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
                     onRequestRename={requestRename}
+                    onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
                     onRequestTrash={(paths) => setPendingTrash(paths)}
                   />
                 )}
@@ -1413,7 +1433,7 @@ export default function BrowseWorkspacePage() {
                   ) : activePreview && activeKind === "har" ? (
                     <HarViewer source={activeTab.content} fileName={activeTab.name} />
                   ) : activePreview && (activeKind === "markdown" || activeKind === "mdx") ? (
-                    <MarkdownPreview source={activeTab.content} mdx={activeKind === "mdx"} absolutePath={activeTab.path} />
+                    <TranslatableMarkdown source={activeTab.content} mdx={activeKind === "mdx"} absolutePath={activeTab.path} />
                   ) : activePreview && activeKind === "mermaid" ? (
                     <MermaidDiagram code={activeTab.content} variant="standalone" />
                   ) : activePreview && activeKind === "jsonl" ? (
@@ -1467,6 +1487,7 @@ export default function BrowseWorkspacePage() {
               onOpenFile={(filePath) => void openFile(filePath)}
               onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
               onRequestRename={requestRename}
+              onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
               onRequestTrash={(paths) => setPendingTrash(paths)}
               onTogglePinFolder={togglePinFolder}
               pinnedFolders={pinnedFolders}

@@ -26,9 +26,9 @@ const benefits = [
   },
   {
     art: "art-security",
-    title: "Run a security scan (beta)",
-    body: "Scan the project with Opengrep and go through each finding with its rule, file and line, without leaving the app.",
-    alt: "Illustration of a watchtower sweeping a searchlight over rooftops, one with a red alert light",
+    title: "Watch 14+ coding agents work",
+    body: "Follow Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, and custom agents across 3D Sky-Arc trails, 2D maps, and a step-by-step replay scrubber on your own machine.",
+    alt: "Illustration of an illuminated rooftop watchtower tracking live agent activity across city blocks",
   },
 ]
 ---
@@ -53,7 +53,14 @@ const benefits = [
 
 <style>
   .benefits { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--s-300); margin: 0; padding: 0; list-style: none; }
-  .benefit { grid-column: span 2; display: grid; align-content: start; gap: var(--s-100); }
+  .benefit {
+    grid-column: span 2;
+    display: grid;
+    align-content: start;
+    gap: var(--s-100);
+    transition: transform var(--t-fade) var(--ease), border-color var(--t-fade) var(--ease);
+  }
+  .benefit:hover { transform: translateY(-2px); }
   .benefit:nth-child(4), .benefit:nth-child(5) { grid-column: span 3; }
   .benefit img { width: 100%; max-width: 240px; aspect-ratio: 1; margin: 0 auto var(--s-200); image-rendering: pixelated; }
   @media (max-width: 899px) {
