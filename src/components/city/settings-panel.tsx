@@ -1957,6 +1957,8 @@ function AgentsSettings() {
   )
 }
 
+export const SETTINGS_DIALOG_MAX_WIDTH = "sm:max-w-[920px]"
+
 export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: SettingsTab }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const appearance = useSettings((s) => s.appearance)
@@ -1965,6 +1967,8 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
   const setTerrainStyle = useSettings((s) => s.setTerrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
   const setIslandLayout = useSettings((s) => s.setIslandLayout)
+  const islandFolderDepth = useSettings((s) => s.islandFolderDepth)
+  const setIslandFolderDepth = useSettings((s) => s.setIslandFolderDepth)
   const showTrees = useSettings((s) => s.showTrees)
   const setShowTrees = useSettings((s) => s.setShowTrees)
   const uiFont = useSettings((s) => s.uiFont)
@@ -1990,11 +1994,11 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
   ]
 
   return (
-    <div className="flex h-[520px] max-h-[76vh] min-h-0 overflow-hidden">
+    <div className="flex h-[min(72vh,560px)] min-h-0 overflow-hidden bg-(--bg)">
       {/* BoardUI Settings left navigation rail */}
       <nav
         aria-label="Settings sections"
-        className="flex w-[168px] shrink-0 flex-col gap-0.5 border-r border-separator-border bg-background-secondary-default/40 p-2"
+        className="flex w-[208px] shrink-0 flex-col gap-0.5 border-r border-(--border-pixel) bg-(--bg-card)/40 p-2.5"
       >
         {navItems.map((item) => {
           const active = tab === item.id
@@ -2032,11 +2036,14 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
       </nav>
 
       {/* Right settings content pane */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 scroll-thin">
+      <div className="min-h-0 flex-1 overflow-y-auto px-7 py-5 scroll-thin">
         {tab === "appearance" && (
-          <div className="space-y-5">
-            <section>
-              <SectionHeader title="Theme" description="Switch between system, light, or dark appearance." />
+          <div className="max-w-[640px] space-y-6">
+            <section className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-[13px] font-semibold tracking-[-0.01em] text-text-primary">Theme</h3>
+                <p className="mt-0.5 text-[11.5px] text-text-tertiary">Switch between system, light, or dark appearance.</p>
+              </div>
               <SegmentedControl
                 aria-label="Appearance"
                 variant="solid"
@@ -2047,10 +2054,10 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
                     startTransition(() => setAppearance(first as Appearance))
                   }
                 }}
-                className="w-full"
+                className="shrink-0"
               >
                 {APPEARANCES.map((a) => (
-                  <SegmentedControlItem key={a.key} id={a.key} className="flex-1 justify-center">
+                  <SegmentedControlItem key={a.key} id={a.key} className="justify-center px-3">
                     {a.label}
                   </SegmentedControlItem>
                 ))}
@@ -2105,6 +2112,37 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
                       </SegmentedControlItem>
                     ))}
                   </SegmentedControl>
+                  {islandLayout === "archipelago" && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-text-secondary">Island folder depth</span>
+                        <span className="text-text-tertiary">
+                          {islandFolderDepth === 1
+                            ? "Top-level folders"
+                            : `Split to depth ${islandFolderDepth}`}
+                        </span>
+                      </div>
+                      <SegmentedControl
+                        aria-label="Island folder depth"
+                        variant="solid"
+                        selectedKeys={new Set([String(islandFolderDepth)])}
+                        onSelectionChange={(keys) => {
+                          const first = [...keys][0]
+                          const parsed = Number(first)
+                          if (parsed === 1 || parsed === 2 || parsed === 3) {
+                            startTransition(() => setIslandFolderDepth(parsed))
+                          }
+                        }}
+                        className="w-full"
+                      >
+                        {([1, 2, 3] as const).map((d) => (
+                          <SegmentedControlItem key={d} id={String(d)} className="flex-1 justify-center tabular-nums">
+                            Depth {d}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
+                    </div>
+                  )}
                   <SwitchCard
                     title="Trees & parks"
                     description="Show pocket parks, street trees, and coastal pines"
@@ -2175,7 +2213,7 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
         )}
 
         {tab === "explorer" && (
-          <div className="space-y-5">
+          <div className="max-w-[640px] space-y-6">
             <section>
               <SectionHeader title="File icons" description="Choose the icon pack used in Explorer and tabs." />
               <div role="radiogroup" aria-label="File icons" className="flex flex-col gap-1.5">

@@ -8,6 +8,9 @@ import {
   AUTO_REFRESH_STORAGE_KEY,
   createAutoRefreshController,
 } from "@/components/city/auto-refresh"
+import { useEditorStore } from "@/components/city/use-editor-store"
+
+const RESPECT_GITIGNORE_STORAGE_KEY = "codecity:respect-gitignore"
 import { TriangleAlertIcon, ChevronLeftIcon, FolderOpenIcon, RefreshCwIcon } from "@/components/ui/icons"
 import { CityLoadingSkeleton } from "@/components/ui/loader"
 import type { CitySnapshot } from "@/lib/types/city"
@@ -238,7 +241,7 @@ function ProjectContent() {
     }
     setRefreshState({ status: "running", progress: 1, message: "Queued refresh" })
     try {
-      const result = await refreshAnalysis(id)
+      const result = await refreshAnalysis(id, { respectGitignore })
       startRefreshPolling(result.projectId)
     } catch (err) {
       setRefreshState({
@@ -282,7 +285,7 @@ function ProjectContent() {
       setRepoStatus(nextStatus)
       if (andRefresh) {
         setRefreshState({ status: "running", progress: 1, message: "Queued refresh" })
-        const result = await refreshAnalysis(id)
+        const result = await refreshAnalysis(id, { respectGitignore })
         startRefreshPolling(result.projectId)
       }
     } catch (err) {
@@ -291,6 +294,11 @@ function ProjectContent() {
       setPathSaving(false)
     }
   }
+
+  const [respectGitignore, setRespectGitignore] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true
+    return window.localStorage.getItem(RESPECT_GITIGNORE_STORAGE_KEY) !== "0"
+  })
 
   const pathDialog = (
     <Dialog open={pathDialogOpen} onOpenChange={setPathDialogOpen}>
@@ -325,6 +333,20 @@ function ProjectContent() {
               Browse
             </Button>
           </div>
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px]">
+            <span className="min-w-0">
+              <span className="block font-medium text-(--cream)">Respect .gitignore</span>
+              <span className="block text-[11px] text-(--muted)">
+                Turn off to include gitignored files (heavy folders like node_modules stay skipped).
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={respectGitignore}
+              onChange={(e) => setRespectGitignore(e.target.checked)}
+              className="size-4 shrink-0 accent-primary"
+            />
+          </label>
         </div>
         <DialogFooter>
           <Button variant="quiet" size="small" onClick={() => setPathDialogOpen(false)} disabled={pathSaving}>
@@ -341,6 +363,57 @@ function ProjectContent() {
       </DialogContent>
     </Dialog>
   )
+
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false
+    return window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === "1"
+  })
+  // Remote URLs (github, ssh) have no local folder to watch; the toggle and
+  // the controller stay off for them, matching the backend's local check.
+  const isLocalProject = Boolean(
+    repoUrl &&
+      !repoUrl.startsWith("http://") &&
+      !repoUrl.startsWith("https://") &&
+      !repoUrl.startsWith("git@")
+  )
+  const checkStatusRef = useRef<((projectId: string) => Promise<void>) | null>(null)
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(RESPECT_GITIGNORE_STORAGE_KEY, respectGitignore ? "1" : "0")
+    }
+  }, [respectGitignore])
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, autoRefresh ? "1" : "0")
+    }
+    if (!id || !isLocalProject || !autoRefresh) return
+    const controller = createAutoRefreshController({
+      projectId: id,
+      setAutoRefresh: setAutoRefreshProject,
+      listen: (_event, cb) => listenAutoRefresh(cb),
+      refresh: async () => {
+        // Incremental live refresh: reload clean open tabs and update Stale pill
+        // without rebuilding the whole city on every file change.
+        await useEditorStore.getState().reloadCleanOpenTabs()
+        await checkStatusRef.current?.(id)
+      },
+    })
+    void controller.enable().catch(() => {
+      // Arming failed (e.g. remote-shaped URL the backend rejects): revert
+      // the toggle so UI/persistence never claim Auto is on while disarmed.
+      // The manual refresh path stays untouched.
+      setAutoRefresh(false)
+    })
+    return () => {
+      void controller.dispose()
+    }
+  }, [autoRefresh, id, isLocalProject])
+
+  useEffect(() => {
+    checkStatusRef.current = checkStatus
+  })
 
   if (loading) {
     return <CityLoadingSkeleton projectName={projectName || undefined} />
@@ -456,48 +529,6 @@ function ProjectContent() {
     )
   }
 
-  const [autoRefresh, setAutoRefresh] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false
-    return window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === "1"
-  })
-  // Remote URLs (github, ssh) have no local folder to watch; the toggle and
-  // the controller stay off for them, matching the backend's local check.
-  const isLocalProject = Boolean(
-    repoUrl &&
-      !repoUrl.startsWith("http://") &&
-      !repoUrl.startsWith("https://") &&
-      !repoUrl.startsWith("git@")
-  )
-  const handleReanalyzeRef = useRef<(() => Promise<void>) | null>(null)
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, autoRefresh ? "1" : "0")
-    }
-    if (!id || !isLocalProject || !autoRefresh) return
-    const controller = createAutoRefreshController({
-      projectId: id,
-      setAutoRefresh: setAutoRefreshProject,
-      listen: (_event, cb) => listenAutoRefresh(cb),
-      refresh: async () => {
-        await handleReanalyzeRef.current?.()
-      },
-    })
-    void controller.enable().catch(() => {
-      // Arming failed (e.g. remote-shaped URL the backend rejects): revert
-      // the toggle so UI/persistence never claim Auto is on while disarmed.
-      // The manual refresh path stays untouched.
-      setAutoRefresh(false)
-    })
-    return () => {
-      void controller.dispose()
-    }
-  }, [autoRefresh, id, isLocalProject])
-
-  useEffect(() => {
-    handleReanalyzeRef.current = handleReanalyze
-  })
-
   return (
     <div className="relative">
       <ProjectVisualization
@@ -525,7 +556,7 @@ function ProjectContent() {
   )
 }
 
-function ProjectRefreshControl({
+export function ProjectRefreshControl({
   state,
   repoStatus,
   disabled,
@@ -548,6 +579,7 @@ function ProjectRefreshControl({
   const isFailed = state.status === "failed"
   const isMissing = Boolean(repoStatus && !repoStatus.exists)
   const isStale = Boolean(repoStatus && repoStatus.exists && repoStatus.stale)
+  const autoActive = autoRefresh && !autoRefreshDisabled
 
   const refreshTitle = isFailed
     ? state.message || "Refresh failed"
@@ -558,12 +590,12 @@ function ProjectRefreshControl({
         : "City is up to date · Click to refresh"
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-w-0 items-center gap-0.5">
       <Button
-        variant={autoRefresh && !autoRefreshDisabled ? "secondary" : "quiet"}
+        variant="quiet"
         size="xs"
         disabled={autoRefreshDisabled}
-        aria-pressed={autoRefresh && !autoRefreshDisabled}
+        aria-pressed={autoActive}
         onClick={onToggleAutoRefresh}
         title={
           autoRefreshDisabled
@@ -572,37 +604,44 @@ function ProjectRefreshControl({
               ? "Auto-refresh city is on · Click to turn off"
               : "Auto-refresh city is off · Click to turn on"
         }
-        className="h-7 px-2 text-[11.5px]"
+        className={
+          autoActive
+            ? "h-6 gap-1.5 rounded-full bg-primary/12 px-2 text-[12px] font-medium text-text-primary hover:bg-primary/16"
+            : "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium"
+        }
       >
+        {autoActive && (
+          <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+        )}
         Auto
       </Button>
       {isRunning && (
-        <div className="hidden h-7 min-w-[160px] max-w-[224px] items-center gap-2 rounded-full bg-(--bg-card) px-3 sm:flex">
+        <div className="hidden h-6 min-w-[140px] max-w-[200px] items-center gap-2 rounded-full bg-(--bg-card) px-2.5 sm:flex">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[11px] font-medium leading-none text-(--cream-dark)">{state.message || "Refreshing city"}</span>
-            <span className="mt-1 block h-1 overflow-hidden rounded-full bg-(--bg-raised)">
+            <span className="block truncate text-[10.5px] font-medium leading-none text-(--cream-dark)">{state.message || "Refreshing city"}</span>
+            <span className="mt-0.5 block h-1 overflow-hidden rounded-full bg-(--bg-raised)">
               <span
                 className="block h-full rounded-full bg-primary transition-[width] duration-300"
                 style={{ width: `${Math.max(4, Math.min(100, state.progress))}%` }}
               />
             </span>
           </span>
-          <span className="text-[11px] leading-none text-(--cream-dark) tabular-nums">{Math.round(state.progress)}%</span>
+          <span className="text-[10.5px] leading-none text-(--cream-dark) tabular-nums">{Math.round(state.progress)}%</span>
         </div>
       )}
       {isFailed && (
-        <span className="hidden h-7 max-w-[240px] items-center truncate rounded-full bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 text-[12px] font-medium leading-none text-(--sev-high) sm:inline-flex">
+        <span className="hidden h-6 max-w-[220px] items-center truncate rounded-full bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-2.5 text-[11.5px] font-medium leading-none text-(--sev-high) sm:inline-flex">
           {state.message || "Refresh failed"}
         </span>
       )}
       {!isRunning && isMissing && (
         <Button
-          variant="secondary"
+          variant="quiet"
           size="xs"
           leadingIcon={TriangleAlertIcon}
           onClick={onRelocate}
           title="Repository folder not found on disk — click to update path"
-          className="rounded-full border-(--sev-high)/30 bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_16%,transparent)]"
+          className="h-6 rounded-full bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] px-2 text-[11.5px] font-medium text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_16%,transparent)]"
         >
           Path missing
         </Button>
@@ -614,9 +653,9 @@ function ProjectRefreshControl({
           onClick={onRefresh}
           disabled={disabled}
           title={refreshTitle}
-          className="rounded-full bg-[color-mix(in_srgb,var(--sev-med)_12%,transparent)] px-2.5 text-(--sev-med) hover:bg-[color-mix(in_srgb,var(--sev-med)_20%,transparent)]"
+          className="h-6 gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--sev-med)_12%,transparent)] px-2 text-[11.5px] font-medium text-(--sev-med) hover:bg-[color-mix(in_srgb,var(--sev-med)_20%,transparent)]"
         >
-          <span className="size-1.5 rounded-full bg-(--sev-med)" aria-hidden />
+          <span className="size-1.5 rounded-full bg-(--sev-med)" aria-hidden="true" />
           Stale
         </Button>
       )}
@@ -629,7 +668,7 @@ function ProjectRefreshControl({
           onClick={onRelocate}
           title={`Repository path: ${repoStatus.resolvedPath ?? ""} · Click to change`}
           aria-label="Change repository path"
-          className="rounded-full"
+          className="size-6 rounded-full"
         />
       )}
       {isRunning ? (
@@ -651,9 +690,10 @@ function ProjectRefreshControl({
           disabled={disabled}
           title={refreshTitle}
           aria-label={refreshTitle}
-          className={isFailed ? "rounded-full text-(--sev-high) hover:text-(--sev-high)" : "rounded-full"}
+          className={isFailed ? "size-6 rounded-full text-(--sev-high) hover:text-(--sev-high)" : "size-6 rounded-full"}
         />
       )}
+      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
     </div>
   )
 }

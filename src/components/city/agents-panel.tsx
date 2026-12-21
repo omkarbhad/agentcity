@@ -227,9 +227,12 @@ export function AgentsPanel({
   }, [visibleSessions, agentTrailIncludeReads])
 
   const maxStep = globalSteps.length
-
-  const effectiveCursor =
-    agentTrailCursor === null ? maxStep : Math.min(Math.max(agentTrailCursor, 0), maxStep)
+  const safeMaxStep = Number.isFinite(maxStep) && maxStep > 0 ? maxStep : 0
+  const safeCursor =
+    agentTrailCursor == null || !Number.isFinite(agentTrailCursor)
+      ? safeMaxStep
+      : Math.min(Math.max(agentTrailCursor, 0), safeMaxStep)
+  const effectiveCursor = safeCursor
 
   // Focus the building at a given 1-based global step index during playback/stepping.
   const focusStepFile = useCallback(
@@ -365,7 +368,7 @@ export function AgentsPanel({
       <section
         key={session.id}
         className={cx(
-          "mb-2 rounded-xl border border-separator-border bg-background-primary-default p-1",
+          "mb-2 rounded-xl border border-(--border-pixel) bg-(--bg-card) p-1",
           isChild && "ml-3"
         )}
       >
@@ -506,8 +509,8 @@ export function AgentsPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
-      {/* Panel header matching SecuritySidebar */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-background-primary-default px-3">
+      {/* Panel header matching unified workspace capsule */}
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
         <span className="flex min-w-0 items-center gap-1.5 truncate text-body-2-medium text-text-primary">
           <AppIcon icon={RobotIcon} className="size-3.5 shrink-0 text-primary" />
           Agents
@@ -541,7 +544,7 @@ export function AgentsPanel({
       </div>
 
       {/* Header card: Agent Mode switch + Scan PC / + Add Agent shortcuts */}
-      <div className="mx-2.5 mt-2.5 mb-2 shrink-0 rounded-xl border border-separator-border bg-background-secondary-default px-3 py-2.5">
+      <div className="mx-2.5 mt-2.5 mb-2 shrink-0 rounded-xl border border-(--border-pixel) bg-(--bg-card) px-3 py-2.5">
         <div className="flex items-center justify-between gap-2.5">
           <div id="cc-agent-mode-label" className="flex min-w-0 flex-col">
             <span className="text-body-2-medium text-text-primary">Agent mode</span>
@@ -715,7 +718,7 @@ export function AgentsPanel({
                 )
                 const current = session.currentFile?.split("/").pop()
                 return (
-                  <section key={session.id} className="mb-2 rounded-xl border border-separator-border bg-background-primary-default p-1">
+                  <section key={session.id} className="mb-2 rounded-xl border border-(--border-pixel) bg-(--bg-card) p-1">
                     <div className="flex items-center gap-1.5 px-2 pb-1 pt-1.5">
                       <StatusDot color={session.active ? "green" : "yellow"} halo={session.active} />
                       <span
@@ -764,7 +767,7 @@ export function AgentsPanel({
               })}
 
             {viewTab === "uncommitted" && otherUncommitted.length > 0 && (
-              <section className="mb-2 rounded-xl border border-separator-border bg-background-primary-default p-1">
+              <section className="mb-2 rounded-xl border border-(--border-pixel) bg-(--bg-card) p-1">
                 <div className="flex items-center gap-2 px-2 pb-1 pt-1.5">
                   <span className="size-2 shrink-0 rounded-full bg-status-orange-text" />
                   <span className="text-body-2-medium text-text-primary">
@@ -782,7 +785,7 @@ export function AgentsPanel({
           </div>
 
           {/* Bottom Trail Playback Bar */}
-          <div className="shrink-0 space-y-2 border-t border-separator-border bg-background-primary-default px-3 py-2.5">
+          <div className="shrink-0 space-y-2 border-t border-(--border-pixel) bg-(--bg) px-3 py-2.5">
             <div className="flex items-center gap-1">
               <Button
                 variant="secondary"
@@ -875,14 +878,14 @@ export function AgentsPanel({
               <input
                 type="range"
                 min={0}
-                max={maxStep}
-                value={effectiveCursor}
-                disabled={maxStep === 0}
+                max={safeMaxStep}
+                value={safeCursor}
+                disabled={safeMaxStep === 0}
                 aria-label="Trail step scrubber"
                 onChange={(e) => {
                   const val = Number(e.target.value)
                   setPlaying(false)
-                  if (val >= maxStep) {
+                  if (val >= safeMaxStep) {
                     setAgentTrailCursor(null)
                   } else {
                     setAgentTrailCursor(val)
@@ -892,11 +895,11 @@ export function AgentsPanel({
                 className="h-1.5 min-w-0 flex-1 cursor-pointer accent-accent-400 disabled:cursor-not-allowed disabled:opacity-40"
               />
               <span className="shrink-0 font-mono text-caption-1-regular tabular-nums text-text-tertiary">
-                {maxStep === 0
+                {safeMaxStep === 0
                   ? "0/0"
-                  : agentTrailCursor === null
-                    ? `Live · ${maxStep}`
-                    : `${effectiveCursor}/${maxStep}`}
+                  : agentTrailCursor == null || !Number.isFinite(agentTrailCursor)
+                    ? `Live · ${safeMaxStep}`
+                    : `${safeCursor}/${safeMaxStep}`}
               </span>
             </div>
           </div>

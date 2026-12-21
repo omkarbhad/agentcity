@@ -1341,7 +1341,7 @@ export function AssistantPanel({
 
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-separator-border px-3">
+        <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) bg-(--bg) px-3">
           <span className="text-[12px] font-semibold text-text-primary">Threads</span>
           <div className="flex items-center gap-1">
             <BuiButton
@@ -1427,7 +1427,7 @@ export function AssistantPanel({
                       e.stopPropagation()
                       void handleDeleteThread(t.id)
                     }}
-                    className="hidden size-5 shrink-0 hover:text-text-error-primary group-hover:inline-flex"
+                    className="hidden size-5 shrink-0 hover:text-text-error-primary group-hover:inline-flex group-focus-within:inline-flex"
                   />
                 </div>
               )
@@ -1460,9 +1460,9 @@ export function AssistantPanel({
 
   return (
     <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
-      <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-background-primary-default text-text-primary">
+      <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-(--bg) text-text-primary">
         {/* Clean unified 40px header — transparent Cody mascot on left, quiet actions on right */}
-        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-separator-border bg-background-primary-default px-3">
+        <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
           <div className="flex min-w-0 items-center gap-2">
             <AssistantMascot className="size-5 shrink-0" />
             <div className="flex min-w-0 items-center gap-1.5">
@@ -1590,8 +1590,8 @@ export function AssistantPanel({
 
         {/* Model & Provider switcher overlay */}
         {configOpen && desktop && configured && (
-          <div className="absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden bg-background-primary-default">
-            <div className="flex h-10 shrink-0 items-center justify-between border-b border-separator-border px-3.5">
+          <div className="absolute inset-x-0 top-10 bottom-0 z-30 flex flex-col overflow-hidden bg-(--bg)">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) bg-(--bg) px-3.5">
               <div className="flex items-center gap-2">
                 <AppIcon icon={SparkleIcon} className="size-3.5 text-primary" />
                 <span className="text-[12.5px] font-semibold text-text-primary">Model & Provider</span>
@@ -1658,7 +1658,7 @@ export function AssistantPanel({
                   aria-hidden="true"
                   onClick={() => setThreadsOpen(false)}
                   className={cx(
-                    "absolute inset-0 z-20 bg-black/35 transition-opacity duration-250 ease-out",
+                    "absolute inset-0 z-20 bg-black/35 transition-opacity duration-150 ease-out",
                     threadsOpen ? "opacity-100" : "pointer-events-none opacity-0",
                   )}
                 />
@@ -1666,7 +1666,7 @@ export function AssistantPanel({
                   aria-hidden={!threadsOpen}
                   inert={!threadsOpen}
                   className={cx(
-                    "absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-separator-border bg-background-secondary-default shadow-lg transition-[transform,opacity] duration-250 ease-out",
+                    "absolute inset-y-0 left-0 z-30 flex w-[260px] max-w-[82%] flex-col border-r border-separator-border bg-background-secondary-default shadow-lg transition-[transform,opacity] duration-150 ease-out",
                     threadsOpen
                       ? "translate-x-0 opacity-100"
                       : "pointer-events-none -translate-x-full opacity-0",

@@ -67,13 +67,12 @@ export function ChromeTabs({
 
   return (
     <div
-      data-tauri-drag-region
       role="tablist"
       aria-label="Open files"
       className="flex h-10 min-w-0 flex-1 items-center gap-1 px-1"
     >
       {leading}
-      <div ref={scrollRef} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div ref={scrollRef} className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {ordered.map((tab) => {
           const on = tab.id === activeId
           const icon = tab.loading ? (
@@ -161,6 +160,7 @@ export function ChromeTabs({
             </ContextMenuTrigger>
           )
         })}
+        <div data-tauri-drag-region className="h-full min-h-8 min-w-4 flex-1 self-stretch" />
       </div>
       {onCloseAll && items.length > 0 ? (
         <Button

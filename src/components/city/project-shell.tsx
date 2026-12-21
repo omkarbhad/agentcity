@@ -1,6 +1,9 @@
 "use client"
 
 import {
+  Children,
+  Fragment,
+  isValidElement,
   useRef,
   useEffect,
   useMemo,
@@ -50,7 +53,7 @@ import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
 import { HelpDialog } from "./help-dialog"
-import { SETTINGS_TABS, SettingsPanel, type SettingsTab } from "./settings-panel"
+import { SETTINGS_DIALOG_MAX_WIDTH, SETTINGS_TABS, SettingsPanel, type SettingsTab } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
@@ -60,6 +63,66 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+
+export const SETTINGS_DIALOG_CLASSNAME = `flex w-[92vw] ${SETTINGS_DIALOG_MAX_WIDTH} flex-col gap-0 overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) p-0 shadow-(--shadow-lg)`
+
+export const PILL_DOCK_CLASS =
+  "flex h-7.5 shrink-0 items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg) px-1 py-0.5"
+
+export function shouldShowSyncDivider(navbarActions: ReactNode): boolean {
+  return Children.toArray(navbarActions).some((child) => {
+    if (child == null || typeof child === "boolean") return false
+    if (typeof child === "string") return child.trim().length > 0
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
+      return shouldShowSyncDivider(child.props.children)
+    }
+    return true
+  })
+}
+
+export interface ProjectShellPillDockProps {
+  navbarActions?: ReactNode
+  assistantOpen: boolean
+  agentsOpen: boolean
+  onAssistantClick: () => void
+  onAgentsClick: () => void
+}
+
+export function ProjectShellPillDock({
+  navbarActions,
+  assistantOpen,
+  agentsOpen,
+  onAssistantClick,
+  onAgentsClick,
+}: ProjectShellPillDockProps) {
+  const showSyncDivider = shouldShowSyncDivider(navbarActions)
+  return (
+    <div className={PILL_DOCK_CLASS}>
+      {showSyncDivider && navbarActions}
+      {showSyncDivider && (
+        <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
+      )}
+      <Button
+        variant="quiet"
+        size="xs"
+        onClick={onAssistantClick}
+        aria-pressed={assistantOpen}
+        title="Cody · Agentcity Assistant (⌘J)"
+        aria-label="Cody Assistant"
+        className={cx(
+          "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
+          assistantOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
+        )}
+      >
+        <AssistantMascot className="size-3.5 rounded-[4px]" />
+        <span className="hidden sm:inline">Cody</span>
+      </Button>
+      <AgentsHeaderButton active={agentsOpen} onClick={onAgentsClick} />
+      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
+      <ThemeToggle size="xs" className="rounded-full" />
+    </div>
+  )
+}
 
 // Lazy-load the OpenUI Assistant bundle only when opened so initial project load stays instant.
 const AssistantPanel = dynamic(
@@ -592,9 +655,9 @@ export function ProjectShell({
           if (!open) setSettingsTab("appearance")
         }}
       >
-        <DialogContent className="max-w-[660px] overflow-hidden p-0">
-          <DialogHeader className="border-b border-separator-border px-4 py-3">
-            <DialogTitle className="text-[14px] font-semibold text-text-primary">Settings</DialogTitle>
+        <DialogContent className={SETTINGS_DIALOG_CLASSNAME}>
+          <DialogHeader className="flex h-11 flex-row items-center border-b border-(--border-pixel) px-5">
+            <DialogTitle className="text-[14px] font-semibold text-(--cream)">Settings</DialogTitle>
           </DialogHeader>
           <SettingsPanel initialTab={settingsTab} />
         </DialogContent>
@@ -602,7 +665,6 @@ export function ProjectShell({
 
       {/* Sculpted macOS titlebar with top-right pill dock */}
       <header
-        data-tauri-drag-region
         className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) pr-2.5"
         style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
@@ -695,39 +757,26 @@ export function ProjectShell({
         </DropdownMenu.Root>
 
         {/* Pill tab strip directly inside the unified titlebar */}
-        <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+        <div className="flex h-full min-w-0 flex-1 items-center overflow-hidden">
           <EditorTabStrip embedded />
         </div>
 
         {/* Compact top-right pill dock */}
-        <div className="flex h-7.5 shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
-          {navbarActions}
-          <Button
-            variant="quiet"
-            size="xs"
-            onClick={() => {
-              setAssistantOpen((v) => {
-                const next = !v
-                if (next) {
-                  setAgentsOpen(false)
-                }
-                return next
-              })
-            }}
-            aria-pressed={assistantOpen}
-            title="Cody · Agentcity Assistant (⌘J)"
-            aria-label="Cody Assistant"
-            className={cx(
-              "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
-              assistantOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
-            )}
-          >
-            <AssistantMascot className="size-3.5 rounded-[4px]" />
-            <span className="hidden sm:inline">Cody</span>
-          </Button>
-          <AgentsHeaderButton active={agentsOpen} onClick={handleAgentsClick} />
-          <ThemeToggle size="xs" className="rounded-full" />
-        </div>
+        <ProjectShellPillDock
+          navbarActions={navbarActions}
+          assistantOpen={assistantOpen}
+          agentsOpen={agentsOpen}
+          onAssistantClick={() => {
+            setAssistantOpen((v) => {
+              const next = !v
+              if (next) {
+                setAgentsOpen(false)
+              }
+              return next
+            })
+          }}
+          onAgentsClick={handleAgentsClick}
+        />
       </header>
 
       {/* Sculpted curved bento workspace: Stacked Left Capsules | Curved Stage | Curved Right Panel */}
@@ -798,7 +847,7 @@ export function ProjectShell({
         {showDockedAssistant ? (
           <>
             <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize Cody panel" />
-            <div style={{ width: assistantWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-separator-border bg-background-primary-default md:flex">
+            <div key="dock-assistant" style={{ width: assistantWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
@@ -813,7 +862,7 @@ export function ProjectShell({
         ) : agentsOpen ? (
           <>
             <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} label="Resize agents panel" />
-            <aside style={{ width: secondaryWidth }} className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+            <aside key="dock-agents" style={{ width: secondaryWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
               <AgentsPanel snapshot={snapshot} onClose={() => setAgentsOpen(false)} />
             </aside>
           </>
