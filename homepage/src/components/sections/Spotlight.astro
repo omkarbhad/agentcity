@@ -7,9 +7,9 @@ const spots = [
     title: "Inspect every file without leaving the city",
     body: "Double-click any building or browse local folders in the File Explorer to open files in pinnable tabs. Code, GitHub-flavored Markdown with Mermaid diagrams, PDFs, Office docs, Jupyter notebooks, ML tensors (.gguf, .safetensors, .npy, .parquet), 3D models, SQLite databases, and ZIP archives all open natively.",
     points: [
-      "Syntax highlighting for 40+ languages, live Mermaid diagrams, and read-aloud TTS",
+      "CodeMirror 6 editing and syntax highlighting, live Mermaid diagrams, and read-aloud TTS",
       "Finder-style Places sidebar, multi-select file tree, and safe Move to Trash",
-      "Instant pure-Rust file and full-text search with multi-signal reranking",
+      "Local parallel Rust file and text search with lexical path ranking",
     ],
     img: "file-viewer",
     alt: "The file viewer showing a TypeScript file with syntax highlighting, the file tree on the left and the file panel on the right",
@@ -41,7 +41,7 @@ const spots = [
     {spots.map((s, i) => (
       <article class:list={["spot", { "spot--flip": i % 2 === 1 }]}>
         <div class="spot-copy">
-          <p class="eyebrow caption-3">{s.eyebrow}{s.badge && <span class="spot-badge">{s.badge}</span>}</p>
+          <p class="eyebrow caption-3">{s.eyebrow}</p>
           <h2 class="heading-2">{s.title}</h2>
           <p class="body-3 muted">{s.body}</p>
           <ul class="spot-points body-6 muted">
@@ -62,7 +62,6 @@ const spots = [
   .spot--flip .spot-copy { order: 2; }
   .spot-copy { display: grid; gap: var(--s-200); }
   .spot-copy .eyebrow { margin-bottom: 0; }
-  .spot-badge { margin-left: var(--s-100); padding: 2px 8px; border-radius: var(--r-pill); background: var(--surface-3); color: var(--text-2, inherit); font-size: 11px; letter-spacing: 0; text-transform: none; }
   .spot-points { display: grid; gap: var(--s-75); margin: 0; padding: 0; list-style: none; }
   .spot-points li { position: relative; padding-left: 18px; }
   .spot-points li::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 6px; height: 6px; background: var(--lime); }

@@ -15,10 +15,11 @@ import ProofLine from "../ui/ProofLine.astro"
     />
   </div>
   <div class="container hero-inner">
+    <p class="hero-pill caption-4 mono">Formerly Codecity</p>
     <h1 id="hero-title" class="heading-1 hero-title">See how your code fits together<br /> <span class="grad-text">before you read a line</span></h1>
     <p class="title-2 hero-sub">
-      Agentcity turns any repository into a 3D island city, tracks 14+ local coding agents across its rooftops,
-      and opens code, docs, notebooks, and data files beside it. Runs locally and free for noncommercial use.
+      Agentcity turns any repository into a 3D island city across 41 language grammars, tracks 14+ local coding agents
+      across its rooftops, and opens code, docs, notebooks, and ML tensors beside it. Local-first and free for noncommercial use.
     </p>
     <div class="hero-cta"><Downloads /></div>
     <ProofLine />
@@ -64,6 +65,15 @@ import ProofLine from "../ui/ProofLine.astro"
       linear-gradient(180deg, rgba(10, 10, 10, 0.6) 0%, transparent 40%, transparent 60%, var(--bg) 100%);
   }
   .hero-inner { display: grid; justify-items: center; text-align: center; gap: var(--s-300); }
+  .hero-pill {
+    margin: 0;
+    padding: 4px 12px;
+    border: 1px solid var(--surface-4);
+    border-radius: var(--r-pill);
+    background: rgba(16, 16, 18, 0.78);
+    color: var(--text-2);
+    letter-spacing: 0.02em;
+  }
   .hero-title {
     max-width: 680px;
     letter-spacing: -0.03em;

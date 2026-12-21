@@ -1,109 +1,97 @@
 <div align="center">
   <img src="public/brand/app-icon.png" width="88" height="88" alt="Agentcity logo" />
   <h1>Agentcity</h1>
-  <h3>Watch your AI coding agents work, live, inside a 3D city of your code.</h3>
-  <p>Every file is a building. Every agent is a builder on its roof.<br />See where Claude Code, Codex, Cursor and 11 more agents are working, then replay exactly what they changed before you merge.</p>
+  <p><sub>(formerly codecity)</sub></p>
+  <h3>See your codebase as a 3D city and watch AI coding agents edit it live.</h3>
+  <p>Every file is a building. Every agent is a builder on its roof.<br />Track Claude Code, Codex, Cursor and 11 more agents across 41 language grammars, then replay every file they touched before you merge.</p>
 
   <p>
     <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
     &nbsp;
     <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
   </p>
-  <p><sub>Free for personal use &middot; Runs on your computer &middot; No account</sub></p>
+  <p><sub>Active beta &middot; v0.1.2 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">PolyForm Noncommercial 1.0.0</a></sub></p>
 </div>
 
 <p align="center">
   <img src="docs/assets/hero.gif" width="900" alt="Agentcity: coding agents hopping between buildings in a 3D city of the Excalidraw codebase" />
 </p>
 
-## Your agent changed 30 files. Which ones, and in what order?
+## Why Agentcity?
 
-Coding agents work fast and out of sight. You find out what they did when the diff lands.
+Coding agents finish multi-file changes in seconds. Reviewing a 30-file diff without seeing the system layout or edit order turns judgment into guesswork. Agentcity is built for solo developers reviewing multi-file AI agent edits or onboarding onto unfamiliar repositories.
 
-Agentcity shows it while it happens. A builder stands on the roof of the file each agent is editing. Arcs trace the path it took from file to file, numbered in order, so you can see that it read the config, opened the router, then rewrote the tests. Drag the timeline back to replay a whole session step by step.
+Agentcity pairs a local, deterministic codebase map with live agent replay:
+
+- **Unlike plain diffs:** you see which files changed, in what order, and which modules depend on them before you merge.
+- **Unlike file-tree-only diagram generators:** layouts come from real `tree-sitter` grammars across **41 languages** and Louvain dependency clustering, running offline on your machine.
+- **Unlike cloud map SaaS:** repositories stay in local SQLite with no account, no analytics, and no upload required.
 
 <p align="center">
   <img src="docs/assets/agent-mode.webp" width="800" alt="A builder on the roof of the file Claude Code is editing, with scaffolding on files it changed" />
 </p>
 
-## Works with the agents you already use
+## Quickstart
 
-Claude Code · Codex · Cursor · Gemini CLI · Antigravity · OpenCode · GitHub Copilot CLI · Cline · Roo Code · Windsurf · Aider · Goose · Amp · Zed
+Download the latest release for macOS or Windows above, or run the desktop app from source (requires Node.js, pnpm, and Rust):
 
-Agentcity finds them on your computer by itself. Click **Scan PC** and they show up. Using something else? Point Agentcity at its log file and it joins the city.
+```bash
+git clone https://github.com/omkarbhad/agentcity.git
+cd agentcity
+pnpm install
+pnpm desktop
+```
 
-## Know a new codebase before you read a line of it
+For the CLI and MCP server setup (`codecity-cli` and `codecity-mcp`), see [Getting Started](docs/GETTING-STARTED.md).
 
-Open a folder or paste a GitHub link. Agentcity turns it into a city of islands:
+## Track 14+ coding agents
 
-- **Tall towers are big files.** You spot the 3,000-line monsters from across the map.
-- **Islands are folders.** You see how the project is laid out at a glance.
-- **Arcs show who depends on whom.** Click a building and see everything it imports and everything that imports it.
+Built-in profiles cover **Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed**.
 
-Switch to the network view to find the files everything leans on, or color the city by complexity to see where the hard parts are.
+Click **Scan PC** to discover local sessions automatically, or add a custom JSONL, Regex, or read-only SQLite profile. One-click hook installation currently supports Claude Code, Codex, Cursor, and Gemini CLI; any other tool can post events over loopback HTTP/OTLP (`127.0.0.1`) or write JSONL files to `~/.agentcity/trails`.
+
+## Map a codebase before reading a line
+
+Open a local folder or paste a GitHub URL. Agentcity parses it with Rust and `tree-sitter`, then builds a city of islands:
+
+- **Height** is lines of code.
+- **Islands** are folders, types, or Louvain communities.
+- **Arcs** show imports and calls between files.
+
+Switch to the network view to inspect hubs and entry points, or recolor by complexity, unused exports, file size, or type count.
 
 | Network view | 2D map |
 | --- | --- |
 | ![The network view with the most-connected files labelled](docs/assets/view-network.webp) | ![The city as a flat 2D map](docs/assets/view-2d.webp) |
 
-## Open anything without leaving the city
+## Open any file in place
 
-Double-click a building to read it. Code comes with syntax highlighting for 40+ languages, and the same viewer opens Markdown, PDFs, Word and Excel files, Jupyter notebooks, SQLite databases, 3D models and ML model files.
+Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing and syntax highlighting, Agentcity ships **19 specialized viewers** for Markdown (with Mermaid diagrams and read-aloud TTS), PDFs, Office documents, EPUBs, Jupyter notebooks, CSV/TSV tables, JSON/JSONL, logs, HAR files, hex dumps, SQLite databases, ZIP/TAR archives, fonts, media, 3D models, webpages, diffs, and ML tensor files (`.safetensors`, `.gguf`, `.npy`, `.npz`, `.parquet`).
 
 <p align="center">
   <img src="docs/assets/file-viewer.webp" width="800" alt="The file viewer next to the file tree" />
 </p>
 
-## Ask about the code
+## Cody assistant, CLI, and MCP server
 
-Cody, the built-in assistant, answers questions about the project you have open and links its answers to the files. Use any OpenAI-compatible model, or a local one if you want everything offline.
+- **Cody:** answers questions about the open project with clickable file links. Runs in built-in demo mode by default, via Thesys gateway, or against any local/OpenAI-compatible endpoint (such as `http://127.0.0.1:8080/v1`).
+- **`codecity-cli`:** runs headless `analyze`, `network`, `inspect`, and `hook` commands from the terminal.
+- **`codecity-mcp`:** exposes **12 MCP tools** over stdio (`overview`, `entry_points`, `hubs`, `explain`, `find_callers`, `find_callees`, `find_path`, `get_source`, `community`, `search_symbols`, `recent_changes`, `report_activity`).
 
-## Your code stays on your computer
+## Status, license, and non-goals
 
-Agentcity runs entirely on your machine. It needs no account, sends no analytics, and only reads your agents' logs; it never changes them.
+Agentcity is in **active beta (`v0.1.2`)**.
 
-## FAQ
+- **License:** [PolyForm Noncommercial 1.0.0](LICENSE). Free for personal, study, research, educational, and nonprofit use. Commercial or workplace use is not permitted under the current license; [open an issue](https://github.com/omkarbhad/agentcity/issues/new/choose) if your team needs a commercial option.
+- **Not notarized yet:** On macOS, open **System Settings -> Privacy & Security -> Open Anyway** on first launch. On Windows, click **More info -> Run anyway** if SmartScreen appears.
+- **No prebuilt Linux download yet:** Build from source on Linux using [Getting Started](docs/GETTING-STARTED.md).
+- **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.
+- **Legacy CLI name:** Because the repository moved from `omkarbhad/codecity` to `omkarbhad/agentcity`, the CLI binary and npm package still use `codecity-cli` and `codecity` for compatibility.
 
-<details>
-<summary><strong>Is it free?</strong></summary>
+## Contributing
 
-Yes, for personal, educational, research and nonprofit use. Commercial use isn't allowed under the current [license](LICENSE).
-</details>
-
-<details>
-<summary><strong>Can I use it at work?</strong></summary>
-
-Not yet. The current license covers personal and non-commercial use only. If your team wants Agentcity, [open an issue and say so](https://github.com/omkarbhad/agentcity/issues/new/choose). That tells us a work license is worth offering.
-</details>
-
-<details>
-<summary><strong>macOS says the app can't be opened. What do I do?</strong></summary>
-
-The app isn't notarized by Apple yet. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to Agentcity. You only need to do this once. On Windows, click **More info → Run anyway** if SmartScreen appears.
-</details>
-
-<details>
-<summary><strong>Does it work on Linux?</strong></summary>
-
-Not as a download yet. You can [build it from source](docs/GETTING-STARTED.md) on Linux today.
-</details>
-
-<details>
-<summary><strong>Can my agent use it too?</strong></summary>
-
-Yes. Agentcity includes an MCP server, so Claude Code, Cursor and other MCP clients can ask it things like "who calls this function?" or "what's the shortest path between these two files?". There's also a command-line tool. See [CLI and MCP setup](docs/GETTING-STARTED.md#first-run--cli-codecity-cli).
-</details>
-
-<details>
-<summary><strong>Which languages does it understand?</strong></summary>
-
-40+, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift and Kotlin. The full list is in [Features](docs/FEATURES.md#bring-in-a-project).
-</details>
-
-## Like it?
-
-Star the repo so more people find it. Post a screenshot of your own repo's city, because nobody's codebase looks like anyone else's. And [tell us what to build next](https://github.com/omkarbhad/agentcity/issues/new/choose).
+Bug reports, screenshots of your repo's city, and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), [Development](docs/DEVELOPMENT.md), and [SECURITY.md](SECURITY.md).
 
 ---
 
-<sub>**For developers:** [Build from source](docs/GETTING-STARTED.md) · [CLI and MCP server](docs/GETTING-STARTED.md#first-run--cli-codecity-cli) · [All features](docs/FEATURES.md) · [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE) (PolyForm Noncommercial 1.0.0)</sub>
+<sub>**Docs:** [Getting Started](docs/GETTING-STARTED.md) &middot; [Features](docs/FEATURES.md) &middot; [Architecture](docs/ARCHITECTURE.md) &middot; [Development](docs/DEVELOPMENT.md) &middot; [Contributing](CONTRIBUTING.md) &middot; [Security](SECURITY.md) &middot; [License](LICENSE) (PolyForm Noncommercial 1.0.0)</sub>

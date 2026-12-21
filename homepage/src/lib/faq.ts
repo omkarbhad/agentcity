@@ -10,7 +10,7 @@ export const FAQ = [
   },
   {
     q: "Which languages does it understand?",
-    a: "It parses more than 40 languages with real grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
+    a: "It parses 41 languages with tree-sitter grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
   },
   {
     q: "Which file formats can I open in the viewer?",
@@ -47,5 +47,9 @@ export const FAQ = [
   {
     q: "How do updates work?",
     a: "The app checks GitHub Releases for new versions. When one is available, an update button appears in the sidebar, and the download is verified against a signing key before it installs.",
+  },
+  {
+    q: "Why is the CLI still named codecity-cli?",
+    a: "Agentcity was formerly called Codecity. The repository moved from omkarbhad/codecity to omkarbhad/agentcity, and GitHub redirects the old link. The CLI binary (codecity-cli), npm package name (codecity), and desktop app ID (com.codecity.desktop) keep their original names for compatibility.",
   },
 ] as const
