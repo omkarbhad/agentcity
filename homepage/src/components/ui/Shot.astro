@@ -1,0 +1,16 @@
+---
+// An app screenshot that follows the visitor's light or dark setting.
+interface Props {
+  name: "city" | "agents" | "map" | "network" | "viewer"
+  alt: string
+  eager?: boolean
+}
+const { name, alt, eager = false } = Astro.props
+const src = (theme: "dark" | "light") => `/assets/screens/${name}-${theme}.webp`
+---
+<div class="shot">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset={src("light")} />
+    <img src={src("dark")} width="2000" height="1250" alt={alt} loading={eager ? "eager" : "lazy"} fetchpriority={eager ? "high" : undefined} />
+  </picture>
+</div>

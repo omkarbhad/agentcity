@@ -3,42 +3,32 @@ import Icon from "../ui/Icon.astro"
 import { SITE } from "../../lib/site"
 
 const facts = [
-  { icon: "scales", title: "MIT licensed", body: "Use it at home or at work. You can change it, share it and build on it, as long as you keep the license notice." },
-  { icon: "lock-simple", title: "Runs on your machine", body: "Repositories are downloaded and analyzed on your computer. The app has no analytics." },
-  { icon: "code", title: "41 languages", body: "Tree-sitter grammars for TypeScript, Python, Rust, Go, Java, C, C++, and 34 more." },
-  { icon: "seal-check", title: "Verified updates", body: "New versions come from GitHub Releases and are checked against a signing key before they install." },
-] as const
+  { title: "MIT license", body: "Use it at home or at work. Change it, share it and build on it, as long as you keep the license notice." },
+  { title: "No account, no analytics", body: "Repositories are downloaded and analyzed on your computer. The app sends no usage data." },
+  { title: "Signed updates", body: "New versions come from GitHub Releases and are checked against a signing key before they install." },
+]
 ---
 <section id="open-source" class="section section--band" aria-labelledby="open-title">
   <div class="container">
     <div class="section-head">
-      <p class="eyebrow caption-3">Open source</p>
-      <h2 id="open-title" class="heading-2">Built in the open</h2>
-      <p class="body-3 muted">Every line of Agentcity is public. You can read how it parses your code before you run it.</p>
+      <h2 id="open-title" class="heading-2">Open source, and your code stays with you</h2>
+      <p class="open-link">
+        <a class="button button--secondary button-md" href={SITE.repo} rel="noopener"><Icon name="github-logo" /> View the source on GitHub</a>
+      </p>
     </div>
-    <ul class="facts">
+    <ul class="points">
       {facts.map((f) => (
-        <li class="card fact">
-          <div class="fact-head">
-            <span class="fact-icon" aria-hidden="true"><Icon name={f.icon} size={20} /></span>
-            <h3 class="title-2">{f.title}</h3>
-          </div>
-          <p class="body-6 muted">{f.body}</p>
+        <li>
+          <h3 class="title-1">{f.title}</h3>
+          <p class="body-3 muted">{f.body}</p>
         </li>
       ))}
     </ul>
-    <p class="open-link">
-      <a class="button button--secondary button-md" href={SITE.repo} rel="noopener"><Icon name="github-logo" /> View the source on GitHub</a>
-    </p>
   </div>
 </section>
 
 <style>
-  .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-300); margin: 0; padding: 0; list-style: none; }
-  .fact { display: grid; align-content: start; gap: var(--s-100); }
-  .fact-head { display: flex; align-items: center; gap: var(--s-100); }
-  .fact-icon { display: inline-flex; flex-shrink: 0; color: var(--lime-ink); }
-  .open-link { margin-top: var(--s-500); }
-  @media (max-width: 899px) { .facts { grid-template-columns: 1fr 1fr; } }
-  @media (max-width: 599px) { .facts { grid-template-columns: 1fr; } }
+  .open-link { justify-self: end; }
+  .points { margin-top: 0; }
+  @media (max-width: 899px) { .open-link { justify-self: start; } }
 </style>

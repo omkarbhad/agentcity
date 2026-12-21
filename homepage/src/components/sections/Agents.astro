@@ -1,0 +1,32 @@
+---
+import Shot from "../ui/Shot.astro"
+
+const points = [
+  { title: "Every step in order", body: "Each read and edit is numbered. Drag the scrubber to replay a session from the first file to the last." },
+  { title: "Agents found for you", body: "Scan PC finds 14 agents on your computer, from Cursor and OpenCode to Gemini CLI and Zed." },
+  { title: "Your own agents too", body: "Add a JSONL, regex or SQLite profile, or post events to a local HTTP address." },
+]
+---
+<section id="agents" class="section section--band" aria-labelledby="agents-title">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="agents-title" class="heading-2">Replay every file your coding agents touched</h2>
+      <p class="body-3 muted">
+        A long diff does not show the order of the work. Agentcity reads the session logs on your computer and draws
+        each agent's path across the city, so you know where to start the review.
+      </p>
+    </div>
+    <Shot
+      name="agents"
+      alt="Agent mode: binding.ts is selected as step 8, arcs link it to the files that use it, and a panel lists the files Claude Code and Codex read and edited"
+    />
+    <ul class="points">
+      {points.map((p) => (
+        <li>
+          <h3 class="title-1">{p.title}</h3>
+          <p class="body-3 muted">{p.body}</p>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

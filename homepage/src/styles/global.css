@@ -1,43 +1,29 @@
 /* Agentcity homepage design system, shared with the desktop app.
-   One typeface (Instrument Sans, with DM Mono only for code and data), named
-   text styles, spacing tokens, neutral grounds and soft 6/10/16 radii.
-
-   Colour: a crimson-led scheme on a neutral charcoal ground.
-     primary   crimson #ef4444  (hue 0)    actions, focus, the brand
-     secondary amber   #f97316  (hue 25)   warm ember companion
-     accent    rose    #fb7185  (hue 350)  soft highlights
-   Contrast on --bg (#0a0a0a) and white text on crimson pass WCAG AA. */
+   One typeface (Instrument Sans, with DM Mono only for code), named text
+   styles and spacing tokens. The page follows the visitor's light or dark
+   setting. Crimson is for the main action, links and focus only. */
 
 :root {
-  /* Surfaces: the app's neutral greys */
+  color-scheme: dark light;
+
   --bg: #0a0a0a;
   --surface-1: #141414;
   --surface-2: #1e1e1e;
   --surface-3: #262626;
   --surface-4: #303030;
   --surface-band: #121212;
+  --nav-bg: rgba(20, 20, 20, 0.78);
 
-  /* Text */
   --text-1: #f3f3f3;
   --text-2: #a3a3a3;
   --text-3: #8a8a8a;
 
-  /* Brand (WCAG AA primary #dc2626 = 4.83:1 with white text) */
-  --lime: #dc2626;
-  --lime-ink: #f87171;
-  --lime-soft: rgba(220, 38, 38, 0.14);
-  --on-lime: #ffffff;
-  --sky: #f97316;
-  --pink: #fb7185;
-  --amber: #fbbf24;
-
-  /* Gradients: unified Agentcity crimson ramp (#ef4444 -> #dc2626 -> #b91c1c) */
-  --grad-brand: linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%);
-  --grad-button: linear-gradient(180deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%);
-  --grad-border: linear-gradient(160deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.06));
-  --grad-border-hot: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.06) 60%, rgba(255, 255, 255, 0.08));
-  --glow-lime: rgba(220, 38, 38, 0.14);
-  --glow-sky: rgba(249, 115, 22, 0.07);
+  /* White text on --brand passes WCAG AA (4.83:1) */
+  --brand: #dc2626;
+  --brand-hover: #b91c1c;
+  --brand-ink: #f87171;
+  --on-brand: #ffffff;
+  --shadow-frame: 0 24px 60px -28px rgba(0, 0, 0, 0.8);
 
   /* Radii (match the app) */
   --r-sm: 6px;
@@ -67,6 +53,23 @@
   --font: "Instrument Sans Variable", system-ui, sans-serif;
   --font-mono: "DM Mono", ui-monospace, monospace;
   --container: 1200px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ffffff;
+    --surface-1: #f7f7f7;
+    --surface-2: #f0f0f0;
+    --surface-3: #e4e4e4;
+    --surface-4: #d4d4d4;
+    --surface-band: #f7f7f7;
+    --nav-bg: rgba(255, 255, 255, 0.82);
+    --text-1: #0d0d0f;
+    --text-2: #525252;
+    --text-3: #6b6b6b;
+    --brand-ink: #b91c1c;
+    --shadow-frame: 0 24px 60px -28px rgba(13, 13, 15, 0.28);
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -118,7 +121,7 @@ p { margin: 0; text-wrap: pretty; }
 .mono { font-family: var(--font-mono); }
 .muted { color: var(--text-2); }
 .subtle { color: var(--text-3); }
-.lime { color: var(--lime-ink); }
+.accent { color: var(--brand-ink); }
 
 /* Smaller screens step the large headings down the same scale */
 @media (max-width: 767px) {
@@ -130,31 +133,13 @@ p { margin: 0; text-wrap: pretty; }
 /* ── Layout ─────────────────────────────────────────────────── */
 .container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--s-300); }
 .section { padding: var(--s-900) 0; }
-.section--band {
-  background:
-    radial-gradient(55% 60% at 8% 0%, var(--glow-lime), transparent 70%),
-    radial-gradient(50% 55% at 95% 100%, var(--glow-sky), transparent 70%),
-    var(--surface-band);
-  border-block: 1px solid var(--surface-2);
-}
+.section--band { background: var(--surface-band); border-block: 1px solid var(--surface-3); }
 
-/* Solid accent emphasis (no decorative gradient text) */
-.grad-text {
-  color: var(--lime-ink);
-}
 @media (max-width: 767px) { .section { padding: var(--s-700) 0; } }
 
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-75);
-  color: var(--lime-ink);
-  margin-bottom: var(--s-200);
-}
-.eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--lime); }
 
-.section-head { max-width: 680px; margin-bottom: var(--s-600); }
-.section-head p { margin-top: var(--s-200); }
+.section-head { display: grid; grid-template-columns: 7fr 5fr; gap: var(--s-300) var(--s-700); align-items: end; margin-bottom: var(--s-600); }
+@media (max-width: 899px) { .section-head { grid-template-columns: 1fr; margin-bottom: var(--s-400); } }
 
 /* ── Skip link ──────────────────────────────────────────────── */
 .skip-link {
@@ -163,14 +148,14 @@ p { margin: 0; text-wrap: pretty; }
   top: -100px;
   z-index: 100;
   padding: var(--s-75) var(--s-100);
-  background: var(--lime);
-  color: var(--on-lime);
+  background: var(--brand);
+  color: var(--on-brand);
   text-decoration: none;
 }
 .skip-link:focus { top: var(--s-200); }
 
 /* ── Focus ──────────────────────────────────────────────────── */
-:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* ── Buttons ────────────────────────────────────────────────── */
 .button {
@@ -188,12 +173,8 @@ p { margin: 0; text-wrap: pretty; }
     border-color var(--t-fade) var(--ease), box-shadow var(--t-move) var(--ease);
 }
 .button svg { width: 20px; height: 20px; flex-shrink: 0; }
-.button--primary {
-  background: var(--grad-button);
-  color: var(--on-lime);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px -6px rgba(0, 0, 0, 0.55);
-}
-.button--primary:hover { transform: translateY(-1px); background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 24px -8px rgba(0, 0, 0, 0.65); }
+.button--primary { background: var(--brand); color: var(--on-brand); }
+.button--primary:hover { background: var(--brand-hover); }
 .button--primary:active { transform: translateY(1px) scale(0.98); }
 .button--secondary { background: var(--surface-2); color: var(--text-1); border-color: var(--surface-4); }
 .button--secondary:hover { background: var(--surface-3); }
@@ -215,111 +196,34 @@ p { margin: 0; text-wrap: pretty; }
   right: 0;
   bottom: -2px;
   height: 1px;
-  background: var(--lime);
+  background: var(--brand);
   transform: scaleX(0);
   transform-origin: left;
   transition: transform var(--t-move) var(--ease);
 }
-.text-link:hover { color: var(--lime-ink); }
+.text-link:hover { color: var(--brand-ink); }
 .text-link:hover::after { transform: scaleX(1); }
 .text-link svg { width: 16px; height: 16px; }
 
-/* ── Cards ──────────────────────────────────────────────────── */
-.card {
-  background: linear-gradient(180deg, var(--surface-1), #111111) padding-box, var(--grad-border) border-box;
-  border: 1px solid transparent;
-  border-radius: var(--r-lg);
-  padding: var(--s-300);
-  transition: transform var(--t-move) var(--ease), box-shadow var(--t-move) var(--ease);
-}
-.card:hover {
-  transform: translateY(-2px);
-  background: linear-gradient(180deg, var(--surface-1), #111111) padding-box, var(--grad-border-hot) border-box;
-  box-shadow: 0 14px 32px -16px rgba(0, 0, 0, 0.72);
-}
+/* ── Three facts in a row ───────────────────────────────────── */
+.points { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-400); margin: var(--s-600) 0 0; padding: 0; list-style: none; }
+.points li { display: grid; align-content: start; gap: var(--s-75); }
+@media (max-width: 767px) { .points { grid-template-columns: 1fr; gap: var(--s-300); margin-top: var(--s-400); } }
 
-.frame {
-  border: 1px solid transparent;
-  border-radius: var(--r-lg);
-  background: linear-gradient(var(--surface-1), var(--surface-1)) padding-box, var(--grad-border-hot) border-box;
+/* ── Screenshots ────────────────────────────────────────────── */
+.shot {
+  margin: 0;
   overflow: hidden;
-  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
+  border: 1px solid var(--surface-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-frame);
 }
-
-/* ── Tagline reveal ─────────────────────────────────────────── */
-.tagline-word { color: rgba(245, 245, 245, 0.3); transition: color var(--t-move) var(--ease); }
-.tagline-word.is-on { color: var(--text-1); }
-html:not(.js) .tagline-word { color: var(--text-1); }
+.shot img { width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .tagline-word { color: var(--text-1); transition: none; }
-  .button, .card, .text-link, .text-link::after { transition-property: background-color, border-color, color; }
+  .button, .text-link, .text-link::after { transition-property: background-color, border-color, color; }
   .text-link:hover::after { transform: none; }
-  .button--primary:hover, .button--primary:active, .card:hover { transform: none; }
-}
-
-/* ── Gradient grounds ───────────────────────────────────────────
-   Built from the taste skill's CSS-ground catalogue (backgrounds.md) in the
-   brand ramp. Pairing follows its rules: no two grounds that avoid each other,
-   one loud ground (the field), the rest soft overlays that fade out at the
-   section's top and bottom so any neighbour works. Text stays on calm, dark
-   parts so body copy keeps 7:1.
-     hero      photo layer (the Krea city)          see Hero.astro
-     features  .g-mist   soft wash of lime and mint
-     tagline   .g-field  grainy gradient field (Krea), the one loud ground
-     final     .g-arcs   rings rising from below, x.ai's close              */
-.g-mist, .g-field, .g-arcs { position: relative; isolation: isolate; overflow: clip; }
-.g-mist::before, .g-arcs::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent);
-          mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent);
-}
-
-/* mist: four eased radial washes in crimson, rose, and warm ember */
-.g-mist::before {
-  background:
-    radial-gradient(54% 70% at 4% 6%, rgba(239, 68, 68, 0.15), transparent),
-    radial-gradient(46% 62% at 98% 16%, rgba(244, 63, 94, 0.11), transparent),
-    radial-gradient(64% 64% at 66% 116%, rgba(249, 115, 22, 0.10), transparent),
-    radial-gradient(34% 46% at 22% 104%, rgba(239, 68, 68, 0.08), transparent);
-}
-
-/* field: the generated gradient, cropped oversize, under a scrim that keeps the words calm */
-.g-field { background: var(--bg); }
-.g-field-art {
-  position: absolute;
-  inset: -5%;
-  z-index: -2;
-  width: 110%;
-  max-width: none;
-  height: 110%;
-  object-fit: cover;
-  pointer-events: none;
-}
-.g-field::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(42% 46% at 50% 50%, rgba(10, 10, 10, 0.5), transparent 90%),
-    linear-gradient(to bottom, var(--bg), transparent 18%, transparent 82%, var(--bg));
-}
-
-/* arcs: soft ember light rising from below (no decorative repeating stripe rings) */
-.g-arcs::before {
-  background:
-    radial-gradient(56% 56% at 50% 100%, rgba(220, 38, 38, 0.16), transparent),
-    radial-gradient(30% 40% at 76% 100%, rgba(249, 115, 22, 0.12), transparent),
-    radial-gradient(26% 36% at 24% 100%, rgba(244, 63, 94, 0.10), transparent);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);
-          mask-image: linear-gradient(to bottom, transparent, #000 120px, #000 calc(100% - 120px), transparent), radial-gradient(ellipse 84% 94% at 50% 100%, #000 30%, transparent 82%);
-  -webkit-mask-composite: source-in;
-          mask-composite: intersect;
+  .button--primary:active, .button--secondary:active { transform: none; }
 }

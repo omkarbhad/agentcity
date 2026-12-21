@@ -13,8 +13,9 @@ export const SITE = {
 } as const
 
 export const NAV_LINKS = [
-  { href: "/#features", id: "features", label: "Features" },
-  { href: "/#how", id: "how", label: "How it works" },
-  { href: "/#developers", id: "developers", label: "For agents" },
+  { href: "/#agents", id: "agents", label: "Agent replay" },
+  { href: "/#views", id: "views", label: "Views" },
+  { href: "/#viewers", id: "viewers", label: "File viewers" },
+  { href: "/#developers", id: "developers", label: "CLI and MCP" },
   { href: "/#faq", id: "faq", label: "FAQ" },
 ] as const

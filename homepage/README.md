@@ -41,8 +41,7 @@ homepage/
 │   ├── brand/logo.png          the Agentcity mark (also favicon-32.png)
 │   ├── og.png                  1200x630 share image
 │   └── assets/
-│       ├── art/                section illustrations and the hero cover (hero-city-*.webp)
-│       └── screens/            screenshots of the app
+│       └── screens/            screenshots of the app, one light and one dark each
 └── src/
     ├── pages/                  index, privacy, terms, 404
     ├── layouts/BaseLayout.astro

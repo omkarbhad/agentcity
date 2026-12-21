@@ -1,0 +1,39 @@
+---
+import Shot from "../ui/Shot.astro"
+
+const formats = [
+  ["Code", "Edit with syntax highlighting, tabs and search"],
+  ["Documents", "Markdown, Mermaid, PDF, Word, PowerPoint, Excel, EPUB"],
+  ["Data", "Jupyter, CSV, JSON, JSONL, SQLite, logs, HAR"],
+  ["Models", "GGUF, safetensors, NumPy, Parquet, 3D models"],
+  ["Archives and media", "ZIP, TAR, fonts, images, audio, video"],
+] as const
+---
+<section id="viewers" class="section section--band" aria-labelledby="viewers-title">
+  <div class="container viewers">
+    <div class="viewers-copy">
+      <h2 id="viewers-title" class="heading-2">Open any file in the same window</h2>
+      <p class="body-3 muted">Double-click a building to open the file in a tab. Agentcity has 19 built-in viewers.</p>
+      <dl>
+        {formats.map(([name, list]) => (
+          <div>
+            <dt class="title-3">{name}</dt>
+            <dd class="body-6 muted">{list}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+    <Shot name="viewer" alt="A TypeScript file open in the editor, with the project file tree on the left and tabs on top" />
+  </div>
+</section>
+
+<style>
+  .viewers { display: grid; grid-template-columns: 5fr 7fr; align-items: center; gap: var(--s-700); }
+  .viewers > :global(*) { min-width: 0; }
+  .viewers-copy { display: grid; gap: var(--s-300); }
+  dl { margin: 0; }
+  dl > div { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-200); padding: var(--s-100) 0; border-top: 1px solid var(--surface-4); }
+  dd { margin: 0; align-self: center; }
+  @media (max-width: 899px) { .viewers { grid-template-columns: 1fr; gap: var(--s-500); } }
+  @media (max-width: 479px) { dl > div { grid-template-columns: 1fr; gap: var(--s-50); } }
+</style>
