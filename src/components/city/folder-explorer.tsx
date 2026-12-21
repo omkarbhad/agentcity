@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { DropdownMenu } from "radix-ui"
 import { Chip } from "@/components/base/badges/chip"
 import { Button } from "@/components/base/buttons/button"
@@ -41,6 +41,29 @@ import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
 type ViewMode = "list" | "grid"
 type SortKey = "name" | "kind" | "size"
 type GroupBy = "none" | "kind" | "size" | "name"
+
+export const BROWSE_VIEW_MODE_KEY = "codecity:browse-view-mode"
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">
+
+export function readStoredViewMode(storage?: StorageLike): ViewMode {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined)
+    const raw = store?.getItem(BROWSE_VIEW_MODE_KEY)
+    return raw === "grid" || raw === "list" ? raw : "list"
+  } catch {
+    return "list"
+  }
+}
+
+export function writeStoredViewMode(mode: ViewMode, storage?: StorageLike): void {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined)
+    store?.setItem(BROWSE_VIEW_MODE_KEY, mode)
+  } catch {
+    // Ignore storage quota/access errors.
+  }
+}
 
 /** Finder-style kinds, in the order groups and filter chips appear. */
 const KIND_CATEGORIES = [
@@ -177,6 +200,7 @@ export interface FolderExplorerProps {
   pinnedFolders?: string[]
   onSubmitPath: (typed: string) => Promise<string | null>
   checkingCityPath: string | null
+  initialViewMode?: ViewMode
 }
 
 function formatBytes(bytes: number): string {
@@ -290,9 +314,20 @@ export function FolderExplorer({
   pinnedFolders,
   onSubmitPath,
   checkingCityPath,
+  initialViewMode,
 }: FolderExplorerProps) {
   const drag = useDragMove(onMovePaths)
-  const [viewMode, setViewMode] = useState<ViewMode>("list")
+  const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode ?? "list")
+
+  useEffect(() => {
+    if (initialViewMode) return
+    setViewMode(readStoredViewMode())
+  }, [initialViewMode])
+
+  const changeViewMode = (mode: ViewMode) => {
+    setViewMode(mode)
+    writeStoredViewMode(mode)
+  }
   const [sortKey, setSortKey] = useState<SortKey>("name")
   const [sortAsc, setSortAsc] = useState(true)
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
@@ -434,7 +469,8 @@ export function FolderExplorer({
           {...drag.source(() => [entry.path])}
           {...(entry.isDir ? drag.target(entry.path) : {})}
           className={cx(
-            "group grid h-8.5 cursor-pointer grid-cols-[minmax(0,1fr)_104px_80px_64px] items-center gap-3 rounded-2lg px-2.5 text-[13px] transition-colors hover:bg-background-primary-hover focus-visible:bg-background-primary-hover focus-visible:outline-none",
+            "group grid h-8.5 cursor-pointer grid-cols-[minmax(0,1fr)_104px_80px_64px] items-center gap-3 rounded-2lg px-2.5 text-[13px] transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:bg-background-primary-hover focus-visible:bg-background-primary-hover focus-visible:outline-none",
+            drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
             drag.over === entry.path && DROP_HIGHLIGHT,
           )}
         >
@@ -556,20 +592,23 @@ export function FolderExplorer({
           {...drag.source(() => [entry.path])}
           {...(entry.isDir ? drag.target(entry.path) : {})}
           className={cx(
-            "group relative flex cursor-pointer flex-col items-center gap-2 rounded-2xl border border-transparent p-3 text-center transition-colors hover:border-separator-border hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:outline-none",
+            "group relative flex cursor-pointer flex-col items-center gap-2 rounded-2lg border border-transparent p-3 text-center transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:border-separator-border hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:outline-none",
+            drag.isDragging(entry.path) && "scale-[0.97] opacity-45",
             drag.over === entry.path && DROP_HIGHLIGHT,
           )}
         >
-          <div className="relative flex size-12 items-center justify-center rounded-2xl bg-background-secondary-default transition-colors group-hover:bg-background-tertiary-default">
-            <FileIcon name={entry.name} folder={entry.isDir} className="!size-7" />
-            {entry.isRepo ? (
-              <Chip variant="caption" color="blue" className="absolute -right-2 -top-1.5 py-0 text-[9.5px]">
-                Git
-              </Chip>
-            ) : null}
+          <div className="flex size-12 items-center justify-center">
+            <FileIcon name={entry.name} folder={entry.isDir} className="!size-11 shrink-0" />
           </div>
-          <div className="min-w-0 w-full">
-            <p className="truncate text-[12.5px] font-medium text-text-primary">{entry.name}</p>
+          <div className="w-full min-w-0">
+            <div className="flex min-w-0 items-center justify-center gap-1">
+              <p className="truncate text-[12.5px] font-medium text-text-primary">{entry.name}</p>
+              {entry.isRepo ? (
+                <Chip variant="caption" color="blue" className="shrink-0 py-0 text-[9.5px]">
+                  Git
+                </Chip>
+              ) : null}
+            </div>
             {subtitle ? (
               <p className="mt-0.5 truncate text-[11px] tabular-nums text-text-tertiary">{subtitle}</p>
             ) : null}
@@ -617,8 +656,8 @@ export function FolderExplorer({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background-primary-default">
-      {/* Single clean top bar */}
-      <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-separator-border px-3 py-1.5">
+      {/* Single unified header bar */}
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-separator-border px-3">
         <Button
           variant="quiet"
           size="xs"
@@ -638,10 +677,22 @@ export function FolderExplorer({
             folders={crumbFolders}
             fileName={crumbCurrent}
             fullPath={folderPath}
+            currentIsFolder
             onFolderClick={handleBreadcrumbClick}
             onSubmitPath={onSubmitPath}
           />
         </div>
+
+        <SearchField
+          aria-label="Filter this folder"
+          placeholder="Filter by name"
+          size="small"
+          shape="pill"
+          value={query}
+          onChange={setQuery}
+          className="w-[160px] shrink-0"
+          fieldClassName="!h-7 !text-[12px]"
+        />
 
         <div className="flex shrink-0 items-center gap-1">
           <Button
@@ -656,13 +707,51 @@ export function FolderExplorer({
             className="size-7"
           />
 
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button
+                variant="quiet"
+                size="xs"
+                leadingIcon={ListFilterIcon}
+                className="h-7 shrink-0 gap-1 px-2 text-[12px] font-normal text-text-secondary data-[state=open]:bg-background-primary-hover"
+              >
+                {groupBy === "none" ? "Group" : `Group: ${GROUP_BY_LABEL[groupBy]}`}
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={6}
+                className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+              >
+                <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">Group by</DropdownMenu.Label>
+                <DropdownMenu.RadioGroup value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+                  {(Object.keys(GROUP_BY_LABEL) as GroupBy[]).map((g) => (
+                    <DropdownMenu.RadioItem
+                      key={g}
+                      value={g}
+                      className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
+                    >
+                      <span className="flex size-3.5 items-center justify-center">
+                        <DropdownMenu.ItemIndicator>
+                          <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />
+                        </DropdownMenu.ItemIndicator>
+                      </span>
+                      {GROUP_BY_LABEL[g]}
+                    </DropdownMenu.RadioItem>
+                  ))}
+                </DropdownMenu.RadioGroup>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+
           <SegmentedControl
             aria-label="Folder view layout"
             variant="solid"
             selectedKeys={new Set([viewMode])}
             onSelectionChange={(keys) => {
               const next = [...keys][0] as ViewMode | undefined
-              if (next) setViewMode(next)
+              if (next) changeViewMode(next)
             }}
             className="h-7 p-0.5"
           >
@@ -676,21 +765,11 @@ export function FolderExplorer({
         </div>
       </div>
 
-      {/* Finder-style filter bar: name filter, kind chips, group by */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-separator-border px-3 py-1.5">
-        <SearchField
-          aria-label="Filter this folder"
-          placeholder="Filter by name"
-          size="small"
-          shape="pill"
-          value={query}
-          onChange={setQuery}
-          className="w-[180px] shrink-0"
-          fieldClassName="!h-7 !text-[12px]"
-        />
-        <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="group" aria-label="Filter by kind">
-          {kindCounts.length > 1 &&
-            [{ kind: "all" as const, count: shownEntries.length }, ...kindCounts].map(({ kind, count }) => {
+      {/* Main file list / grid */}
+      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+        {kindCounts.length > 1 && (
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pt-2.5 pb-1" role="group" aria-label="Filter by kind">
+            {[{ kind: "all" as const, count: shownEntries.length }, ...kindCounts].map(({ kind, count }) => {
               const selected = activeKind === kind
               return (
                 <button
@@ -710,48 +789,8 @@ export function FolderExplorer({
                 </button>
               )
             })}
-        </div>
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <Button
-              variant="quiet"
-              size="xs"
-              leadingIcon={ListFilterIcon}
-              className="h-7 shrink-0 gap-1 px-2 text-[12px] font-normal text-text-secondary data-[state=open]:bg-background-primary-hover"
-            >
-              {groupBy === "none" ? "Group" : `Group: ${GROUP_BY_LABEL[groupBy]}`}
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              align="end"
-              sideOffset={6}
-              className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-            >
-              <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">Group by</DropdownMenu.Label>
-              <DropdownMenu.RadioGroup value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
-                {(Object.keys(GROUP_BY_LABEL) as GroupBy[]).map((g) => (
-                  <DropdownMenu.RadioItem
-                    key={g}
-                    value={g}
-                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                  >
-                    <span className="flex size-3.5 items-center justify-center">
-                      <DropdownMenu.ItemIndicator>
-                        <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />
-                      </DropdownMenu.ItemIndicator>
-                    </span>
-                    {GROUP_BY_LABEL[g]}
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-      </div>
-
-      {/* Main file list / grid */}
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+          </div>
+        )}
         {loading ? (
           <div className="flex h-48 items-center justify-center gap-2 text-body-medium text-text-tertiary">
             <SpinnerGlyph size="sm" />

@@ -561,7 +561,11 @@ export default function BrowseWorkspacePage() {
       setEnqueueing(true)
       setActionError(null)
       try {
-        const res = await enqueueAnalysis(folderPath)
+        const respectGitignore =
+          typeof window === "undefined"
+            ? true
+            : window.localStorage.getItem("codecity:respect-gitignore") !== "0"
+        const res = await enqueueAnalysis(folderPath, { respectGitignore })
         await queryClient.invalidateQueries({ queryKey: ["projects"] })
         setPendingWarning(null)
         router.push(`/analyze?id=${encodeURIComponent(res.projectId)}`)

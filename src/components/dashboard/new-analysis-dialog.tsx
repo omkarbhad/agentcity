@@ -22,7 +22,8 @@ import { Input } from "@/components/base/input/input"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { Chip } from "@/components/base/badges/chip"
-import { enqueueAnalysis, isTauri, searchGithubRepos, type RepoSearchHit } from "@/lib/tauri"
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control"
+import { browseLocalDir, enqueueAnalysis, isTauri, searchGithubRepos, type BrowseEntry, type RepoSearchHit } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
 import { cx } from "@/utils/cx"
@@ -34,6 +35,21 @@ const QUICK_REPOS = ["vercel/next.js", "pmndrs/zustand", "trpc/trpc", "shadcn-ui
 const SEARCH_EXAMPLES = ["terminal file manager in rust", "popular python pdf parser", "react charts library"]
 
 type InputKind = "empty" | "repo" | "folder" | "search"
+export type SearchMode = "github" | "local"
+
+/** Filter directory entries by trimmed case-insensitive name or path match. */
+export function filterLocalFolders(entries: BrowseEntry[], query: string): BrowseEntry[] {
+  const q = query.trim().toLowerCase()
+  return entries.filter((e) => e.isDir && (!q || e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)))
+}
+
+/** Decide which search query should run for the current mode, open state, and input. */
+export function getSearchQueryState(mode: SearchMode, open: boolean, value: string): { githubEnabled: boolean; localEnabled: boolean } {
+  return {
+    githubEnabled: open && mode === "github" && value.trim().length >= 3,
+    localEnabled: open && mode === "local",
+  }
+}
 
 /** What the user typed: a GitHub repo, a folder on this computer, or words to search GitHub with. */
 export function detectInput(raw: string): InputKind {
@@ -78,6 +94,7 @@ export function NewAnalysisDialog({
 }) {
   const router = useRouter()
   const queryClient = useQueryClient()
+  const [mode, setMode] = useState<SearchMode>("github")
   const [value, setValue] = useState("")
   const [selected, setSelected] = useState<RepoSearchHit | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -87,6 +104,7 @@ export function NewAnalysisDialog({
   // opens through `open` must reset (and prefill) here, not in the onOpenChange handler.
   useEffect(() => {
     if (!open) return
+    setMode("github")
     setValue(initialInput ?? "")
     setSelected(null)
     setError(null)
@@ -94,16 +112,28 @@ export function NewAnalysisDialog({
   }, [open, initialInput])
 
   const kind = detectInput(value)
-  const searchText = useDebounced(kind === "search" ? value.trim() : "", 450)
+  const queryState = getSearchQueryState(mode, open, value)
+  const searchText = useDebounced(mode === "github" && kind === "search" ? value.trim() : "", 450)
   const search = useQuery({
     queryKey: ["github-search", searchText],
-    enabled: open && searchText.length >= 3,
+    enabled: queryState.githubEnabled && kind === "search" && searchText.length >= 3,
     staleTime: 1000 * 60 * 5,
     retry: false,
     queryFn: () => searchGithubRepos(searchText),
   })
-  const hits = useMemo(() => (kind === "search" ? (search.data?.hits ?? []) : []), [kind, search.data])
-  const searching = kind === "search" && value.trim().length >= 3 && (search.isFetching || value.trim() !== searchText)
+  const localDir = useQuery({
+    queryKey: ["local-dir-search"],
+    enabled: queryState.localEnabled,
+    staleTime: 1000 * 30,
+    retry: false,
+    queryFn: () => browseLocalDir(),
+  })
+  const localFolders = useMemo(
+    () => (mode === "local" ? filterLocalFolders(localDir.data?.entries ?? [], value) : []),
+    [mode, localDir.data, value],
+  )
+  const hits = useMemo(() => (mode === "github" && kind === "search" ? (search.data?.hits ?? []) : []), [mode, kind, search.data])
+  const searching = mode === "github" && kind === "search" && value.trim().length >= 3 && (search.isFetching || value.trim() !== searchText)
 
   // Typing new words drops a pick that no longer belongs to the list.
   useEffect(() => {
@@ -112,6 +142,10 @@ export function NewAnalysisDialog({
 
   const target = kind === "search" ? selected?.htmlUrl : kind === "empty" ? undefined : value.trim()
   const [peeking, setPeeking] = useState<string | null>(null)
+  const [respectGitignore, setRespectGitignore] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true
+    return window.localStorage.getItem("codecity:respect-gitignore") !== "0"
+  })
   const peekTarget = kind === "repo" ? value.trim() : kind === "search" ? selected?.htmlUrl : undefined
 
   async function build(input = target) {
@@ -119,7 +153,10 @@ export function NewAnalysisDialog({
     setSubmitting(true)
     setError(null)
     try {
-      await enqueueAnalysis(input)
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("codecity:respect-gitignore", respectGitignore ? "1" : "0")
+      }
+      await enqueueAnalysis(input, { respectGitignore })
       await queryClient.invalidateQueries({ queryKey: ["projects"] })
       onOpenChange(false)
     } catch (err) {
@@ -165,6 +202,22 @@ export function NewAnalysisDialog({
             </div>
           </DialogHeader>
 
+          <SegmentedControl
+            aria-label="Search source"
+            selectedKeys={[mode]}
+            onSelectionChange={(keys) => {
+              const next = [...keys][0] as SearchMode | undefined
+              if (!next || next === mode) return
+              setMode(next)
+              setSelected(null)
+              setError(null)
+            }}
+            className="mb-3"
+          >
+            <SegmentedControlItem id="github">GitHub</SegmentedControlItem>
+            <SegmentedControlItem id="local">Local</SegmentedControlItem>
+          </SegmentedControl>
+
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -188,7 +241,7 @@ export function NewAnalysisDialog({
                 className="min-w-0 flex-1"
                 fieldClassName="h-10"
               />
-              {isTauri() && (
+              {(isTauri() || mode === "local") && (
                 <BuiButton
                   type="button"
                   variant="secondary"
@@ -204,16 +257,34 @@ export function NewAnalysisDialog({
             </div>
 
             {/* What we understood */}
-            <DetectionLine
-              kind={kind}
-              value={value}
-              searching={searching}
-              githubQuery={search.data?.githubQuery}
-              correctedQuery={search.data?.correctedQuery ?? undefined}
-              total={search.data?.totalCount}
-            />
+            {mode === "github" && (
+              <DetectionLine
+                kind={kind}
+                value={value}
+                searching={searching}
+                githubQuery={search.data?.githubQuery}
+                correctedQuery={search.data?.correctedQuery ?? undefined}
+                total={search.data?.totalCount}
+              />
+            )}
 
-            {kind === "empty" && (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[10px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px]">
+              <span className="min-w-0">
+                <span className="block font-medium text-(--cream)">Respect .gitignore</span>
+                <span className="block text-[11px] text-(--muted)">
+                  Turn off to include gitignored files (heavy folders like node_modules stay skipped).
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={respectGitignore}
+                onChange={(e) => setRespectGitignore(e.target.checked)}
+                disabled={submitting}
+                className="size-4 shrink-0 accent-primary"
+              />
+            </label>
+
+            {mode === "github" && kind === "empty" && (
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_REPOS.map((repo) => (
@@ -232,7 +303,7 @@ export function NewAnalysisDialog({
               </div>
             )}
 
-            {kind === "search" && (
+            {mode === "github" && kind === "search" && (
               <SearchResults
                 key={search.data?.githubQuery ?? "none"}
                 loading={searching && hits.length === 0}
@@ -244,6 +315,40 @@ export function NewAnalysisDialog({
                 onBuild={(hit) => void build(hit.htmlUrl)}
                 onPeek={(hit) => setPeeking(hit.htmlUrl)}
               />
+            )}
+
+            {mode === "local" && (
+              localDir.isFetching && !localDir.data ? (
+                <p className="px-0.5 text-[12px] text-text-tertiary">Loading local folders…</p>
+              ) : localDir.isError || localDir.data === null ? (
+                <p className="px-0.5 text-[12px] text-text-tertiary">Local folder search requires the desktop app. Paste a path or click Browse.</p>
+              ) : localFolders.length === 0 ? (
+                <p className="px-0.5 text-[12px] text-text-tertiary">No matching folders found.</p>
+              ) : (
+                <ul role="listbox" aria-label="Local folders" className="scroll-thin max-h-[240px] space-y-1 overflow-y-auto pr-0.5">
+                  {localFolders.map((folder) => (
+                    <li key={folder.path} role="option" aria-selected={value.trim() === folder.path}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setValue(folder.path)
+                          setError(null)
+                        }}
+                        className={cx(
+                          "flex w-full cursor-pointer items-center gap-2 rounded-[10px] border px-2.5 py-1.5 text-left transition-colors",
+                          value.trim() === folder.path
+                            ? "border-border-button-hover bg-background-tertiary-default"
+                            : "border-transparent hover:bg-background-secondary-default",
+                        )}
+                      >
+                        <AppIcon icon={FolderOpenIcon} className="size-3.5 shrink-0 text-text-tertiary" />
+                        <span className="min-w-0 truncate text-[12.5px] font-medium text-text-primary">{folder.name}</span>
+                        <span className="ml-auto min-w-0 truncate font-mono text-[10.5px] text-text-tertiary">{folder.path}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )
             )}
 
             {error && (
