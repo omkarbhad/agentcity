@@ -8,7 +8,7 @@ Agentcity is a Tauri 2 desktop app with a Cargo workspace and a Next.js frontend
 
 | Tool | Required version | Why |
 | --- | --- | --- |
-| Node.js | `>=20.9` (Next.js 16 + React 19 baseline) | Frontend dev server and build |
+| Node.js | `22` (the version CI uses) | Frontend dev server and build |
 | pnpm | `9.15.0` (pinned via `packageManager` in `package.json`) | JS package manager |
 | Rust (stable) | `cargo` with edition 2021 support | Builds `codecity-core`, `codecity-cli`, `codecity-mcp`, and the Tauri backend |
 | Tauri 2 system deps | Platform-specific (see below) | Native webview, build toolchain |
@@ -60,7 +60,7 @@ First-run flow inside the app:
 
 1. **Pick a repo.** On the dashboard, choose a local directory (file picker) or paste a Git URL.
 2. **Watch analysis.** The Rust pipeline walks the corpus, parses every supported file with tree-sitter, resolves imports, runs Louvain community detection, identifies hubs and entry points, then computes the city layout. Progress streams back over the Tauri RPC bridge. Larger repos take longer — analysis is parallelized via `rayon` but bounded by file count and parse cost.
-3. **Navigate the 3D city.** When the snapshot is ready, the Next.js frontend hands it to `@react-three/fiber`. Drag to orbit, scroll to zoom, click a building to inspect the file behind it. Districts correspond to detected communities; building height/footprint encode file-level metrics.
+3. **Navigate the 3D city.** When the snapshot is ready, the Next.js frontend hands it to `@react-three/fiber`. Drag to orbit, scroll to zoom, click a building to inspect the file behind it. Districts are folders by default. Height is the number of lines, and the footprint grows with the number of functions.
 
 Subsequent runs reuse the cached snapshot from SQLite, so re-opening a project is near-instant.
 
@@ -72,7 +72,7 @@ If you only want to iterate on the frontend (no native shell, no Rust rebuilds),
 pnpm dev
 ```
 
-Then open <http://localhost:3000>. Tauri-only features (file picker, native dialog, shell sidecar, RPC to the Rust backend) won't work — the dashboard's Tauri client (`src/lib/tauri.ts`) will fail to invoke commands. Use this mode for UI work that doesn't touch the backend.
+Then open <http://localhost:3000>. Tauri-only features (file picker, native dialog, RPC to the Rust backend) won't work — the dashboard's Tauri client (`src/lib/tauri.ts`) will fail to invoke commands. Use this mode for UI work that doesn't touch the backend.
 
 The companion marketing site lives at `homepage/`:
 
@@ -138,8 +138,7 @@ To wire it into an MCP-aware client (Claude Desktop, etc.), configure the client
 - **`pnpm desktop` errors before opening the window.** First build of the Rust workspace can take several minutes (tree-sitter grammars + Tauri). Wait it out; subsequent runs are incremental. If it errors immediately, you're missing Tauri system deps — re-read the platform requirements above.
 - **`pnpm desktop` shows a blank window.** The Next.js dev server didn't come up in time. Run `pnpm dev` in a separate terminal first to confirm port 3000 is free, then retry `pnpm desktop`.
 - **`cargo run` opens the Tauri app instead of the CLI.** The desktop binary is also called `codecity` and is the workspace's `default-members`. Always pass `-p codecity-cli` or `-p codecity-mcp` to target a specific crate.
-- **Security scan fails with "opengrep not found".** The sidecar binary isn't in `src-tauri/binaries/` for your platform. See the opengrep section above; non-macOS-arm64 hosts need to fetch the binary themselves (CI normally handles this for releases).
-- **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged — check the Tauri prerequisites page linked above. <!-- VERIFY: webkit2gtk version requirement -->
+- **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged — check the Tauri prerequisites page linked above.
 - **MCP server output is garbled on the wire.** Something is writing to stdout. The `codecity-mcp` binary explicitly routes `env_logger` to stderr; if you're embedding `codecity-core` directly, make sure your logger is configured the same way.
 
 ## Verify a release download

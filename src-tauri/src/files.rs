@@ -1,6 +1,6 @@
 //! File editing for local projects: write, create, delete (to the OS Trash) and
 //! rename, always confined to the project's folder. Also the list of single
-//! files the user opened with CodeCity from the OS.
+//! files the user opened with Agentcity from the OS.
 //!
 //! Errors are plain strings because the UI shows them to the user as-is.
 
@@ -31,7 +31,7 @@ pub fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))
 }
 
-/// Files the user opened with CodeCity from the OS: Finder "Open With" or a file
+/// Files the user opened with Agentcity from the OS: Finder "Open With" or a file
 /// association, the command line, a second launch, or the native file dialog.
 /// Only these can be read outside an analysed project. The frontend can read and
 /// list them but never add one, so a compromised page can't widen the set.
@@ -363,7 +363,7 @@ impl OpenedFiles {
             .canonicalize()
             .map_err(|error| format!("Failed to open {path}: {error}"))?;
         if !self.is_allowed(&canonical) {
-            return Err(format!("This file was not opened with CodeCity: {path}"));
+            return Err(format!("This file was not opened with Agentcity: {path}"));
         }
         read_text(&canonical)
     }
@@ -376,7 +376,7 @@ impl OpenedFiles {
             .canonicalize()
             .map_err(|error| format!("Failed to open {path}: {error}"))?;
         if !self.is_allowed(&canonical) {
-            return Err(format!("This file was not opened with CodeCity: {path}"));
+            return Err(format!("This file was not opened with Agentcity: {path}"));
         }
         let root = self
             .root_for(&canonical)
@@ -2007,7 +2007,7 @@ fn extract_tar_entry_bytes<R: std::io::Read>(
     Err(format!("Archive entry not found: {target}"))
 }
 
-/// Read a single entry from an archive so it can be routed to CodeCity's native viewers.
+/// Read a single entry from an archive so it can be routed to Agentcity's native viewers.
 pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveEntryContent, String> {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -3404,7 +3404,7 @@ pub fn read_epub_chapter(canonical: &Path, chapter_href: &str) -> Result<EpubCha
     })
 }
 
-/// Whether this OS supports setting CodeCity as the default app for Markdown
+/// Whether this OS supports setting Agentcity as the default app for Markdown
 /// files, and whether it is already the default handler.
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3564,7 +3564,7 @@ pub fn set_default_markdown_app(bundle_id: &str) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = bundle_id;
-        Err("Setting the default Markdown app from inside CodeCity is currently supported on macOS.".to_string())
+        Err("Setting the default Markdown app from inside Agentcity is currently supported on macOS.".to_string())
     }
 }
 

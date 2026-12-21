@@ -7,7 +7,7 @@
 @source "../";
 
 /* ============================================================
-   CodeCity Design System — Desktop shell
+   Agentcity Design System — Desktop shell
    ============================================================
    Sculpted desktop workspace: a deep window frame, the page as
    a rounded card on #121212, 1px hairlines, no card shadows,
@@ -52,7 +52,7 @@
   --fg-5: var(--dim);
   --fg-6: var(--very-dim);
 
-  /* ── Brand / accent — CodeCity crimson red ─────────────── */
+  /* ── Brand / accent — Agentcity crimson red ─────────────── */
   --lime:         #ef4444;   /* red-500 */
   --lime-dark:    #dc2626;   /* red-600 */
   --lime-shadow:  #7f1d1d;   /* red-900 */
@@ -117,7 +117,7 @@
   --font-sans: var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Re-tint BoardUI's accent ramp to CodeCity crimson red */
+  /* Re-tint BoardUI's accent ramp to Agentcity crimson red */
   --color-accent-50:  var(--color-red-50);
   --color-accent-100: var(--color-red-100);
   --color-accent-200: var(--color-red-200);
@@ -428,7 +428,7 @@
   --dim:          #6b6b76;   /* text-tertiary (WCAG AA on #fff and #f7f7f7) */
   --very-dim:     #d4d4d4;   /* BoardUI neutral-300 */
 
-  /* CodeCity crimson red accent on light surfaces */
+  /* Agentcity crimson red accent on light surfaces */
   --lime:         #dc2626;   /* red-600 */
   --lime-dark:    #b91c1c;   /* red-700 */
   --lime-shadow:  #7f1d1d;   /* red-900 */
@@ -538,7 +538,7 @@
   line-height: inherit;
 }
 
-/* ── Scoped OpenUI AgentInterface overrides for CodeCity Assistant ── */
+/* ── Scoped OpenUI AgentInterface overrides for Agentcity Assistant ── */
 .cc-openui-shell .openui-agent-container {
   position: relative;
   overflow: hidden;
@@ -622,7 +622,7 @@
   display: none !important;
 }
 
-/* ── CodeCity type ramp for the Assistant (OpenUI defaults to 16px body / 32px headings) ── */
+/* ── Agentcity type ramp for the Assistant (OpenUI defaults to 16px body / 32px headings) ── */
 .cc-openui-shell {
   --openui-text-body-lg: 400 13.5px/1.55 var(--font-sans);
   --openui-text-body-default: 400 13px/1.55 var(--font-sans);
@@ -650,7 +650,7 @@
   font-family: var(--font-sans);
 }
 
-/* ── Replace the OpenUI mascot loader with the crisp CodeCity mark ── */
+/* ── Replace the OpenUI mascot loader with the crisp Agentcity mark ── */
 .cc-openui-shell svg.openui-agent-mascot,
 .cc-openui-shell svg.openui-agent-mascot-loader {
   width: 22px !important;

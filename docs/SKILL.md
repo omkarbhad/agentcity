@@ -1,12 +1,12 @@
 ---
 name: codecity-mcp
-description: "Query a code-graph snapshot of a repo through 9 MCP tools (overview, hubs, entry_points, explain, find_callers, find_callees, find_path, get_source, community, search_symbols, recent_changes). Use when the user asks structural/architectural questions about a codebase ('how does X work?', 'what depends on Y?', 'is it safe to refactor Z?'). Cheaper than reading files directly — same data shape graphify uses."
+description: "Query a code-graph snapshot of a repo through 12 MCP tools (overview, hubs, entry_points, explain, find_callers, find_callees, find_path, get_source, community, search_symbols, recent_changes, report_activity). Use when the user asks structural/architectural questions about a codebase ('how does X work?', 'what depends on Y?', 'is it safe to refactor Z?'). Cheaper than reading files directly."
 trigger: codecity-mcp
 ---
 
 # codecity-mcp
 
-A stdio MCP server exposing a `CitySnapshot` (files + symbol graph + Louvain communities) to LLM agents. Tools are graphify-style primitives the agent **composes** — there's no single "answer my question" endpoint. Same architectural metaphor: hubs, entry points, communities.
+A stdio MCP server exposing a `CitySnapshot` (files + symbol graph + Louvain communities) to LLM agents. Tools are small primitives the agent **composes** — there's no single "answer my question" endpoint. Same architectural metaphor: hubs, entry points, communities.
 
 ## When to use this
 
@@ -27,15 +27,15 @@ If `codecity-mcp` is not already attached as an MCP server in this session, the 
 
 ```bash
 # Live analysis on the user's current repo (~2-15s startup, depending on size)
-claude mcp add codecity /path/to/codecity/target/release/codecity-mcp -- --repo /path/to/repo
+claude mcp add codecity /path/to/agentcity/target/release/codecity-mcp -- --repo /path/to/repo
 
 # Or against a pre-baked snapshot (instant startup, frozen view)
-claude mcp add codecity /path/to/codecity/target/release/codecity-mcp -- --snapshot /tmp/snap.json --source-root /path/to/repo
+claude mcp add codecity /path/to/agentcity/target/release/codecity-mcp -- --snapshot /tmp/snap.json --source-root /path/to/repo
 ```
 
 Pass `--no-gitskip` after `--repo` if the user wants vendored/generated code analyzed too. By default codecity respects `.gitignore`.
 
-If the binary doesn't exist, build it once: `cargo build -p codecity-mcp --release` from the codecity repo root.
+If the binary doesn't exist, build it once: `cargo build -p codecity-mcp --release` from the Agentcity repo root.
 
 ## Tools
 
@@ -52,6 +52,7 @@ If the binary doesn't exist, build it once: `cargo build -p codecity-mcp --relea
 | `search_symbols` | Discover names by substring or token (matches `_`, `-`, `.`, camelCase boundaries). Run this **before** `explain` when you don't know the exact name. |
 | `recent_changes` | git-log + snapshot intersection — "what's hot AND load-bearing?". Requires `--repo` mode or `--source-root`. |
 | `get_source` | Read the actual file/symbol body. Use after `explain` when you need to see the code. |
+| `report_activity` | Record what you are doing, so your trail shows up in the Agentcity app. |
 
 ### Resolution rules
 
@@ -133,9 +134,9 @@ Synthesize: name the dominant language, top entry, top 2-3 hubs, observation abo
 - **Don't trust degree numbers from `network.nodes`** for file kinds — those are the symbol-graph numbers, not the file-pair rollup. The MCP tools return the rolled-up version automatically; don't go around them.
 - **Don't ignore the `community` field on every node ref**. When two nodes share a community, they're probably part of the same subsystem — that's signal worth using.
 
-## Known limitations (as of 2026-05-07)
+## Known limitations
 
-- **Cross-language false positives** (`#cross-lang-call-fp`): bare-name resolution can link Kotlin extension methods to TypeScript call sites that share a method name. If `find_callers` on a Kotlin file lists TypeScript files, treat those as suspicious. Real polyglot calls (FFI, JNI, JSI) are rare; cross-tree language jumps in `find_callers` results are usually noise.
+- **Cross-language false positives**: bare-name resolution can link Kotlin extension methods to TypeScript call sites that share a method name. If `find_callers` on a Kotlin file lists TypeScript files, treat those as suspicious. Real polyglot calls (FFI, JNI, JSI) are rare; cross-tree language jumps in `find_callers` results are usually noise.
 - **`get_source` requires source-root**. If the server was launched with `--snapshot` and no `--source-root`, the tool returns "no source root configured." Suggest the user relaunch with `--source-root <path>` or `--repo <path>`.
 - **Snapshot mode is frozen.** `--snapshot` mode reflects the file state at snapshot time. If the user has edited files since, point them at `--repo` mode for a live view.
 

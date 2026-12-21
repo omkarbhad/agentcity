@@ -11,7 +11,7 @@ import { Button as BuiButton } from "@/components/base/buttons/button"
 
 const OpenFileAction = defineAction({
   name: "OpenFile",
-  description: "Open a repository file in CodeCity's editor pane at an optional 1-based line number.",
+  description: "Open a repository file in Agentcity's editor pane at an optional 1-based line number.",
   params: z.object({
     path: z.string(),
     line: z.number().nullish(),
@@ -20,7 +20,7 @@ const OpenFileAction = defineAction({
 
 const FocusBuildingAction = defineAction({
   name: "FocusBuilding",
-  description: "Fly the 3D CodeCity camera to focus on a file's building in the city view.",
+  description: "Fly the 3D Agentcity camera to focus on a file's building in the city view.",
   params: z.object({
     path: z.string(),
   }),

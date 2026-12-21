@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * A lightweight viewer for files opened with CodeCity from the OS, with an
+ * A lightweight viewer for files opened with Agentcity from the OS, with an
  * Explorer sidebar showing the file's location and full directory tree.
  * No city and no WebGL: opening a README should not spin up the 3D renderer.
  */

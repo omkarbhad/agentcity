@@ -125,7 +125,7 @@ interface JsonViewerProps {
 }
 
 /**
- * Split-pane JSON Viewer inspired by jsonviewer.stack.hu, styled in CodeCity's
+ * Split-pane JSON Viewer inspired by jsonviewer.stack.hu, styled in Agentcity's
  * native dark/light design system: collapsible tree on the left, Name/Value
  * property inspector on the right, plus search, JSONPath, Format, and Copy.
  */

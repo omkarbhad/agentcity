@@ -1,7 +1,7 @@
 [package]
 name = "codecity"
-description = "CodeCity Desktop App"
-authors = ["CodeCity"]
+description = "Agentcity desktop app"
+authors = ["Omkar Bhad"]
 version.workspace = true
 edition.workspace = true
 license.workspace = true

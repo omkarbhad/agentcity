@@ -1,6 +1,6 @@
 //! Subprocess constructors that don't flash a console window on Windows.
 //!
-//! A GUI app that spawns `git`/`opengrep`/`gh` without `CREATE_NO_WINDOW`
+//! A GUI app that spawns `git`/`gh` without `CREATE_NO_WINDOW`
 //! pops a terminal window for each call. Use these instead of
 //! `Command::new` everywhere the app shells out.
 

@@ -642,7 +642,7 @@ function buildComponents(opts: {
   }
 }
 
-/** Quiet banner asking whether to make CodeCity the OS default for `.md` files. */
+/** Quiet banner asking whether to make Agentcity the OS default for `.md` files. */
 function DefaultMarkdownPrompt() {
   const [state, setState] = useState<"hidden" | "prompt" | "saving" | "done">("hidden")
   const [error, setError] = useState<string | null>(null)

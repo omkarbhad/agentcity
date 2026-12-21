@@ -550,11 +550,11 @@
   "actions": {
     "OpenFile": {
       "signature": "OpenFile(path: string, line?: number)",
-      "description": "Open a repository file in CodeCity's editor pane at an optional 1-based line number."
+      "description": "Open a repository file in Agentcity's editor pane at an optional 1-based line number."
     },
     "FocusBuilding": {
       "signature": "FocusBuilding(path: string)",
-      "description": "Fly the 3D CodeCity camera to focus on a file's building in the city view."
+      "description": "Fly the 3D Agentcity camera to focus on a file's building in the city view."
     },
     "RunSecurityScan": {
       "signature": "RunSecurityScan()",
@@ -4544,7 +4544,7 @@
     },
     "actions": {
       "OpenFile": {
-        "description": "Open a repository file in CodeCity's editor pane at an optional 1-based line number.",
+        "description": "Open a repository file in Agentcity's editor pane at an optional 1-based line number.",
         "params": {
           "type": "object",
           "properties": {
@@ -4565,7 +4565,7 @@
         }
       },
       "FocusBuilding": {
-        "description": "Fly the 3D CodeCity camera to focus on a file's building in the city view.",
+        "description": "Fly the 3D Agentcity camera to focus on a file's building in the city view.",
         "params": {
           "type": "object",
           "properties": {

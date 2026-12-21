@@ -182,8 +182,8 @@ Buttons without an action automatically send their label to the assistant (equiv
 Available steps:
 - @ToAssistant(message: string, context?: any) — Send a message to the assistant (for conversational buttons like "Tell me more", "Explain this"). The optional context is any value (object, array, string, number) passed to the assistant as hidden data, e.g. @ToAssistant("Show details", {orderId: 42})
 - @OpenUrl(url: string) — Navigate to a URL
-- @OpenFile(path: string, line?: number) — Open a repository file in CodeCity's editor pane at an optional 1-based line number.
-- @FocusBuilding(path: string) — Fly the 3D CodeCity camera to focus on a file's building in the city view.
+- @OpenFile(path: string, line?: number) — Open a repository file in Agentcity's editor pane at an optional 1-based line number.
+- @FocusBuilding(path: string) — Fly the 3D Agentcity camera to focus on a file's building in the city view.
 - @RunSecurityScan() — Trigger or open the security scan panel for the active project.
 
 Example — simple nav:

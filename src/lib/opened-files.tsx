@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * Single files opened with CodeCity from the OS (Finder "Open With", a file
+ * Single files opened with Agentcity from the OS (Finder "Open With", a file
  * association, `codecity file.md`, a second launch). Rust keeps the list of
  * which files may be read; the page only asks for them, it can never add one.
  */
@@ -22,7 +22,7 @@ async function call<T>(method: string, params: Record<string, unknown> = {}): Pr
 /** Files opened since the last call (each is returned once). */
 export const takeOpenedFiles = () => call<string[]>("files.takeOpened")
 
-/** Contents of a file the user opened with CodeCity. */
+/** Contents of a file the user opened with Agentcity. */
 export const readOpenedFile = (path: string) => call<string>("files.readOpened", { path })
 
 export interface OpenedTreeEntry {
@@ -46,7 +46,7 @@ export interface FileStat {
   absolutePath: string
 }
 
-/** Full directory tree around a file opened with CodeCity. */
+/** Full directory tree around a file opened with Agentcity. */
 export const getOpenedFileTree = (path: string) => call<OpenedFileTree>("files.openedTree", { path })
 
 /** List immediate children of a lazy directory inside an opened folder. */
@@ -67,11 +67,11 @@ export const statProjectFile = (repoUrl: string, filePath: string) =>
 /** Show the native file picker; resolves true once a file was picked (and announced as opened). */
 export const pickFileToOpen = () => call<boolean>("files.openDialog")
 
-/** Whether the OS supports setting CodeCity as the default Markdown app, and if it already is. */
+/** Whether the OS supports setting Agentcity as the default Markdown app, and if it already is. */
 export const getMarkdownDefaultStatus = () =>
   call<{ supported: boolean; isDefault: boolean }>("files.markdownDefaultStatus")
 
-/** Register CodeCity as the OS default handler for Markdown (.md / .markdown) files. */
+/** Register Agentcity as the OS default handler for Markdown (.md / .markdown) files. */
 export const setDefaultMarkdownApp = () => call<boolean>("files.setDefaultMarkdownApp")
 
 export const fileViewerHref = (path: string) => `/file?path=${encodeURIComponent(path)}`

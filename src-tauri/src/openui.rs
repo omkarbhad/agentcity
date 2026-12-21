@@ -578,7 +578,7 @@ fn tool_declarations() -> Value {
             "type": "function",
             "function": {
                 "name": "overview",
-                "description": "Return high-level stats, districts, top hubs, and entry points for the active CodeCity project.",
+                "description": "Return high-level stats, districts, top hubs, and entry points for the active Agentcity project.",
                 "parameters": {
                     "type": "object",
                     "properties": {},
@@ -1456,7 +1456,7 @@ pub(crate) fn format_reqwest_error(e: &reqwest::Error) -> String {
 pub(crate) fn build_http_client(timeout_secs: Option<u64>) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
-        .user_agent("CodeCity/0.1.2")
+        .user_agent("Agentcity/0.1.2")
         .http1_only();
     if let Some(secs) = timeout_secs {
         b = b.timeout(std::time::Duration::from_secs(secs));

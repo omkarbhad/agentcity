@@ -583,7 +583,7 @@ function MermaidFullscreenModal({
 }
 
 /**
- * Renders a Mermaid diagram to sanitized SVG, themed to CodeCity's active
+ * Renders a Mermaid diagram to sanitized SVG, themed to Agentcity's active
  * light/dark palette, with zoom/pan, fullscreen viewer, and resilient parsing.
  */
 export function MermaidDiagram({ code, variant = "inline", title, className }: MermaidDiagramProps) {

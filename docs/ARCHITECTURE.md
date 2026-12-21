@@ -1,4 +1,3 @@
-<!-- generated-by: gsd-doc-writer -->
 # Architecture
 
 ## System overview
@@ -17,7 +16,7 @@ layout → persist) sitting underneath a thin RPC dispatch layer and a renderer.
 ```mermaid
 graph TD
     subgraph Frontend["Next.js 16 / React 19 (src/)"]
-        UI[App routes<br/>app/dashboard, app/project,<br/>app/analyze, app/explore, app/repos]
+        UI[App routes<br/>app/dashboard, app/project,<br/>app/analyze, app/browse, app/trending]
         Shell[ProjectShell<br/>components/city/project-shell.tsx]
         Scene[CityScene<br/>components/city/city-scene.tsx]
         Store[Zustand store<br/>components/city/use-city-store.tsx]
@@ -36,12 +35,11 @@ graph TD
         DB[(SQLite Database<br/>analysis::db<br/>projects + agent_* tables)]
         GitHub[analysis::github<br/>archive + REST]
         Auth[analysis::auth<br/>device code OAuth]
-        Security[analysis::pipeline::security<br/>+ opengrep sidecar]
     end
 
     subgraph Core["codecity-core (pure)"]
         Discovery[discovery<br/>skip rules, supported ext]
-        Parser[parser<br/>tree-sitter ~45 grammars]
+        Parser[parser<br/>tree-sitter, 41 languages]
         Network[network<br/>Louvain, hubs, FCoSE]
         Layout[layout<br/>districts, CitySnapshot]
     end
@@ -64,7 +62,6 @@ graph TD
     Parser --> Network
     Network --> Layout
     Pipeline --> DB
-    Pipeline --> Security
     Dispatch --> Auth
     Dispatch --> DB
     MCP --> Core
@@ -82,9 +79,9 @@ discoverable in the source tree.
    `enqueueAnalysis` in `src/lib/tauri.ts`, which wraps `invoke("rpc", …)`
    with a JSON-RPC 2.0 envelope.
 2. **Tauri command dispatch.** `src-tauri/src/lib.rs::rpc` parses the envelope and routes via
-   `dispatch_rpc` (lib.rs:187). Methods include `analysis.analyze`, `analysis.enqueue`,
+   `dispatch_rpc`. Methods include `analysis.analyze`, `analysis.enqueue`,
    `analysis.refresh`, `analysis.recomputeSnapshot`, `analysis.parseFile`, `analysis.analyzeCode`,
-   `projects.*`, `git.*`, `github.*`, `user.current`, and `security.*`.
+   `projects.*`, `files.*`, `agents.*`, `git.*`, `github.*`, `openui.*` and `user.current`.
 3. **Pipeline orchestration.** `analysis::pipeline::analyze` (src-tauri/src/analysis/pipeline/mod.rs)
    auto-detects whether the input is a GitHub URL or a local path. For GitHub input it calls
    `download_or_clone_repo`, which first tries the zipball endpoint
@@ -94,7 +91,7 @@ discoverable in the source tree.
    directory using rules from `codecity_core::discovery` (skip lists: `node_modules`, `.git`,
    `dist`, `.next`, `build`, `target`, `__pycache__`, `vendor`, `.venv`, lockfiles, etc.).
 5. **Parse phase.** Files are grouped by top-level folder and parsed in batches by
-   `codecity_core::parser::parse_file_batch`. Tree-sitter grammars cover ~45 languages (declared
+   `codecity_core::parser::parse_file_batch`. Tree-sitter grammars cover 41 languages (declared
    in workspace `Cargo.toml`: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, Ruby, PHP,
    Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, C#, Erlang,
    Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Elisp, HCL, Proto, and more).
@@ -116,13 +113,7 @@ discoverable in the source tree.
    `CameraController`, `BuildingLabels`, `SelectionMarker`. Layout / filter changes call
    `analysis.recomputeSnapshot` to re-derive positions without re-parsing.
 
-A parallel flow exists for security scans: the frontend calls `security.scan`, the backend
-inserts a scan row, spawns the bundled `opengrep` sidecar via `tokio::process::Command`, parses
-its JSON output into `FindingRecord`s, and the frontend polls `security.get` every 2 s
-(`src/lib/security.ts::pollSecurityScan`) until the scan reaches `COMPLETED`, `FAILED`, or
-`CANCELLED`.
-
-Another parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
+A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
 
 1. **Discovery & registry (`agents::registry`).** Merges the built-in provider catalog (Claude Code,
    Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, Copilot CLI, Aider,
@@ -161,13 +152,13 @@ Another parallel flow powers **live coding-agent trails** (`src-tauri/src/agents
   instances; `parse_file` and `parse_file_batch` (rayon-parallel) are the public entry points.
 - `Database` — `src-tauri/src/analysis/db.rs`. Mutex-wrapped `rusqlite::Connection`. Owns
   schema, projects, parsed files, snapshots, settings (GitHub token, ingest bearer token/config),
-  security scans, findings, and agent tables (`agent_profiles`, `agent_sessions`, `agent_events`,
+  and agent tables (`agent_profiles`, `agent_sessions`, `agent_events`,
   `agent_cursors`).
 - `agents` — `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
   profile `registry`, loopback HTTP/OTLP `ingest` server, and debounced filesystem `watcher`
   emitting `agents:event` / `agents:activity`.
 - `dispatch_rpc` — `src-tauri/src/lib.rs`. Single function that maps every JSON-RPC method
-  name (`analysis.*`, `projects.*`, `git.*`, `github.*`, `security.*`, `agents.*`) to backend
+  name (`analysis.*`, `projects.*`, `git.*`, `github.*`, `files.*`, `agents.*`) to backend
   handlers. The frontend's entire backend contract lives here.
 - `AppState` — `src-tauri/src/lib.rs`. Tauri-managed state holding the `Database`, `AppHandle`,
   `AgentTracker`, and loopback `IngestServer` handle. Injected into RPC handlers via `tauri::State`.
@@ -185,7 +176,7 @@ Another parallel flow powers **live coding-agent trails** (`src-tauri/src/agents
 The repo is a Cargo workspace + a Next.js app sharing a single tree. Top-level layout:
 
 ```
-codecity/
+agentcity/
 ├── Cargo.toml              # Workspace root: pins shared deps (tree-sitter family, serde, rmcp)
 ├── package.json            # pnpm workspace root for the Next.js frontend
 ├── crates/
@@ -194,7 +185,7 @@ codecity/
 │   │                       # Modules: discovery, parser, network, layout.
 │   ├── codecity-cli/       # Thin CLI wrapper: `codecity-cli analyze | network | inspect | hook`.
 │   └── codecity-mcp/       # MCP server exposing CitySnapshot queries + `report_activity` (rmcp).
-├── src-tauri/              # Desktop app crate. Owns SQLite, HTTP, OAuth, RPC, agents, security.
+├── src-tauri/              # Desktop app crate. Owns SQLite, HTTP, OAuth, RPC, agents.
 │   ├── src/
 │   │   ├── main.rs         # Boot: `codecity_lib::run()`.
 │   │   ├── lib.rs          # Tauri builder, AppState, JSON-RPC dispatcher.
@@ -207,34 +198,31 @@ codecity/
 │   │   │   └── providers/  # Built-in transcript/SQLite tailers, dropfolder, & declarative custom.rs.
 │   │   └── analysis/       # App-layer wrappers around codecity-core.
 │   │       ├── auth.rs     # GitHub device-code OAuth + `gh` CLI session import.
-│   │       ├── db.rs       # rusqlite Database (projects, snapshots, scans, settings, agent_* tables).
+│   │       ├── db.rs       # rusqlite Database (projects, snapshots, settings, agent_* tables).
 │   │       ├── github.rs   # GitHub REST helpers (repos, commits, file content).
-│   │       └── pipeline/   # Orchestration: analyze, enqueue, refresh, security scan.
-│   ├── binaries/           # Sidecar binaries (opengrep, target-triple suffixed).
+│   │       └── pipeline/   # Orchestration: analyze, enqueue, refresh.
 │   ├── capabilities/       # Tauri 2 capability manifests.
-│   └── tauri.conf.json     # Bundle, window, plugin, updater, sidecar config.
+│   └── tauri.conf.json     # Bundle, window, plugin, updater config.
 ├── src/                    # Next.js frontend (App Router).
-│   ├── app/                # Routes: dashboard, project, analyze, explore, repos.
+│   ├── app/                # Routes: dashboard, project, analyze, browse, file, trending.
 │   ├── components/
 │   │   ├── city/           # 3D city scene + panels. Renders the snapshot.
 │   │   ├── dashboard/      # Sidebar, project list, GitHub repos, new-analysis dialog.
 │   │   └── ui/             # Shared low-level UI primitives.
-│   ├── hooks/              # use-mobile, use-scroll.
+│   ├── hooks/              # use-mobile.
 │   └── lib/
 │       ├── tauri.ts        # JSON-RPC client (single `invoke("rpc", …)` entry).
-│       ├── security.ts     # Security scan polling helper.
 │       ├── app-updater.ts  # Tauri updater glue.
 │       ├── types/city.ts   # TS mirror of CitySnapshot.
 │       └── visualization/  # Building dimensions, city bounds, color utilities.
-├── homepage/               # Separate Next.js project for the marketing site.
-├── schemas/                # YAML data contracts for snapshot / network.
-├── licenses/               # Third-party license notices bundled with the app.
-├── scripts/                # Build / packaging helpers.
+├── homepage/               # Separate Astro project for the marketing site.
+├── schemas/                # JSON schema for components.json.
+├── scripts/                # Icon and assistant-prompt generators.
 └── docs/                   # Project documentation (this file lives here).
 ```
 
 The split is deliberate: `codecity-core` is the analysis engine — pure, deterministic, free of
-HTTP/DB/Tauri. `src-tauri` adds the desktop concerns (persistence, network, IPC, sidecars).
+HTTP/DB/Tauri. `src-tauri` adds the desktop concerns (persistence, network, IPC).
 `codecity-cli` and `codecity-mcp` reuse `codecity-core` directly without inheriting any desktop
 baggage, which is what keeps the engine shippable as a GitHub Action, a CLI, or an MCP server
 without forking.

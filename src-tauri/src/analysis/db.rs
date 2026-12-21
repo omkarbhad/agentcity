@@ -305,13 +305,13 @@ impl Database {
             .map_err(|e| e.to_string())?;
         let projects = tx
             .execute(
-                "UPDATE projects SET status = 'FAILED', error = 'Interrupted: CodeCity was closed during analysis. Try again.' \
+                "UPDATE projects SET status = 'FAILED', error = 'Interrupted: Agentcity was closed during analysis. Try again.' \
                  WHERE status IN ('PENDING', 'PROCESSING')",
                 [],
             )
             .map_err(|e| e.to_string())?;
         tx.execute(
-            "UPDATE security_scans SET status = 'FAILED', error = 'Interrupted: CodeCity was closed during the scan.' \
+            "UPDATE security_scans SET status = 'FAILED', error = 'Interrupted: Agentcity was closed during the scan.' \
              WHERE status IN ('PENDING', 'RUNNING')",
             [],
         )

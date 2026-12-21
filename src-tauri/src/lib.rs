@@ -847,7 +847,7 @@ async fn dispatch_rpc(
                     .canonicalize()
                     .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
                 if !opened.is_allowed(&canonical) {
-                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                    return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
                 }
                 opened
                     .root_for(&canonical)
@@ -910,7 +910,7 @@ async fn dispatch_rpc(
                     .canonicalize()
                     .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
                 if !opened.is_allowed(&canonical) {
-                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                    return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
                 }
                 canonical
             } else {
@@ -1031,7 +1031,7 @@ async fn dispatch_rpc(
                     .canonicalize()
                     .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
                 if !opened.is_allowed(&canonical) {
-                    return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+                    return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
                 }
                 canonical
             } else {
@@ -2237,7 +2237,7 @@ fn resolve_inspect_target(
         let cache_ok = canonical.starts_with(files::archive_cache_dir());
         let project_ok = !opened_ok && !cache_ok && is_path_in_known_project(db, &canonical);
         if !opened_ok && !cache_ok && !project_ok {
-            return Err(invalid_params(format!("Path not opened with CodeCity: {path}")));
+            return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
         }
         Ok(canonical)
     } else {

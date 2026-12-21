@@ -80,7 +80,7 @@ pub async fn request_device_code() -> Result<DeviceCodeResponse, String> {
     let resp = CLIENT
         .post(GITHUB_DEVICE_CODE_URL)
         .header("Accept", "application/json")
-        .header("User-Agent", "CodeCity-Desktop")
+        .header("User-Agent", "Agentcity-Desktop")
         .form(&[("client_id", client_id), ("scope", "repo read:org")])
         .send()
         .await
@@ -122,7 +122,7 @@ pub async fn poll_for_token(device_code: &str) -> Result<TokenResponse, String> 
     let resp = CLIENT
         .post(GITHUB_TOKEN_URL)
         .header("Accept", "application/json")
-        .header("User-Agent", "CodeCity-Desktop")
+        .header("User-Agent", "Agentcity-Desktop")
         .form(&[
             ("client_id", client_id()?),
             ("device_code", device_code),
@@ -162,7 +162,7 @@ pub async fn get_github_user(token: &str) -> Result<GitHubUser, String> {
     let resp = CLIENT
         .get(GITHUB_API_USER_URL)
         .header("Authorization", format!("Bearer {}", token))
-        .header("User-Agent", "CodeCity-Desktop")
+        .header("User-Agent", "Agentcity-Desktop")
         .send()
         .await
         .map_err(|e| format!("Failed to fetch GitHub user: {}", e))?;

@@ -61,7 +61,7 @@ pub fn repo_cache_dir(owner: &str, repo: &str) -> Result<PathBuf, String> {
 pub fn http_client(total: std::time::Duration) -> reqwest::Client {
     reqwest::Client::builder()
         .http1_only()
-        .user_agent("CodeCity-Desktop")
+        .user_agent("Agentcity-Desktop")
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(total)
         .build()
