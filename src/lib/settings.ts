@@ -111,6 +111,9 @@ export const ISLAND_LAYOUTS: { key: IslandLayout; label: string; hint: string }[
   { key: "archipelago", label: "Archipelago", hint: "Separate district islands linked by bridges" },
 ]
 
+import type { IslandFolderDepth } from "@/lib/visualization/island-folder-depth"
+export type { IslandFolderDepth }
+
 interface SettingsState {
   appearance: Appearance
   setAppearance: (appearance: Appearance) => void
@@ -118,6 +121,8 @@ interface SettingsState {
   setTerrainStyle: (style: TerrainStyle) => void
   islandLayout: IslandLayout
   setIslandLayout: (layout: IslandLayout) => void
+  islandFolderDepth: IslandFolderDepth
+  setIslandFolderDepth: (depth: IslandFolderDepth) => void
   showTrees: boolean
   setShowTrees: (on: boolean) => void
   fileIconTheme: FileIconTheme
@@ -143,6 +148,8 @@ export const useSettings = create<SettingsState>()(
       setTerrainStyle: (terrainStyle) => set({ terrainStyle }),
       islandLayout: "archipelago",
       setIslandLayout: (islandLayout) => set({ islandLayout }),
+      islandFolderDepth: 1,
+      setIslandFolderDepth: (islandFolderDepth) => set({ islandFolderDepth }),
       showTrees: true,
       setShowTrees: (showTrees) => set({ showTrees }),
       fileIconTheme: "material",

@@ -280,14 +280,27 @@ function clusterGap(a: Rect2D[], b: Rect2D[]): number {
   return best
 }
 
+export function getMaxIslandsForDistrictNames(names: (string | undefined)[]): number {
+  let maxSlashDepth = 0
+  for (const name of names) {
+    if (!name) continue
+    let count = 0
+    for (let i = 0; i < name.length; i++) {
+      if (name.charCodeAt(i) === 47) count++
+    }
+    if (count > maxSlashDepth) maxSlashDepth = count
+  }
+  return maxSlashDepth >= 2 ? 20 : maxSlashDepth === 1 ? 16 : 12
+}
+
 /**
- * Group district rects into 1 cluster (single island) or 2..8 clusters (archipelago).
+ * Group district rects into 1 cluster (single island) or 2..N clusters (archipelago).
  */
 function clusterDistricts(rects: Rect2D[], layout: IslandLayout): Rect2D[][] {
   if (rects.length === 0) return []
   if (layout === "single" || rects.length === 1) return [rects]
 
-  const MAX_ISLANDS = 12
+  const MAX_ISLANDS = getMaxIslandsForDistrictNames(rects.map((r) => r.name))
   const clusters: Rect2D[][] = rects.map((r) => [r])
 
   while (clusters.length > MAX_ISLANDS) {

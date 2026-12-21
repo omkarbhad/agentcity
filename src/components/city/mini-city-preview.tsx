@@ -15,6 +15,7 @@ import { InstancedBuildings } from "./instanced-buildings"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
+import { regroupSnapshotByFolderDepth } from "@/lib/visualization/island-folder-depth"
 
 interface MiniCityPreviewProps {
   snapshot: CitySnapshot
@@ -48,9 +49,17 @@ function MiniCameraFit({ snapshot, cityBounds }: { snapshot: CitySnapshot; cityB
 function MiniCityPreviewInner({ snapshot: rawSnapshot, className }: MiniCityPreviewProps) {
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
+  const islandFolderDepth = useSettings((s) => s.islandFolderDepth)
+  const groupedSnapshot = useMemo(
+    () =>
+      terrainStyle !== "plain" && islandLayout === "archipelago"
+        ? regroupSnapshotByFolderDepth(rawSnapshot, islandFolderDepth)
+        : rawSnapshot,
+    [rawSnapshot, terrainStyle, islandLayout, islandFolderDepth]
+  )
   const snapshot = useMemo(
-    () => (terrainStyle !== "plain" ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
-    [rawSnapshot, terrainStyle, islandLayout]
+    () => (terrainStyle !== "plain" ? applyReadableCityLayout(groupedSnapshot, islandLayout) : rawSnapshot),
+    [groupedSnapshot, terrainStyle, islandLayout, rawSnapshot]
   )
   const cityBounds = useMemo(() => getCityBounds(snapshot.files), [snapshot.files])
 

@@ -1,8 +1,8 @@
 "use client"
 
-import type { CitySnapshot, DistrictData, FileData } from "@/lib/types/city"
+import type { CitySnapshot } from "@/lib/types/city"
 import { getBuildingHeight, getBuildingWidth } from "@/lib/visualization/building-dimensions"
-import { getProjectSnapshot } from "@/lib/tauri"
+import { getProjectThumbnailData, type ThumbnailData } from "@/lib/tauri"
 
 const CACHE_PREFIX = "codecity:thumb:v1:"
 const MAX_LOCAL_CACHE_ENTRIES = 40
@@ -104,13 +104,12 @@ export function loadCityThumbnail(
           resolve(again)
           return
         }
-        const raw = await getProjectSnapshot(projectId)
-        if (!raw) {
+        const data = await getProjectThumbnailData(projectId)
+        if (!data || data.files.length === 0) {
           resolve(null)
           return
         }
-        const snapshot = raw as unknown as CitySnapshot
-        const dataUrl = renderIsometricCityThumbnail(snapshot, theme)
+        const dataUrl = renderIsometricCityThumbnail(data, theme)
         if (dataUrl) saveCachedThumbnail(key, dataUrl)
         resolve(dataUrl)
       })
@@ -152,8 +151,11 @@ function collectDistrictColorMap(districts: ColoredDistrict[], map: Map<string, 
   }
 }
 
+type ThumbnailInput = ThumbnailData | Pick<CitySnapshot, "districts" | "files">
+type ThumbnailInputFile = ThumbnailInput["files"][number]
+
 export function renderIsometricCityThumbnail(
-  snapshot: CitySnapshot,
+  snapshot: ThumbnailInput,
   theme: "light" | "dark",
   width = 512,
   height = 320,
@@ -176,10 +178,10 @@ export function renderIsometricCityThumbnail(
   collectDistrictColorMap(snapshot.districts ?? [], districtColors)
 
   // Subsample evenly if a huge city has > MAX_DRAW_BUILDINGS so thumbnailing stays < 6ms
-  let files: FileData[] = allFiles
+  let files: readonly ThumbnailInputFile[] = allFiles
   if (allFiles.length > MAX_DRAW_BUILDINGS) {
     const step = allFiles.length / MAX_DRAW_BUILDINGS
-    const picked: FileData[] = []
+    const picked: ThumbnailInputFile[] = []
     for (let i = 0; i < MAX_DRAW_BUILDINGS; i++) {
       picked.push(allFiles[Math.floor(i * step)])
     }
@@ -230,7 +232,10 @@ export function renderIsometricCityThumbnail(
   for (const f of files) {
     const x = f.position?.x ?? 0
     const z = f.position?.z ?? 0
-    const w = getBuildingWidth(f)
+    const w = getBuildingWidth({
+      width: f.width,
+      functions: "functions" in f ? f.functions : [],
+    })
     const halfW = w * 0.46
     const h = getBuildingHeight(f)
     const colorHex = districtColors.get(f.district) || "#60a5fa"

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Network, type Data, type Options } from "vis-network/standalone"
 import { DataSet } from "vis-data/standalone"
 
-import type { CitySnapshot } from "@/lib/types/city"
+import type { CitySnapshot, NetworkAnalysis } from "@/lib/types/city"
+import { getProjectNetwork } from "@/lib/tauri"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { DISTRICT_PALETTE, INCOMING_COLOR, UI_FONT, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
@@ -67,6 +68,7 @@ export interface NetworkStabilizationProgress {
 
 interface Props {
   snapshot: CitySnapshot
+  projectId?: string
   onStabilizationProgress?: (progress: NetworkStabilizationProgress | null) => void
 }
 
@@ -123,7 +125,7 @@ function drawRoundedPill(
   ctx.closePath()
 }
 
-export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) {
+export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress }: Props) {
   // Colours for the current scheme; the accent marks selection and traces.
   const palette = usePalette()
   const ACCENT = palette.lime
@@ -145,6 +147,42 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   const [panelView, setPanelView] = useState<PanelView | null>(null)
   const [traceFrom, setTraceFrom] = useState<string | null>(null)
   const [traceDepth, setTraceDepth] = useState<number>(Infinity)
+  const hasInlineNetwork = Boolean(
+    snapshot.network &&
+      ((snapshot.network.nodes?.length ?? 0) > 0 ||
+        (snapshot.network.communities?.length ?? 0) > 0),
+  )
+  const [lazyNetwork, setLazyNetwork] = useState<NetworkAnalysis | null>(null)
+  const [networkLoading, setNetworkLoading] = useState(false)
+  const [networkError, setNetworkError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setLazyNetwork(null)
+    setNetworkError(null)
+    if (hasInlineNetwork || !projectId) {
+      setNetworkLoading(false)
+      return
+    }
+    let cancelled = false
+    setNetworkLoading(true)
+    getProjectNetwork(projectId)
+      .then((data) => {
+        if (cancelled) return
+        if (data) setLazyNetwork(data as unknown as NetworkAnalysis)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setNetworkError(err instanceof Error ? err.message : "Failed to load network graph.")
+      })
+      .finally(() => {
+        if (!cancelled) setNetworkLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [hasInlineNetwork, projectId])
+
+  const effectiveNetwork = hasInlineNetwork ? snapshot.network : (lazyNetwork ?? snapshot.network)
 
   // Surface stabilization to the parent so it can render the same load
   // strip the city uses. Held in a ref so the effect's deps stay stable
@@ -192,11 +230,12 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   openCodeViewerRef.current = openCodeViewer
   hoverFileRef.current = hoverFile
 
-  // Network analysis comes pre-baked from the Rust analyzer. The frontend never
-  // re-runs Louvain or BFS; it just filters the snapshot for visibility.
+  // Network analysis comes pre-baked from the Rust analyzer (loaded lazily when
+  // the slim initial snapshot stripped it). The frontend never re-runs Louvain
+  // or BFS; it just filters the graph for visibility.
   const dataset = useMemo(() => {
     // Defensive default: older cached snapshots predate the `network` field.
-    const network = snapshot.network ?? { communities: [], entryPoints: [], hubs: [] }
+    const network = effectiveNetwork ?? { communities: [], entryPoints: [], hubs: [] }
     const visiblePaths = new Set<string>()
     for (const f of snapshot.files) {
       if (isPathHidden(f.path, hiddenPaths)) continue
@@ -465,7 +504,7 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
       visibleIds,
       nodeSizeById,
     }
-  }, [snapshot, hiddenPaths, hiddenExtensions])
+  }, [snapshot, effectiveNetwork, hiddenPaths, hiddenExtensions])
 
   const agentTrailActive = agentMode && showAgentTrails
   const trailKey = agentTrailActive
@@ -1158,6 +1197,30 @@ export function CityNetworkCanvas({ snapshot, onStabilizationProgress }: Props) 
   return (
     <div className="absolute inset-0 bg-(--bg-deep)">
       <div ref={containerRef} className="absolute inset-0" />
+
+      {networkLoading && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg-deep)_75%,transparent)]"
+        >
+          <span className="rounded-full bg-(--bg-card) px-4 py-2 text-[13px] text-(--cream) ring-1 ring-white/[0.08]">
+            Loading network graph…
+          </span>
+        </div>
+      )}
+
+      {!networkLoading && networkError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg-deep)_85%,transparent)] p-6"
+        >
+          <div className="max-w-sm rounded-[12px] bg-(--bg-card) p-4 text-center ring-1 ring-white/[0.08]">
+            <p className="text-[13px] font-medium text-(--cream)">Could not load network graph</p>
+            <p className="mt-1 text-[12px] text-(--muted)">{networkError}</p>
+          </div>
+        </div>
+      )}
 
       {phase === "ready" && dataset.communityCount > 0 && (
         <div className="pointer-events-none absolute bottom-4 left-4 rounded-full bg-[color-mix(in_srgb,var(--bg-deep)_80%,transparent)] px-3 py-1.5 ring-1 ring-white/[0.06]">

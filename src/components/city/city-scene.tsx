@@ -23,6 +23,7 @@ import { SceneEnvironment } from "./scene-environment"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
+import { regroupSnapshotByFolderDepth } from "@/lib/visualization/island-folder-depth"
 import { useCityStore } from "./use-city-store"
 import { AgentWorkers } from "./agent-workers"
 import { AgentTrails } from "./agent-trails"
@@ -184,10 +185,18 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
   const look = useSceneLook()
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
+  const islandFolderDepth = useSettings((s) => s.islandFolderDepth)
   const isIsland = terrainStyle !== "plain"
+  const groupedSnapshot = useMemo(
+    () =>
+      isIsland && islandLayout === "archipelago"
+        ? regroupSnapshotByFolderDepth(rawSnapshot, islandFolderDepth)
+        : rawSnapshot,
+    [rawSnapshot, isIsland, islandLayout, islandFolderDepth]
+  )
   const snapshot = useMemo(
-    () => (isIsland ? applyReadableCityLayout(rawSnapshot, islandLayout) : rawSnapshot),
-    [rawSnapshot, isIsland, islandLayout]
+    () => (isIsland ? applyReadableCityLayout(groupedSnapshot, islandLayout) : rawSnapshot),
+    [groupedSnapshot, isIsland, islandLayout, rawSnapshot]
   )
   // Read here, outside the canvas: react-query's context does not reach inside it
   const storeAgentMode = useCityStore((s) => s.agentMode)
