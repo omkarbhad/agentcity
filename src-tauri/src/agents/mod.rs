@@ -755,7 +755,7 @@ mod tests {
 
         // Now finish writing the rest of line 2 including '\n'
         let mut f = fs::OpenOptions::new().append(true).open(&transcript).unwrap();
-        f.write_all(line2_full[split_at..].as_bytes()).unwrap();
+        f.write_all(&line2_full.as_bytes()[split_at..]).unwrap();
         drop(f);
 
         let cursors2 = db.load_agent_cursors_for_project(&proj.id).unwrap();

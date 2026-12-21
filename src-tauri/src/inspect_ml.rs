@@ -1775,7 +1775,7 @@ mod tests {
         let mut data = Vec::new();
         data.extend_from_slice(&(header.len() as u64).to_le_bytes());
         data.extend_from_slice(header.as_bytes());
-        data.extend_from_slice(&vec![0u8; 80]);
+        data.extend_from_slice(&[0u8; 80]);
         std::fs::write(&path, &data).unwrap();
 
         let res = inspect_tensor_file(&path).unwrap();
@@ -1862,7 +1862,7 @@ mod tests {
         let hdr = "{'descr': '<f4', 'fortran_order': False, 'shape': (3, 5), }\n";
         npy.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
         npy.extend_from_slice(hdr.as_bytes());
-        npy.extend_from_slice(&vec![0u8; 60]);
+        npy.extend_from_slice(&[0u8; 60]);
 
         let npy_path = temp_path("sample.npy");
         std::fs::write(&npy_path, &npy).unwrap();
@@ -1899,9 +1899,10 @@ mod tests {
         // field 3 (i64): num_rows = 42 -> delta 1, type 6 -> 0x16, zigzag(42)=84
         // field 4 (list<struct>): row_groups (0 elements) -> delta 1, type 9 -> 0x19, size=0/type=12 -> 0x0C
         // STOP -> 0x00
-        let mut footer = Vec::new();
-        footer.push(0x15); // field 1, i32
-        footer.push(4); // zigzag(2)
+        let mut footer = vec![
+            0x15, // field 1, i32
+            4, // zigzag(2)
+        ];
 
         footer.push(0x19); // field 2, list
         footer.push((2 << 4) | 12); // size=2, struct
