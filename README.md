@@ -10,7 +10,7 @@
     &nbsp;
     <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
   </p>
-  <p><sub>Active beta &middot; v0.1.2 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">PolyForm Noncommercial 1.0.0</a></sub></p>
+  <p><sub>Active beta &middot; v0.1.2 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
 </div>
 
 <p align="center">
@@ -82,7 +82,7 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 
 Agentcity is in **active beta (`v0.1.2`)**.
 
-- **License:** [PolyForm Noncommercial 1.0.0](LICENSE). Free for personal, study, research, educational, and nonprofit use. Commercial or workplace use is not permitted under the current license; [open an issue](https://github.com/omkarbhad/agentcity/issues/new/choose) if your team needs a commercial option.
+- **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Not notarized yet:** On macOS, open **System Settings -> Privacy & Security -> Open Anyway** on first launch. On Windows, click **More info -> Run anyway** if SmartScreen appears.
 - **No prebuilt Linux download yet:** Build from source on Linux using [Getting Started](docs/GETTING-STARTED.md).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.
@@ -94,4 +94,4 @@ Bug reports, screenshots of your repo's city, and pull requests are welcome. Sta
 
 ---
 
-<sub>**Docs:** [Getting Started](docs/GETTING-STARTED.md) &middot; [Features](docs/FEATURES.md) &middot; [Architecture](docs/ARCHITECTURE.md) &middot; [Development](docs/DEVELOPMENT.md) &middot; [Contributing](CONTRIBUTING.md) &middot; [Security](SECURITY.md) &middot; [License](LICENSE) (PolyForm Noncommercial 1.0.0)</sub>
+<sub>**Docs:** [Getting Started](docs/GETTING-STARTED.md) &middot; [Features](docs/FEATURES.md) &middot; [Architecture](docs/ARCHITECTURE.md) &middot; [Development](docs/DEVELOPMENT.md) &middot; [Contributing](CONTRIBUTING.md) &middot; [Security](SECURITY.md) &middot; [License](LICENSE) (MIT)</sub>

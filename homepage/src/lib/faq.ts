@@ -2,11 +2,11 @@
 export const FAQ = [
   {
     q: "Is Agentcity free?",
-    a: "Yes, for personal, study, research, educational and nonprofit use. The code is public under the PolyForm Noncommercial License 1.0.0, which does not allow commercial use, so you cannot use it in a business, sell it, or build a paid service on it.",
+    a: "Yes. Agentcity is open source under the MIT License, so you can use it at home or at work, change it, and share it.",
   },
   {
     q: "Does my code leave my computer?",
-    a: "No. Agentcity downloads the repository to your machine and analyzes it there. The app has no analytics. It talks to GitHub only to download repositories, list yours if you connect an account, and check for updates.",
+    a: "Not by default. Agentcity downloads the repository to your machine and analyzes it there, and the app has no analytics. It talks to GitHub to download repositories, list yours if you connect an account, and check for updates. The optional AI assistant and Markdown translation are the exception: if you set up a cloud model, they send the text they work on to the provider you chose. With a local model, that stays on your computer too.",
   },
   {
     q: "Which languages does it understand?",

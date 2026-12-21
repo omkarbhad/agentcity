@@ -8,10 +8,14 @@ Security fixes go into the latest release. Update through the app or from the
 ## Reporting a vulnerability
 
 Please do not open a public issue. Report it privately through
-[GitHub security advisories](https://github.com/omkarbhad/agentcity/security/advisories/new)
+[GitHub security advisories](https://github.com/omkarbhad/agentcity/security/advisories/new).
 
 ## What Agentcity does with your code
 
 Analysis runs on your machine. Local folders are read in place; GitHub
 repositories are downloaded to a local cache. The GitHub token from sign-in is
-kept in the operating system keychain. Nothing is uploaded.
+kept in the operating system keychain.
+
+The AI assistant and Markdown translation are optional. If you set them up with
+a cloud provider, they send your messages and the text or code they work on to
+that provider. With a local model, nothing leaves your machine.
