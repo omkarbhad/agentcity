@@ -104,7 +104,7 @@ export interface NetworkAnalysis {
   /**
    * Symbol-rich graph nodes (files + functions + types + classes). Each node
    * has a baked position from the Rust community-grid layout. The network
-   * view renders these directly — same model graphify uses.
+   * view renders these directly: same model graphify uses.
    */
   nodes?: NetworkNode[]
   /**

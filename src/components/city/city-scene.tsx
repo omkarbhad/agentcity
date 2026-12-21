@@ -171,7 +171,7 @@ const MemoInstancedBuildings = memo(InstancedBuildings)
 const MemoNightSky = memo(NightSky)
 const MemoStreetLights = memo(StreetLights)
 
-/** Canvas-only scene — zustand store is global, no provider needed. */
+/** Canvas-only scene: zustand store is global, no provider needed. */
 export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
   const look = useSceneLook()
   const terrainStyle = useSettings((s) => s.terrainStyle)

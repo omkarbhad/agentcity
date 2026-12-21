@@ -34,7 +34,7 @@ const MAX_SIZE = 72
 const WATERFALL_SIZES = [12, 14, 16, 20, 24, 32, 48, 64] as const
 const DEFAULT_SAMPLE = "The quick brown fox jumps over the lazy dog."
 const PARAGRAPH_SAMPLE =
-  "Typography is the craft of endowing human language with a durable visual form. Good letterforms balance rhythm, proportion, and legibility across headlines, dense paragraphs, and UI controls alike — 0123456789."
+  "Typography is the craft of endowing human language with a durable visual form. Good letterforms balance rhythm, proportion, and legibility across headlines, dense paragraphs, and UI controls alike, 0123456789."
 
 const GLYPH_GROUPS: { label: string; chars: string[] }[] = [
   { label: "Uppercase", chars: Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ") },

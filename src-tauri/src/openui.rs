@@ -1496,7 +1496,7 @@ fn build_demo_openui_response(
     let mut children: Vec<String> = Vec::new();
 
     lines.push(format!(
-        "hdr = CardHeader(\"{} — Architecture Snapshot\", \"{} files · {} lines · {} functions · {} districts\")",
+        "hdr = CardHeader(\"{}: Architecture Snapshot\", \"{} files · {} lines · {} functions · {} districts\")",
         esc_openui(project_name),
         snap.stats.total_files,
         snap.stats.total_lines,

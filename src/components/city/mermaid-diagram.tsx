@@ -425,10 +425,10 @@ function MermaidFullscreenModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={title ? `${title} — Mermaid fullscreen` : "Mermaid fullscreen viewer"}
+      aria-label={title ? `${title}: Mermaid fullscreen` : "Mermaid fullscreen viewer"}
       className="fixed inset-0 z-[150] flex flex-col bg-background-primary-default text-text-primary"
     >
-      {/* Top toolbar — respects macOS traffic lights and window drag region */}
+      {/* Top toolbar: respects macOS traffic lights and window drag region */}
       <header
         data-tauri-drag-region
         className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-separator-border bg-background-secondary-default pr-3"
@@ -603,7 +603,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
   const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // While streaming, never flash parse errors — wait until streaming settles,
+  // While streaming, never flash parse errors, wait until streaming settles,
   // or render opportunistically if the partial diagram is already valid.
   useEffect(() => {
     if (!trimmed) {

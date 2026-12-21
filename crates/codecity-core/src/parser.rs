@@ -32,7 +32,7 @@ pub struct ParsedFile {
     /// Call sites discovered while walking function bodies. Each one names a
     /// callee by its bare identifier (e.g. `foo` from `foo()`, or `bar` from
     /// `obj.bar()`). Resolution to a concrete symbol happens later, in the
-    /// network analysis pass — we use a global label index across the whole
+    /// network analysis pass: we use a global label index across the whole
     /// project. This mirrors graphify's approach.
     #[serde(default)]
     pub calls: Vec<CallSite>,
@@ -398,7 +398,7 @@ impl FileType {
 /// One row per `(FileType, tree-sitter Language)` binding. The list is the
 /// single source of truth for which file types have a parser; `new()` walks
 /// it once at startup. Adding a language is a single-line append here plus
-/// a dispatch arm in `walk_tree` — no struct fields, no `match`/init pair.
+/// a dispatch arm in `walk_tree`: no struct fields, no `match`/init pair.
 fn language_table() -> Vec<(FileType, Language)> {
     vec![
         (FileType::TypeScript, tree_sitter_typescript::LANGUAGE_TSX.into()),
@@ -421,7 +421,7 @@ fn language_table() -> Vec<(FileType, Language)> {
         // Generic Config gets parsed as YAML (the most common case).
         (FileType::Config, tree_sitter_yaml::LANGUAGE.into()),
         (FileType::C, tree_sitter_c::LANGUAGE.into()),
-        // CUDA is C++ with extensions — reuse the C++ grammar.
+        // CUDA is C++ with extensions: reuse the C++ grammar.
         (FileType::Cuda, tree_sitter_cpp::LANGUAGE.into()),
         (FileType::Cpp, tree_sitter_cpp::LANGUAGE.into()),
         (FileType::Ruby, tree_sitter_ruby::LANGUAGE.into()),
@@ -468,7 +468,7 @@ impl AnalysisParser {
                 let (_, language) = language_table().into_iter().find(|(t, _)| t == file_type)?;
                 let mut parser = Parser::new();
                 // `set_language` only fails when the grammar's ABI version is
-                // incompatible with the runtime — a build-time issue, not a
+                // incompatible with the runtime: a build-time issue, not a
                 // user-input one. The type just produces an empty `ParsedFile`.
                 parser.set_language(&language).ok()?;
                 Some(parser)
@@ -628,7 +628,7 @@ impl AnalysisParser {
         let kind = node.kind();
 
         match kind {
-            // Functions (all languages — grouped by shared node kind names)
+            // Functions (all languages: grouped by shared node kind names)
             "function_declaration" | "function_expression" | "arrow_function" => {
                 // JS/TS/Swift/Kotlin/Zig share this node kind. Arrow functions and
                 // function expressions are named by what they're assigned to; their
@@ -709,7 +709,7 @@ impl AnalysisParser {
                     self.push_class(node, name, classes, symbols);
                 }
             }
-            // Types — TS/JS/C# (share enum_declaration, interface_declaration)
+            // Types: TS/JS/C# (share enum_declaration, interface_declaration)
             "type_alias_declaration"
             | "interface_declaration"
             | "enum_declaration"
@@ -725,7 +725,7 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Rust
+            // Types: Rust
             "struct_item" | "enum_item" | "trait_item" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -737,13 +737,13 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Go
+            // Types: Go
             "type_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     self.push_type(node, name, "type", types, symbols);
                 }
             }
-            // Types — C/C++
+            // Types: C/C++
             "struct_specifier" | "enum_specifier" | "class_specifier" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -755,13 +755,13 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — PHP
+            // Types: PHP
             "trait_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     self.push_type(node, name, "trait", types, symbols);
                 }
             }
-            // Types — Swift/Zig (share struct_declaration)
+            // Types: Swift/Zig (share struct_declaration)
             "struct_declaration" | "protocol_declaration" | "opaque_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -773,13 +773,13 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Kotlin
+            // Types: Kotlin
             "object_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     self.push_type(node, name, "object", types, symbols);
                 }
             }
-            // Types — Haskell
+            // Types: Haskell
             "data_type" | "newtype" | "type_signature" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -791,7 +791,7 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Scala (class_definition also used as class — handled in classes section)
+            // Types, Scala (class_definition also used as class, handled in classes section)
             "trait_definition" | "object_definition" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -802,7 +802,7 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Dart
+            // Types: Dart
             "mixin_declaration" | "extension_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     let kind_str = match kind {
@@ -813,13 +813,13 @@ impl AnalysisParser {
                     self.push_type(node, name, kind_str, types, symbols);
                 }
             }
-            // Types — Elixir (defmodule — module is used by Ruby classes above)
+            // Types, Elixir (defmodule, module is used by Ruby classes above)
             "defmodule" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     self.push_type(node, name, "module", types, symbols);
                 }
             }
-            // Types — OCaml
+            // Types: OCaml
             "type_binding" => {
                 if let Some(name) = self.get_type_name(node, content) {
                     self.push_type(node, name, "type", types, symbols);
@@ -832,7 +832,7 @@ impl AnalysisParser {
             | "using_declaration" | "extern_declaration" => {
                 self.extract_imports(node, content, imports, external_imports);
             }
-            // Zig: imports are `@import("foo.zig")` — a builtin_function call.
+            // Zig: imports are `@import("foo.zig")`; a builtin_function call.
             "builtin_function" => {
                 self.extract_zig_import(node, content, imports, external_imports);
             }
@@ -928,7 +928,7 @@ impl AnalysisParser {
     fn get_class_name(&self, node: &Node, content: &str) -> Option<String> {
         // TS/JS classes name themselves with `type_identifier` (since
         // tree-sitter-typescript ~0.21); Python/Ruby use `identifier` /
-        // `constant`; Scala uses `identifier`. Accept any of them — first
+        // `constant`; Scala uses `identifier`. Accept any of them: first
         // match in source order is the declared name.
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -944,7 +944,7 @@ impl AnalysisParser {
 
     fn get_type_name(&self, node: &Node, content: &str) -> Option<String> {
         // Tree-sitter grammars disagree on the child node kind that holds the
-        // declared name — Rust/Swift/Kotlin use `type_identifier`, while
+        // declared name: Rust/Swift/Kotlin use `type_identifier`, while
         // Python/TS/Go/C/Ruby use `identifier`, and a few use `name`. Accept
         // any of them; `node.children` is in source order, so the first match
         // is the declared name.
@@ -1012,7 +1012,7 @@ impl AnalysisParser {
                     python_module_consumed = true;
                 }
                 "relative_import" => {
-                    // `from .foo import x` or `from ..bar import y` — convert leading dots
+                    // `from .foo import x` or `from ..bar import y`, convert leading dots
                     // into `./` / `../` segments so the resolver can match them.
                     let module = self.python_relative_to_path(&child, content);
                     if !module.is_empty() {
@@ -1021,7 +1021,7 @@ impl AnalysisParser {
                     python_module_consumed = true;
                 }
                 "aliased_import" => {
-                    // `import foo as bar` — the inner dotted_name is what we want
+                    // `import foo as bar`: the inner dotted_name is what we want
                     let mut inner = child.walk();
                     for ic in child.children(&mut inner) {
                         if ic.kind() == "dotted_name" {
@@ -1044,7 +1044,7 @@ impl AnalysisParser {
         imports: &mut Vec<String>,
         external_imports: &mut Vec<String>,
     ) {
-        // Keep ALL module specifiers in imports[] — the resolver decides which
+        // Keep ALL module specifiers in imports[]; the resolver decides which
         // are internal (relative / alias-resolved) vs external.
         imports.push(module.to_string());
         if !module.starts_with('.') {
@@ -1087,7 +1087,7 @@ impl AnalysisParser {
         // Find the first string literal argument.
         let mut arg_cursor = args.walk();
         for arg in args.children(&mut arg_cursor) {
-            // tree-sitter-zig labels string literals as "string" — same convention as TS/JS.
+            // tree-sitter-zig labels string literals as "string", same convention as TS/JS.
             if arg.kind() == "string" || arg.kind() == "string_literal" {
                 let module = self
                     .get_node_text(&arg, content)
@@ -1127,7 +1127,7 @@ impl AnalysisParser {
                 _ => {}
             }
         }
-        // tree-sitter sometimes inlines the dots without a separate import_prefix node —
+        // tree-sitter sometimes inlines the dots without a separate import_prefix node,
         // fall back to scanning the raw text.
         if prefix_dots == 0 {
             let text = self.get_node_text(node, content);
@@ -1162,7 +1162,7 @@ impl AnalysisParser {
     //   `foo::bar::baz()` (Rs) → callee = "baz"
     //   `Vec::new()`           → callee = "new"
     //
-    // Module/scope is intentionally collapsed — graphify proves bare-name
+    // Module/scope is intentionally collapsed: graphify proves bare-name
     // matching is good enough at this scale and dramatically simpler than
     // proper resolution.
     // ────────────────────────────────────────────────────────────────────
@@ -1229,7 +1229,7 @@ impl AnalysisParser {
                     function_name_zig,
                 );
             }
-            // Tier B / C / D — no call extraction yet. They still get
+            // Tier B / C / D; no call extraction yet. They still get
             // import + symbol nodes; the network just lacks calls edges.
             _ => {}
         }
@@ -1345,7 +1345,7 @@ impl AnalysisParser {
 
     /// Frameworks evidenced by this file: its name (config files), its
     /// extension, `package.json` dependencies, and JS/TS import specifiers.
-    /// File bodies are never substring-searched — that matched `next` in
+    /// File bodies are never substring-searched: that matched `next` in
     /// Rust's `.next()` and framework names in prose.
     fn detect_frontend_frameworks(
         &self,
@@ -1602,15 +1602,15 @@ mod parser_registry_tests {
         for (file_type, _) in language_table() {
             assert!(
                 p.get_parser_for_type(&file_type).is_some(),
-                "language_table entry for {file_type:?} failed to register a parser \
-                 — likely a tree-sitter ABI mismatch"
+                "language_table entry for {file_type:?} failed to register a parser, \
+                 likely a tree-sitter ABI mismatch"
             );
         }
     }
 
     /// End-to-end: TypeScript source must extract interfaces, classes,
     /// and functions. Catches grammar-API drift the same way the Rust test
-    /// does — different tree-sitter crates use different child node kinds
+    /// does: different tree-sitter crates use different child node kinds
     /// for the declared name.
     #[test]
     fn typescript_source_extracts_interface_class_and_function() {
@@ -1779,13 +1779,13 @@ pub fn resolve_internal_imports_full(
         let is_zig = file.path.ends_with(".zig");
 
         for import in &file.imports {
-            // 1. Relative imports (./foo, ../bar) — works for every language
+            // 1. Relative imports (./foo, ../bar): works for every language
             if import.starts_with('.') {
                 if let Some(resolved) = resolve_relative_import(&file.path, import, &paths) {
                     internal.push(resolved);
                     continue;
                 }
-                // Couldn't resolve a relative import — skip without classifying as external
+                // Couldn't resolve a relative import: skip without classifying as external
                 continue;
             }
 
@@ -1799,7 +1799,7 @@ pub fn resolve_internal_imports_full(
                 // Zig semantics: `@import("foo.zig")` (no leading dot, ends in .zig)
                 // resolves relative to the importing file's directory. Same for
                 // sibling-of-sibling forms like `@import("util/helper.zig")`.
-                // We only try this for `.zig`-suffixed imports — bare names without
+                // We only try this for `.zig`-suffixed imports, bare names without
                 // an extension would be ambiguous with module aliases.
                 if import.ends_with(".zig") && !import.starts_with('/') {
                     let from_dir: String = Path::new(&file.path)
@@ -1846,7 +1846,7 @@ pub fn resolve_internal_imports_full(
     }
 }
 
-/// Expanded path alias from tsconfig.json — maps an import prefix to a list of
+/// Expanded path alias from tsconfig.json: maps an import prefix to a list of
 /// file-system prefixes to try, in order.
 #[derive(Debug, Clone)]
 pub struct TsConfigAliases {
@@ -1886,7 +1886,7 @@ impl TsConfigAliases {
         let mut rules = Vec::new();
 
         for (path, content) in tsconfigs {
-            // tsconfigs sometimes contain // comments and trailing commas — strip the obvious ones
+            // tsconfigs sometimes contain // comments and trailing commas, strip the obvious ones
             let cleaned = strip_jsonc(content);
             let json: serde_json::Value = match serde_json::from_str(&cleaned) {
                 Ok(v) => v,
@@ -2191,7 +2191,7 @@ fn normalize_path(path: PathBuf) -> String {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// ZigDeps — parses build.zig.zon dependency declarations to resolve `@import("name")`
+// ZigDeps: parses build.zig.zon dependency declarations to resolve `@import("name")`
 // calls. Without this, Zig non-relative imports degrade to bare-basename guessing.
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -2304,7 +2304,7 @@ impl ZigDeps {
             None => (import, None),
         };
 
-        // 1. In-tree build.zig module aliases — `b.addModule("name", .{...})`.
+        // 1. In-tree build.zig module aliases: `b.addModule("name", .{...})`.
         //    A bare `@import("errors")` resolves to a single file, not a directory.
         //    Only consult this for bare-name imports (no sub-path). Anchor-matching:
         //    pick the longest anchor that's a prefix of the importer's path.
@@ -2390,7 +2390,7 @@ impl ZigDeps {
 /// is a string literal (the module name); the second is an
 /// `anonymous_struct_initializer` containing `.root_source_file = b.path("...")`.
 ///
-/// We do not require the LHS receiver to be literally `b` — Zig conventions
+/// We do not require the LHS receiver to be literally `b`, Zig conventions
 /// vary (`b`, `step`, `dep.builder`, etc.) and the discriminator is the
 /// method name plus the (string, struct) argument shape.
 fn extract_build_zig_modules(
@@ -2474,7 +2474,7 @@ fn parse_add_module_call(node: &Node, src: &str) -> Option<(String, String)> {
         if assignment_lhs_field_name(&field, src) != Some("root_source_file") {
             continue;
         }
-        // RHS is `b.path("...")` — find the first string literal anywhere underneath.
+        // RHS is `b.path("...")`: find the first string literal anywhere underneath.
         if let Some(path) = first_string_literal_in_subtree(&field, src) {
             return Some((name, path));
         }
@@ -2482,7 +2482,7 @@ fn parse_add_module_call(node: &Node, src: &str) -> Option<(String, String)> {
     None
 }
 
-/// Return the trailing identifier of a field_expression `<expr>.<name>` — i.e. the
+/// Return the trailing identifier of a field_expression `<expr>.<name>`; i.e. the
 /// method/field name itself. Walks the rightmost identifier child.
 fn field_expression_tail<'a>(node: &Node<'a>, src: &'a str) -> Option<&'a str> {
     let mut last_ident: Option<&str> = None;
@@ -2674,7 +2674,7 @@ fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Call-graph extraction helpers (free functions — used by `extract_calls`)
+// Call-graph extraction helpers (free functions: used by `extract_calls`)
 //
 // `walk_calls_generic` is a parameterised tree walker. It pushes each
 // function/method declaration onto a stack so call sites know the caller,
@@ -2713,7 +2713,7 @@ fn walk_calls_at(
     }
     let kind = node.kind();
 
-    // Entering a function / method body — switch the caller name for descendants.
+    // Entering a function / method body, switch the caller name for descendants.
     if function_decl_kinds.contains(&kind) {
         let new_caller = func_name_fn(node, content).unwrap_or_default();
         let mut cursor = node.walk();
@@ -2733,7 +2733,7 @@ fn walk_calls_at(
         return;
     }
 
-    // Call site — record (caller, callee, line). Self-calls are still recorded;
+    // Call site: record (caller, callee, line). Self-calls are still recorded;
     // network pass will dedupe edges.
     if call_kinds.contains(&kind) {
         if let Some(callee) = callee_fn(node, content) {

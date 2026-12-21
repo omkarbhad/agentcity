@@ -485,7 +485,7 @@ export function DiffViewer({ source, fileName }: { source: string; fileName: str
                     <div className="overflow-x-auto scroll-thin">
                       {file.isBinary ? (
                         <div className="px-4 py-3 text-[12.5px] text-text-tertiary">
-                          Binary file changed — diff preview unavailable.
+                          Binary file changed: diff preview unavailable.
                         </div>
                       ) : file.hunks.length === 0 ? (
                         <div className="px-4 py-3 text-[12.5px] text-text-tertiary">

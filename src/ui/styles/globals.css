@@ -7,7 +7,7 @@
 @source "../";
 
 /* ============================================================
-   Agentcity Design System — Desktop shell
+   Agentcity Design System: Desktop shell
    ============================================================
    Sculpted desktop workspace: a deep window frame, the page as
    a rounded card on #121212, 1px hairlines, no card shadows,
@@ -26,11 +26,11 @@
   --font-mono-stack: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* ── Backgrounds (BoardUI dark neutral ramp) ───────────── */
-  --bg:           #171717;   /* neutral-900 — main canvas & floating cards */
+  --bg:           #171717;   /* neutral-900, main canvas & floating cards */
   --bg-raised:    #2e2e2e;   /* hover and active fills */
-  --bg-card:      #262626;   /* neutral-800 — raised surfaces, inputs */
-  --bg-deep:      #121212;   /* neutral-925 — window chrome, sidebar frame */
-  --bg-on:        #262626;   /* neutral-800 — selected segment/tab */
+  --bg-card:      #262626;   /* neutral-800, raised surfaces, inputs */
+  --bg-deep:      #121212;   /* neutral-925, window chrome, sidebar frame */
+  --bg-on:        #262626;   /* neutral-800, selected segment/tab */
 
   /* ── Borders (BoardUI dark separator & button borders) ─── */
   --border-pixel:        #323236;   /* visible hairline on #171717 and #262626 */
@@ -38,11 +38,11 @@
   --border-strong:       #0a0a0a;   /* neutral-950 */
 
   /* ── Text ramp (BoardUI dark neutral text) ─────────────── */
-  --cream:        #fafafa;   /* neutral-50  — text-primary */
+  --cream:        #fafafa;   /* neutral-50 , text-primary */
   --cream-dark:   #a3a3a3;   /* neutral-400 */
   --warm:         #e5e5e5;   /* neutral-200 */
-  --muted:        #a3a3a8;   /* neutral-400 — text-secondary (WCAG AA on dark) */
-  --dim:          #94949e;   /* neutral-400-muted — text-tertiary (WCAG AA on dark) */
+  --muted:        #a3a3a8;   /* neutral-400, text-secondary (WCAG AA on dark) */
+  --dim:          #94949e;   /* neutral-400-muted, text-tertiary (WCAG AA on dark) */
   --very-dim:     #404040;   /* neutral-700 */
 
   --fg-1: var(--cream);
@@ -52,7 +52,7 @@
   --fg-5: var(--dim);
   --fg-6: var(--very-dim);
 
-  /* ── Brand / accent — Agentcity crimson red ─────────────── */
+  /* ── Brand / accent: Agentcity crimson red ─────────────── */
   --lime:         #ef4444;   /* red-500 */
   --lime-dark:    #dc2626;   /* red-600 */
   --lime-shadow:  #7f1d1d;   /* red-900 */
@@ -109,7 +109,7 @@
 }
 
 /* ============================================================
-   Tailwind v4 @theme — pixel tokens bridged onto semantic names
+   Tailwind v4 @theme: pixel tokens bridged onto semantic names
    so existing bg-background / text-foreground / etc. recolor
    automatically across the 77+ components in src/.
    ============================================================ */
@@ -161,7 +161,7 @@
   --color-success: #22c55e;
   --color-success-foreground: #052e16;
 
-  /* ── District palette (3D city) — kept vibrant for clarity ── */
+  /* ── District palette (3D city): kept vibrant for clarity ── */
   --district-cyan: #00e5ff;
   --district-green: #00e676;
   --district-blue: #448aff;
@@ -287,7 +287,7 @@
 }
 
 /* ── Scrollbar styling (minimal overlay-like hairlines, transparent track) ──
-   Note: Do NOT set `scrollbar-width` / `scrollbar-color` globally — on macOS
+   Note: Do NOT set `scrollbar-width` / `scrollbar-color` globally, on macOS
    WKWebView/Safari 18+, setting the standard properties disables all
    `::-webkit-scrollbar` rules and falls back to the thick native scrollbar. */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
@@ -331,7 +331,7 @@
 .pixel-shadow-accent,
 .pixel-shadow-lime  { box-shadow: var(--shadow-accent); border-radius: var(--r); }
 
-/* Press behavior — sink a pixel on click */
+/* Press behavior: sink a pixel on click */
 .btn-press {
   transition: transform 100ms ease, box-shadow 100ms ease, background-color 120ms, border-color 120ms;
 }
@@ -354,7 +354,7 @@
 }
 
 /* ============================================================
-   Sidebar — pixel theme bridge
+   Sidebar: pixel theme bridge
    ============================================================ */
 :root {
   --sidebar: #121212;
@@ -393,7 +393,7 @@
 }
 
 /* ============================================================
-   Syntax colours (editor) — dark defaults
+   Syntax colours (editor): dark defaults
    ============================================================ */
 :root {
   --syn-keyword:  #c4a1ff;
@@ -407,21 +407,21 @@
 }
 
 /* ============================================================
-   Light mode — BoardUI exact light palette
+   Light mode: BoardUI exact light palette
    (set by ThemeApplier as <html data-theme="light">)
    ============================================================ */
 :root[data-theme="light"] {
-  --bg:           #ffffff;   /* BoardUI background-full — main canvas & floating cards */
-  --bg-raised:    #ebebeb;   /* BoardUI neutral-200 — hover & active fills */
-  --bg-card:      #f7f7f7;   /* BoardUI neutral-100 — subtle cards, inputs, pills */
-  --bg-deep:      #f7f7f7;   /* BoardUI neutral-100 — window frame & sidebar */
+  --bg:           #ffffff;   /* BoardUI background-full, main canvas & floating cards */
+  --bg-raised:    #ebebeb;   /* BoardUI neutral-200, hover & active fills */
+  --bg-card:      #f7f7f7;   /* BoardUI neutral-100, subtle cards, inputs, pills */
+  --bg-deep:      #f7f7f7;   /* BoardUI neutral-100, window frame & sidebar */
   --bg-on:        #ffffff;   /* BoardUI segmented-control-selected-background */
 
   --border-pixel: #e2e2e6;   /* visible hairline on #ffffff */
-  --border-light: #d4d4d4;   /* BoardUI neutral-300 — hover border */
+  --border-light: #d4d4d4;   /* BoardUI neutral-300, hover border */
   --border-strong:#d4d4d8;
 
-  --cream:        #0d0d0f;   /* near-black — optical comfort, avoids harsh #000 halation */
+  --cream:        #0d0d0f;   /* near-black, optical comfort, avoids harsh #000 halation */
   --cream-dark:   #525252;   /* BoardUI neutral-600 */
   --warm:         #262626;   /* BoardUI neutral-800 */
   --muted:        #5c5c66;   /* text-secondary (WCAG AA on #fff and #f7f7f7) */
@@ -726,7 +726,7 @@
   max-width: 88% !important;
 }
 
-/* Composer: BoardUI input — 1px border, 12px radius, no heavy shadow. */
+/* Composer: BoardUI input, 1px border, 12px radius, no heavy shadow. */
 .cc-openui-shell .openui-agent-thread-composer__input-wrapper,
 .cc-openui-shell .openui-agent-desktop-welcome-composer {
   background: var(--bg) !important;

@@ -17,7 +17,7 @@ describe("lighthouse beam geometry", () => {
   })
 
   it("pins the old inverted rotation as the failing case", () => {
-    // [Math.PI / 2, 0, 0] — the pre-fix sign — points the apex out to sea.
+    // [Math.PI / 2, 0, 0], the pre-fix sign, points the apex out to sea.
     const { apexZ, baseZ } = beamEndpointsZ([Math.PI / 2, 0, 0])
     expect(apexZ).toBeGreaterThan(baseZ)
     expect(Math.abs(apexZ - 2 * LIGHTHOUSE_BEAM_OFFSET_Z)).toBeLessThan(0.5)

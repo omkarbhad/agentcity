@@ -1,9 +1,9 @@
-//! Corpus discovery rules — which directories to skip, which files to include.
+//! Corpus discovery rules: which directories to skip, which files to include.
 //!
 //! Pure data + predicates. No I/O. Lives in `codecity-core` so every consumer
 //! (desktop pipeline, CLI, future MCP server) walks the corpus the same way.
 //! Previously these rules were inlined in the desktop pipeline and the CLI
-//! had its own ad-hoc fork — drift between the two caused the CLI to ingest
+//! had its own ad-hoc fork: drift between the two caused the CLI to ingest
 //! files the desktop app skipped.
 
 use std::path::Path;
@@ -47,7 +47,7 @@ pub const SKIP_FILES: &[&str] = &[
 ];
 
 /// File extensions (without the leading dot, lowercase) recognised by the
-/// analyzer. Adding a language here is necessary but not sufficient — the
+/// analyzer. Adding a language here is necessary but not sufficient; the
 /// parser must also have a matching `FileType` arm.
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "es", "es6", "vue", "svelte", "astro",
@@ -76,7 +76,7 @@ pub const SUPPORTED_EXTENSIONS: &[&str] = &[
 ];
 
 /// Extension-less file names that should be analyzed (Dockerfile, Makefile,
-/// package.json, etc.). Case-sensitive — entries match the filename verbatim.
+/// package.json, etc.). Case-sensitive: entries match the filename verbatim.
 pub const SUPPORTED_FILENAMES: &[&str] = &[
     ".babelrc",
     ".browserslistrc",
@@ -217,7 +217,7 @@ pub fn is_supported_extension(ext: &str) -> bool {
 }
 
 /// True if `file_name` is a recognised extension-less file (Dockerfile,
-/// package.json, …). Case-sensitive — `Dockerfile` matches but `dockerfile`
+/// package.json, …). Case-sensitive: `Dockerfile` matches but `dockerfile`
 /// does not.
 pub fn is_supported_filename(file_name: &str) -> bool {
     SUPPORTED_FILENAMES.contains(&file_name)
@@ -244,7 +244,7 @@ pub fn is_supported_path(path: &Path) -> bool {
 //
 // Every consumer (CLI, MCP `--repo` mode, desktop pipeline) needs the same
 // answer to "which files are part of this codebase?". They used to walk
-// independently and drift — the CLI was missing entries the desktop had,
+// independently and drift: the CLI was missing entries the desktop had,
 // `graphify-out/cache/*.json` showed up because nobody respected the
 // project's own `.gitignore`. One shared walker means one source of truth.
 //
@@ -260,13 +260,13 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct WalkOptions {
     /// Honor the repo's `.gitignore` (and `.git/info/exclude`, parent
-    /// gitignores, the global `core.excludesFile`). Default true — users
+    /// gitignores, the global `core.excludesFile`). Default true: users
     /// almost always mean "what would `git status` see?". Pass false via
     /// the CLI/MCP `--no-gitskip` flag when you genuinely want to analyze
     /// generated/vendored code.
     pub respect_gitignore: bool,
-    /// When true (default), files matching `should_skip_file` semantics
-    /// — lockfiles, source maps, minified bundles, *.generated.* — are
+    /// When true (default), files matching `should_skip_file` semantics,
+    /// lockfiles, source maps, minified bundles, *.generated.*, are
     /// dropped. The CLI's old hand-rolled walker didn't do this; the
     /// desktop pipeline did. Now everyone does.
     pub apply_skip_files: bool,
@@ -306,13 +306,13 @@ pub struct WalkedFile {
 /// shared discovery rules and (by default) the repo's `.gitignore`.
 ///
 /// Returns a deterministic order (lexicographic by `rel_path`) so
-/// snapshots and analyses are reproducible across runs — Codex flagged
+/// snapshots and analyses are reproducible across runs, Codex flagged
 /// non-deterministic community counts that traced back to filesystem
 /// iteration order; sorting here removes one source of variance.
 pub fn walk_corpus(root: &Path, opts: WalkOptions) -> Vec<WalkedFile> {
     let mut out = Vec::new();
     // Compile user-supplied excludes once. A bad pattern is dropped from the
-    // set with a `log::warn!` rather than aborting the walk — the user
+    // set with a `log::warn!` rather than aborting the walk; the user
     // probably meant it but a typo shouldn't kill the whole analysis.
     let exclude_set: Option<globset::GlobSet> = if opts.exclude_globs.is_empty() {
         None
@@ -338,7 +338,7 @@ pub fn walk_corpus(root: &Path, opts: WalkOptions) -> Vec<WalkedFile> {
         .git_exclude(opts.respect_gitignore)
         // `hidden(true)` (default) skips dotfiles. Our hardcoded SKIP_DIRS
         // already covers `.git`, `.next`, etc., so we only need this when
-        // gitignore is off — it preserves the CLI's prior dotfile-skip
+        // gitignore is off: it preserves the CLI's prior dotfile-skip
         // semantics. Turn it off when respecting gitignore so the user can
         // *explicitly* whitelist a `.config` directory if they want.
         .hidden(!opts.respect_gitignore)
@@ -395,7 +395,7 @@ pub fn walk_corpus(root: &Path, opts: WalkOptions) -> Vec<WalkedFile> {
         });
     }
 
-    // Deterministic order — see doc comment above.
+    // Deterministic order: see doc comment above.
     out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     out
 }

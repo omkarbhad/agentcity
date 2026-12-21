@@ -85,7 +85,7 @@ export function CodeEditorView({
           <span className="tabular-nums">
             Lightweight mode · {Math.round(perfMode.byteLength / 1024)} KB
             {perfMode.reason === "long-line"
-              ? " (long line detected — wrap & syntax paused for speed)"
+              ? " (long line detected: wrap & syntax paused for speed)"
               : " (wrap & syntax paused for speed)"}
           </span>
         </div>

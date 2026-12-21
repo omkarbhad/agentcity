@@ -84,7 +84,7 @@ pub struct FileData {
     #[serde(default = "default_community")]
     pub community: i32,
     /// Pre-computed Network-mode position (FCoSE in Rust). None when the file
-    /// has no edges in the network — frontend hides those nodes anyway.
+    /// has no edges in the network, frontend hides those nodes anyway.
     /// Stored as Option to keep serde JSON-clean (NaN isn't valid JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_x: Option<f32>,
@@ -181,7 +181,7 @@ pub enum NetworkNodeKind {
 }
 
 /// A node in the dependency network. Files plus their members (functions,
-/// classes, types) — graphify-style semantic graph where shared symbols
+/// classes, types): graphify-style semantic graph where shared symbols
 /// reveal structural cohesion that file-only graphs miss.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,7 +235,7 @@ pub struct NetworkAnalysis {
     pub edges: Vec<NetworkEdge>,
     /// File-pair edges aggregated from `edges` (every symbol-level call
     /// between two files counted once, contains edges excluded). Cheap to
-    /// render — typically 100-3000 entries even on large repos — so the
+    /// render, typically 100-3000 entries even on large repos, so the
     /// frontend network view can use these directly without re-aggregating.
     /// Empty on pre-schema snapshots.
     #[serde(default)]

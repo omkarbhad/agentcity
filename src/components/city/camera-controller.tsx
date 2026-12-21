@@ -126,7 +126,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   /** World units per 60 Hz frame at ground level; scaled by elapsed time so every display pans at the same speed. */
   const PAN_SPEED = 0.8
 
-  // PERF: Reusable vectors for per-frame panning — avoids heap allocation every frame
+  // PERF: Reusable vectors for per-frame panning, avoids heap allocation every frame
   const _forward = useRef(new THREE.Vector3())
   const _right = useRef(new THREE.Vector3())
   const _move = useRef(new THREE.Vector3())
@@ -201,7 +201,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     invalidate()
   }, [selectedFile, snapshot.files, camera, getControlsTarget, invalidate])
 
-  // Stable references — read from refs inside listeners to avoid churn
+  // Stable references: read from refs inside listeners to avoid churn
   const cameraRef = useRef(camera)
   cameraRef.current = camera
   const getControlsTargetRef = useRef(getControlsTarget)
@@ -211,7 +211,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   const invalidateRef = useRef(invalidate)
   invalidateRef.current = invalidate
 
-  // "R" key resets camera, WASD/arrows for panning — registered once
+  // "R" key resets camera, WASD/arrows for panning, registered once
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       // Typing in a search field, code editor, or navigating the file tree must not steer the camera
@@ -262,7 +262,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       window.removeEventListener("keyup", handleKeyUp)
       window.removeEventListener("blur", releaseAll)
     }
-  }, []) // Empty deps — listeners registered once, read from refs
+  }, []) // Empty deps: listeners registered once, read from refs
 
   // Per-frame: fly animation + WASD panning
   useFrame((_, delta) => {
@@ -288,7 +288,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       invalidate()
     }
 
-    // WASD / Arrow key panning — uses reusable vectors to avoid allocation
+    // WASD / Arrow key panning: uses reusable vectors to avoid allocation
     if (keysPressed.current.size > 0 && !fly.active) {
       const target = getControlsTarget()
       const forward = _forward.current

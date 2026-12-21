@@ -1461,7 +1461,7 @@ export function AssistantPanel({
   return (
     <ThemeProvider mode={resolvedTheme} lightTheme={codecityLight} darkTheme={codecityDark}>
       <div className="cc-agent-panel relative flex h-full min-h-0 flex-col bg-(--bg) text-text-primary">
-        {/* Clean unified 40px header — transparent Cody mascot on left, quiet actions on right */}
+        {/* Clean unified 40px header: transparent Cody mascot on left, quiet actions on right */}
         <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
           <div className="flex min-w-0 items-center gap-2">
             <AssistantMascot className="size-5 shrink-0" />

@@ -1216,7 +1216,7 @@ function CustomAgentDialog({
                             {ev.toolName}
                           </span>
                           <span className="min-w-0 flex-1 truncate font-mono text-text-primary">
-                            {ev.filePath ?? ev.summary ?? "—"}
+                            {ev.filePath ?? ev.summary ?? "-"}
                           </span>
                         </div>
                       ))}
@@ -1476,7 +1476,7 @@ function AgentsSettings() {
         </p>
       )}
 
-      {/* Section 1 — Detected on this PC */}
+      {/* Section 1: Detected on this PC */}
       <section>
         <div className="mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1625,7 +1625,7 @@ function AgentsSettings() {
         </div>
       </section>
 
-      {/* Section 2 — Custom Agents ("+ Add Agent") */}
+      {/* Section 2: Custom Agents ("+ Add Agent") */}
       <section>
         <div className="mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1738,7 +1738,7 @@ function AgentsSettings() {
         )}
       </section>
 
-      {/* Section 3 — Local Ingest & Hooks */}
+      {/* Section 3: Local Ingest & Hooks */}
       <section className="space-y-2.5">
         <SectionHeader
           title="Local Ingest & Hooks"
@@ -1750,7 +1750,7 @@ function AgentsSettings() {
           description={
             ingestStatus?.running
               ? `Listening strictly on 127.0.0.1:${port} (Bearer token required)`
-              : "Disabled — turn on to accept live hook events and OTLP spans locally"
+              : "Disabled: turn on to accept live hook events and OTLP spans locally"
           }
           isSelected={Boolean(ingestStatus?.enabled)}
           isDisabled={!desktop || updatingIngest}
@@ -2067,7 +2067,7 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
             <section>
               <SectionHeader
                 title="City terrain"
-                description="Choose how the 3D city sits in the world — infinite ground or an island."
+                description="Choose how the 3D city sits in the world, infinite ground or an island."
               />
               <div role="radiogroup" aria-label="City terrain" className="grid grid-cols-2 gap-1.5">
                 {TERRAIN_STYLES.map((t) => {

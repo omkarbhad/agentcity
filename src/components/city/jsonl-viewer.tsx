@@ -121,7 +121,7 @@ function summarizeValue(val: unknown): string {
 }
 
 function formatCell(val: unknown): string {
-  if (val === undefined) return "—"
+  if (val === undefined) return "-"
   if (val === null) return "null"
   if (typeof val === "string") return val.length > 64 ? `${val.slice(0, 63)}…` : val
   if (typeof val === "number" || typeof val === "boolean") return String(val)
@@ -297,7 +297,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
           <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
         </BuiButton>
         <span className="min-w-[40px] text-center text-[11px] tabular-nums text-(--cream-dark)">
-          {activePos >= 0 ? `#${activeRecord!.index + 1}` : "—"}
+          {activePos >= 0 ? `#${activeRecord!.index + 1}` : "-"}
         </span>
         <BuiButton
           type="button"
@@ -418,7 +418,7 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
                               rec.error ? "text-(--sev-med)" : obj ? cellColorClass(obj[col]) : "text-text-tertiary"
                             )}
                           >
-                            {rec.error ? "Invalid JSON" : obj ? formatCell(obj[col]) : "—"}
+                            {rec.error ? "Invalid JSON" : obj ? formatCell(obj[col]) : "-"}
                           </td>
                         ))
                       ) : (

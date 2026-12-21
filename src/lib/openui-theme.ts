@@ -6,7 +6,7 @@ const FONT_MONO =
   'var(--font-mono, "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace)'
 
 /**
- * Agentcity OpenUI themes — synced strictly with BoardUI dark & light tokens
+ * Agentcity OpenUI themes: synced strictly with BoardUI dark & light tokens
  * (neutral elevations, crisp 1px borders, neutral primary ink, blue-500 accent).
  */
 export const codecityDark = createTheme({

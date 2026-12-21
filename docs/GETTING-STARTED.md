@@ -19,14 +19,14 @@ Install Rust via [rustup](https://rustup.rs/) if you don't have it. Install pnpm
 
 Tauri ships native bundles, so the system dependencies differ per OS. Full reference: <https://v2.tauri.app/start/prerequisites/>
 
-- **macOS** — Xcode Command Line Tools: `xcode-select --install`.
-- **Linux** — WebKitGTK, GTK, libsoup, and build essentials. On Debian/Ubuntu:
+- **macOS**: Xcode Command Line Tools: `xcode-select --install`.
+- **Linux**: WebKitGTK, GTK, libsoup, and build essentials. On Debian/Ubuntu:
   ```bash
   sudo apt update
   sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
     libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
   ```
-- **Windows** — Microsoft C++ Build Tools (MSVC) and the WebView2 runtime (preinstalled on Windows 11).
+- **Windows**: Microsoft C++ Build Tools (MSVC) and the WebView2 runtime (preinstalled on Windows 11).
 
 ## Installation
 
@@ -42,7 +42,7 @@ pnpm install
 
 No environment variables are required for local development; Agentcity stores everything in local SQLite. `.env.example` lists optional developer switches (`CODECITY_TIMING`, `CODECITY_MCP_NO_CACHE`). Full reference: [docs/CONFIGURATION.md](CONFIGURATION.md).
 
-## First run — desktop app
+## First run: desktop app
 
 The primary entry point:
 
@@ -59,12 +59,12 @@ This runs `tauri dev`, which:
 First-run flow inside the app:
 
 1. **Pick a repo.** On the dashboard, choose a local directory (file picker) or paste a Git URL.
-2. **Watch analysis.** The Rust pipeline walks the corpus, parses every supported file with tree-sitter, resolves imports, runs Louvain community detection, identifies hubs and entry points, then computes the city layout. Progress streams back over the Tauri RPC bridge. Larger repos take longer — analysis is parallelized via `rayon` but bounded by file count and parse cost.
+2. **Watch analysis.** The Rust pipeline walks the corpus, parses every supported file with tree-sitter, resolves imports, runs Louvain community detection, identifies hubs and entry points, then computes the city layout. Progress streams back over the Tauri RPC bridge. Larger repos take longer: analysis is parallelized via `rayon` but bounded by file count and parse cost.
 3. **Navigate the 3D city.** When the snapshot is ready, the Next.js frontend hands it to `@react-three/fiber`. Drag to orbit, scroll to zoom, click a building to inspect the file behind it. Districts are folders by default. Height is the number of lines, and the footprint grows with the number of functions.
 
 Subsequent runs reuse the cached snapshot from SQLite, so re-opening a project is near-instant.
 
-## First run — web-only dev server
+## First run: web-only dev server
 
 If you only want to iterate on the frontend (no native shell, no Rust rebuilds), skip Tauri:
 
@@ -72,7 +72,7 @@ If you only want to iterate on the frontend (no native shell, no Rust rebuilds),
 pnpm dev
 ```
 
-Then open <http://localhost:3000>. Tauri-only features (file picker, native dialog, RPC to the Rust backend) won't work — the dashboard's Tauri client (`src/lib/tauri.ts`) will fail to invoke commands. Use this mode for UI work that doesn't touch the backend.
+Then open <http://localhost:3000>. Tauri-only features (file picker, native dialog, RPC to the Rust backend) won't work; the dashboard's Tauri client (`src/lib/tauri.ts`) will fail to invoke commands. Use this mode for UI work that doesn't touch the backend.
 
 The companion marketing site lives at `homepage/`:
 
@@ -80,7 +80,7 @@ The companion marketing site lives at `homepage/`:
 pnpm dev:homepage  # http://localhost:3001
 ```
 
-## First run — CLI (`codecity-cli`)
+## First run: CLI (`codecity-cli`)
 
 The CLI is a thin wrapper over `codecity-core` and produces the same `CitySnapshot` the desktop app does.
 
@@ -99,10 +99,10 @@ Why `-p codecity-cli`: the desktop app's binary is also named `codecity`, so a b
 
 Common flags:
 
-- `--json -o snapshot.json` — emit the full snapshot as JSON for the MCP server or `inspect`.
-- `--timeout <secs>` — abort if analysis runs longer (default `60`, `0` disables).
-- `--no-gitskip` — analyze files normally excluded by `.gitignore`.
-- `--exclude '<glob>'` — drop extra paths (repeatable, gitignore-style).
+- `--json -o snapshot.json`: emit the full snapshot as JSON for the MCP server or `inspect`.
+- `--timeout <secs>`: abort if analysis runs longer (default `60`, `0` disables).
+- `--no-gitskip`: analyze files normally excluded by `.gitignore`.
+- `--exclude '<glob>'`: drop extra paths (repeatable, gitignore-style).
 
 Other subcommands:
 
@@ -116,15 +116,15 @@ codecity-cli network /path/to/repo --hubs
 codecity-cli inspect snapshot.json --node src/lib/foo.ts
 ```
 
-## First run — MCP server (`codecity-mcp`)
+## First run: MCP server (`codecity-mcp`)
 
 `codecity-mcp` exposes the same snapshot to LLM agents over MCP (JSON-RPC over stdio). Stdout is reserved for the protocol; logs go to stderr.
 
 ```bash
-# Option A — analyze a repo on startup
+# Option A: analyze a repo on startup
 cargo run -p codecity-mcp -- --repo /path/to/your/repo
 
-# Option B — load a pre-baked snapshot generated by codecity-cli
+# Option B: load a pre-baked snapshot generated by codecity-cli
 cargo run -p codecity-mcp -- --snapshot snapshot.json --source-root /path/to/repo
 ```
 
@@ -135,10 +135,10 @@ To wire it into an MCP-aware client (Claude Desktop, etc.), configure the client
 ## Common setup issues
 
 - **`pnpm install` fails with `Unsupported engine`.** Your global pnpm version doesn't match `packageManager` (`pnpm@9.15.0`). Use corepack: `corepack enable && corepack prepare pnpm@9.15.0 --activate`.
-- **`pnpm desktop` errors before opening the window.** First build of the Rust workspace can take several minutes (tree-sitter grammars + Tauri). Wait it out; subsequent runs are incremental. If it errors immediately, you're missing Tauri system deps — re-read the platform requirements above.
+- **`pnpm desktop` errors before opening the window.** First build of the Rust workspace can take several minutes (tree-sitter grammars + Tauri). Wait it out; subsequent runs are incremental. If it errors immediately, you're missing Tauri system deps, re-read the platform requirements above.
 - **`pnpm desktop` shows a blank window.** The Next.js dev server didn't come up in time. Run `pnpm dev` in a separate terminal first to confirm port 3000 is free, then retry `pnpm desktop`.
 - **`cargo run` opens the Tauri app instead of the CLI.** The desktop binary is also called `codecity` and is the workspace's `default-members`. Always pass `-p codecity-cli` or `-p codecity-mcp` to target a specific crate.
-- **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged — check the Tauri prerequisites page linked above.
+- **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged, check the Tauri prerequisites page linked above.
 - **MCP server output is garbled on the wire.** Something is writing to stdout. The `codecity-mcp` binary explicitly routes `env_logger` to stderr; if you're embedding `codecity-core` directly, make sure your logger is configured the same way.
 
 ## Verify a release download
@@ -153,8 +153,8 @@ Replace `<file-you-downloaded>` with the installer or archive name.
 
 ## Next steps
 
-- [README.md](../README.md) — what Agentcity is and how to download it.
-- [docs/FEATURES.md](FEATURES.md) — every feature, and the full list of supported languages.
-- [docs/ARCHITECTURE.md](ARCHITECTURE.md) — how `codecity-core`, the Tauri shell, the frontend, the CLI, and the MCP server fit together.
-- [docs/CONFIGURATION.md](CONFIGURATION.md) — environment variables, CLI flags, MCP arguments.
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — checks to run before opening a PR.
+- [README.md](../README.md): what Agentcity is and how to download it.
+- [docs/FEATURES.md](FEATURES.md): every feature, and the full list of supported languages.
+- [docs/ARCHITECTURE.md](ARCHITECTURE.md): how `codecity-core`, the Tauri shell, the frontend, the CLI, and the MCP server fit together.
+- [docs/CONFIGURATION.md](CONFIGURATION.md): environment variables, CLI flags, MCP arguments.
+- [CONTRIBUTING.md](../CONTRIBUTING.md): checks to run before opening a PR.

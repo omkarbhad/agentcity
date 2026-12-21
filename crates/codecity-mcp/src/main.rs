@@ -1,6 +1,6 @@
 //! codecity-mcp binary. Speaks MCP over stdio.
 //!
-//! Logging goes to stderr — stdout is reserved for the JSON-RPC protocol
+//! Logging goes to stderr: stdout is reserved for the JSON-RPC protocol
 //! frames rmcp sends. Mixing log lines into stdout corrupts the wire and
 //! causes the client to drop the connection silently.
 
@@ -42,7 +42,7 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Logs to stderr only — stdout is the MCP wire.
+    // Logs to stderr only: stdout is the MCP wire.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .target(env_logger::Target::Stderr)
         .init();

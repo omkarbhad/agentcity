@@ -6,7 +6,7 @@ import * as THREE from "three"
  * Each building is one instance of a two-part box: a body and a crown. Towers
  * at least SETBACK_MIN_HEIGHT tall get a narrower crown (a setback) in the
  * vertex shader; shorter buildings keep the crown flush, so they read as a
- * plain block. The total height is never changed — height still encodes size.
+ * plain block. The total height is never changed, height still encodes size.
  *
  * The fragment shader draws an architectural facade in world units:
  * - three facade styles picked per building: glass curtain wall, ribbon

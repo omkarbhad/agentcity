@@ -342,11 +342,11 @@ export function createArchetypeGeometries(maxInstances: number | readonly number
 
 /**
  * Choose one of the 5 sculpted 3D building archetypes from the file's real code role & size:
- *   0 — Octagonal Beveled Skyscraper (tall core hubs & large backend/system files)
- *   1 — Cylindrical Glass Drum Tower (React components & prominent UI/frontend files)
- *   2 — Slanted Modern Glass Tower (tall TS/JS/Python feature modules)
- *   3 — L-Shaped Terraced Headquarters (mid-rise services, controllers, multi-function files)
- *   4 — Sculpted Modern Pavilion (small files, configs, docs, tests, helpers)
+ *   0: Octagonal Beveled Skyscraper (tall core hubs & large backend/system files)
+ *   1: Cylindrical Glass Drum Tower (React components & prominent UI/frontend files)
+ *   2: Slanted Modern Glass Tower (tall TS/JS/Python feature modules)
+ *   3: L-Shaped Terraced Headquarters (mid-rise services, controllers, multi-function files)
+ *   4: Sculpted Modern Pavilion (small files, configs, docs, tests, helpers)
  */
 export function pickBuildingArchetype(
   file: { path: string; isReactComponent?: boolean; inDegree?: number; functions?: { name: string }[] },

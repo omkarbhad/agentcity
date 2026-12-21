@@ -459,7 +459,7 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                             ) : val ? (
                               val
                             ) : (
-                              <span className="text-text-tertiary">—</span>
+                              <span className="text-text-tertiary">-</span>
                             )}
                           </td>
                         )

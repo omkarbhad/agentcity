@@ -94,7 +94,7 @@ function parseUrlParts(url: string): { host: string; path: string } {
 
 function shortTypeLabel(mimeType: string): string {
   const clean = mimeType.split(";")[0].trim().toLowerCase()
-  if (!clean) return "—"
+  if (!clean) return "-"
   if (clean.includes("json")) return "json"
   if (clean.includes("javascript") || clean.includes("ecmascript")) return "js"
   if (clean.includes("css")) return "css"
@@ -110,7 +110,7 @@ function shortTypeLabel(mimeType: string): string {
 }
 
 function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "—"
+  if (!Number.isFinite(bytes) || bytes < 0) return "-"
   if (bytes === 0) return "0 B"
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -118,7 +118,7 @@ function formatBytes(bytes: number): string {
 }
 
 function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "—"
+  if (!Number.isFinite(ms) || ms < 0) return "-"
   if (ms < 1) return "<1 ms"
   if (ms < 1000) return `${Math.round(ms)} ms`
   return `${(ms / 1000).toFixed(2)} s`
@@ -434,7 +434,7 @@ export function HarViewer({ source, fileName }: { source: string; fileName: stri
                               className="py-0 text-[10.5px] tabular-nums"
                               title={entry.statusText || undefined}
                             >
-                              {entry.status || "—"}
+                              {entry.status || "-"}
                             </Chip>
                           </td>
                           <td className="max-w-[340px]" title={entry.url}>
@@ -532,7 +532,7 @@ function HarDetailInspector({
             color={statusChipColor(entry.status)}
             className="py-0 text-[10.5px] tabular-nums"
           >
-            {entry.status || "—"} {entry.statusText}
+            {entry.status || "-"} {entry.statusText}
           </Chip>
           <span className="truncate text-[12px] font-medium text-text-primary" title={entry.url}>
             {entry.url}

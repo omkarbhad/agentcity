@@ -141,32 +141,32 @@ A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
 
 ## Key abstractions
 
-- `CitySnapshot` — `crates/codecity-core/src/layout/mod.rs`. The canonical data contract:
+- `CitySnapshot` - `crates/codecity-core/src/layout/mod.rs`. The canonical data contract:
   districts, sub-districts, per-file `FileData` (position, complexity, in/out degree, community,
   symbols, imports), network nodes and edges, communities, entry points, hubs, source tree, and
   stats. Serialized to JSON, persisted to SQLite, replayed to the frontend.
-- `ParsedFile` — `crates/codecity-core/src/parser.rs`. Per-file output of the tree-sitter pass:
+- `ParsedFile` - `crates/codecity-core/src/parser.rs`. Per-file output of the tree-sitter pass:
   functions, classes, types, symbols, imports, external imports, decorators, complexity, call
   sites, frontend framework markers. Pre-layout structure.
-- `AnalysisParser` — `crates/codecity-core/src/parser.rs`. Owns the tree-sitter `Parser`
+- `AnalysisParser` - `crates/codecity-core/src/parser.rs`. Owns the tree-sitter `Parser`
   instances; `parse_file` and `parse_file_batch` (rayon-parallel) are the public entry points.
-- `Database` — `src-tauri/src/analysis/db.rs`. Mutex-wrapped `rusqlite::Connection`. Owns
+- `Database` - `src-tauri/src/analysis/db.rs`. Mutex-wrapped `rusqlite::Connection`. Owns
   schema, projects, parsed files, snapshots, settings (GitHub token, ingest bearer token/config),
   and agent tables (`agent_profiles`, `agent_sessions`, `agent_events`,
   `agent_cursors`).
-- `agents` — `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
+- `agents` - `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
   profile `registry`, loopback HTTP/OTLP `ingest` server, and debounced filesystem `watcher`
   emitting `agents:event` / `agents:activity`.
-- `dispatch_rpc` — `src-tauri/src/lib.rs`. Single function that maps every JSON-RPC method
+- `dispatch_rpc` - `src-tauri/src/lib.rs`. Single function that maps every JSON-RPC method
   name (`analysis.*`, `projects.*`, `git.*`, `github.*`, `files.*`, `agents.*`) to backend
   handlers. The frontend's entire backend contract lives here.
-- `AppState` — `src-tauri/src/lib.rs`. Tauri-managed state holding the `Database`, `AppHandle`,
+- `AppState` - `src-tauri/src/lib.rs`. Tauri-managed state holding the `Database`, `AppHandle`,
   `AgentTracker`, and loopback `IngestServer` handle. Injected into RPC handlers via `tauri::State`.
-- `useCityStore` — `src/components/city/use-city-store.tsx`. Zustand store holding selection,
+- `useCityStore` - `src/components/city/use-city-store.tsx`. Zustand store holding selection,
   hover, visualization mode (`dependencies`, `complexity`, `unused`, `filesize`, `types`), view
   dimension (`2d`, `3d`, `network`), filters, agent trail/scrubber state, and panel state. Single
   source of truth for the scene.
-- `CodecityMcp` — `crates/codecity-mcp/src/server.rs`. MCP server exposing graphify-style
+- `CodecityMcp` - `crates/codecity-mcp/src/server.rs`. MCP server exposing graphify-style
   primitives (`overview`, `explain`, `find_path`, `find_callers`, `find_callees`,
   `entry_points`, `hubs`, `get_source`, `community`, `search_symbols`, `recent_changes`) plus
   `report_activity` over stdio via `rmcp`.
@@ -180,7 +180,7 @@ agentcity/
 ├── Cargo.toml              # Workspace root: pins shared deps (tree-sitter family, serde, rmcp)
 ├── package.json            # pnpm workspace root for the Next.js frontend
 ├── crates/
-│   ├── codecity-core/      # Pure analysis library — zero I/O, zero app deps.
+│   ├── codecity-core/      # Pure analysis library: zero I/O, zero app deps.
 │   │                       # Reused by src-tauri, codecity-cli, and codecity-mcp.
 │   │                       # Modules: discovery, parser, network, layout.
 │   ├── codecity-cli/       # Thin CLI wrapper: `codecity-cli analyze | network | inspect | hook`.
@@ -221,7 +221,7 @@ agentcity/
 └── docs/                   # Project documentation (this file lives here).
 ```
 
-The split is deliberate: `codecity-core` is the analysis engine — pure, deterministic, free of
+The split is deliberate: `codecity-core` is the analysis engine, pure, deterministic, free of
 HTTP/DB/Tauri. `src-tauri` adds the desktop concerns (persistence, network, IPC).
 `codecity-cli` and `codecity-mcp` reuse `codecity-core` directly without inheriting any desktop
 baggage, which is what keeps the engine shippable as a GitHub Action, a CLI, or an MCP server

@@ -1191,7 +1191,7 @@ async fn dispatch_rpc(
         }
         "projects.getSnapshot" => {
             let params: ProjectIdParams = parse_params(params)?;
-            // Don't swallow errors — schema mismatches and serde failures here
+            // Don't swallow errors: schema mismatches and serde failures here
             // surface as silent "Snapshot not found" on the frontend, which is
             // brutal to debug. Log + propagate so the failure is visible.
             let db = state.db.clone();
@@ -2039,7 +2039,7 @@ fn check_project_status_impl(
 
     let resolved_path = Some(dir.to_string_lossy().to_string());
 
-    // Tier 1 — cached verdict. Keyed by the saved fingerprint's start time; a
+    // Tier 1: cached verdict. Keyed by the saved fingerprint's start time; a
     // completed refresh changes the key, so the entry invalidates itself.
     let key = saved_fp
         .as_ref()
@@ -2739,7 +2739,7 @@ mod check_project_status_tests {
     fn check_project_status_edit_after_fingerprint_reports_files_changed() {
         // A rewrite with identical content leaves HEAD and the status digest
         // unchanged (git compares contents), but the mtime is newer than the
-        // analysis start — only tier 4's walk can see it.
+        // analysis start: only tier 4's walk can see it.
         let dir = temp_repo("files");
         let saved = git_fingerprint::capture(&dir).expect("capture");
 

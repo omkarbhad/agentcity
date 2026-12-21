@@ -58,7 +58,7 @@ interface EdgeRecord {
 
 /** Stabilization status emitted to the parent so it can render the same
  *  bottom-center progress strip the city uses. `null` means "no work in
- *  flight" — the parent should hide the strip. */
+ *  flight": the parent should hide the strip. */
 export interface NetworkStabilizationProgress {
   /** 0-100. */
   percent: number
@@ -276,7 +276,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     }
 
     // Render the symbol-rich graph that Rust ships in `network.nodes` /
-    // `network.edges` — same data shape graphify uses (files + functions +
+    // `network.edges`: same data shape graphify uses (files + functions +
     // types as nodes, calls + contains as edges). We previously rendered
     // only files with a derived edge list, which threw away the structure
     // the analyzer worked to extract.
@@ -286,7 +286,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     // Visibility: a symbol node is visible when its owning file is visible.
     const isNodeVisible = (n: { filePath: string }) => visiblePaths.has(n.filePath)
 
-    // File nodes sized larger than symbol nodes — same convention as graphify.
+    // File nodes sized larger than symbol nodes, same convention as graphify.
     // The more connected a file is, the bigger its dot, so hubs stand out at a glance.
     const sizeFor = (kind: string, degree: number): number => {
       if (kind !== "file") return Math.min(7, 3 + Math.sqrt(degree) * 0.6)
@@ -404,7 +404,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     const nodeDegree = new Map(kept.map((k) => [k.sn.id, k.total]))
 
     // Edges come straight from the symbol graph. `contains` edges are dropped
-    // visually — every file already visually owns its symbols via co-location,
+    // visually: every file already visually owns its symbols via co-location,
     // so drawing the link adds noise without information.
     const nodeColor = new Map(nodes.map((n) => [n.id, n.baseColor]))
     const rawEdges: { id: string; from: string; to: string; color: string; weight: number }[] = []
@@ -657,7 +657,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
   useEffect(() => {
     if (!containerRef.current) return
     if (dataset.nodes.length === 0) {
-      // Nothing to render — flip out of the loading spinner so the user
+      // Nothing to render: flip out of the loading spinner so the user
       // sees the empty-state instead of a permanent "Stabilizing 0%".
       setPhase("ready")
       setProgress(100)
@@ -887,7 +887,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         badgeAnchors.push({ seg, mx, my })
       }
 
-      // 2. Numbered step badges (#1, #1, #3) — newest first so recent steps win collisions
+      // 2. Numbered step badges (#1, #1, #3), newest first so recent steps win collisions
       if (badgeAnchors.length > 0) {
         const badgeFontSize = 10 * invScale
         const badgeFontKey = badgeFontSize.toFixed(2)
@@ -970,7 +970,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         return
       }
       // Symbol nodes (function/type/class) route their selection to the
-      // owning file — same UX as clicking the file dot directly.
+      // owning file: same UX as clicking the file dot directly.
       const path = dataset.nodeIdToPath.get(id) ?? id
       const idx = pathIndex.get(path)
       selectFileRef.current(path, idx ?? null)
@@ -1017,7 +1017,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
   }, [palette])
 
   // Trace set: BFS from selected entry point through the visible adjacency.
-  // Cheap (just runtime traversal — no algorithms here, no computation per render).
+  // Cheap (just runtime traversal: no algorithms here, no computation per render).
   const traceSet = useMemo(() => {
     if (!traceFrom) return null
     const adj = dataset.outAdj
@@ -1116,7 +1116,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     // A file is selected. Symbol nodes use IDs like `path::fn::name`, so
     // we resolve membership through `dataset.nodeIdToPath` rather than
     // string-matching on the node id. An edge "touches the selection"
-    // when at least one endpoint's owning file is the selected file —
+    // when at least one endpoint's owning file is the selected file,
     // that catches calls between any two symbols where one of them
     // lives in the selected file.
     const idToPath = dataset.nodeIdToPath
@@ -1143,7 +1143,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     })
 
     // Paint nodes: bright for touched, dimmed but visible for the rest
-    // (~25% alpha — high enough to keep architectural context, low enough
+    // (~25% alpha: high enough to keep architectural context, low enough
     // to make the selection's neighborhood pop).
     const nodeUpdates: Partial<NodeRecord>[] = []
     nodes.forEach((n) => {

@@ -7,7 +7,7 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-// PERF: Module-level scratch object for HSL reads — avoids allocation
+// PERF: Module-level scratch object for HSL reads, avoids allocation
 const _hsl = { h: 0, s: 0, l: 0 }
 
 /**
@@ -55,7 +55,7 @@ export function getBuildingColor(
     }
     case "unused": {
       if (file.hasUnusedExports) {
-        // Red brightness varies with how many exports — brighter = more wasted
+        // Red brightness varies with how many exports, brighter = more wasted
         const fnCount = file.functions.filter((fn) => fn.exported).length
         const intensity = clamp(fnCount / 8, 0.3, 1.0)
         c.setHSL(0.0, 0.85, 0.35 + intensity * 0.25)

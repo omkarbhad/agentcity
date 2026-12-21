@@ -1,6 +1,6 @@
 //! rmcp server. Owns the snapshot, exposes query tools plus `report_activity`.
 //!
-//! The tool surface is intentionally a set of graphify-style primitives —
+//! The tool surface is intentionally a set of graphify-style primitives,
 //! not one big "answer my question" endpoint. The agent composes them:
 //! `overview` to get oriented, `entry_points` / `hubs` to find the spine,
 //! `explain` to dig into a node, `find_callers` / `find_callees` for
@@ -31,7 +31,7 @@ pub struct CodecityMcp {
     index: Arc<NetworkIndex>,
     source_label: String,
     /// Filesystem root for `get_source` reads. `None` when launched with
-    /// `--snapshot path.json` and no `--source-root` override — the source
+    /// `--snapshot path.json` and no `--source-root` override; the source
     /// tool then returns a clear "no source root configured" error rather
     /// than silently failing or guessing a path.
     source_root: Option<PathBuf>,
@@ -46,7 +46,7 @@ pub struct CodecityMcp {
 pub struct NameArg {
     /// File path (e.g. `crates/foo/src/bar.rs`) or bare symbol name
     /// (e.g. `from_path`). For symbols, the name must be unique across
-    /// the codebase — use `find_callers` / `find_callees` on a more
+    /// the codebase: use `find_callers` / `find_callees` on a more
     /// specific name when ambiguous.
     pub name: String,
     /// Cap how many neighbors to return on each side. Defaults to 25.
@@ -61,7 +61,7 @@ pub struct PathArg {
     /// Target file path or symbol name.
     pub to: String,
     /// Follow edges in their actual direction (default true). Set false to
-    /// find any connectivity regardless of who calls whom — useful for
+    /// find any connectivity regardless of who calls whom, useful for
     /// "are these in the same neighborhood?" rather than "does X reach Z?".
     #[serde(default)]
     pub directed: Option<bool>,
@@ -152,7 +152,7 @@ impl CodecityMcp {
     }
 
     #[tool(
-        description = "High-level snapshot stats — file count, total functions/types, network size, community count, and the languages present. Always start here when reasoning about an unfamiliar codebase."
+        description = "High-level snapshot stats: file count, total functions/types, network size, community count, and the languages present. Always start here when reasoning about an unfamiliar codebase."
     )]
     async fn overview(&self) -> Result<CallToolResult, McpError> {
         let result = crate::query::overview(&self.snapshot);
@@ -160,7 +160,7 @@ impl CodecityMcp {
     }
 
     #[tool(
-        description = "Files that nothing imports — the top of the call/import tree. Useful for finding the public API surface, CLI entry points, test entry points, and any orphaned-but-shipped modules."
+        description = "Files that nothing imports; the top of the call/import tree. Useful for finding the public API surface, CLI entry points, test entry points, and any orphaned-but-shipped modules."
     )]
     async fn entry_points(
         &self,
@@ -172,7 +172,7 @@ impl CodecityMcp {
     }
 
     #[tool(
-        description = "The most-imported files — load-bearing utilities every other module pulls in. Touching a hub safely usually requires understanding all of its callers."
+        description = "The most-imported files: load-bearing utilities every other module pulls in. Touching a hub safely usually requires understanding all of its callers."
     )]
     async fn hubs(
         &self,
@@ -185,7 +185,7 @@ impl CodecityMcp {
 
     #[tool(
         description = "Describe one file or symbol and its immediate neighborhood: callers, callees, and other members of its Louvain community. \
-                       Accepts a file path or a bare symbol name. Ambiguous bare names return a candidate list — pick a more specific id and retry. \
+                       Accepts a file path or a bare symbol name. Ambiguous bare names return a candidate list, pick a more specific id and retry. \
                        Example: `explain crates/core/src/lib.rs` → {node: {...}, callers: [...], callees: [...], community_siblings: [...]}."
     )]
     async fn explain(
@@ -264,7 +264,7 @@ impl CodecityMcp {
         ) {
             Ok(result) => json_result(&result),
             Err(SourceError::NoSourceRoot) => Ok(CallToolResult::success(vec![ContentBlock::text(
-                "no source root configured — relaunch with `--repo <path>` or `--snapshot file.json --source-root <path>`",
+                "no source root configured: relaunch with `--repo <path>` or `--snapshot file.json --source-root <path>`",
             )])),
             Err(SourceError::FileMetadataMissing) => not_found(&args.name),
             Err(SourceError::Io(msg)) => Ok(CallToolResult::success(vec![ContentBlock::text(msg)])),
@@ -273,7 +273,7 @@ impl CodecityMcp {
     }
 
     #[tool(
-        description = "Members of one Louvain community plus the edges that cross its boundary. Use to reason about a subsystem as a unit — 'what does this cluster depend on / who depends on this cluster?'. \
+        description = "Members of one Louvain community plus the edges that cross its boundary. Use to reason about a subsystem as a unit, 'what does this cluster depend on / who depends on this cluster?'. \
                        The argument is either a community id (integer) or any node name; for the latter we look up the node's community. \
                        Example: `community auth.rs` → {id, size, members: [...], external_edges: [{from, to, kind, direction}, ...]}."
     )]
@@ -290,7 +290,7 @@ impl CodecityMcp {
     }
 
     #[tool(
-        description = "Find nodes whose label or file path contains a substring (case-insensitive). Use to discover names before calling other tools — 'find anything related to auth' → `search_symbols auth`. \
+        description = "Find nodes whose label or file path contains a substring (case-insensitive). Use to discover names before calling other tools, 'find anything related to auth' → `search_symbols auth`. \
                        Example: `search_symbols parse limit=8` → [{id, label, kind, file_path, in_degree, out_degree, community}, ...]."
     )]
     async fn search_symbols(
@@ -316,7 +316,7 @@ impl CodecityMcp {
         match crate::query::recent_changes(&self.snapshot, self.source_root.as_deref(), days, limit) {
             Ok(rows) => json_result(&rows),
             Err(RecentChangesError::NoSourceRoot) => Ok(CallToolResult::success(vec![ContentBlock::text(
-                "no source root configured — relaunch with `--repo <path>` or `--snapshot file.json --source-root <path>`",
+                "no source root configured: relaunch with `--repo <path>` or `--snapshot file.json --source-root <path>`",
             )])),
             Err(RecentChangesError::NotAGitRepo(p)) => Ok(CallToolResult::success(vec![ContentBlock::text(
                 format!("source root `{p}` is not a git repository"),
@@ -354,7 +354,7 @@ impl ServerHandler for CodecityMcp {
         )
         // Identify ourselves as `codecity-mcp` rather than rmcp's default
         // `from_build_env()` which reports `rmcp` (the SDK crate name).
-        // Clients route, cache, and display by serverInfo.name — they
+        // Clients route, cache, and display by serverInfo.name; they
         // need to see *our* identity, not the transport library's.
         .with_server_info(Implementation::new(
             "codecity-mcp",
@@ -362,19 +362,19 @@ impl ServerHandler for CodecityMcp {
         ))
         .with_protocol_version(ProtocolVersion::V_2024_11_05)
         .with_instructions(format!(
-            "codecity-mcp — query a code-graph snapshot of {}. \
+            "codecity-mcp: query a code-graph snapshot of {}. \
              Start with `overview` for orientation, then use `entry_points` / `hubs` to find architecturally important files. \
              For specific files or symbols, use `explain` (one-shot context), `find_callers` / `find_callees` (focused lists), or `get_source` (read the actual code). \
              Use `find_path` (directed by default; tagged with `calls` / `imports` per step) to ask connectivity questions. \
              Use `community` to see a subsystem as a unit; use `search_symbols` to discover names by substring before drilling in. \
              Use `report_activity` to append live agent trail events to Agentcity's local drop folder. \
-             Resolution accepts file paths and unique bare symbol names; ambiguous names return a candidate list — pick one and retry. \
+             Resolution accepts file paths and unique bare symbol names; ambiguous names return a candidate list, pick one and retry. \
              `get_source` requires source-root configuration{}.",
             self.source_label,
             if self.source_root.is_some() {
                 ""
             } else {
-                " (currently unavailable — relaunch with --repo or --source-root)"
+                " (currently unavailable: relaunch with --repo or --source-root)"
             }
         ))
     }
@@ -383,7 +383,7 @@ impl ServerHandler for CodecityMcp {
 /// Serialize a typed result and emit it as both structured content (for
 /// rmcp ≥ 0.4 clients that consume `structured_content` directly) and a
 /// pretty-printed text mirror (for older or text-only clients). The two
-/// always describe the same payload — `CallToolResult::structured` does
+/// always describe the same payload: `CallToolResult::structured` does
 /// the mirroring internally.
 fn json_result<T: serde::Serialize>(value: &T) -> Result<CallToolResult, McpError> {
     let json = serde_json::to_value(value)
@@ -393,7 +393,7 @@ fn json_result<T: serde::Serialize>(value: &T) -> Result<CallToolResult, McpErro
 
 /// Map any tool that returns `Result<T, Resolution>` into a single response
 /// shape. On Ambiguous, hands the agent a candidate list so it can pick a
-/// more specific id and retry — much better UX than a flat "not found."
+/// more specific id and retry: much better UX than a flat "not found."
 fn resolve_to_result<T: serde::Serialize>(
     result: Result<T, Resolution>,
     query: &str,

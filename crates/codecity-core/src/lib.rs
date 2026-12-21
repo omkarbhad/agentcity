@@ -41,7 +41,7 @@ pub mod parser;
 // Top-level re-exports cover the common intake path: parse files, resolve
 // imports, build a snapshot. Less-common types stay reachable via their
 // owning module (e.g. `codecity_core::layout::Bounds`) but are not promoted
-// to the root surface — keeping the root narrow makes the contract clearer.
+// to the root surface: keeping the root narrow makes the contract clearer.
 
 pub use layout::{create_snapshot, recompute_snapshot, CitySnapshot, LayoutMode};
 pub use parser::{

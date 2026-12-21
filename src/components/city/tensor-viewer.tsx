@@ -350,7 +350,7 @@ export function TensorViewer({
                           <dt className="truncate font-medium text-text-secondary" title={item.key}>
                             {item.key}
                           </dt>
-                          <dd className="break-all text-text-primary">{item.value || "—"}</dd>
+                          <dd className="break-all text-text-primary">{item.value || "-"}</dd>
                         </div>
                       ))}
                     </dl>

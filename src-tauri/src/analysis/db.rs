@@ -929,7 +929,7 @@ impl Database {
         self.delete_setting(LEGACY_TOKEN_KEY)
     }
 
-    /// Thesys OpenUI Gateway API key — stored in the OS keychain, or read from
+    /// Thesys OpenUI Gateway API key: stored in the OS keychain, or read from
     /// the `THESYS_API_KEY` environment variable. Never returned to the WebView.
     pub fn thesys_api_key(&self) -> Option<String> {
         if let Some(key) = thesys_keychain_entry()

@@ -53,7 +53,7 @@ export interface BrowseFileTreeProps {
 /**
  * Local filesystem sidebar tree using the exact same compact row design,
  * multi-select checkboxes, Shift-range selection, and bulk action bar as
- * City's `FileTree` — plus `Move to Trash` support for single or bulk items.
+ * City's `FileTree`: plus `Move to Trash` support for single or bulk items.
  */
 export function BrowseFileTree({
   rootPath,
@@ -557,7 +557,7 @@ export function BrowseFileTree({
         )}
       </div>
 
-      {/* Multi-select bulk action bar — identical pattern to City FileTree */}
+      {/* Multi-select bulk action bar: identical pattern to City FileTree */}
       {multiSelected.size > 0 && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-(--border-pixel) bg-(--bg-card)/80 px-2.5 py-2">
           <span className="text-[11.5px] font-medium tabular-nums text-(--cream)">

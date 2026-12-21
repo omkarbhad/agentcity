@@ -35,9 +35,9 @@ import { cx } from "@/utils/cx"
 export interface SearchModalProps {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
-  /** Project repoUrl (for analyzed projects) — passed to Rust `files.search`. */
+  /** Project repoUrl (for analyzed projects): passed to Rust `files.search`. */
   repoUrl?: string
-  /** Local directory rootPath (for `/browse`) — passed to Rust `files.search`. */
+  /** Local directory rootPath (for `/browse`): passed to Rust `files.search`. */
   rootPath?: string
   /** Workspace display name for placeholder. */
   workspaceName?: string

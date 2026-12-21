@@ -1973,7 +1973,7 @@ function SkyTraffic({
   )
 }
 
-/** Distant uninhabited sea islets — each with a distinct geological silhouette (stacks, reefs, skerries). */
+/** Distant uninhabited sea islets: each with a distinct geological silhouette (stacks, reefs, skerries). */
 function DistantIslets({
   center,
   safeRadius,

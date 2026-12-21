@@ -334,7 +334,7 @@ const SidebarInset = React.forwardRef<
       ref={ref}
       className={cn(
         "relative flex w-full flex-1 flex-col bg-background",
-        // Inset page card — 8px from the window edge, 16px corners,
+        // Inset page card: 8px from the window edge, 16px corners,
         // a hairline border, no shadow, and the soft light from the top left.
         "md:peer-data-[variant=inset]:my-2 md:peer-data-[variant=inset]:mr-2 md:peer-data-[variant=inset]:h-[calc(100svh-16px)] md:peer-data-[variant=inset]:overflow-hidden md:peer-data-[variant=inset]:rounded-[16px] md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-(--border-pixel)",
         className

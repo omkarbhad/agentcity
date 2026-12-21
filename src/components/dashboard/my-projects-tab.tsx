@@ -313,7 +313,7 @@ function ProjectCard({
   const isProcessing = project.status === "PROCESSING" || project.status === "PENDING"
   const isCompleted = project.status === "COMPLETED"
   const isFailed = project.status === "FAILED"
-  // CANCELLED or any status the UI doesn't know yet — shown as a neutral "stopped" card.
+  // CANCELLED or any status the UI doesn't know yet, shown as a neutral "stopped" card.
   const isStopped = !isProcessing && !isCompleted && !isFailed
   const canRetry = isFailed || isStopped
   const isActive = isProcessing && !isQueued
@@ -641,7 +641,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
     setActionError(null)
     try {
       await cancelProject(id)
-      // The backend keeps the project as CANCELLED — refetch so the card shows "stopped".
+      // The backend keeps the project as CANCELLED, refetch so the card shows "stopped".
       await queryClient.invalidateQueries({ queryKey: ["projects"] })
     } catch (err) {
       setActionError(`Could not stop analysis: ${errorText(err, "unknown error")}`)
@@ -979,7 +979,7 @@ export function MyProjectsTab({ onCreateCity }: { onCreateCity?: () => void }) {
                 {!isCollapsed &&
                   (groupProjects.length === 0 ? (
                     <p className="text-[12px] text-(--muted)">
-                      No cities in this group yet — right-click any city or click{" "}
+                      No cities in this group yet, right-click any city or click{" "}
                       <button
                         type="button"
                         onClick={() => openEditGroupDialog(g)}

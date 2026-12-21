@@ -1,4 +1,4 @@
-//! `codecity-cli hook` — universal coding-agent hook ingestor.
+//! `codecity-cli hook`: universal coding-agent hook ingestor.
 //!
 //! Reads a hook JSON payload from stdin (Claude Code `PreToolUse`/`PostToolUse`,
 //! Cursor `~/.cursor/hooks.json`, Codex `.codex/hooks.json`, Gemini CLI

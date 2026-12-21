@@ -90,7 +90,7 @@ export function AgentWaypointsOverlay({ channel }: { channel: AgentWaypointChann
                 ? "#0f172a"
                 : "#f4f1ea",
           }}
-          title={`${wp.agentName} #${wp.stepIndex} — ${wp.path}`}
+          title={`${wp.agentName} #${wp.stepIndex}: ${wp.path}`}
         >
           <span>#{wp.stepIndex}</span>
           {wp.touchCount > 1 && (

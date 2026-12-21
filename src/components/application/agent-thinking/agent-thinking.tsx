@@ -7,7 +7,7 @@ import type { CSSProperties } from "react";
 import { cx } from "@/utils/cx";
 
 /**
- * Agent Thinking — the agent "thinking" state that sits above a chat composer
+ * Agent Thinking: the agent "thinking" state that sits above a chat composer
  * while a response is being worked on.
  *
  * Four curated variants:

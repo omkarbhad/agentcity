@@ -177,7 +177,7 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, staticPrev
   useEffect(() => () => buildingMaterial.dispose(), [buildingMaterial])
   useEffect(() => () => buildingGeometry.dispose(), [buildingGeometry])
 
-  // PERF: Reusable Object3D for matrix computation — avoids per-frame heap allocation
+  // PERF: Reusable Object3D for matrix computation, avoids per-frame heap allocation
   const _dummy = useRef(new THREE.Object3D())
 
   const growStartTime = useRef<number | null>(null)

@@ -912,12 +912,12 @@ mod tests {
 
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        // Poll Project A first — this advances Project A's cursor only!
+        // Poll Project A first: this advances Project A's cursor only!
         let cur_a = db.load_agent_cursors_for_project(&proj_a.id).unwrap();
         let out_a = claude::poll_claude_dir(&claude_root, Some(&proj_a.id), &proj_a_root, &cur_a, now_ms, false);
         db.commit_agent_poll_batch(&out_a.writes).unwrap();
 
-        // Poll Project B second — Project B's cursor is still at 0, so it reads the whole file!
+        // Poll Project B second: Project B's cursor is still at 0, so it reads the whole file!
         let cur_b = db.load_agent_cursors_for_project(&proj_b.id).unwrap();
         assert!(cur_b.is_empty());
         let out_b = claude::poll_claude_dir(&claude_root, Some(&proj_b.id), &proj_b_root, &cur_b, now_ms, false);

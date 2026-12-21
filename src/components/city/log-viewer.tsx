@@ -267,7 +267,7 @@ export function LogViewer({ source, fileName }: { source: string; fileName: stri
                           {levelLabel(entry.level)}
                         </Chip>
                       ) : (
-                        <span className="block text-center text-[11px] text-text-tertiary">—</span>
+                        <span className="block text-center text-[11px] text-text-tertiary">-</span>
                       )}
                     </div>
 

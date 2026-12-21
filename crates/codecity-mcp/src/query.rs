@@ -8,7 +8,7 @@
 //! Resolution rule: every "name" parameter in this module accepts EITHER
 //! a file path (`crates/foo/src/bar.rs`) or a bare symbol name (`hello`).
 //! The agent shouldn't need to know our internal node-id format
-//! (`path::fn::name`) — the resolver below figures it out.
+//! (`path::fn::name`); the resolver below figures it out.
 
 use codecity_core::layout::{
     CitySnapshot, EntryPoint, HubRef, NetworkEdgeKind, NetworkNode, NetworkNodeKind,
@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 // ── Public query types ─────────────────────────────────────────────────────
-// Serialized as JSON in tool responses. Compact field names — these go
+// Serialized as JSON in tool responses. Compact field names: these go
 // through the model's context window on every tool call.
 
 #[derive(Debug, Serialize)]
@@ -59,7 +59,7 @@ pub struct Explanation {
 /// Result of trying to resolve a user-supplied "name" to a single node.
 ///
 /// `NotFound` and `Ambiguous` are the two failure modes worth distinguishing
-/// at the API layer — `Ambiguous` carries the candidate list so the agent
+/// at the API layer: `Ambiguous` carries the candidate list so the agent
 /// can pick one and retry instead of giving up.
 #[derive(Debug)]
 pub enum Resolution {
@@ -83,8 +83,8 @@ pub struct PathResult {
     /// Steps along the path, alternating node and edge. The first entry is
     /// always the source node; the last is always the destination. Each
     /// non-final node is followed by an `edge` describing how the agent
-    /// gets to the next node — `calls` (symbol → symbol or file → file via
-    /// imports) — so a path through "X imports Y, then community-adjacent
+    /// gets to the next node: `calls` (symbol → symbol or file → file via
+    /// imports): so a path through "X imports Y, then community-adjacent
     /// to Z" cannot be confused with "X calls Y calls Z."
     pub steps: Vec<PathStep>,
 }
@@ -141,7 +141,7 @@ pub fn explain(
         .map(|i| node_ref(&snap.network.nodes[i]))
         .collect();
 
-    // Community siblings — top-N other nodes in this community, ranked by
+    // Community siblings: top-N other nodes in this community, ranked by
     // total degree so the agent sees the heavy hitters first.
     let mut siblings: Vec<&NetworkNode> = snap
         .network
@@ -161,7 +161,7 @@ pub fn explain(
         .collect();
 
     // For file nodes, callers/callees from the symbol-rich adjacency are
-    // empty (file nodes only have Contains edges to their own symbols) —
+    // empty (file nodes only have Contains edges to their own symbols),
     // overlay the file-pair rollup so the agent sees the architectural
     // truth (e.g. CanvasController.kt has 1799 file-level callers).
     let (callers, callees) = if matches!(node.kind, NetworkNodeKind::File) {
@@ -265,8 +265,8 @@ pub fn find_callees(
 /// longer across a real codebase reads as "everything reaches everything"
 /// rather than a meaningful path.
 ///
-/// `directed = true` (the default) follows the actual call/import direction
-/// — answers "does X actually reach Z?" If you only need to know the two
+/// `directed = true` (the default) follows the actual call/import direction,
+/// answers "does X actually reach Z?" If you only need to know the two
 /// nodes are *connected somehow*, pass `directed = false` to walk both
 /// directions; useful for "are these in the same neighborhood?" questions.
 pub fn find_path(
@@ -384,7 +384,7 @@ fn node_ref(n: &NetworkNode) -> NodeRef {
 /// `FileData` for File-kind nodes. Without this, `explain CanvasController.kt`
 /// reports the file's in_degree as 0 (because the symbol-graph file node only
 /// has Contains edges to its own symbols) when the architecturally meaningful
-/// answer is the file-pair count — 1799 in openclaw's case. Symbol nodes are
+/// answer is the file-pair count: 1799 in openclaw's case. Symbol nodes are
 /// unaffected; their NetworkNode degree is already correct.
 fn node_ref_with_file_rollup(idx: &NetworkIndex, n: &NetworkNode) -> NodeRef {
     let mut r = node_ref(n);
@@ -411,7 +411,7 @@ fn kind_str(k: NetworkNodeKind) -> String {
 /// for the server's lifetime, so the server builds this once at startup and
 /// passes it to every query.
 pub struct NetworkIndex {
-    /// Lookup tables — we accept multiple shapes of "name" because the
+    /// Lookup tables: we accept multiple shapes of "name" because the
     /// agent shouldn't have to know our internal id format.
     by_id: HashMap<String, usize>,
     by_label_lower: HashMap<String, Vec<usize>>,
@@ -501,7 +501,7 @@ impl NetworkIndex {
     ///
     /// Tries exact id → file path → bare symbol name in that order. A bare
     /// name with multiple matches becomes `Resolution::Ambiguous(candidates)`
-    /// rather than a silent failure — the agent can use the candidate list
+    /// rather than a silent failure: the agent can use the candidate list
     /// to pick a more specific id and retry, instead of guessing.
     fn resolve_unique(&self, nodes: &[NetworkNode], name: &str) -> Result<usize, Resolution> {
         if let Some(&i) = self.by_id.get(name) {
@@ -702,7 +702,7 @@ pub struct CommunityResult {
     pub size: u32,
     pub members: Vec<NodeRef>,
     /// Edges that cross the community boundary. Useful for "what does this
-    /// subsystem depend on / who depends on this subsystem?" — the kinds of
+    /// subsystem depend on / who depends on this subsystem?"; the kinds of
     /// questions you'd answer from a folder if folders matched the actual
     /// architecture, but communities cluster by call relationships instead.
     pub external_edges: Vec<CommunityEdge>,
@@ -718,7 +718,7 @@ pub struct CommunityEdge {
 
 /// Look up a community by its raw Louvain id, or by any member's name. The
 /// `member_or_id` parameter accepts either form so the agent doesn't need
-/// to know community ids upfront — it can call `explain X`, see X's
+/// to know community ids upfront: it can call `explain X`, see X's
 /// `community` field, then call `community X` for the same id back.
 pub fn community(
     snap: &CitySnapshot,
@@ -817,7 +817,7 @@ pub struct RecentChange {
     /// not in the snapshot's working tree at analysis time).
     pub in_snapshot: bool,
     /// The node's degree in the network if `in_snapshot` is true. Useful
-    /// for "what's hot AND load-bearing?" queries — the intersection of
+    /// for "what's hot AND load-bearing?" queries: the intersection of
     /// recent activity and architectural importance.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub degree: Option<u32>,
@@ -835,7 +835,7 @@ pub enum RecentChangesError {
 /// the team currently changing?" and immediately see which of those
 /// changes touch architecturally important code.
 ///
-/// Pure git — we shell out rather than link libgit2 to keep the dep tree
+/// Pure git: we shell out rather than link libgit2 to keep the dep tree
 /// small and avoid pulling in OpenSSL on macOS. If `git` isn't on PATH or
 /// the source root isn't a repo, returns a structured error the agent
 /// can show the user.
@@ -972,7 +972,7 @@ pub fn search_symbols(snap: &CitySnapshot, query: &str, limit: usize) -> Vec<Nod
 }
 
 /// Split `query` on common identifier separators and camelCase boundaries
-/// into lowercase tokens. Tokens shorter than 2 chars are dropped — they
+/// into lowercase tokens. Tokens shorter than 2 chars are dropped; they
 /// match too broadly to be useful as a "must contain" filter (`x` would
 /// match nearly everything).
 ///

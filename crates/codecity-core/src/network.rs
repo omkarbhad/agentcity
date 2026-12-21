@@ -57,7 +57,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
 
     // ── 1. Build node universe ───────────────────────────────────────────
     // One node per file. One node per function/class/type within each file.
-    // Symbol IDs are stable: "<file_path>::fn::<name>", etc. — collisions
+    // Symbol IDs are stable: "<file_path>::fn::<name>", etc., collisions
     // within a file are deduped by name (we keep the first declaration).
 
     let mut nodes_build: Vec<NodeBuild> = Vec::with_capacity(files.len() * 4);
@@ -258,11 +258,11 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             // Graphify-style resolution: when a bare name matches symbols in
             // multiple files, the call is too ambiguous to attribute (every
             // language has a `new`, `default`, `from`, `to_string` defined in
-            // dozens of places). Skip these — false positives drown out real
+            // dozens of places). Skip these: false positives drown out real
             // signal. Edges are only emitted when:
             //   1. The callee resolves to a unique file (high confidence), OR
             //   2. The caller's own file is one of the candidates (local match
-            //      preferred — same as graphify's "scoped" resolution).
+            //      preferred: same as graphify's "scoped" resolution).
             // We also drop intra-file edges entirely; the file node already
             // visually contains its symbols, so caller→callee within one file
             // adds no architectural information.
@@ -273,7 +273,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             //   - openclaw has `private fun JsonObject.string(key)` in a
             //     Kotlin file (extension method on JsonObject).
             //   - The parser stores it as a bare name `string` with no
-            //     receiver type — indistinguishable from a global `string`.
+            //     receiver type: indistinguishable from a global `string`.
             //   - That single Kotlin definition becomes the unique cross-file
             //     match for any TypeScript call site invoking `.string(key)`
             //     on an unrelated object → hundreds of bogus TS→Kotlin edges.
@@ -284,7 +284,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             //   (b) Mark extension methods at parse time (Kotlin `fun X.foo`,
             //       Swift `extension X { func foo }`, Rust `impl X { fn foo }`,
             //       Python methods) and exclude them from the bare-name
-            //       index — they're never callable as `foo()` from elsewhere
+            //       index: they're never callable as `foo()` from elsewhere
             //       without resolving the receiver type first.
             let mut unique_target: Option<usize> = None;
             let mut ambiguous = false;
@@ -301,7 +301,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
                 continue;
             };
             if ambiguous {
-                // Ambiguous — too many candidates. Skip rather than fan out.
+                // Ambiguous: too many candidates. Skip rather than fan out.
                 continue;
             }
             if tgt_idx != caller_idx && emitted_call_pairs.insert((caller_idx, tgt_idx)) {
@@ -313,7 +313,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     phase!("2.edges");
     // ── 3. Adjacency for analysis ────────────────────────────────────────
     //
-    // `undirected` is the input to Louvain and must be **deterministic** —
+    // `undirected` is the input to Louvain and must be **deterministic**,
     // `HashSet<usize>` iteration order is randomized per process, which
     // caused community counts to drift run-to-run on the same input
     // (Codex: "1552, 1548, 1535, and 413 for scoped src/ runs"). Build
@@ -344,7 +344,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     // Stamp file-level degrees back onto FileData by rolling every edge in
     // the full graph up to its owning file. We deliberately count both
     // file↔file imports and symbol-level call edges (mapped to their file
-    // owners) — without the latter, languages where files communicate via
+    // owners): without the latter, languages where files communicate via
     // calls rather than imports (Rust, Go, Zig) would show every file as
     // degree-zero, which broke the network view's "filter degree-0 nodes"
     // heuristic and made hub files invisible.
@@ -364,7 +364,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
         if src_file == dst_file {
             continue;
         }
-        // Dedup at the file-pair level — many symbol calls between the same
+        // Dedup at the file-pair level: many symbol calls between the same
         // two files should count once, not N times.
         if !seen_file_pairs.insert((src_file, dst_file)) {
             continue;
@@ -394,7 +394,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
 
     phase!("5.louvain");
     // ── 6. No baked positions ────────────────────────────────────────────
-    // Layout happens in the browser via vis-network's ForceAtlas2 — same
+    // Layout happens in the browser via vis-network's ForceAtlas2, same
     // approach graphify uses. The earlier deterministic community-grid
     // layout produced a flat regular pattern that lost the "you can see
     // the architecture" property; with the now-pruned call graph (~5k
@@ -418,7 +418,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
 
     phase!("6/7.nodes");
     // ── 7. Build the public NetworkNode list ─────────────────────────────
-    // Pure per-node map — rayon `par_iter().enumerate()` preserves input
+    // Pure per-node map: rayon `par_iter().enumerate()` preserves input
     // order on collect, so the resulting Vec is identical to the
     // sequential version. Small phase (4-10ms typical) but free.
     let network_nodes: Vec<NetworkNode> = nodes_build
@@ -500,9 +500,9 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     phase!("9.communities");
     // ── 10. Entry points (file-only): in-degree 0 file nodes that import ≥2 files ──
     // Use file-level import counts so we don't surface "files that aren't imported
-    // but contain symbols" — those are always in-degree 0 in the symbol model.
+    // but contain symbols": those are always in-degree 0 in the symbol model.
     // Each candidate entry point gets its own BFS over the (read-only)
-    // adjacency list — embarrassingly parallel. Used to be the network
+    // adjacency list: embarrassingly parallel. Used to be the network
     // pipeline's hottest phase by ~2× on hermes-agent (251ms / 530ms total)
     // because we ran hundreds of BFS calls sequentially. Rayon gives a clean
     // win: BFS state is per-task, results are independent integers, and the
@@ -523,7 +523,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
     entry_with_reach.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then(files[b.0].out_degree.cmp(&files[a.0].out_degree))
-            // Final tiebreak by file index — without it, two candidates
+            // Final tiebreak by file index: without it, two candidates
             // with identical (reach, out_degree) could swap in the parallel
             // collect order. Cheap, only kicks in on ties.
             .then(a.0.cmp(&b.0))
@@ -591,7 +591,7 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
 ///
 /// Previous implementation counted only nodes whose `kind == File`, but the
 /// pruned call graph rarely produces direct file→file edges in non-import-
-/// heavy languages (Rust, Go, Zig) — the BFS would walk file→its-symbols and
+/// heavy languages (Rust, Go, Zig): the BFS would walk file→its-symbols and
 /// stop, returning `reachable: 0` for every entry point. We now map each
 /// visited node back to its `file_idx` and count distinct files; the start
 /// file is excluded so a self-only entry point counts 0.
@@ -690,7 +690,7 @@ fn louvain(undirected: &[Vec<usize>]) -> Vec<u32> {
             // We want max over candidate communities; staying put yields 0 baseline.
             let mut best_comm = own;
             let mut best_gain = 0.0;
-            // Always consider staying (gain 0) — if no move improves, stay put.
+            // Always consider staying (gain 0): if no move improves, stay put.
             for &cand_comm in &touched {
                 let k_i_in = comm_weight[cand_comm as usize];
                 let sigma_tot = comm_degree[cand_comm as usize] as f64;

@@ -117,7 +117,7 @@ fn snapshot_dir_capped(dir: &Path, git_fn: GitFn, cap: usize, respect_gitignore:
 /// Shape used for debouncer comparisons. Arming takes a full-walk snapshot;
 /// once that walk hits the cap, later polls switch to the git-only shape
 /// (zero mtime/count). Both describe the same state, so capped snapshots
-/// collapse to their git component — otherwise the shape change alone
+/// collapse to their git component: otherwise the shape change alone
 /// reads as a burst and fires one tick after arming.
 fn debounce_shape(snap: &Snapshot) -> Snapshot {
     if snap.capped {

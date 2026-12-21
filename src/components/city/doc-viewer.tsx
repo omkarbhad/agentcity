@@ -217,7 +217,7 @@ export function DocViewer({
                           title={row[cIdx] ?? ""}
                           className="max-w-[320px] truncate border-r border-(--border-pixel)/50 px-3 py-1.5 text-(--cream-dark) last:border-r-0"
                         >
-                          {row[cIdx] || <span className="text-(--dim)">—</span>}
+                          {row[cIdx] || <span className="text-(--dim)">-</span>}
                         </td>
                       ))}
                     </tr>

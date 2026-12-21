@@ -26,7 +26,7 @@ import { useTemplateCopy } from "@/components/foundations/template-copy/template
 import { cx } from "@/utils/cx";
 
 /**
- * Command palette — a searchable list of actions and destinations, opened
+ * Command palette: a searchable list of actions and destinations, opened
  * with ⌘K / Ctrl+K: jump to a page, run a command, find a record.
  *
  *   <CommandPalette isOpen={open} onOpenChange={setOpen}>

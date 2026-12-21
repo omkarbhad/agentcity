@@ -1,4 +1,4 @@
-//! `codecity` — command-line interface for the codecity-core analysis engine.
+//! `codecity`: command-line interface for the codecity-core analysis engine.
 //!
 //! Subcommands:
 //!   analyze <path> [--json] [-o out.json]
@@ -360,7 +360,7 @@ fn analyze_dir(
         .filter(|(p, _)| p.rsplit('/').next().unwrap_or(p) == "build.zig.zon")
         .map(|(p, c)| (p.clone(), c.clone()))
         .collect();
-    // build.zig is also resolver context — its `b.addModule("name", ...)` calls
+    // build.zig is also resolver context: its `b.addModule("name", ...)` calls
     // declare in-tree module aliases that `@import("name")` should resolve to.
     let build_files: Vec<(String, String)> = files
         .iter()

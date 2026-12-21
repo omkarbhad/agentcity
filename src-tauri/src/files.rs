@@ -50,7 +50,7 @@ struct Opened {
 
 /// Find the natural workspace root for an opened file: the nearest enclosing
 /// `.git` directory (stopping before the user's home or filesystem root), or
-/// the file's own parent folder when it isn't in a git repo — NEVER `$HOME`,
+/// the file's own parent folder when it isn't in a git repo; NEVER `$HOME`,
 /// filesystem root `/`, or shared OS directories (`Desktop`, `Downloads`, `Documents`, etc.).
 fn opened_file_root(canonical_file: &Path) -> Option<PathBuf> {
     let parent = canonical_file.parent()?;

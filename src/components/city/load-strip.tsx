@@ -5,7 +5,7 @@ import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { cx } from "@/utils/cx"
 
 /**
- * Bottom-center frosted progress capsule — used for long-running background
+ * Bottom-center frosted progress capsule: used for long-running background
  * tasks inside a project view (city geometry chunk loading, network
  * stabilization, incremental analyses). Detail text is optional.
  */
@@ -20,7 +20,7 @@ export function LoadStrip({
   percent: number
   /** Optional right-aligned text, e.g. "1,234 / 3,000 files". */
   detail?: string | null
-  /** Fade-out animation hook — pass `true` for one render before unmounting. */
+  /** Fade-out animation hook: pass `true` for one render before unmounting. */
   leaving?: boolean
 }) {
   const clamped = Math.max(0, Math.min(100, percent))

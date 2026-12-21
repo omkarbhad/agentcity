@@ -113,5 +113,5 @@ export function ExtensionFilter({ snapshot }: ExtensionFilterProps) {
   )
 }
 
-/** Utility to get file extension — exported for use in other components */
+/** Utility to get file extension: exported for use in other components */
 export { getExtension }

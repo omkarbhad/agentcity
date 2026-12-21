@@ -56,7 +56,7 @@ function saveCachedThumbnail(key: string, dataUrl: string) {
     }
     window.localStorage.setItem(key, dataUrl)
   } catch {
-    // localStorage full — memoryCache still holds it for this session
+    // localStorage full: memoryCache still holds it for this session
   }
 }
 

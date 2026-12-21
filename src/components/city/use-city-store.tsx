@@ -159,7 +159,7 @@ export const useCityStore = create<CityState>((set) => ({
 }))
 
 /**
- * Check if a file path is hidden — either directly or via an ancestor folder.
+ * Check if a file path is hidden, either directly or via an ancestor folder.
  */
 export function isPathHidden(filePath: string, hiddenPaths: Set<string>): boolean {
   if (hiddenPaths.size === 0) return false

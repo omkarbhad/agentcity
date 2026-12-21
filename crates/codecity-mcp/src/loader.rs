@@ -1,11 +1,11 @@
 //! Snapshot loading. The MCP server holds one immutable `CitySnapshot` for
-//! its lifetime — every tool call queries that snapshot in-memory. We support
+//! its lifetime: every tool call queries that snapshot in-memory. We support
 //! two startup modes so users can pick the right tradeoff:
 //!
-//! - **`--snapshot path.json`** — load a pre-baked snapshot. Fast startup,
+//! - **`--snapshot path.json`**: load a pre-baked snapshot. Fast startup,
 //!   stable view of the codebase. Suits agents that should reason about a
 //!   specific known-good state (CI, code review, post-mortem).
-//! - **`--repo path/`** — run a fresh analysis on launch. Slower startup but
+//! - **`--repo path/`**: run a fresh analysis on launch. Slower startup but
 //!   always reflects the current working tree. Suits interactive use where
 //!   the agent should see the user's latest edits.
 //!
@@ -50,7 +50,7 @@ impl SnapshotSource {
 ///
 /// The file must be a serialized `CitySnapshot` (the same shape
 /// `codecity-cli analyze --json` writes). Schema version is checked
-/// implicitly via serde — a mismatched shape fails fast on deserialization.
+/// implicitly via serde: a mismatched shape fails fast on deserialization.
 pub fn load_from_file(path: &Path) -> Result<CitySnapshot> {
     let bytes = fs::read(path)
         .with_context(|| format!("failed to read snapshot file: {}", path.display()))?;
@@ -62,7 +62,7 @@ pub fn load_from_file(path: &Path) -> Result<CitySnapshot> {
 ///
 /// Mirrors `codecity-cli analyze`'s pipeline: walk the corpus respecting
 /// the shared discovery rules, parse via tree-sitter, resolve imports,
-/// then emit the snapshot. No DB writes, no network — pure in-memory.
+/// then emit the snapshot. No DB writes, no network: pure in-memory.
 ///
 /// Cache: when the repo is a git repo and its working tree is clean (no
 /// uncommitted changes), we look in the user's cache dir for a snapshot
@@ -78,7 +78,7 @@ pub fn load_from_repo(repo_dir: &Path, respect_gitignore: bool) -> Result<CitySn
     let snap = analyze_repo_inner(repo_dir, respect_gitignore)?;
     if std::env::var("CODECITY_MCP_NO_CACHE").is_err() {
         if let Err(e) = try_save_cached(repo_dir, &snap, respect_gitignore) {
-            // Cache write failures are non-fatal — log and continue.
+            // Cache write failures are non-fatal: log and continue.
             log::warn!("snapshot cache write failed: {e}");
         }
     }
@@ -147,7 +147,7 @@ fn collect_files(repo_dir: &Path, respect_gitignore: bool) -> Result<Vec<(String
 // repos but tens of seconds on graphify-scale corpora). Caching keyed on
 // `(absolute_repo_path, HEAD_sha)` makes restarts free when the user hasn't
 // committed since the last run, which is the dominant case in interactive
-// sessions. We deliberately *don't* cache when the working tree is dirty —
+// sessions. We deliberately *don't* cache when the working tree is dirty,
 // the snapshot would lie about uncommitted changes.
 
 fn cache_dir() -> Option<PathBuf> {
@@ -184,7 +184,7 @@ fn cache_key(repo_dir: &Path, respect_gitignore: bool) -> Option<String> {
         return None;
     }
 
-    // Skip cache when there are uncommitted changes — `--porcelain` is
+    // Skip cache when there are uncommitted changes, `--porcelain` is
     // empty iff the tree is clean.
     let dirty_out = Command::new("git")
         .arg("-C")
@@ -198,7 +198,7 @@ fn cache_key(repo_dir: &Path, respect_gitignore: bool) -> Option<String> {
 
     // Hash the absolute path so two checkouts of the same repo on the same
     // machine don't collide. Include `respect_gitignore` in the suffix so
-    // toggling `--no-gitskip` produces a different cache slot — same
+    // toggling `--no-gitskip` produces a different cache slot, same
     // commit + different filter scope = different snapshot.
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -229,7 +229,7 @@ fn try_save_cached(
     respect_gitignore: bool,
 ) -> Result<()> {
     let Some(key) = cache_key(repo_dir, respect_gitignore) else {
-        return Ok(()); // dirty tree or non-git repo — silently skip
+        return Ok(()); // dirty tree or non-git repo, silently skip
     };
     let dir = cache_dir().context("no cache dir available")?;
     fs::create_dir_all(&dir).with_context(|| format!("create cache dir: {}", dir.display()))?;

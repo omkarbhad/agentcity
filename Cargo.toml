@@ -1,16 +1,16 @@
 # Cargo workspace root.
 #
-# `codecity-core` — pure code-analysis library (tree-sitter parsing, import
+# `codecity-core`: pure code-analysis library (tree-sitter parsing, import
 #   resolution, network analysis, city layout). Zero I/O, zero app deps.
 #   Reusable from anywhere: the Tauri app, the CLI, future MCP servers,
 #   GitHub Actions, etc.
 #
-# `codecity-cli`  — thin CLI wrapper (`codecity analyze ...`).
+# `codecity-cli` : thin CLI wrapper (`codecity analyze ...`).
 #
-# `codecity-mcp`  — MCP server exposing snapshot queries to LLM agents.
+# `codecity-mcp` : MCP server exposing snapshot queries to LLM agents.
 #   Same data shape graphify uses; talks rmcp over stdio.
 #
-# `src-tauri`     — desktop app. Owns DB/HTTP/RPC, depends on codecity-core.
+# `src-tauri`    : desktop app. Owns DB/HTTP/RPC, depends on codecity-core.
 
 [workspace]
 resolver = "2"
@@ -27,7 +27,7 @@ version = "0.1.2"
 edition = "2021"
 license = "MIT"
 
-# Shared dependency versions — pin once here, reference with `.workspace = true`
+# Shared dependency versions: pin once here, reference with `.workspace = true`
 # from each member. Avoids drift between core / cli / app.
 [workspace.dependencies]
 # Pure analysis deps
@@ -89,7 +89,7 @@ tree-sitter-proto = "0.4"
 clap = { version = "4", features = ["derive"] }
 env_logger = "0.11"
 
-# MCP — official Rust SDK from modelcontextprotocol/rust-sdk
+# MCP: official Rust SDK from modelcontextprotocol/rust-sdk
 rmcp = { version = "3", features = ["default", "transport-io"] }
 schemars = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "sync"] }

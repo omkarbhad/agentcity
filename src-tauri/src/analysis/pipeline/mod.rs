@@ -699,7 +699,7 @@ fn is_github_url(input: &str) -> bool {
             && !PathBuf::from(trimmed).exists()
 }
 
-/// Unified analyze entry point — auto-detects GitHub URL vs local path
+/// Unified analyze entry point: auto-detects GitHub URL vs local path
 ///
 /// - GitHub URL (e.g. "https://github.com/owner/repo", "owner/repo") → git clone + analyze
 /// - Local path (e.g. "/Users/me/projects/myapp", "~/code/repo") → analyze directly
@@ -1161,7 +1161,7 @@ async fn run_github_analysis(
     save_parsed(db, project, inputs, None).await
 }
 
-/// Analyze a local directory directly — no cloning needed
+/// Analyze a local directory directly: no cloning needed
 async fn analyze_from_dir(
     db: &Database,
     dir: &Path,

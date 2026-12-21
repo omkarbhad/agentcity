@@ -59,7 +59,7 @@ const TREE_SKELETON_ROWS = [
 ]
 
 /**
- * Full workspace skeleton for `/project` — preserves the exact sculpted bento
+ * Full workspace skeleton for `/project`: preserves the exact sculpted bento
  * shell (macOS titlebar, left file-tree capsule, center 3D stage capsule) so
  * opening a city feels seamless instead of flashing a blank screen.
  */

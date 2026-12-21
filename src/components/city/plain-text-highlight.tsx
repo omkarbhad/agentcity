@@ -20,7 +20,7 @@ function isHeading(line: string): boolean {
   if (!t || t.length > 100) return false
   if (HEADING_PREFIX.test(t)) return true
   if (/^#{1,6}\s/.test(t)) return true
-  // ALL CAPS lines with at least a few letters: "example matrix
+  // ALL CAPS lines with at least a few letters: "RELEASE CHECKLIST"
   const letters = t.replace(/[^A-Za-z]/g, "")
   return letters.length >= 4 && letters === letters.toUpperCase() && !/^[-*•]/.test(t)
 }

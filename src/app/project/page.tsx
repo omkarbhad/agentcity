@@ -584,7 +584,7 @@ export function ProjectRefreshControl({
   const refreshTitle = isFailed
     ? state.message || "Refresh failed"
     : isMissing
-      ? "Repository folder not found on disk — click to relocate"
+      ? "Repository folder not found on disk, click to relocate"
       : isStale
         ? `${repoStatus?.reason || "City is out of date"} · Click to refresh`
         : "City is up to date · Click to refresh"
@@ -640,7 +640,7 @@ export function ProjectRefreshControl({
           size="xs"
           leadingIcon={TriangleAlertIcon}
           onClick={onRelocate}
-          title="Repository folder not found on disk — click to update path"
+          title="Repository folder not found on disk, click to update path"
           className="h-6 rounded-full bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] px-2 text-[11.5px] font-medium text-(--sev-high) hover:bg-[color-mix(in_srgb,var(--sev-high)_16%,transparent)]"
         >
           Path missing

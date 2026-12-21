@@ -89,7 +89,7 @@ const FileNode = memo(function FileNode({ data }: NodeProps<Node<FileNodeData>>)
       style={nodeStyle}
       data-path={data.path}
     >
-      {/* Invisible edge anchors — IDs allow explicit source/target picking */}
+      {/* Invisible edge anchors: IDs allow explicit source/target picking */}
       <Handle id="t" type="target" position={Position.Top} className="city2d-handle" isConnectable={false} />
       <Handle id="s" type="source" position={Position.Bottom} className="city2d-handle" isConnectable={false} />
       {visibleBadges && visibleBadges.length > 0 && (
@@ -470,7 +470,7 @@ export function City2DCanvas({ snapshot }: Props) {
 
   const handlePaneClick = useCallback(() => selectFile(null, null), [selectFile])
 
-  // Lightweight throttled hover via DOM event delegation — avoids React re-renders.
+  // Lightweight throttled hover via DOM event delegation, avoids React re-renders.
   const containerRef = useRef<HTMLDivElement | null>(null)
   const lastHoverPath = useRef<string | null>(null)
   const handleMouseMove = useCallback(
@@ -499,7 +499,7 @@ export function City2DCanvas({ snapshot }: Props) {
   } city2d-dim`
 
   // Edges only for the selected file: outgoing imports + incoming importedBy.
-  // Skip when nothing is selected — keeps the canvas clean and avoids per-frame edge work.
+  // Skip when nothing is selected: keeps the canvas clean and avoids per-frame edge work.
   const selectionEdges = useMemo<Edge[]>(() => {
     if (!selectedFile) return []
     const idx = pathIndex.get(selectedFile)
@@ -784,7 +784,7 @@ const CITY2D_STYLES = `
   color: var(--muted);
   flex-shrink: 0;
 }
-/* Zoom controls — pixel theme */
+/* Zoom controls: pixel theme */
 .city2d .react-flow__controls {
   border: 1px solid var(--border-pixel);
   border-radius: var(--r);
@@ -802,7 +802,7 @@ const CITY2D_STYLES = `
 }
 .city2d .react-flow__controls-button:last-child { border-bottom: none; }
 .city2d .react-flow__controls-button:hover { background: var(--bg-card); color: var(--cream); fill: var(--cream); }
-/* District backgrounds — sit behind file nodes, never intercept input */
+/* District backgrounds: sit behind file nodes, never intercept input */
 .react-flow__node-district {
   background: transparent !important;
   border: none !important;
@@ -813,7 +813,7 @@ const CITY2D_STYLES = `
 .react-flow__node-file {
   z-index: 5;
 }
-/* Handles invisible — only used as edge anchor points */
+/* Handles invisible: only used as edge anchor points */
 .city2d-handle {
   width: 1px !important;
   height: 1px !important;
@@ -824,7 +824,7 @@ const CITY2D_STYLES = `
   opacity: 0;
   pointer-events: none;
 }
-/* Edges — match 3D dependency-pipes look (pink out / cyan in, glow + dash flow) */
+/* Edges: match 3D dependency-pipes look (pink out / cyan in, glow + dash flow) */
 .react-flow__edges {
   z-index: 1000;
   overflow: visible;

@@ -694,7 +694,7 @@ export function ProjectShell({
 
         <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
 
-        {/* Project switcher dropdown — never unexpectedly exits to main menu */}
+        {/* Project switcher dropdown: never unexpectedly exits to main menu */}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <Button variant="quiet" size="small" title="Switch project" className="shrink-0 data-[state=open]:bg-background-secondary-default">

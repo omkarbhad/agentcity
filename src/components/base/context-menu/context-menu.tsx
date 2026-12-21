@@ -33,7 +33,7 @@ import { useTemplateCopy } from "@/components/foundations/template-copy/template
 import { cx } from "@/utils/cx";
 
 /**
- * Context menu — the actions for whatever is under the pointer: a file, a
+ * Context menu: the actions for whatever is under the pointer: a file, a
  * row, a message, a spot on a canvas. It opens on right-click, on a long
  * press with touch, and on Shift+F10 or the Menu key while the target has
  * focus.

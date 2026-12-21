@@ -85,7 +85,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
       <hemisphereLight color={look.hemi.sky} groundColor={look.hemi.ground} intensity={look.hemi.intensity} />
       <ambientLight color={look.ambient.color} intensity={look.ambient.intensity} />
 
-      {/* Moonlight — key light with shadows */}
+      {/* Moonlight: key light with shadows */}
       <directionalLight
         ref={keyRef}
         color={look.key.color}
@@ -107,7 +107,7 @@ export function Lighting({ snapshot, cityBounds }: { snapshot?: CitySnapshot; ci
       {/* Cool fill from the opposite side */}
       <directionalLight color={look.fill.color} intensity={look.fill.intensity} position={[-40, 30, -20]} />
 
-      {/* Low warm bounce — the glow of the streets */}
+      {/* Low warm bounce: the glow of the streets */}
       <directionalLight color={look.warm.color} intensity={look.warm.intensity} position={[-20, 10, 60]} />
 
       {/* Selection spotlight */}

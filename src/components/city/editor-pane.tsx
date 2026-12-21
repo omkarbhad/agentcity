@@ -250,7 +250,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
-      {/* Single unified viewer bar — container-query collapses secondary labels cleanly */}
+      {/* Single unified viewer bar: container-query collapses secondary labels cleanly */}
       <div className="@container/vbar flex h-9.5 shrink-0 items-center gap-1.5 border-b border-(--border-pixel) bg-(--bg) pl-3 pr-2.5">
         <div className="min-w-0 max-w-[34%] shrink" title={tab.path}>
           <PathBar

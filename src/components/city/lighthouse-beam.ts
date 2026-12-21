@@ -16,8 +16,8 @@ export const LIGHTHOUSE_BEAM_LENGTH = 6.6
 
 /**
  * World-space z of the beam's apex (cone tip, local +Y) and base center
- * (local -Y) for a given mesh rotation, including the mesh offset. Pure math
- * — no WebGL context needed.
+ * (local -Y) for a given mesh rotation, including the mesh offset. Pure math,
+ * no WebGL context needed.
  */
 export function beamEndpointsZ(
   rotation: readonly [number, number, number]
