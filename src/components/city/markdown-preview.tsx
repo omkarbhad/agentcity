@@ -8,6 +8,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
 import rehypeHighlight from "rehype-highlight"
 import { useSettings } from "@/lib/settings"
 import { highlightPlainText, isPlainTextLang } from "./plain-text-highlight"
+import { getMarkdownPreviewMode } from "./editor-utils"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon } from "@/components/ui/icons"
@@ -197,9 +198,12 @@ function prepareMarkdownPreview(code: string, lang: string): string {
 }
 
 const REMARK_PLUGINS = [remarkGfm]
-const REHYPE_PLUGINS = [
+export const REHYPE_PLUGINS_NO_HIGHLIGHT = [
   rehypeRaw,
   [rehypeSanitize, GITHUB_SANITIZE_SCHEMA] as [typeof rehypeSanitize, typeof GITHUB_SANITIZE_SCHEMA],
+]
+const REHYPE_PLUGINS = [
+  ...REHYPE_PLUGINS_NO_HIGHLIGHT,
   [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ["mermaid", "mmd", "text", "txt"] }] as [
     typeof rehypeHighlight,
     { detect: boolean; ignoreMissing: boolean; plainText: string[] },
@@ -741,7 +745,23 @@ export function MarkdownPreview({
   onOpenRelativeFile?: (relativePath: string) => void
 }) {
   const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(source), [source])
-  const prepared = useMemo(() => prepareMarkdownPreview(body, mdx ? "mdx" : "markdown"), [body, mdx])
+  const [forceFull, setForceFull] = useState(false)
+  useEffect(() => {
+    setForceFull(false)
+  }, [filePath])
+  const previewMode = useMemo(() => getMarkdownPreviewMode(body), [body])
+  const effectiveBody = previewMode.tier === "capped" && !forceFull ? previewMode.previewText : body
+  const prepared = useMemo(
+    () => prepareMarkdownPreview(effectiveBody, mdx ? "mdx" : "markdown"),
+    [effectiveBody, mdx]
+  )
+  const rehypePlugins = useMemo(
+    () =>
+      previewMode.tier === "full" || (previewMode.tier === "no-highlight" && forceFull)
+        ? REHYPE_PLUGINS
+        : REHYPE_PLUGINS_NO_HIGHLIGHT,
+    [previewMode.tier, forceFull]
+  )
   const components = useMemo(
     () => buildComponents({ absolutePath, filePath, repoUrl, onOpenRelativeFile }),
     [absolutePath, filePath, repoUrl, onOpenRelativeFile]
@@ -762,9 +782,30 @@ export function MarkdownPreview({
           MDX preview shows imports, exports and custom components as inline code.
         </div>
       )}
+      {!compact && previewMode.tier === "no-highlight" && !forceFull && (
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px] text-(--cream-dark)">
+          <span className="tabular-nums">
+            Syntax highlighting paused for large file ({Math.round(previewMode.byteLength / 1024)} KB).
+          </span>
+          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)} className="h-6 rounded-full px-2 text-[11.5px]">
+            Enable highlighting
+          </Button>
+        </div>
+      )}
+      {!compact && previewMode.tier === "capped" && !forceFull && (
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px] text-(--cream-dark)">
+          <span className="tabular-nums">
+            Showing first {Math.round((previewMode.byteLength - previewMode.truncatedBytes) / 1024)} KB of{" "}
+            {Math.round(previewMode.byteLength / 1024)} KB (highlighting paused for speed).
+          </span>
+          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)} className="h-6 rounded-full px-2 text-[11.5px]">
+            Render full preview
+          </Button>
+        </div>
+      )}
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        rehypePlugins={rehypePlugins}
         unwrapDisallowed
         allowElement={allowKnownElement}
         components={components}

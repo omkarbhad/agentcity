@@ -5,7 +5,7 @@ import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
 import { languages } from "@codemirror/language-data"
 import { LanguageDescription } from "@codemirror/language"
 import { editorSyntax } from "./editor-syntax"
-import { languageFilenameFor } from "./editor-utils"
+import { getCodeEditorPerfMode, languageFilenameFor } from "./editor-utils"
 
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
@@ -25,9 +25,13 @@ const editorTheme = EditorView.theme({
   ".cm-tooltip": { backgroundColor: "var(--bg-card)", border: "1px solid var(--border-pixel)", borderRadius: "10px" },
 })
 
-function useLanguage(path: string): Extension[] {
+function useLanguage(path: string, enabled: boolean): Extension[] {
   const [ext, setExt] = useState<Extension[]>([])
   useEffect(() => {
+    if (!enabled) {
+      setExt([])
+      return
+    }
     let live = true
     setExt([])
     const desc = LanguageDescription.matchFilename(languages, languageFilenameFor(path))
@@ -35,7 +39,7 @@ function useLanguage(path: string): Extension[] {
     return () => {
       live = false
     }
-  }, [path])
+  }, [path, enabled])
   return ext
 }
 
@@ -54,9 +58,16 @@ export function CodeEditorView({
   onRevealHandled: () => void
   onChange: (value: string) => void
 }) {
-  const language = useLanguage(path)
+  const perfMode = useMemo(() => getCodeEditorPerfMode(value), [value])
+  const language = useLanguage(path, !perfMode.lightweight)
   const [view, setView] = useState<EditorView | null>(null)
-  const extensions = useMemo(() => [editorTheme, editorSyntax, EditorView.lineWrapping, ...language], [language])
+  const extensions = useMemo(
+    () =>
+      perfMode.lightweight
+        ? [editorTheme, editorSyntax]
+        : [editorTheme, editorSyntax, EditorView.lineWrapping, ...language],
+    [perfMode.lightweight, language]
+  )
 
   useEffect(() => {
     if (!view || revealLine === null) return
@@ -68,17 +79,35 @@ export function CodeEditorView({
   }, [view, revealLine, onRevealHandled])
 
   return (
-    <CodeMirror
-      onCreateEditor={setView}
-      value={value}
-      height="100%"
-      className="h-full"
-      theme="none"
-      editable={editable}
-      readOnly={!editable}
-      extensions={extensions}
-      basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
-      onChange={onChange}
-    />
+    <div className="flex h-full flex-col">
+      {perfMode.lightweight && (
+        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card) px-3 text-[11.5px] text-(--cream-dark)">
+          <span className="tabular-nums">
+            Lightweight mode · {Math.round(perfMode.byteLength / 1024)} KB
+            {perfMode.reason === "long-line"
+              ? " (long line detected — wrap & syntax paused for speed)"
+              : " (wrap & syntax paused for speed)"}
+          </span>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <CodeMirror
+          onCreateEditor={setView}
+          value={value}
+          height="100%"
+          className="h-full"
+          theme="none"
+          editable={editable}
+          readOnly={!editable}
+          extensions={extensions}
+          basicSetup={
+            perfMode.lightweight
+              ? { foldGutter: false, highlightActiveLine: false, autocompletion: false }
+              : { foldGutter: true, highlightActiveLine: true, autocompletion: false }
+          }
+          onChange={onChange}
+        />
+      </div>
+    </div>
   )
 }

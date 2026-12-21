@@ -74,3 +74,43 @@ export function getExpandCollapseState(
     disabledReason: null,
   }
 }
+
+export interface RootToggleAction { action: "expand" | "collapse"; disabled: boolean; title: string }
+export interface RootHeaderModel { showHiddenBadge: boolean; toolbarSticky: boolean }
+
+export function getRootToggleAction(state: ExpandCollapseState): RootToggleAction {
+  if (state.canCollapseAll) return { action: "collapse", disabled: false, title: "Collapse all folders" }
+  if (state.overLimit) return { action: "expand", disabled: true, title: state.disabledReason ?? `Expand all is disabled above ${EXPAND_ALL_LIMIT} folders` }
+  if (state.canExpandAll) return { action: "expand", disabled: false, title: "Expand all folders" }
+  return { action: "expand", disabled: true, title: "No folders to expand" }
+}
+
+export function shouldShowPathActions(path: string): boolean { return path.trim().length > 0 }
+
+export function getRootHeaderModel(input: { hiddenCount: number; multiSelectMode: boolean; multiSelectedCount: number; hiddenMenuOpen: boolean }): RootHeaderModel {
+  return { showHiddenBadge: input.hiddenCount > 0, toolbarSticky: input.multiSelectMode || input.multiSelectedCount > 0 || input.hiddenMenuOpen }
+}
+
+export type FileTreeSortMode = "name-asc" | "name-desc" | "type"
+
+export function compareTreeEntries(
+  a: { name: string; isFile: boolean },
+  b: { name: string; isFile: boolean },
+  mode: FileTreeSortMode
+): number {
+  if (a.isFile !== b.isFile) return a.isFile ? 1 : -1
+  if (mode === "name-desc") return b.name.localeCompare(a.name)
+  if (mode === "type" && a.isFile) {
+    const extA = a.name.includes(".") ? a.name.split(".").pop()!.toLowerCase() : ""
+    const extB = b.name.includes(".") ? b.name.split(".").pop()!.toLowerCase() : ""
+    if (extA !== extB) return extA.localeCompare(extB)
+  }
+  return a.name.localeCompare(b.name)
+}
+
+export function getRevealLabel(platform?: string): string {
+  const value = (platform ?? (typeof navigator !== "undefined" ? navigator.platform : "")).toLowerCase()
+  if (value.includes("mac")) return "Reveal in Finder"
+  if (value.includes("win")) return "Show in Explorer"
+  return "Show in folder"
+}

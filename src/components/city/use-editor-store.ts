@@ -1,7 +1,7 @@
 "use client"
 
 import { create } from "zustand"
-import { createFile, deleteFile, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
+import { copyPaths, createDir, createFile, deleteFile, duplicatePath, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
 import { cleanErrorMessage, getFileKind, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
 
@@ -49,8 +49,14 @@ function saveStorage(key: string, value: unknown) {
   }
 }
 
+export interface FileClipboard {
+  mode: "cut" | "copy"
+  paths: string[]
+}
+
 export type FileDialog =
   | { kind: "create"; path: string }
+  | { kind: "createDir"; path: string }
   | { kind: "rename"; path: string }
   | { kind: "delete"; path: string }
   | { kind: "deleteMany"; paths: string[] }
@@ -68,10 +74,13 @@ interface EditorState {
   active: string | null
   /** Unsaved tabs of other projects, kept until that project is opened again. */
   stashed: Record<string, EditorTab[]>
+  /** Clipboard for Cut / Copy / Paste inside the file tree. */
+  clipboard: FileClipboard | null
   /** Pinned file paths per repo (persisted in localStorage). */
   pinnedByRepo: Record<string, string[]>
   /** User-created file groups per repo (persisted in localStorage). */
   groupsByRepo: Record<string, FileGroup[]>
+  setClipboard: (clipboard: FileClipboard | null) => void
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
   /** Switch the active file tab in-place (for keyboard tree navigation) without flooding tabs. */
@@ -90,6 +99,10 @@ interface EditorState {
   edit: (path: string, content: string) => void
   save: (path: string) => Promise<void>
   create: (path: string, content?: string) => Promise<void>
+  createDir: (path: string) => Promise<void>
+  duplicate: (path: string) => Promise<string>
+  pasteInto: (destDir: string) => Promise<void>
+  reloadCleanOpenTabs: () => Promise<void>
   remove: (path: string) => Promise<void>
   rename: (from: string, to: string) => Promise<void>
   togglePin: (path: string) => void
@@ -165,8 +178,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     tabs: [],
     active: null,
     stashed: {},
+    clipboard: null,
     pinnedByRepo: loadStorage<Record<string, string[]>>(PINNED_STORAGE_KEY, {}),
     groupsByRepo: loadStorage<Record<string, FileGroup[]>>(GROUPS_STORAGE_KEY, {}),
+    setClipboard: (clipboard) => set({ clipboard }),
     // Switching projects can't be stopped here, and window.confirm does nothing in
     // the macOS webview, so unsaved tabs are put aside and come back with their project.
     setRepoUrl: (repoUrl) => {
@@ -183,7 +198,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         .filter((p) => !existingPaths.has(p))
         .map((path) => ({ path, content: "", saved: "", loading: true, error: null, revealFunction: null }))
       const merged = sortTabs([...pinTabs, ...restored], pinned)
-      set({ repoUrl, tabs: merged, active: null, stashed })
+      set({ repoUrl, tabs: merged, active: null, stashed, clipboard: null })
       for (const pt of pinTabs) load(pt.path)
     },
     open: (path, revealFunction = null) => {
@@ -442,6 +457,80 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       saveStorage(GROUPS_STORAGE_KEY, nextMap)
       set({ groupsByRepo: nextMap })
     },
-    reset: () => set({ tabs: [], active: null }),
+    createDir: async (path) => {
+      const { repoUrl, filesChanged } = get()
+      if (!repoUrl) return
+      await createDir(repoUrl, path)
+      filesChanged?.()
+    },
+    duplicate: async (path) => {
+      const { repoUrl, filesChanged } = get()
+      if (!repoUrl) return ""
+      const created = await duplicatePath(repoUrl, path)
+      filesChanged?.()
+      return created
+    },
+    pasteInto: async (destDir) => {
+      const { repoUrl, clipboard, filesChanged, rename } = get()
+      if (!repoUrl || !clipboard || clipboard.paths.length === 0) return
+      const expectedClipboard = clipboard
+      const cleanDest = destDir.replace(/^\/+|\/+$/g, "")
+      if (expectedClipboard.mode === "copy") {
+        await copyPaths(repoUrl, expectedClipboard.paths, cleanDest)
+        if (get().repoUrl === repoUrl) filesChanged?.()
+        return
+      }
+      const remaining = [...expectedClipboard.paths]
+      let movedAny = false
+      try {
+        for (const from of expectedClipboard.paths) {
+          if (get().repoUrl !== repoUrl) break
+          if (cleanDest === from || cleanDest.startsWith(`${from}/`)) {
+            const idx = remaining.indexOf(from)
+            if (idx !== -1) remaining.splice(idx, 1)
+            continue
+          }
+          const leaf = from.split("/").pop() ?? from
+          const to = cleanDest ? `${cleanDest}/${leaf}` : leaf
+          if (to !== from) {
+            await rename(from, to)
+            movedAny = true
+          }
+          const idx = remaining.indexOf(from)
+          if (idx !== -1) remaining.splice(idx, 1)
+        }
+      } finally {
+        if (get().repoUrl === repoUrl && get().clipboard === expectedClipboard) {
+          set({ clipboard: remaining.length > 0 ? { mode: "cut", paths: remaining } : null })
+        }
+        if (movedAny && get().repoUrl === repoUrl) filesChanged?.()
+      }
+    },
+    reloadCleanOpenTabs: async () => {
+      const { repoUrl, tabs } = get()
+      if (!repoUrl || tabs.length === 0) return
+      const cleanTabs = tabs.filter(
+        (t) =>
+          !t.loading &&
+          !isDirty(t) &&
+          !t.stat?.isBinary &&
+          !isMediaKind(getFileKind(t.path)) &&
+          !isStructuredBinaryKind(getFileKind(t.path))
+      )
+      await Promise.all(
+        cleanTabs.map(async (tab) => {
+          try {
+            const next = await getSourceFile(repoUrl, tab.path)
+            if (get().repoUrl !== repoUrl) return
+            const latest = get().tabs.find((t) => t.path === tab.path)
+            if (!latest || isDirty(latest) || latest.content === next) return
+            patch(tab.path, { content: next, saved: next, error: null })
+          } catch {
+            // Preserve existing tab state if the file was temporarily unreadable or removed.
+          }
+        })
+      )
+    },
+    reset: () => set({ tabs: [], active: null, clipboard: null }),
   }
 })

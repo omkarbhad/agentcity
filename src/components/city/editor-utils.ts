@@ -247,3 +247,87 @@ export function getGitHubFileUrl(repoUrl: string, filePath: string, line: number
   return `${repoUrl.replace(/\.git$/, "")}/blob/HEAD/${filePath}${line !== null ? `#L${line + 1}` : ""}`
 }
 
+export const LARGE_MARKDOWN_NO_HIGHLIGHT_BYTES = 120_000
+export const LARGE_MARKDOWN_CAP_BYTES = 300_000
+export const LARGE_CODE_LIGHTWEIGHT_BYTES = 200_000
+export const MINIFIED_LINE_CHARS = 5_000
+
+const UTF8_ENCODER = new TextEncoder()
+
+export type MarkdownPreviewTier = "full" | "no-highlight" | "capped"
+
+export interface MarkdownPreviewMode {
+  tier: MarkdownPreviewTier
+  byteLength: number
+  previewText: string
+  truncatedBytes: number
+}
+
+export interface CodeEditorPerfMode {
+  lightweight: boolean
+  reason: "size" | "long-line" | null
+  byteLength: number
+}
+
+function byteLengthUtf8(text: string): number {
+  return UTF8_ENCODER.encode(text).byteLength
+}
+
+function findLongLine(text: string, limit: number): boolean {
+  let start = 0
+  while (start < text.length) {
+    const nl = text.indexOf("\n", start)
+    const end = nl === -1 ? text.length : nl
+    if (end - start > limit) return true
+    if (nl === -1) break
+    start = nl + 1
+  }
+  return false
+}
+
+export function getMarkdownPreviewMode(source: string): MarkdownPreviewMode {
+  if (!source || !source.trim()) {
+    return { tier: "full", byteLength: 0, previewText: source, truncatedBytes: 0 }
+  }
+  const byteLength = byteLengthUtf8(source)
+  if (byteLength < LARGE_MARKDOWN_NO_HIGHLIGHT_BYTES) {
+    return { tier: "full", byteLength, previewText: source, truncatedBytes: 0 }
+  }
+  if (byteLength < LARGE_MARKDOWN_CAP_BYTES) {
+    return { tier: "no-highlight", byteLength, previewText: source, truncatedBytes: 0 }
+  }
+  // Estimate a safe char budget from byte ratio, then snap cleanly to a paragraph or line break.
+  const ratio = source.length / byteLength
+  let cut = Math.min(source.length, Math.max(1, Math.floor(LARGE_MARKDOWN_CAP_BYTES * ratio)))
+  const paraBreak = source.lastIndexOf("\n\n", cut)
+  if (paraBreak > Math.floor(cut * 0.5)) {
+    cut = paraBreak
+  } else {
+    const lineBreak = source.lastIndexOf("\n", cut)
+    if (lineBreak > Math.floor(cut * 0.5)) {
+      cut = lineBreak
+    }
+  }
+  // Never slice between a UTF-16 high surrogate and its low surrogate pair.
+  if (cut > 0 && cut < source.length) {
+    const code = source.charCodeAt(cut - 1)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      cut -= 1
+    }
+  }
+  const previewText = source.slice(0, cut)
+  const truncatedBytes = Math.max(0, byteLength - byteLengthUtf8(previewText))
+  return { tier: "capped", byteLength, previewText, truncatedBytes }
+}
+
+export function getCodeEditorPerfMode(value: string): CodeEditorPerfMode {
+  const byteLength = byteLengthUtf8(value)
+  if (byteLength >= LARGE_CODE_LIGHTWEIGHT_BYTES) {
+    return { lightweight: true, reason: "size", byteLength }
+  }
+  if (findLongLine(value, MINIFIED_LINE_CHARS)) {
+    return { lightweight: true, reason: "long-line", byteLength }
+  }
+  return { lightweight: false, reason: null, byteLength }
+}
+

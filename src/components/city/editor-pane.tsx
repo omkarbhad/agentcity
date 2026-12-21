@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { ContextMenu, DropdownMenu } from "radix-ui"
-import { PlusIcon, TriangleAlertIcon, Building2Icon, CopyIcon, Trash2Icon, PencilIcon, GithubIcon, LockIcon, CheckIcon, MoreIcon, PinIcon, FolderPlusIcon } from "@/components/ui/icons"
+import { PlusIcon, TriangleAlertIcon, Building2Icon, CopyIcon, Trash2Icon, PencilIcon, GithubIcon, LockIcon, CheckIcon, MoreIcon, PinIcon, FolderOpenIcon, FolderPlusIcon } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { Button } from "@/components/base/buttons/button"
 import { Input } from "@/components/base/input/input"
@@ -18,7 +18,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { LogoMark } from "@/components/logo"
-import { fileCapabilities } from "@/lib/tauri"
+import { fileCapabilities, revealInOS } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
 import { SpeakButton } from "./speak-button"
@@ -26,6 +26,7 @@ import { ViewerBarProvider } from "./viewer-bar"
 import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
+import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
 
 export { editorSyntax } from "./editor-syntax"
 
@@ -502,7 +503,7 @@ export function FileDialogs() {
   const dialog = useEditorStore((s) => s.dialog)
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const groups = useEditorStore((s) => s.groupsByRepo[s.repoUrl] ?? EMPTY_GROUPS)
-  const { create, rename, remove, close, save, createGroup, addPathsToGroup } = useEditorStore.getState()
+  const { create, createDir, rename, remove, close, save, createGroup, addPathsToGroup } = useEditorStore.getState()
   const filesChanged = useEditorStore((s) => s.filesChanged)
   const [value, setValue] = useState("")
   const [busy, setBusy] = useState(false)
@@ -511,7 +512,7 @@ export function FileDialogs() {
   useEffect(() => {
     setError(null)
     setBusy(false)
-    if (dialog?.kind === "create") setValue(dialog.path ? `${dialog.path}/` : "")
+    if (dialog?.kind === "create" || dialog?.kind === "createDir") setValue(dialog.path ? `${dialog.path}/` : "")
     if (dialog?.kind === "rename") setValue(dialog.path)
     if (dialog?.kind === "group") setValue("")
   }, [dialog])
@@ -604,6 +605,7 @@ export function FileDialogs() {
         }
       : {
           create: { title: "New file", description: "Path inside the project, e.g. src/utils/format.ts. Missing folders are created." },
+          createDir: { title: "New folder", description: "Folder path inside the project, e.g. src/utils/helpers." },
           rename: { title: "Rename or move", description: "New path inside the project." },
           delete: { title: `Move ${baseName(dialog.path)} to the Trash?`, description: "You can restore it from the Trash." },
           unsaved: { title: `Save changes to ${baseName(dialog.path)}?`, description: "Your changes will be lost if you don't save them." },
@@ -620,6 +622,7 @@ export function FileDialogs() {
           onSubmit={(e) => {
             e.preventDefault()
             if (dialog.kind === "create" && cleanPath && !cleanPath.endsWith("/")) void run(() => create(cleanPath), true)
+            if (dialog.kind === "createDir" && cleanPath) void run(() => createDir(cleanPath.replace(/\/+$/, "")), false)
             if (dialog.kind === "rename" && cleanPath && cleanPath !== dialog.path) void run(() => rename(dialog.path, cleanPath), true)
             if (dialog.kind === "delete") void run(() => remove(dialog.path), true)
             if (dialog.kind === "deleteMany") {
@@ -631,8 +634,14 @@ export function FileDialogs() {
           }}
           className="space-y-4"
         >
-          {(dialog.kind === "create" || dialog.kind === "rename") && (
-            <Input autoFocus value={value} onChange={setValue} aria-label="File path" placeholder="src/new-file.ts" />
+          {(dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename") && (
+            <Input
+              autoFocus
+              value={value}
+              onChange={setValue}
+              aria-label={dialog.kind === "createDir" ? "Folder path" : "File path"}
+              placeholder={dialog.kind === "createDir" ? "src/new-folder" : "src/new-file.ts"}
+            />
           )}
           {error && <p className="rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[13px] text-(--sev-high)">{error}</p>}
           <DialogFooter className="gap-2">
@@ -645,8 +654,8 @@ export function FileDialogs() {
             ) : (
               <>
                 <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
-                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} disabled={busy || ((dialog.kind === "create" || dialog.kind === "rename") && !cleanPath)}>
-                  {dialog.kind === "create" ? "Create" : dialog.kind === "rename" ? "Rename" : "Move to Trash"}
+                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} disabled={busy || ((dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename") && !cleanPath)}>
+                  {dialog.kind === "create" || dialog.kind === "createDir" ? "Create" : dialog.kind === "rename" ? "Rename" : "Move to Trash"}
                 </Button>
               </>
             )}
@@ -683,8 +692,16 @@ function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
   const togglePin = useEditorStore((s) => s.togglePin)
+  const repoUrl = useEditorStore((s) => s.repoUrl)
+  const clipboard = useEditorStore((s) => s.clipboard)
+  const setClipboard = useEditorStore((s) => s.setClipboard)
+  const duplicate = useEditorStore((s) => s.duplicate)
+  const pasteInto = useEditorStore((s) => s.pasteInto)
   const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
+  const showPathActions = shouldShowPathActions(path)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
+  const isLocalRepo = Boolean(repoUrl && !repoUrl.startsWith("http://") && !repoUrl.startsWith("https://") && !repoUrl.startsWith("git@"))
+  const absPath = isLocalRepo ? (path ? `${repoUrl.replace(/[\\/]+$/, "")}/${path}` : repoUrl) : ""
 
   return (
     <>
@@ -704,29 +721,77 @@ function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
           <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
         </>
       )}
-      <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
-        New file{folder ? " here" : ""}…
-      </ContextMenu.Item>
-      {path && (
-        <ContextMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
-          Rename…
+      {editable && (
+        <>
+          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "create", path: folder })}>
+            <AppIcon icon={PlusIcon} className="size-3.5 text-(--muted)" />
+            New file{folder ? " here" : ""}…
+          </ContextMenu.Item>
+          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "createDir", path: folder })}>
+            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
+            New folder{folder ? " here" : ""}…
+          </ContextMenu.Item>
+        </>
+      )}
+      {showPathActions && editable && (
+        <>
+          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "rename", path })}>
+            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
+            Rename…
+          </ContextMenu.Item>
+          <ContextMenu.Item className={menuItem} onSelect={() => void duplicate(path).catch((err) => console.error("Duplicate failed:", err))}>
+            <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+            Duplicate
+          </ContextMenu.Item>
+          <ContextMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "cut", paths: [path] })}>
+            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
+            Cut
+          </ContextMenu.Item>
+        </>
+      )}
+      {showPathActions && (
+        <ContextMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "copy", paths: [path] })}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy
         </ContextMenu.Item>
       )}
-      {isFile && (
-        <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} disabled={!editable} onSelect={() => requestDialog({ kind: "delete", path })}>
+      {editable && clipboard && clipboard.paths.length > 0 && (
+        <ContextMenu.Item className={menuItem} onSelect={() => void pasteInto(folder).catch((err) => console.error("Paste failed:", err))}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Paste
+        </ContextMenu.Item>
+      )}
+      {isFile && editable && (
+        <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} onSelect={() => requestDialog({ kind: "delete", path })}>
+          <AppIcon icon={Trash2Icon} className="size-3.5 text-(--muted)" />
           Move to Trash…
         </ContextMenu.Item>
       )}
       <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-      <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
-        Copy path
-      </ContextMenu.Item>
+      {isLocalRepo && (
+        <ContextMenu.Item className={menuItem} onSelect={() => void revealInOS(repoUrl, path).catch((err) => console.error("Reveal failed:", err))}>
+          <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
+          {getRevealLabel()}
+        </ContextMenu.Item>
+      )}
+      {showPathActions && (
+        <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy path
+        </ContextMenu.Item>
+      )}
+      {showPathActions && isLocalRepo && (
+        <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(absPath)}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy absolute path
+        </ContextMenu.Item>
+      )}
     </>
   )
 }
 
 /** "New file" for the Explorer header; hidden when the project is read-only. */
-export function NewFileButton() {
+export function NewFileButton({ className }: { className?: string } = {}) {
   const { editable } = useFileCapabilities()
   const requestDialog = useEditorStore((s) => s.requestDialog)
   if (!editable) return null
@@ -739,12 +804,30 @@ export function NewFileButton() {
       title="New file"
       aria-label="New file"
       onClick={() => requestDialog({ kind: "create", path: "" })}
-      className="size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+      className={cn("size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)", className)}
     />
   )
 }
 
-function FileRowDropdownItems({
+export function NewFolderButton({ className }: { className?: string } = {}) {
+  const { editable } = useFileCapabilities()
+  const requestDialog = useEditorStore((s) => s.requestDialog)
+  if (!editable) return null
+  return (
+    <Button
+      variant="quiet"
+      size="xs"
+      iconOnly
+      leadingIcon={FolderPlusIcon}
+      title="New folder"
+      aria-label="New folder"
+      onClick={() => requestDialog({ kind: "createDir", path: "" })}
+      className={cn("size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)", className)}
+    />
+  )
+}
+
+export function FileRowDropdownItems({
   path,
   isFile,
   isHidden,
@@ -759,8 +842,16 @@ function FileRowDropdownItems({
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
   const togglePin = useEditorStore((s) => s.togglePin)
+  const repoUrl = useEditorStore((s) => s.repoUrl)
+  const clipboard = useEditorStore((s) => s.clipboard)
+  const setClipboard = useEditorStore((s) => s.setClipboard)
+  const duplicate = useEditorStore((s) => s.duplicate)
+  const pasteInto = useEditorStore((s) => s.pasteInto)
   const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
+  const showPathActions = shouldShowPathActions(path)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
+  const isLocalRepo = Boolean(repoUrl && !repoUrl.startsWith("http://") && !repoUrl.startsWith("https://") && !repoUrl.startsWith("git@"))
+  const absPath = isLocalRepo ? (path ? `${repoUrl.replace(/[\\/]+$/, "")}/${path}` : repoUrl) : ""
 
   return (
     <>
@@ -780,29 +871,78 @@ function FileRowDropdownItems({
           <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
         </>
       )}
-      <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "create", path: folder })}>
-        New file{folder ? " here" : ""}…
-      </DropdownMenu.Item>
-      {path && (
-        <DropdownMenu.Item className={menuItem} disabled={!editable} onSelect={() => requestDialog({ kind: "rename", path })}>
-          Rename…
+      {editable && (
+        <>
+          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "create", path: folder })}>
+            <AppIcon icon={PlusIcon} className="size-3.5 text-(--muted)" />
+            New file{folder ? " here" : ""}…
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "createDir", path: folder })}>
+            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
+            New folder{folder ? " here" : ""}…
+          </DropdownMenu.Item>
+        </>
+      )}
+      {showPathActions && editable && (
+        <>
+          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "rename", path })}>
+            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
+            Rename…
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItem} onSelect={() => void duplicate(path).catch((err) => console.error("Duplicate failed:", err))}>
+            <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+            Duplicate
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "cut", paths: [path] })}>
+            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
+            Cut
+          </DropdownMenu.Item>
+        </>
+      )}
+      {showPathActions && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "copy", paths: [path] })}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy
         </DropdownMenu.Item>
       )}
-      <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-      <DropdownMenu.Item className={menuItem} onSelect={onToggleVisibility}>
-        {isHidden ? "Show in city" : "Hide from city"}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
-        Copy path
-      </DropdownMenu.Item>
-      {isFile && (
+      {editable && clipboard && clipboard.paths.length > 0 && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => void pasteInto(folder).catch((err) => console.error("Paste failed:", err))}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Paste
+        </DropdownMenu.Item>
+      )}
+      {showPathActions && <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />}
+      {showPathActions && (
+        <DropdownMenu.Item className={menuItem} onSelect={onToggleVisibility}>
+          {isHidden ? "Show in city" : "Hide from city"}
+        </DropdownMenu.Item>
+      )}
+      {isLocalRepo && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => void revealInOS(repoUrl, path).catch((err) => console.error("Reveal failed:", err))}>
+          <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
+          {getRevealLabel()}
+        </DropdownMenu.Item>
+      )}
+      {showPathActions && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy path
+        </DropdownMenu.Item>
+      )}
+      {showPathActions && isLocalRepo && (
+        <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(absPath)}>
+          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
+          Copy absolute path
+        </DropdownMenu.Item>
+      )}
+      {isFile && editable && (
         <>
           <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
           <DropdownMenu.Item
             className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")}
-            disabled={!editable}
             onSelect={() => requestDialog({ kind: "delete", path })}
           >
+            <AppIcon icon={Trash2Icon} className="size-3.5 text-(--muted)" />
             Move to Trash…
           </DropdownMenu.Item>
         </>
@@ -812,18 +952,8 @@ function FileRowDropdownItems({
 }
 
 /** Three-dots row menu for files and folders in the sidebar tree. */
-export function FileRowActionsMenu({
-  path,
-  name,
-  isFile,
-  isHidden,
-  onToggleVisibility,
-}: {
-  path: string
-  name: string
-  isFile: boolean
-  isHidden: boolean
-  onToggleVisibility: () => void
+export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisibility, extraItems }: {
+  path: string; name: string; isFile: boolean; isHidden: boolean; onToggleVisibility: () => void; extraItems?: React.ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -851,14 +981,8 @@ export function FileRowActionsMenu({
           onClick={(e) => e.stopPropagation()}
           className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
         >
-          {open && (
-            <FileRowDropdownItems
-              path={path}
-              isFile={isFile}
-              isHidden={isHidden}
-              onToggleVisibility={onToggleVisibility}
-            />
-          )}
+          {open && <FileRowDropdownItems path={path} isFile={isFile} isHidden={isHidden} onToggleVisibility={onToggleVisibility} />}
+          {open && extraItems}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

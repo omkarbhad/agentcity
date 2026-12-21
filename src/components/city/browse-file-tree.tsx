@@ -309,6 +309,7 @@ export function BrowseFileTree({
                     : isTarget
                       ? "bg-(--bg-on) text-(--cream)"
                       : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)",
+                  drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
                   drag.over === entry.path && DROP_HIGHLIGHT,
                 )}
               >
@@ -403,7 +404,8 @@ export function BrowseFileTree({
             data-file-path={entry.path}
             title={entry.path}
             className={cn(
-              "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
+              "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] outline-none transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
+              drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
               isChecked
                 ? "bg-primary/12 text-(--cream)"
                 : isActive

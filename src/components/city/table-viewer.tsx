@@ -1,11 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   CheckIcon,
   ChevronDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   ChevronUpIcon,
   CopyIcon,
   MinusIcon,
@@ -17,7 +15,14 @@ import { Counter } from "@/components/base/badges/counter"
 import { SearchField } from "@/components/base/search-field/search-field"
 import { ViewerBarSlot } from "./viewer-bar"
 
-const PAGE_SIZES = [50, 100, 250] as const
+export const INITIAL_BATCH_SIZE = 100
+export const BATCH_STEP = 100
+const SCROLL_PRELOAD_PX = 240
+
+export function getNextVisibleCount(current: number, total: number, step: number = BATCH_STEP): number {
+  const safeTotal = Math.max(0, total)
+  return Math.min(Math.max(0, current) + Math.max(1, step), safeTotal)
+}
 
 function detectDelimiter(name: string, sample: string): string {
   const lower = name.toLowerCase()
@@ -102,10 +107,14 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
   const [query, setQuery] = useState("")
   const [sortCol, setSortCol] = useState<number | null>(null)
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
-  const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(50)
-  const [page, setPage] = useState(0)
+  const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE)
   const [selectedRows, setSelectedRows] = useState<Set<number>>(() => new Set())
   const [copied, setCopied] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  const loadPendingRef = useRef(false)
+  const lastScrollTopRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
 
   const { headers, rows, chipColumns } = useMemo(() => {
     const delimiter = detectDelimiter(fileName, source)
@@ -130,15 +139,36 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
     return { headers: hdr, rows: indexed, chipColumns: chips }
   }, [source, fileName])
 
-  // Reset pagination & selection when file or filter changes
+  // Reset filters, sort, batch window, selection & scroll position when switching files
   useEffect(() => {
-    setPage(0)
+    setQuery("")
+    setSortCol(null)
+    setSortDir("asc")
+    setVisibleCount(INITIAL_BATCH_SIZE)
     setSelectedRows(new Set())
+    loadPendingRef.current = false
+    lastScrollTopRef.current = 0
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [source, fileName])
 
+  // Reset batch window & scroll position when filter or sort changes
   useEffect(() => {
-    setPage(0)
-  }, [query, pageSize, sortCol, sortDir])
+    setVisibleCount(INITIAL_BATCH_SIZE)
+    loadPendingRef.current = false
+    lastScrollTopRef.current = 0
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [query, sortCol, sortDir])
+
+  // Release the per-batch guard after React commits the updated visibleCount
+  useEffect(() => {
+    loadPendingRef.current = false
+  }, [visibleCount])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -159,26 +189,61 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
     })
   }, [rows, query, sortCol, sortDir])
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
-  const safePage = Math.min(page, totalPages - 1)
-  const startOffset = safePage * pageSize
-  const pageRows = filtered.slice(startOffset, startOffset + pageSize)
+  const safeVisibleCount = Math.min(visibleCount, filtered.length)
+  const visibleRows = filtered.slice(0, safeVisibleCount)
+  const hasMore = safeVisibleCount < filtered.length
+  const nextBatchCount = Math.min(BATCH_STEP, filtered.length - safeVisibleCount)
 
-  const pageSelectedCount = pageRows.filter((r) => selectedRows.has(r.idx)).length
-  const allPageSelected = pageRows.length > 0 && pageSelectedCount === pageRows.length
-  const somePageSelected = pageSelectedCount > 0 && !allPageSelected
+  const loadMore = useCallback(() => {
+    if (loadPendingRef.current) return
+    loadPendingRef.current = true
+    setVisibleCount((cur) => getNextVisibleCount(cur, filtered.length, BATCH_STEP))
+  }, [filtered.length])
 
-  const toggleAllOnPage = useCallback(() => {
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === "undefined") return
+    const root = scrollRef.current
+    const sentinel = sentinelRef.current
+    if (!root || !sentinel) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMore()
+        }
+      },
+      { root, rootMargin: `${SCROLL_PRELOAD_PX}px 0px` },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMore, loadMore])
+
+  const handleScroll = useCallback(() => {
+    if (!hasMore) return
+    const el = scrollRef.current
+    if (!el) return
+    // Ignore pure horizontal scrolls or non-vertically-scrollable containers.
+    if (el.scrollHeight <= el.clientHeight || el.scrollTop === lastScrollTopRef.current) return
+    lastScrollTopRef.current = el.scrollTop
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_PRELOAD_PX) {
+      loadMore()
+    }
+  }, [hasMore, loadMore])
+
+  const visibleSelectedCount = visibleRows.filter((r) => selectedRows.has(r.idx)).length
+  const allVisibleSelected = visibleRows.length > 0 && visibleSelectedCount === visibleRows.length
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected
+
+  const toggleAllVisible = useCallback(() => {
     setSelectedRows((prev) => {
       const next = new Set(prev)
-      if (allPageSelected) {
-        for (const r of pageRows) next.delete(r.idx)
+      if (allVisibleSelected) {
+        for (const r of visibleRows) next.delete(r.idx)
       } else {
-        for (const r of pageRows) next.add(r.idx)
+        for (const r of visibleRows) next.add(r.idx)
       }
       return next
     })
-  }, [allPageSelected, pageRows])
+  }, [allVisibleSelected, visibleRows])
 
   const toggleRow = useCallback((rowIdx: number) => {
     setSelectedRows((prev) => {
@@ -203,11 +268,13 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
     [sortCol, sortDir],
   )
 
+  const matchingSelectedRows = useMemo(
+    () => (selectedRows.size > 0 ? filtered.filter((r) => selectedRows.has(r.idx)) : []),
+    [filtered, selectedRows],
+  )
+
   const copyAsJson = useCallback(() => {
-    const targetRows =
-      selectedRows.size > 0
-        ? filtered.filter((r) => selectedRows.has(r.idx))
-        : filtered
+    const targetRows = selectedRows.size > 0 ? matchingSelectedRows : filtered
     const objs = targetRows.map((r) => {
       const o: Record<string, string> = {}
       headers.forEach((h, i) => {
@@ -215,11 +282,15 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
       })
       return o
     })
-    void navigator.clipboard.writeText(JSON.stringify(objs, null, 2)).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    })
-  }, [filtered, headers, selectedRows])
+    void navigator.clipboard
+      .writeText(JSON.stringify(objs, null, 2))
+      .then(() => {
+        setCopied(true)
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500)
+      })
+      .catch(() => {})
+  }, [filtered, headers, matchingSelectedRows, selectedRows.size])
 
   const controls = (
     <div className="flex shrink-0 items-center gap-2">
@@ -240,14 +311,14 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
       >
         {filtered.length.toLocaleString()} × {headers.length}
       </Counter>
-      {selectedRows.size > 0 && (
+      {matchingSelectedRows.length > 0 && (
         <BuiButton
           variant="quiet"
           size="xs"
           onClick={() => setSelectedRows(new Set())}
           className="h-7 shrink-0 rounded-2lg px-2 text-[11.5px] text-text-secondary hover:text-text-primary"
         >
-          {selectedRows.size} selected · Clear
+          {matchingSelectedRows.length} selected · Clear
         </BuiButton>
       )}
       <BuiButton
@@ -257,7 +328,7 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
         className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
       >
         <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-        {copied ? "Copied" : selectedRows.size > 0 ? `Copy ${selectedRows.size} JSON` : "Copy JSON"}
+        {copied ? "Copied" : matchingSelectedRows.length > 0 ? `Copy ${matchingSelectedRows.length} JSON` : "Copy JSON"}
       </BuiButton>
     </div>
   )
@@ -274,7 +345,7 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
         {controls}
       </ViewerBarSlot>
 
-      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
+      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
         {headers.length === 0 ? (
           <p className="p-6 text-[12.5px] text-(--muted)">Empty table.</p>
         ) : (
@@ -286,18 +357,21 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                     <button
                       type="button"
                       role="checkbox"
-                      aria-label="Select all rows on page"
-                      aria-checked={allPageSelected ? true : somePageSelected ? "mixed" : false}
-                      onClick={toggleAllOnPage}
-                      className={`flex size-4 cursor-pointer items-center justify-center rounded-[5px] border transition-colors ${
-                        allPageSelected || somePageSelected
+                      aria-label="Select all loaded rows"
+                      aria-checked={allVisibleSelected ? true : someVisibleSelected ? "mixed" : false}
+                      disabled={visibleRows.length === 0}
+                      onClick={toggleAllVisible}
+                      className={`flex size-4 items-center justify-center rounded-[5px] border transition-colors ${
+                        visibleRows.length === 0 ? "cursor-not-allowed opacity-40" : "cursor-pointer"
+                      } ${
+                        allVisibleSelected || someVisibleSelected
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-(--border-light) bg-transparent hover:border-(--cream-dark)"
                       }`}
                     >
-                      {allPageSelected ? (
+                      {allVisibleSelected ? (
                         <AppIcon icon={CheckIcon} className="size-2.5" />
-                      ) : somePageSelected ? (
+                      ) : someVisibleSelected ? (
                         <AppIcon icon={MinusIcon} className="size-2.5" />
                       ) : null}
                     </button>
@@ -309,10 +383,13 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                       <th
                         key={`${h}-${i}`}
                         data-allows-sorting=""
-                        onClick={() => toggleSort(i)}
                         aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
                       >
-                        <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort(i)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                        >
                           <span>{h}</span>
                           {active ? (
                             <AppIcon
@@ -322,14 +399,21 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                           ) : (
                             <AppIcon icon={ChevronDownIcon} className="size-3 opacity-30" />
                           )}
-                        </span>
+                        </button>
                       </th>
                     )
                   })}
                 </tr>
               </thead>
               <tbody>
-                {pageRows.map((row, localIdx) => {
+                {visibleRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={headers.length + 2} className="py-10 text-center text-[12.5px] text-text-tertiary">
+                      {query.trim() ? "No matching rows." : "No rows in this table."}
+                    </td>
+                  </tr>
+                ) : (
+                  visibleRows.map((row, localIdx) => {
                   const isSelected = selectedRows.has(row.idx)
                   return (
                     <tr
@@ -341,7 +425,7 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                         <button
                           type="button"
                           role="checkbox"
-                          aria-label={`Select row ${startOffset + localIdx + 1}`}
+                          aria-label={`Select row ${localIdx + 1}`}
                           aria-checked={isSelected}
                           onClick={() => toggleRow(row.idx)}
                           className={`flex size-4 cursor-pointer items-center justify-center rounded-[5px] border transition-colors ${
@@ -354,7 +438,7 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                         </button>
                       </td>
                       <td className="w-10 !px-2 text-right text-[11.5px] tabular-nums text-text-tertiary">
-                        {startOffset + localIdx + 1}
+                        {localIdx + 1}
                       </td>
                       {headers.map((_, cIdx) => {
                         const val = row.cells[cIdx] ?? ""
@@ -382,71 +466,48 @@ export function TableViewer({ source, fileName }: { source: string; fileName: st
                       })}
                     </tr>
                   )
-                })}
+                })
+                )}
               </tbody>
             </table>
           </div>
         )}
+        {hasMore && (
+          <div ref={sentinelRef} className="flex h-9 items-center justify-center text-[11.5px] text-text-tertiary">
+            <span>Scroll down for next {nextBatchCount.toLocaleString()}</span>
+          </div>
+        )}
       </div>
 
-      {/* BoardUI Data Table Pagination Footer */}
+      {/* Scroll-to-load-next status footer */}
       {filtered.length > 0 && (
-        <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-4 text-[12px] text-text-tertiary">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-(--border-pixel) bg-(--bg) px-4 text-[12px] text-text-tertiary"
+        >
           <div className="flex items-center gap-2 tabular-nums">
             <span>
-              Showing <strong className="font-medium text-text-primary">{startOffset + 1}</strong>–
-              <strong className="font-medium text-text-primary">
-                {Math.min(startOffset + pageRows.length, filtered.length)}
-              </strong>{" "}
-              of <strong className="font-medium text-text-primary">{filtered.length.toLocaleString()}</strong> rows
+              Showing <strong className="font-medium text-text-primary">{visibleRows.length.toLocaleString()}</strong> of{" "}
+              <strong className="font-medium text-text-primary">{filtered.length.toLocaleString()}</strong> rows
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1">
-              {PAGE_SIZES.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setPageSize(sz)}
-                  className={`h-6 cursor-pointer rounded-md px-1.5 text-[11.5px] tabular-nums transition-colors ${
-                    pageSize === sz
-                      ? "bg-background-tertiary-default font-medium text-text-primary"
-                      : "text-text-tertiary hover:bg-background-secondary-default hover:text-text-primary"
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
-            </div>
-
-            <span className="h-3.5 w-px bg-separator-border" aria-hidden="true" />
-
-            <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2 tabular-nums">
+            {hasMore ? (
               <BuiButton
                 variant="secondary"
                 size="xs"
-                iconOnly
-                leadingIcon={ChevronLeftIcon}
-                disabled={safePage === 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                aria-label="Previous page"
-                className="size-6.5"
-              />
-              <span className="px-1.5 text-[11.5px] tabular-nums text-text-secondary">
-                {safePage + 1} / {totalPages}
+                onClick={loadMore}
+                className="h-6.5 px-2.5 text-[11.5px]"
+              >
+                Load next {nextBatchCount.toLocaleString()}
+              </BuiButton>
+            ) : (
+              <span className="text-[11.5px] text-text-tertiary">
+                All {filtered.length.toLocaleString()} rows loaded
               </span>
-              <BuiButton
-                variant="secondary"
-                size="xs"
-                iconOnly
-                leadingIcon={ChevronRightIcon}
-                disabled={safePage + 1 >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                aria-label="Next page"
-                className="size-6.5"
-              />
-            </div>
+            )}
           </div>
         </div>
       )}
