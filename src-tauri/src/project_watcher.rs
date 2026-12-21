@@ -33,7 +33,7 @@ const SKIP_DIRS: &[&str] = &[
 /// Snapshot function seam; matches `git_fingerprint::status_fingerprint_in_dir`.
 pub type GitFn = fn(&Path) -> Option<(Option<String>, String)>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub max_mtime_ms: u128,
     pub file_count: usize,
@@ -41,19 +41,9 @@ pub struct Snapshot {
     pub capped: bool,
 }
 
-impl Default for Snapshot {
-    fn default() -> Self {
-        Self {
-            max_mtime_ms: 0,
-            file_count: 0,
-            git: None,
-            capped: false,
-        }
-    }
-}
-
 /// Cheap change-detection snapshot of a project directory. A deleted or
 /// unreadable directory yields an empty snapshot (no panic, no error).
+#[cfg(test)]
 pub fn snapshot_dir(dir: &Path, git_fn: GitFn) -> Snapshot {
     snapshot_dir_with_options(dir, git_fn, true)
 }
@@ -282,7 +272,7 @@ impl ProjectWatcher {
         // the version under the same lock, so its wakeup cannot be missed.
         // A notify landing during snapshot I/O (before the thread waits)
         // still delays re-arming by at most the current tick.
-        let _ = self.inner.cvar.notify_all();
+        self.inner.cvar.notify_all();
     }
 
     fn take_snapshot(dir: &Path, git_fn: GitFn, capped_mode: bool, respect_gitignore: bool) -> Snapshot {
@@ -391,7 +381,7 @@ impl Drop for ProjectWatcher {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let _ = self.inner.cvar.notify_all();
+            self.inner.cvar.notify_all();
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

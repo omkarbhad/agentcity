@@ -1005,6 +1005,18 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
+    /// `None` when the OS denies sockets entirely, as a locked-down sandbox does.
+    fn bind_loopback() -> Option<TcpListener> {
+        match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => Some(listener),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                eprintln!("skipping loopback test: binding is not permitted here ({e})");
+                None
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+
     fn unique_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1135,7 +1147,7 @@ mod tests {
 
     #[test]
     fn posts_to_local_tcp_listener_with_bearer_token_and_host_header() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let Some(listener) = bind_loopback() else { return };
         let port = listener.local_addr().unwrap().port();
         let (tx, rx) = mpsc::channel::<(String, Vec<String>, String)>();
 
@@ -1229,7 +1241,7 @@ mod tests {
     #[test]
     fn falls_back_to_drop_folder_and_sanitizes_ids_when_listener_is_down() {
         // Reserve and immediately drop a loopback port so connection is refused.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let Some(listener) = bind_loopback() else { return };
         let closed_port = listener.local_addr().unwrap().port();
         drop(listener);
 
@@ -1320,7 +1332,7 @@ mod tests {
 
     #[test]
     fn non_2xx_http_response_falls_back_to_drop_folder() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let Some(listener) = bind_loopback() else { return };
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();

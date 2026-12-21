@@ -218,16 +218,24 @@ fn parse_tool_call(
     }
 }
 
-fn poll_json_session_file(
-    path: &Path,
-    project_id: Option<&str>,
-    root: &Path,
-    workspace_cwd: Option<&Path>,
-    cursors: &HashMap<String, AgentCursorRecord>,
+struct PollSessionCtx<'a> {
+    project_id: Option<&'a str>,
+    root: &'a Path,
+    workspace_cwd: Option<&'a Path>,
+    cursors: &'a HashMap<String, AgentCursorRecord>,
     now_ms: i64,
     enforce_window: bool,
-    output: &mut ProviderPollOutput,
-) {
+}
+
+fn poll_json_session_file(path: &Path, ctx: &PollSessionCtx<'_>, output: &mut ProviderPollOutput) {
+    let PollSessionCtx {
+        project_id,
+        root,
+        workspace_cwd,
+        cursors,
+        now_ms,
+        enforce_window,
+    } = *ctx;
     let Ok(meta) = fs::metadata(path) else {
         return;
     };
@@ -310,16 +318,15 @@ fn poll_json_session_file(
     );
 }
 
-fn poll_jsonl_session_file(
-    path: &Path,
-    project_id: Option<&str>,
-    root: &Path,
-    workspace_cwd: Option<&Path>,
-    cursors: &HashMap<String, AgentCursorRecord>,
-    now_ms: i64,
-    enforce_window: bool,
-    output: &mut ProviderPollOutput,
-) {
+fn poll_jsonl_session_file(path: &Path, ctx: &PollSessionCtx<'_>, output: &mut ProviderPollOutput) {
+    let PollSessionCtx {
+        project_id,
+        root,
+        workspace_cwd,
+        cursors,
+        now_ms,
+        enforce_window,
+    } = *ctx;
     let Ok(meta) = fs::metadata(path) else {
         return;
     };
@@ -410,27 +417,17 @@ pub fn poll_gemini_cli_dir(
                 if !path.is_file() {
                     continue;
                 }
+                let ctx = PollSessionCtx {
+                    project_id,
+                    root,
+                    workspace_cwd: workspace_cwd.as_deref(),
+                    cursors,
+                    now_ms,
+                    enforce_window,
+                };
                 match path.extension().and_then(|e| e.to_str()) {
-                    Some("json") => poll_json_session_file(
-                        &path,
-                        project_id,
-                        root,
-                        workspace_cwd.as_deref(),
-                        cursors,
-                        now_ms,
-                        enforce_window,
-                        &mut output,
-                    ),
-                    Some("jsonl") => poll_jsonl_session_file(
-                        &path,
-                        project_id,
-                        root,
-                        workspace_cwd.as_deref(),
-                        cursors,
-                        now_ms,
-                        enforce_window,
-                        &mut output,
-                    ),
+                    Some("json") => poll_json_session_file(&path, &ctx, &mut output),
+                    Some("jsonl") => poll_jsonl_session_file(&path, &ctx, &mut output),
                     _ => {}
                 }
             }

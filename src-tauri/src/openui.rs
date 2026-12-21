@@ -263,12 +263,13 @@ fn resolve_repo_file(
         for f in &snap.files {
             let p_lc = f.path.to_ascii_lowercase();
             let f_base = p_lc.rsplit('/').next().unwrap_or(&p_lc);
-            if !base_lc.is_empty() && (f_base.contains(&base_lc) || p_lc.contains(&q_lc)) {
-                if !did_you_mean.contains(&f.path) {
-                    did_you_mean.push(f.path.clone());
-                    if did_you_mean.len() >= 6 {
-                        break;
-                    }
+            if !base_lc.is_empty()
+                && (f_base.contains(&base_lc) || p_lc.contains(&q_lc))
+                && !did_you_mean.contains(&f.path)
+            {
+                did_you_mean.push(f.path.clone());
+                if did_you_mean.len() >= 6 {
+                    break;
                 }
             }
         }

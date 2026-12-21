@@ -1996,7 +1996,7 @@ fn extract_tar_entry_bytes<R: std::io::Read>(
             return Ok(buf);
         }
 
-        let padded = ((size + 511) / 512) * 512;
+        let padded = size.div_ceil(512) * 512;
         if padded > 0 {
             let mut limited = std::io::Read::take(&mut reader, padded);
             if std::io::copy(&mut limited, &mut std::io::sink()).is_err() {

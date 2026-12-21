@@ -227,7 +227,7 @@ pub async fn peek_repo(token: Option<&str>, repo: &str) -> Result<RepoPeek, Stri
     let mut languages: Vec<LanguageBytes> = languages
         .map(|map| map.into_iter().map(|(name, bytes)| LanguageBytes { name, bytes }).collect())
         .unwrap_or_default();
-    languages.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    languages.sort_by_key(|lang| std::cmp::Reverse(lang.bytes));
     let (readme, readme_path) = match readme {
         Ok(content) => (content.decoded_content(), Some(content.path)),
         Err(_) => (None, None),

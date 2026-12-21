@@ -4,6 +4,7 @@
 //! - `~/Library/Application Support/Zed/threads/threads.db` (macOS)
 //! - `~/.local/share/zed/threads/threads.db` (Linux)
 //! - `%LOCALAPPDATA%\Zed\threads\threads.db` (Windows)
+//!
 //! Env override: `ZED_THREADS_DB`.
 
 use std::collections::HashMap;

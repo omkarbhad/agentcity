@@ -1050,7 +1050,7 @@ async fn dispatch_rpc(
         }
         "files.inspectArchive" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
             let res = tokio::task::spawn_blocking(move || files::inspect_archive(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
@@ -1072,7 +1072,7 @@ async fn dispatch_rpc(
                 file_path: params.file_path,
                 path: params.path,
             };
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &target)?;
             let entry_name = params.entry_name;
             let res = tokio::task::spawn_blocking(move || {
                 files::read_archive_entry(&canonical, &entry_name)
@@ -1084,7 +1084,7 @@ async fn dispatch_rpc(
         }
         "files.inspectDocument" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
             let res = tokio::task::spawn_blocking(move || files::inspect_document(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
@@ -1093,7 +1093,7 @@ async fn dispatch_rpc(
         }
         "files.inspectEpub" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
             let res = tokio::task::spawn_blocking(move || files::inspect_epub(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
@@ -1115,7 +1115,7 @@ async fn dispatch_rpc(
                 file_path: params.file_path,
                 path: params.path,
             };
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &target)?;
             let chapter_href = params.chapter_href;
             let res = tokio::task::spawn_blocking(move || {
                 files::read_epub_chapter(&canonical, &chapter_href)
@@ -1127,7 +1127,7 @@ async fn dispatch_rpc(
         }
         "files.inspectTensor" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
             let res = tokio::task::spawn_blocking(move || inspect_ml::inspect_tensor_file(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?
@@ -1150,7 +1150,7 @@ async fn dispatch_rpc(
                 file_path: params.file_path,
                 path: params.path,
             };
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &target)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &target)?;
             let offset = params.offset.unwrap_or(0);
             let length = params.length.unwrap_or(4096);
             let res = tokio::task::spawn_blocking(move || {
@@ -1163,7 +1163,7 @@ async fn dispatch_rpc(
         }
         "files.readBinaryBase64" => {
             let params: StatFileParams = parse_params(params)?;
-            let canonical = resolve_inspect_target(&state.db, &app_handle, &params)?;
+            let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
             let b64 = tokio::task::spawn_blocking(move || files::read_binary_base64(&canonical))
                 .await
                 .map_err(|e| internal_error(e.to_string()))?

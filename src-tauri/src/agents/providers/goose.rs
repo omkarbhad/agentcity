@@ -4,6 +4,7 @@
 //! - `~/.local/share/goose/sessions/sessions.db`
 //! - `~/Library/Application Support/Block/goose/data/sessions/sessions.db`
 //! - `%APPDATA%\Block\goose\data\sessions\sessions.db`
+//!
 //! Env override: `GOOSE_SESSIONS_DB`.
 
 use std::collections::HashMap;

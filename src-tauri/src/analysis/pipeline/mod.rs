@@ -140,6 +140,7 @@ fn fail_project(
 /// parseable source file paths (skipping hidden dot-dirs) and the full
 /// source-tree inventory (keeping dot-dirs like `.github` while skipping heavy
 /// build/vendor directories and symlinks).
+#[cfg(test)]
 fn collect_dir_inventory(base_dir: &Path) -> (Vec<PathBuf>, Vec<SourceTreeEntry>) {
     collect_dir_inventory_with_options(base_dir, true)
 }

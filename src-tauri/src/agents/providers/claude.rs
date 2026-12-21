@@ -101,15 +101,16 @@ fn discover_transcripts(
                         continue;
                     }
                     let fname = sub.file_name().to_string_lossy().into_owned();
-                    if fname.starts_with("agent-") && fname.ends_with(".jsonl") {
-                        if !enforce_window || file_idle_duration(&sub_meta) <= SESSION_WINDOW {
-                            found.push(DiscoveredClaudeFile {
-                                external_id: session_stem(&sub_path),
-                                parent_external_id: Some(parent_id.clone()),
-                                path: sub_path,
-                                folder_inside_root,
-                            });
-                        }
+                    if fname.starts_with("agent-")
+                        && fname.ends_with(".jsonl")
+                        && (!enforce_window || file_idle_duration(&sub_meta) <= SESSION_WINDOW)
+                    {
+                        found.push(DiscoveredClaudeFile {
+                            external_id: session_stem(&sub_path),
+                            parent_external_id: Some(parent_id.clone()),
+                            path: sub_path,
+                            folder_inside_root,
+                        });
                     }
                 }
             }

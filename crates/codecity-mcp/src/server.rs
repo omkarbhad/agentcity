@@ -752,9 +752,9 @@ fn format_iso8601_utc(ts_ms: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use tokio::sync::Mutex;
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    static ENV_LOCK: Mutex<()> = Mutex::const_new(());
 
     fn unique_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -776,7 +776,7 @@ mod tests {
 
     #[tokio::test]
     async fn report_activity_writes_valid_dropfolder_jsonl() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK.lock().await;
         let trails_dir = unique_temp_dir("trails");
         let repo_root = unique_temp_dir("repo");
         std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir);
@@ -843,7 +843,7 @@ mod tests {
 
     #[tokio::test]
     async fn report_activity_rejects_path_traversal_and_invalid_inputs() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK.lock().await;
         let trails_dir = unique_temp_dir("trails-reject");
         let repo_root = unique_temp_dir("repo-reject");
         std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir);

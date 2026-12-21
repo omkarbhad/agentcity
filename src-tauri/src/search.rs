@@ -242,13 +242,12 @@ pub fn search_workspace(
             }
 
             let count = self.ctx.scanned_files.fetch_add(1, Ordering::Relaxed) + 1;
-            if count % 64 == 0 {
-                if SEARCH_GENERATION.load(Ordering::Relaxed) != self.ctx.gen
-                    || self.ctx.started.elapsed() > SEARCH_TIME_BUDGET
-                {
-                    self.ctx.truncated.store(true, Ordering::Relaxed);
-                    return WalkState::Quit;
-                }
+            if count.is_multiple_of(64)
+                && (SEARCH_GENERATION.load(Ordering::Relaxed) != self.ctx.gen
+                    || self.ctx.started.elapsed() > SEARCH_TIME_BUDGET)
+            {
+                self.ctx.truncated.store(true, Ordering::Relaxed);
+                return WalkState::Quit;
             }
             if count > MAX_WALK_FILES {
                 self.ctx.truncated.store(true, Ordering::Relaxed);
@@ -727,7 +726,8 @@ fn collect_content_candidates(
     }
 
     // Score each line in the file and pick up to MAX_MATCHES_PER_FILE best lines
-    let mut best_lines: Vec<(f32, usize, &str, usize, usize, Vec<usize>)> = Vec::new();
+    type ScoredLine<'a> = (f32, usize, &'a str, usize, usize, Vec<usize>);
+    let mut best_lines: Vec<ScoredLine<'_>> = Vec::new();
     let check_phrase = has_phrase && query_cmp.len() >= 2;
 
     for (li, line) in text.lines().enumerate() {
