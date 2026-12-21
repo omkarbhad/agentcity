@@ -34,7 +34,7 @@ import {
   ListFilterIcon,
   ListIcon,
 } from "@/components/ui/icons"
-import type { BrowseEntry, BrowseShortcut } from "@/lib/tauri"
+import type { BrowseEntry } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
 
@@ -166,7 +166,7 @@ function GroupSection({
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
-        className="sticky top-0 z-10 flex h-7 w-full cursor-pointer items-center gap-1.5 border-b border-separator-border bg-background-primary-default px-1.5 text-left text-[11.5px] font-semibold text-text-secondary hover:text-text-primary"
+        className="sticky top-0 z-10 flex h-7 w-full cursor-pointer items-center gap-1.5 border-b border-separator-border bg-(--bg) px-1.5 text-left text-[11.5px] font-semibold text-text-secondary hover:text-text-primary"
       >
         <AppIcon icon={collapsed ? ChevronRightIcon : ChevronDownIcon} className="size-3 text-text-tertiary" />
         {group.label}
@@ -179,17 +179,13 @@ function GroupSection({
 
 export interface FolderExplorerProps {
   folderPath: string
-  rootPath: string
-  rootLabel: string
   homePath: string
   entries: BrowseEntry[]
   loading: boolean
   error: string | null
-  shortcuts: BrowseShortcut[]
   showHidden: boolean
   onToggleHidden: () => void
   onOpenFolder: (dirPath: string) => void
-  onOpenRoot: (dirPath: string) => void
   onOpenFile: (filePath: string) => void
   onCreateCity: (dirPath: string) => void
   onRequestRename?: (path: string) => void
@@ -212,7 +208,8 @@ function formatBytes(bytes: number): string {
 }
 
 function fileKindLabel(entry: BrowseEntry): string {
-  if (entry.isDir) return ""
+  if (entry.isDir) return "Folder"
+  if (entry.name === ".env" || entry.name.startsWith(".env.")) return "Environment"
   const dot = entry.name.lastIndexOf(".")
   if (dot <= 0 || dot === entry.name.length - 1) return "File"
   const ext = entry.name.slice(dot + 1).toLowerCase()
@@ -294,17 +291,13 @@ function parentOf(p: string): string | null {
 
 export function FolderExplorer({
   folderPath,
-  rootPath,
-  rootLabel,
   homePath,
   entries,
   loading,
   error,
-  shortcuts,
   showHidden,
   onToggleHidden,
   onOpenFolder,
-  onOpenRoot,
   onOpenFile,
   onCreateCity,
   onRequestRename,
@@ -407,44 +400,17 @@ export function FolderExplorer({
     })
   }
 
-  const { crumbRootLabel, crumbFolders, crumbCurrent } = useMemo(() => {
-    const normRoot = rootPath.replace(/\/+$/, "")
-    const normFolder = folderPath.replace(/\/+$/, "")
-    if (!normFolder) return { crumbRootLabel: undefined, crumbFolders: [] as string[], crumbCurrent: rootLabel }
-    if (normRoot && normFolder === normRoot) {
-      return { crumbRootLabel: undefined, crumbFolders: [] as string[], crumbCurrent: rootLabel }
-    }
-    if (normRoot && normFolder.startsWith(`${normRoot}/`)) {
-      const rel = normFolder.slice(normRoot.length + 1).split("/").filter(Boolean)
-      return {
-        crumbRootLabel: rootLabel,
-        crumbFolders: rel.slice(0, -1),
-        crumbCurrent: rel[rel.length - 1] ?? rootLabel,
-      }
-    }
-    const parts = normFolder.split("/").filter(Boolean)
-    return {
-      crumbRootLabel: "/",
-      crumbFolders: parts.slice(0, -1),
-      crumbCurrent: parts[parts.length - 1] ?? "/",
-    }
-  }, [folderPath, rootPath, rootLabel])
+  // The trail starts at the home folder, or at the disk for a path outside it.
+  const home = homePath.replace(/\/+$/, "")
+  const inHome = home !== "" && (folderPath === home || folderPath.startsWith(`${home}/`))
+  const trailRoot = inHome ? home : ""
+  const trail = folderPath.slice(trailRoot.length).split("/").filter(Boolean)
+  const trailRootLabel = inHome ? "Home" : "/"
 
   const upDir = parentOf(folderPath)
-  const displayFolder =
-    homePath && folderPath.startsWith(homePath) ? `~${folderPath.slice(homePath.length)}` : folderPath
 
-  const handleBreadcrumbClick = (index: number) => {
-    const normRoot = rootPath.replace(/\/+$/, "")
-    const normFolder = folderPath.replace(/\/+$/, "")
-    if (normRoot && normFolder.startsWith(`${normRoot}/`)) {
-      if (index < 0) onOpenFolder(normRoot)
-      else onOpenFolder(`${normRoot}/${crumbFolders.slice(0, index + 1).join("/")}`)
-      return
-    }
-    if (index < 0) onOpenFolder("/")
-    else onOpenFolder(`/${crumbFolders.slice(0, index + 1).join("/")}`)
-  }
+  const handleBreadcrumbClick = (index: number) =>
+    onOpenFolder([trailRoot, ...trail.slice(0, index + 1)].join("/") || "/")
 
   const SortIcon = sortAsc ? ArrowUpIcon : ArrowDownIcon
 
@@ -469,7 +435,7 @@ export function FolderExplorer({
           {...drag.source(() => [entry.path])}
           {...(entry.isDir ? drag.target(entry.path) : {})}
           className={cx(
-            "group grid h-8.5 cursor-pointer grid-cols-[minmax(0,1fr)_104px_80px_64px] items-center gap-3 rounded-2lg px-2.5 text-[13px] transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:bg-background-primary-hover focus-visible:bg-background-primary-hover focus-visible:outline-none",
+            "group relative grid h-7.5 cursor-pointer grid-cols-[minmax(0,1fr)_128px_72px] items-center gap-3 rounded-2lg px-2.5 text-[13px] transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:bg-background-primary-hover focus-visible:bg-background-primary-hover focus-visible:outline-none",
             drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
             drag.over === entry.path && DROP_HIGHLIGHT,
           )}
@@ -499,7 +465,7 @@ export function FolderExplorer({
             {sizeText}
           </span>
 
-          <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          <div className="absolute right-[212px] flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
             {entry.isDir && (
               <Button
                 variant="quiet"
@@ -574,7 +540,7 @@ export function FolderExplorer({
   const renderTile = (entry: BrowseEntry) => {
     const kind = fileKindLabel(entry)
     const sizeText = entry.isDir ? "" : formatBytes(entry.size)
-    const subtitle = [kind, sizeText].filter(Boolean).join(" · ")
+    const subtitle = [entry.isDir ? "" : kind, sizeText].filter(Boolean).join(" · ")
     return (
       <ContextMenuTrigger key={entry.path}>
         <div
@@ -592,13 +558,13 @@ export function FolderExplorer({
           {...drag.source(() => [entry.path])}
           {...(entry.isDir ? drag.target(entry.path) : {})}
           className={cx(
-            "group relative flex cursor-pointer flex-col items-center gap-2 rounded-2lg border border-transparent p-3 text-center transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:border-separator-border hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:outline-none",
+            "group relative flex cursor-pointer flex-col items-center gap-1.5 rounded-2lg border border-transparent p-2.5 text-center transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:border-separator-border hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:outline-none",
             drag.isDragging(entry.path) && "scale-[0.97] opacity-45",
             drag.over === entry.path && DROP_HIGHLIGHT,
           )}
         >
-          <div className="flex size-12 items-center justify-center">
-            <FileIcon name={entry.name} folder={entry.isDir} className="!size-11 shrink-0" />
+          <div className="flex size-10 items-center justify-center">
+            <FileIcon name={entry.name} folder={entry.isDir} className="!size-9 shrink-0" />
           </div>
           <div className="w-full min-w-0">
             <div className="flex min-w-0 items-center justify-center gap-1">
@@ -655,7 +621,7 @@ export function FolderExplorer({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background-primary-default">
+    <div className="flex min-h-0 flex-1 flex-col bg-(--bg)">
       {/* Single unified header bar */}
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-separator-border px-3">
         <Button
@@ -673,9 +639,9 @@ export function FolderExplorer({
 
         <div className="min-w-0 flex-1">
           <PathBar
-            rootLabel={crumbRootLabel}
-            folders={crumbFolders}
-            fileName={crumbCurrent}
+            rootLabel={trail.length > 0 ? trailRootLabel : undefined}
+            folders={trail.slice(0, -1)}
+            fileName={trail[trail.length - 1] ?? trailRootLabel}
             fullPath={folderPath}
             currentIsFolder
             onFolderClick={handleBreadcrumbClick}
@@ -691,7 +657,7 @@ export function FolderExplorer({
           value={query}
           onChange={setQuery}
           className="w-[160px] shrink-0"
-          fieldClassName="!h-7 !text-[12px]"
+          fieldClassName="!h-7 bg-(--bg-raised) [&_input]:!text-[12px] [&_svg]:!size-3.5"
         />
 
         <div className="flex shrink-0 items-center gap-1">
@@ -778,10 +744,10 @@ export function FolderExplorer({
                   aria-pressed={selected}
                   onClick={() => setKindFilter(selected && kind !== "all" ? "all" : kind)}
                   className={cx(
-                    "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11.5px] transition-colors",
+                    "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-colors",
                     selected
-                      ? "border-border-button-hover bg-background-tertiary-default text-text-primary"
-                      : "border-transparent text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
+                      ? "bg-background-tertiary-default text-text-primary"
+                      : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
                   )}
                 >
                   {kind === "all" ? "All" : kind}
@@ -827,7 +793,7 @@ export function FolderExplorer({
         ) : viewMode === "list" ? (
           <div className="mx-auto w-full px-3 py-1.5">
             {/* Subtle column header */}
-            <div className="grid grid-cols-[minmax(0,1fr)_104px_80px_64px] items-center gap-3 border-b border-separator-border px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-text-tertiary">
+            <div className="grid grid-cols-[minmax(0,1fr)_128px_72px] items-center gap-3 border-b border-separator-border px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-text-tertiary">
               <Button
                 variant="quiet"
                 size="xs"
@@ -855,7 +821,6 @@ export function FolderExplorer({
                 Size
                 {sortKey === "size" && <AppIcon icon={SortIcon} className="size-3" />}
               </Button>
-              <span className="sr-only">Actions</span>
             </div>
 
             <div {...drag.target(folderPath)} className={cx("min-h-24 py-1", drag.over === folderPath && DROP_HIGHLIGHT)}>
@@ -870,7 +835,7 @@ export function FolderExplorer({
           <div {...drag.target(folderPath)} className={cx("flex min-h-32 flex-col gap-1 p-3.5", drag.over === folderPath && DROP_HIGHLIGHT)}>
             {groups.map((group) => (
               <GroupSection key={group.key} group={group} grouped={groupBy !== "none"} collapsed={collapsedGroups.has(group.key)} onToggle={() => toggleGroup(group.key)}>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2">{group.entries.map(renderTile)}</div>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-1">{group.entries.map(renderTile)}</div>
               </GroupSection>
             ))}
           </div>
@@ -900,9 +865,9 @@ export function FolderExplorer({
           size="xs"
           onClick={() => copyPath(folderPath)}
           title={`Click to copy ${folderPath}`}
-          className="h-6 max-w-[45%] truncate px-1.5 text-[11px] font-normal text-text-tertiary hover:text-text-primary"
+          className="h-6 shrink-0 px-1.5 text-[11px] font-normal text-text-tertiary hover:text-text-primary"
         >
-          {copiedPath === folderPath ? "Copied" : displayFolder}
+          {copiedPath === folderPath ? "Copied" : "Copy path"}
         </Button>
       </div>
     </div>

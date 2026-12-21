@@ -67,17 +67,13 @@ describe("FolderExplorer viewMode persistence and clean tile layout", () => {
     const html = renderToStaticMarkup(
       <FolderExplorer
         folderPath="/repo"
-        rootPath="/repo"
-        rootLabel="repo"
         homePath="/Users/demo"
         entries={SAMPLE_ENTRIES}
         loading={false}
         error={null}
-        shortcuts={[]}
         showHidden={false}
         onToggleHidden={vi.fn()}
         onOpenFolder={vi.fn()}
-        onOpenRoot={vi.fn()}
         onOpenFile={vi.fn()}
         onCreateCity={vi.fn()}
         onSubmitPath={async () => null}
@@ -97,17 +93,13 @@ describe("FolderExplorer viewMode persistence and clean tile layout", () => {
     const html = renderToStaticMarkup(
       <FolderExplorer
         folderPath="/repo"
-        rootPath="/repo"
-        rootLabel="repo"
         homePath="/Users/demo"
         entries={SAMPLE_ENTRIES}
         loading={false}
         error={null}
-        shortcuts={[]}
         showHidden={false}
         onToggleHidden={vi.fn()}
         onOpenFolder={vi.fn()}
-        onOpenRoot={vi.fn()}
         onOpenFile={vi.fn()}
         onCreateCity={vi.fn()}
         onSubmitPath={async () => null}

@@ -693,7 +693,6 @@ export function ProjectRefreshControl({
           className={isFailed ? "size-6 rounded-full text-(--sev-high) hover:text-(--sev-high)" : "size-6 rounded-full"}
         />
       )}
-      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
     </div>
   )
 }

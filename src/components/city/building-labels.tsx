@@ -269,8 +269,10 @@ export function BuildingLabelsProjector({
 
   const { candidateIndices, candidateSet } = useMemo(() => {
     const ranked: { index: number; district: string; baseScore: number }[] = []
+    // Name code, not config files; a repository without code still gets its files named.
+    const hasCode = fileNames.some((name, i) => visible[i] && CODE_FILE_RE.test(name))
     for (let i = 0; i < snapshot.files.length; i++) {
-      if (!visible[i]) continue
+      if (!visible[i] || (hasCode && !CODE_FILE_RE.test(fileNames[i]))) continue
       ranked.push({
         index: i,
         district: snapshot.files[i].district,
@@ -298,7 +300,7 @@ export function BuildingLabelsProjector({
     }
 
     return { candidateIndices: Array.from(picked), candidateSet: picked }
-  }, [snapshot.files, visible, heights, fileWeights])
+  }, [snapshot.files, fileNames, visible, heights, fileWeights])
 
   useEffect(() => {
     return () => channel.emit({ districts: [], files: [] })

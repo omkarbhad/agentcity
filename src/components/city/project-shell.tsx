@@ -412,7 +412,6 @@ function CanvasToolbar() {
       <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
         <SegmentedControl
           aria-label="View"
-          variant="plain"
           selectedKeys={new Set([viewDimension])}
           onSelectionChange={(keys) => {
             const first = [...keys][0]

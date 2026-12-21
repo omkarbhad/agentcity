@@ -5,7 +5,6 @@ import {
   ReactFlow,
   Background,
   Controls,
-  MiniMap,
   MarkerType,
   Handle,
   Position,
@@ -21,6 +20,8 @@ import type { CitySnapshot, FileData } from "@/lib/types/city"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getExtension } from "./extension-filter"
 import { getBuildingColor } from "@/lib/visualization/color-utils"
+import { squarify, type Rect } from "@/lib/visualization/treemap"
+import { buildIslandFolderColorMap, getInternalFolderKey } from "@/lib/district-colors"
 import { INCOMING_COLOR, LIGHT_THEME, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
 import {
@@ -33,19 +34,31 @@ import {
   type NodeAgentBadge,
 } from "@/lib/visualization/agent-2d-trails"
 
-const MIN_NODE_SIZE = 24
-const MAX_NODE_SIZE = 220
-const NODE_GAP = 8
-const DISTRICT_PADDING = 40
 /** Leaves room for the floating toolbar at the top of the canvas. */
-const FIT_VIEW = { padding: { top: "68px", right: "24px", bottom: "24px", left: "24px" }, maxZoom: 2 } as const
-const DISTRICT_HEADER = 28
-const DISTRICT_HEADER_MAX = 110
-const DISTRICT_GAP = 32
-/** Width / height the packed map aims for; matches a landscape canvas. */
-const MAP_ASPECT = 1.7
-/** File names are only drawn on tiles large enough to read them. */
-const LABEL_MIN_SIZE = 56
+const FIT_VIEW = { padding: { top: "68px", right: "56px", bottom: "24px", left: "56px" }, maxZoom: 2 } as const
+/** Width / height of the map; matches a landscape canvas. */
+const MAP_ASPECT = 1.5
+/** Map area per file, so tiles stay a usable size in small and large repositories. */
+const AREA_PER_FILE = 3600
+const MIN_MAP_WIDTH = 1100
+/** At the overview zoom the whole map is about this many screen pixels wide. */
+const OVERVIEW_WIDTH = 1100
+/** Label sizes in overview pixels. */
+const DISTRICT_HEADER = 24
+const FOLDER_HEADER = 18
+const FILE_LABEL = 11
+const MIN_FILE_LABEL = 3
+
+/**
+ * Folder colours are picked to stand out as 3D towers; over a full flat map they
+ * glare. Keep the hue, so a folder still matches its 3D colour, and calm the rest.
+ */
+function calmTile(color: THREE.Color, isLight: boolean) {
+  const { h, s, l } = color.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace)
+  // Dark and pale palette tiers stay a step apart inside a narrow lightness band.
+  const tone = Math.max(0, Math.min(1, (l - 0.25) / 0.55))
+  color.setHSL(h, Math.min(s, isLight ? 0.62 : 0.42), isLight ? 0.7 + tone * 0.14 : 0.32 + tone * 0.18, THREE.SRGBColorSpace)
+}
 
 const EMPTY_NODE_BADGES = new Map<string, NodeAgentBadge[]>()
 
@@ -53,7 +66,9 @@ interface FileNodeData extends Record<string, unknown> {
   color: string
   label: string
   path: string
-  showLabel: boolean
+  /** Label size in map units; 0 when the name does not fit the tile. */
+  labelSize: number
+  labelColor: string
   agentBadges?: NodeAgentBadge[]
 }
 
@@ -61,8 +76,11 @@ interface DistrictNodeData extends Record<string, unknown> {
   label: string
   color: string
   fileCount: number
-  /** Header height in px; grows with the district so names read at overview zoom. */
+  /** Header height in map units. */
   header: number
+  /** A folder inside a district. */
+  nested: boolean
+  showCount: boolean
 }
 
 const FileNode = memo(function FileNode({ data }: NodeProps<Node<FileNodeData>>) {
@@ -123,18 +141,22 @@ const FileNode = memo(function FileNode({ data }: NodeProps<Node<FileNodeData>>)
           )}
         </div>
       )}
-      {data.showLabel && <span className="city2d-node-label">{data.label}</span>}
+      {data.labelSize > 0 && (
+        <span className="city2d-node-label" style={{ fontSize: data.labelSize, color: data.labelColor }}>
+          {data.label}
+        </span>
+      )}
     </div>
   )
 })
 
 const DistrictNode = memo(function DistrictNode({ data }: NodeProps<Node<DistrictNodeData>>) {
   return (
-    <div className="city2d-district" style={{ ["--district-color" as string]: data.color }}>
-      <div className="city2d-district-header" style={{ height: data.header, fontSize: Math.round(data.header * 0.42) }}>
-        <span className="city2d-district-dot" style={{ background: data.color }} />
+    <div className={data.nested ? "city2d-district city2d-folder" : "city2d-district"} style={{ ["--district-color" as string]: data.color }}>
+      <div className="city2d-district-header" style={{ height: data.header, fontSize: data.header * 0.54 }}>
+        {!data.nested && data.showCount && <span className="city2d-district-dot" style={{ background: data.color }} />}
         <span className="city2d-district-name" title={data.label}>{data.label}</span>
-        <span className="city2d-district-count">{data.fileCount}</span>
+        {data.showCount && <span className="city2d-district-count">{data.fileCount}</span>}
       </div>
     </div>
   )
@@ -190,138 +212,106 @@ export function City2DCanvas({ snapshot }: Props) {
     [snapshot.districts]
   )
 
-  const subDistrictColorMap = useMemo(() => {
-    const m = new Map<string, string>()
-    const walk = (
-      list: { name: string; color: string; subDistricts?: unknown[] }[],
-      parentName: string,
-    ) => {
-      for (const sd of list) {
-        m.set(`${parentName}::${sd.name}`, sd.color)
-        if (sd.subDistricts) walk(sd.subDistricts as never, parentName)
-      }
-    }
-    for (const d of snapshot.districts) {
-      if (d.subDistricts) walk(d.subDistricts as never, d.name)
-    }
-    return m
-  }, [snapshot.districts])
+  // The 3D islands' folder colours, so a folder reads the same in both views.
+  const folderColorMap = useMemo(() => buildIslandFolderColorMap(snapshot), [snapshot])
 
-  // Pass 1: filter, group, sort, and shelf-pack geometry (independent of visualizationMode)
+  // Pass 1: filter, group and lay out (independent of visualizationMode). The map
+  // is a treemap: district > folder > file, and a tile's area grows with its lines.
   const layoutState = useMemo(() => {
-    interface PreparedFile {
-      file: FileData
-      label: string
-      size: number
-      district: string
-    }
+    interface Tile { file: FileData; label: string; value: number }
+    interface Folder { key: string; tiles: Tile[]; value: number }
 
-    const prepared: PreparedFile[] = []
-    for (let i = 0; i < snapshot.files.length; i++) {
-      const file = snapshot.files[i]
+    const districts = new Map<string, Map<string, Folder>>()
+    let fileTotal = 0
+    for (const file of snapshot.files) {
       if (isPathHidden(file.path, hiddenPaths)) continue
       if (hiddenExtensions.has(getExtension(file.path))) continue
       if (!matchesSearch(file, search)) continue
 
-      const linesScore = Math.sqrt(Math.max(1, file.lines))
-      const fnBonus = Math.min(20, file.functions.length * 1.2)
-      const sizePx = Math.max(MIN_NODE_SIZE, Math.min(MAX_NODE_SIZE, 22 + linesScore * 4 + fnBonus))
-
-      const slash = file.path.lastIndexOf("/")
-      const label = slash >= 0 ? file.path.slice(slash + 1) : file.path
-
-      prepared.push({ file, label, size: sizePx, district: file.district })
+      let folders = districts.get(file.district)
+      if (!folders) districts.set(file.district, (folders = new Map()))
+      const key = getInternalFolderKey(file)
+      let folder = folders.get(key)
+      if (!folder) folders.set(key, (folder = { key, tiles: [], value: 0 }))
+      // Damped, so one generated file cannot take the map and short files stay clickable.
+      const value = Math.pow(Math.max(1, file.lines), 0.6) + 6
+      folder.tiles.push({ file, label: file.path.slice(file.path.lastIndexOf("/") + 1), value })
+      folder.value += value
+      fileTotal++
     }
 
-    // Group by district
-    const groups = new Map<string, PreparedFile[]>()
-    for (const p of prepared) {
-      const arr = groups.get(p.district)
-      if (arr) arr.push(p)
-      else groups.set(p.district, [p])
-    }
+    const mapWidth = Math.max(MIN_MAP_WIDTH, Math.sqrt(fileTotal * AREA_PER_FILE * MAP_ASPECT))
+    const unit = mapWidth / OVERVIEW_WIDTH
+    const inset = (rect: Rect, by: number, top = by): Rect => ({
+      x: rect.x + by,
+      y: rect.y + top,
+      w: Math.max(0, rect.w - by * 2),
+      h: Math.max(0, rect.h - by - top),
+    })
+    const byValue = (a: { value: number }, b: { value: number }) => b.value - a.value
 
-    interface PlacedRect { x: number; y: number; w: number; h: number }
-    interface PlacedChild {
-      file: FileData
-      label: string
-      size: number
-      x: number
-      y: number
-    }
-    interface PlacedDistrict {
-      name: string
-      rect: PlacedRect
-      color: string
-      fileCount: number
-      header: number
-      children: PlacedChild[]
-    }
-    const placedDistricts: PlacedDistrict[] = []
+    interface Group { id: string; label: string; color: string; rect: Rect; header: number; fileCount: number; nested: boolean }
+    const groups: Group[] = []
+    const files: { file: FileData; label: string; rect: Rect }[] = []
 
-    const groupNames = Array.from(groups.keys())
-    for (const name of groupNames) {
-      const files = groups.get(name)!
-      files.sort((a, b) => b.size - a.size)
-
-      const cellSize = files[0].size + NODE_GAP
-      const cols = Math.max(1, Math.ceil(Math.sqrt(files.length)))
-      const rows = Math.ceil(files.length / cols)
-      const innerPad = DISTRICT_PADDING / 2
-      const gridWidth = cols * cellSize + DISTRICT_PADDING
-      const header = Math.round(Math.max(DISTRICT_HEADER, Math.min(DISTRICT_HEADER_MAX, gridWidth * 0.07)))
-      const gridHeight = rows * cellSize + DISTRICT_PADDING + header
-
-      const children: PlacedChild[] = []
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i]
-        const col = i % cols
-        const row = Math.floor(i / cols)
-        const cellOriginX = innerPad + col * cellSize
-        const cellOriginY = header + innerPad + row * cellSize
-        const x = cellOriginX + (cellSize - NODE_GAP - f.size) / 2
-        const y = cellOriginY + (cellSize - NODE_GAP - f.size) / 2
-        children.push({ file: f.file, label: f.label, size: f.size, x, y })
-      }
-
-      placedDistricts.push({
-        name,
-        rect: { x: 0, y: 0, w: gridWidth, h: gridHeight },
-        color: districtColorMap.get(name) ?? UNKNOWN_COLOR,
-        fileCount: files.length,
-        header,
-        children,
+    const sortedDistricts = [...districts]
+      .map(([name, folders]) => {
+        const list = [...folders.values()].sort(byValue)
+        return { name, folders: list, value: list.reduce((sum, f) => sum + f.value, 0) }
       })
-    }
+      .sort((a, b) => byValue(a, b) || a.name.localeCompare(b.name))
+    const districtRects = squarify(
+      sortedDistricts.map((d) => d.value),
+      { x: 0, y: 0, w: mapWidth, h: mapWidth / MAP_ASPECT },
+    )
 
-    // Shelf-pack districts into rows, largest first, toward a landscape footprint
-    // so the map fills a wide canvas instead of stacking into one column.
-    placedDistricts.sort((a, b) => b.rect.h - a.rect.h || b.rect.w - a.rect.w || a.name.localeCompare(b.name))
-    const totalArea = placedDistricts.reduce((sum, d) => sum + (d.rect.w + DISTRICT_GAP) * (d.rect.h + DISTRICT_GAP), 0)
-    const rowLimit = Math.max(Math.sqrt(totalArea * MAP_ASPECT), ...placedDistricts.map((d) => d.rect.w))
-    let cursorX = 0
-    let cursorY = 0
-    let rowHeight = 0
-    for (const d of placedDistricts) {
-      if (cursorX > 0 && cursorX + d.rect.w > rowLimit) {
-        cursorX = 0
-        cursorY += rowHeight + DISTRICT_GAP
-        rowHeight = 0
-      }
-      d.rect = { ...d.rect, x: cursorX, y: cursorY }
-      cursorX += d.rect.w + DISTRICT_GAP
-      rowHeight = Math.max(rowHeight, d.rect.h)
-    }
+    sortedDistricts.forEach((district, di) => {
+      const rect = inset(districtRects[di], 3 * unit)
+      const header = rect.w > 50 * unit && rect.h > 60 * unit ? DISTRICT_HEADER * unit : 0
+      groups.push({
+        id: `district:${district.name}`,
+        label: district.name,
+        color: districtColorMap.get(district.name) ?? UNKNOWN_COLOR,
+        rect,
+        header,
+        fileCount: district.folders.reduce((sum, f) => sum + f.tiles.length, 0),
+        nested: false,
+      })
 
-    return placedDistricts
-  }, [snapshot.files, snapshot.districts, hiddenPaths, hiddenExtensions, search, districtColorMap])
+      // "packages/app/components" reads as "components" unless two folders share that name.
+      const tails = new Map<string, number>()
+      const tail = (key: string, segments: number) => key.split("/").slice(-segments).join("/")
+      for (const f of district.folders) tails.set(tail(f.key, 1), (tails.get(tail(f.key, 1)) ?? 0) + 1)
+
+      const folderRects = squarify(district.folders.map((f) => f.value), inset(rect, 2 * unit, header + 2 * unit))
+      district.folders.forEach((folder, fi) => {
+        const folderRect = inset(folderRects[fi], unit)
+        const named = district.folders.length > 1 && folderRect.w > 70 * unit && folderRect.h > 48 * unit
+        const folderHeader = named ? FOLDER_HEADER * unit : 0
+        if (named) {
+          groups.push({
+            id: `folder:${district.name}::${folder.key}`,
+            label: tail(folder.key, tails.get(tail(folder.key, 1)) === 1 ? 1 : 2),
+            color: folderColorMap.get(`${district.name}::${folder.key}`) ?? UNKNOWN_COLOR,
+            rect: folderRect,
+            header: folderHeader,
+            fileCount: folder.tiles.length,
+            nested: true,
+          })
+        }
+        folder.tiles.sort((a, b) => byValue(a, b) || a.file.path.localeCompare(b.file.path))
+        const tileRects = squarify(folder.tiles.map((t) => t.value), inset(folderRect, 0, folderHeader))
+        folder.tiles.forEach((tile, ti) => {
+          files.push({ file: tile.file, label: tile.label, rect: inset(tileRects[ti], 0.5 * unit) })
+        })
+      })
+    })
+
+    return { groups, files, unit }
+  }, [snapshot.files, hiddenPaths, hiddenExtensions, search, districtColorMap, folderColorMap])
 
   const visiblePathSet = useMemo(() => {
-    const set = new Set<string>()
-    for (const d of layoutState) {
-      for (const child of d.children) set.add(child.file.path)
-    }
-    return set
+    return new Set(layoutState.files.map((f) => f.file.path))
   }, [layoutState])
 
   // Deterministic keys ignore `idleSeconds` so periodic polls never churn nodes or edges.
@@ -384,51 +374,52 @@ export function City2DCanvas({ snapshot }: Props) {
     const tmp = new THREE.Color()
     const out: Array<Node<FileNodeData> | Node<DistrictNodeData>> = []
 
-    for (const d of layoutState) {
+    for (const { id, label, color, rect, header, fileCount, nested } of layoutState.groups) {
       out.push({
-        id: `district:${d.name}`,
+        id,
         type: "district",
-        position: { x: d.rect.x, y: d.rect.y },
-        data: { label: d.name, color: d.color, fileCount: d.fileCount, header: d.header },
-        style: { width: d.rect.w, height: d.rect.h },
-        width: d.rect.w,
-        height: d.rect.h,
-        measured: { width: d.rect.w, height: d.rect.h },
+        position: { x: rect.x, y: rect.y },
+        data: { label, color, fileCount, header, nested, showCount: rect.w > 100 * layoutState.unit },
+        style: { width: rect.w, height: rect.h },
+        width: rect.w,
+        height: rect.h,
+        measured: { width: rect.w, height: rect.h },
         draggable: false,
         selectable: false,
       })
     }
-    for (const d of layoutState) {
-      for (const child of d.children) {
-        const sf = child.file.subFolder ?? "_root"
-        const baseColor =
-          subDistrictColorMap.get(`${child.file.district}::${sf}`) ??
-          districtColorMap.get(child.file.district) ??
-          UNKNOWN_COLOR
-        const colorObj = getBuildingColor(child.file, visualizationMode, baseColor, false, tmp)
-        const colorHex = `#${colorObj.getHexString()}`
+    const { unit } = layoutState
+    for (const { file, label, rect } of layoutState.files) {
+      const baseColor =
+        folderColorMap.get(`${file.district}::${getInternalFolderKey(file)}`) ??
+        districtColorMap.get(file.district) ??
+        UNKNOWN_COLOR
+      const color = getBuildingColor(file, visualizationMode, baseColor, false, tmp)
+      if (visualizationMode === "dependencies") calmTile(color, isLight)
+      const labelSize = Math.min(FILE_LABEL * unit, rect.h * 0.5, (rect.w - 6 * unit) / (label.length * 0.58))
 
-        out.push({
-          id: child.file.path,
-          type: "file",
-          position: { x: child.x + d.rect.x, y: child.y + d.rect.y },
-          data: {
-            color: colorHex,
-            label: child.label,
-            path: child.file.path,
-            showLabel: child.size >= LABEL_MIN_SIZE,
-          },
-          style: { width: child.size, height: child.size },
-          width: child.size,
-          height: child.size,
-          measured: { width: child.size, height: child.size },
-          draggable: false,
-          selectable: true,
-        })
-      }
+      out.push({
+        id: file.path,
+        type: "file",
+        position: { x: rect.x, y: rect.y },
+        data: {
+          color: `#${color.getHexString()}`,
+          label,
+          path: file.path,
+          labelSize: labelSize >= MIN_FILE_LABEL * unit ? labelSize : 0,
+          // Linear luminance; 0.18 is where black and white text contrast equally.
+          labelColor: 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.18 ? "#0a0a0a" : "#ffffff",
+        },
+        style: { width: rect.w, height: rect.h },
+        width: rect.w,
+        height: rect.h,
+        measured: { width: rect.w, height: rect.h },
+        draggable: false,
+        selectable: true,
+      })
     }
     return out
-  }, [layoutState, visualizationMode, districtColorMap, subDistrictColorMap])
+  }, [layoutState, visualizationMode, districtColorMap, folderColorMap, isLight])
 
   // Pass 3: overlay agent badges onto only the touched file nodes, preserving
   // object identity for untouched nodes so memo(FileNode) skips them.
@@ -640,19 +631,6 @@ export function City2DCanvas({ snapshot }: Props) {
       >
         <Background color={palette.border} gap={32} size={1} />
         <Controls position="bottom-right" showInteractive={false} />
-        <MiniMap
-          position="bottom-left"
-          pannable
-          zoomable
-          maskColor={isLight ? "rgba(245,245,246,0.7)" : "rgba(0,0,0,0.6)"}
-          style={{ background: palette.bgDeep, border: `1px solid ${palette.border}`, borderRadius: 10 }}
-          nodeColor={(n) => {
-            if (n.type === "district") return (n.data as DistrictNodeData).color
-            return (n.data as FileNodeData).color
-          }}
-          nodeStrokeWidth={0}
-          nodeBorderRadius={0}
-        />
       </ReactFlow>
     </div>
   )
@@ -666,9 +644,8 @@ const CITY2D_STYLES = `
   width: 100%;
   height: 100%;
   border-radius: 3px;
-  outline: 1px solid rgba(0,0,0,0.55);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   overflow: hidden;
   cursor: pointer;
@@ -677,13 +654,10 @@ const CITY2D_STYLES = `
 .city2d-node-label {
   pointer-events: none;
   width: 100%;
-  padding: 0 4px 3px;
   text-align: center;
   font-family: var(--font-display);
-  font-size: 9px;
   font-weight: 600;
-  line-height: 1;
-  color: var(--bg);
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -748,25 +722,26 @@ const CITY2D_STYLES = `
   width: 100%;
   height: 100%;
   border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--district-color) 5%, var(--bg-raised));
-  border: 1px solid color-mix(in srgb, var(--district-color) 55%, var(--border-pixel));
+  background: color-mix(in srgb, var(--district-color) 5%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--district-color) 25%, var(--border-pixel));
   pointer-events: none;
   overflow: hidden;
 }
+.city2d-folder { background: transparent; border: none; border-radius: 3px; }
+.city2d-folder .city2d-district-header { padding: 0 0.3em; border: none; background: transparent; }
 .city2d-district-header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 0.8em;
+  gap: 0.5em;
+  padding: 0 0.5em;
   font-family: var(--font-display);
   font-weight: 600;
   color: var(--cream);
-  border-bottom: 1px solid color-mix(in srgb, var(--district-color) 35%, var(--border-pixel));
-  background: color-mix(in srgb, var(--district-color) 12%, var(--bg));
 }
 .city2d-district-dot {
   width: 0.7em;
   height: 0.7em;
+  border-radius: 0.2em;
   flex-shrink: 0;
 }
 .city2d-district-name {

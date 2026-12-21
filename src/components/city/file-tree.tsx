@@ -223,8 +223,7 @@ interface FlatTreeRow {
 function flattenTreeRows(
   node: TreeNode,
   expandedFolders: Set<string>,
-  isFiltering: boolean,
-  baseDepth: number
+  isFiltering: boolean
 ): FlatTreeRow[] {
   const out: FlatTreeRow[] = []
   function walk(n: TreeNode, depth: number) {
@@ -236,7 +235,7 @@ function flattenTreeRows(
       }
     }
   }
-  walk(node, baseDepth)
+  walk(node, 0)
   return out
 }
 
@@ -436,7 +435,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         />
         <span className={`min-w-0 flex-1 truncate font-medium ${isHidden ? "line-through" : ""}`}>{node.name}</span>
         {node.fileCount > 0 && (
-          <span className="ml-1 shrink-0 text-[10.5px] tabular-nums text-(--muted)">
+          <span className="pointer-events-none absolute right-2.5 text-[11px] tabular-nums text-(--muted) transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
             {node.fileCount}
           </span>
         )}
@@ -602,10 +601,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   }, [selectedFile])
 
   const treeVisible = rootExpanded || isFiltering || !rootName
-  const baseDepth = rootName && !isFiltering ? 1 : 0
   const flatTreeRows = useMemo(
-    () => (treeVisible ? flattenTreeRows(tree, expandedFolders, isFiltering, baseDepth) : []),
-    [treeVisible, tree, expandedFolders, isFiltering, baseDepth]
+    () => (treeVisible ? flattenTreeRows(tree, expandedFolders, isFiltering) : []),
+    [treeVisible, tree, expandedFolders, isFiltering]
   )
   const flatIndexByPath = useMemo(() => {
     const map = new Map<string, number>()

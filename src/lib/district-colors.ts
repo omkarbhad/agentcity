@@ -85,14 +85,14 @@ export function recolorSnapshot<T>(snapshot: T): T {
   return snapshot
 }
 
-/** Return a vivid deterministic hex from the 48-color 3-tier palette, with 4-tier golden-angle HSL fallback. */
+/** Return a deterministic hex from the 48-color 3-tier palette, with 4-tier golden-angle HSL fallback. */
 export function getFolderPaletteColor(index: number): string {
   if (index >= 0 && index < DISTRICT_COLORS.length) {
     return DISTRICT_COLORS[index]
   }
   const i = Math.abs(index)
   const h = (i * 0.61803398875) % 1
-  const sTiers = [0.88, 0.76, 0.92, 0.7]
+  const sTiers = [0.62, 0.54, 0.66, 0.5]
   const lTiers = [0.38, 0.52, 0.64, 0.74]
   const s = sTiers[i % sTiers.length]
   const l = lTiers[(i >> 2) % lTiers.length]

@@ -15,6 +15,7 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { cx } from "@/utils/cx"
+import { memberOffset, packClusters } from "@/lib/visualization/cluster-layout"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
 import {
   buildActiveAgentNodes,
@@ -54,6 +55,8 @@ interface EdgeRecord {
   width?: number
   /** Rest colour; `color` is overwritten while a selection or trace is painted. */
   baseColor: string
+  /** Rest opacity; links between clusters are fainter than links inside one. */
+  restOpacity: number
 }
 
 /** Stabilization status emitted to the parent so it can render the same
@@ -84,14 +87,36 @@ const PANEL_VIEWS: Record<PanelView, { title: string; hint: string }> = {
 const panelRow = "flex h-8 items-center gap-2 rounded-[8px] px-2.5 text-left text-[13px] text-(--cream-dark) transition-colors hover:text-(--cream)"
 
 /** How many of the best-connected files get a name tag large enough to read from the overview. */
-const LANDMARK_LABELS = 24
+const LANDMARK_LABELS = 14
 /** Communities smaller than this are drawn in a neutral colour. */
 const MIN_COLOURED_COMMUNITY = 3
-/** Cap nodes/edges for huge repos (e.g. 3k+ files) so vis-network stabilizes in ~1-2s instead of freezing. */
+/** Files in a smaller cluster than this are drawn with the cluster they link to most. */
+const MIN_CLUSTER = 6
+/** Only this many clusters are coloured; more colours than this cannot be told apart. */
+const COLOURED_COMMUNITIES = 14
+/** Cap nodes/edges for huge repos (e.g. 3k+ files) so the canvas stays smooth. */
 const MAX_NETWORK_NODES = 1200
 const MAX_NETWORK_EDGES = 3600
-/** Hard wall-clock cap on physics stabilization so the UI can never stall forever. */
-const STABILIZE_TIMEOUT_MS = 5000
+/** Links inside a cluster are visible; links between clusters stay faint so they do not hide the dots. */
+const CLUSTER_EDGE_OPACITY = 0.3
+const CROSS_EDGE_OPACITY = 0.07
+/** Distance between neighbouring dots in a cluster, and between two clusters. */
+const NODE_SPACING = 72
+const CLUSTER_GAP = 90
+/** Width / height of the layout; matches a landscape canvas. */
+const NETWORK_ASPECT = 1.5
+/** Clusters at least this large are named after the folder most of their files are in. */
+const MIN_NAMED_CLUSTER = 10
+
+/** The folder most of these files are in, as its last two path segments, skipping names already taken. */
+function commonFolder(paths: string[], taken: Set<string>): string | undefined {
+  const counts = new Map<string, number>()
+  for (const p of paths) {
+    const folder = p.split("/").slice(0, -1).slice(-2).join("/") || "root"
+    counts.set(folder, (counts.get(folder) ?? 0) + 1)
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).find(([folder]) => !taken.has(folder))?.[0]
+}
 
 interface NetworkAgentOverlay {
   enabled: boolean
@@ -267,12 +292,11 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       sizeByCommunity.set(c.id, c.size)
     }
 
-    // Only real clusters get a colour; a "community" of one or two files is
-    // neutral, so the palette is not spent on dozens of stragglers.
+    // Only the largest clusters get a colour, so each colour means one cluster.
     const colorForCommunity = (id: number): string => {
-      if ((sizeByCommunity.get(id) ?? 0) < MIN_COLOURED_COMMUNITY) return UNKNOWN_COLOR
-      const rank = rankByCommunity.get(id) ?? 0
-      return COMMUNITY_PALETTE[rank % COMMUNITY_PALETTE.length]
+      const rank = rankByCommunity.get(id) ?? Infinity
+      if (rank >= COLOURED_COMMUNITIES || (sizeByCommunity.get(id) ?? 0) < MIN_COLOURED_COMMUNITY) return UNKNOWN_COLOR
+      return COMMUNITY_PALETTE[rank]
     }
 
     // Render the symbol-rich graph that Rust ships in `network.nodes` /
@@ -314,11 +338,15 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       sn: (typeof symbolNodes)[number]
       total: number
       cid: number
-      hasBaked: boolean
-      x?: number
-      y?: number
     }
     const candidates: CandidateNode[] = []
+    // A dot with no import or call to draw is only noise in a view about links.
+    const linkedIds = new Set<string>()
+    for (const e of symbolEdges) {
+      if (e.kind === "contains" || e.source === e.target) continue
+      linkedIds.add(e.source)
+      linkedIds.add(e.target)
+    }
     // vis-network throws on a repeated id, which would take down the whole view,
     // so a duplicate from the analyzer (two symbols with one name in a file) is skipped.
     const seenNodeIds = new Set<string>()
@@ -327,16 +355,13 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       if (seenNodeIds.has(sn.id)) continue
       seenNodeIds.add(sn.id)
       const total = (sn.inDegree ?? 0) + (sn.outDegree ?? 0)
-      if (total === 0) continue
+      if (total === 0 || !linkedIds.has(sn.id)) continue
       if (total === 1 && sn.kind !== "file") continue
-      const x = sn.position?.x ?? sn.networkX
-      const y = sn.position?.y ?? sn.networkY
-      const hasBaked = typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y)
-      candidates.push({ sn, total, cid: sn.community ?? -1, hasBaked, x: hasBaked ? x : undefined, y: hasBaked ? y : undefined })
+      candidates.push({ sn, total, cid: sn.community ?? -1 })
     }
 
     // For large repos (e.g. hindsight), prioritize file nodes and highest-degree symbols
-    // so vis-network stabilizes quickly instead of choking the main thread.
+    // so drawing does not choke the main thread.
     let kept = candidates
     if (kept.length > MAX_NETWORK_NODES) {
       const fileOnly = kept.filter((c) => c.sn.kind === "file")
@@ -351,36 +376,61 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       }
     }
 
-    // Group unbaked nodes by community so we can pre-seed a clean spiral layout
-    // (ForceAtlas2 converges in ~40-75 iterations instead of 200+ from random positions).
-    const commIndex = new Map<number, number>()
-    const commOffsets = new Map<number, number>()
-    const GOLDEN_ANGLE = 2.399963229728653
-    let bakedCount = 0
+    // A file the analyzer left on its own joins the cluster it links to most;
+    // otherwise hundreds of loose dots bury the clusters.
+    const keptCount = new Map<number, number>()
+    for (const c of kept) keptCount.set(c.cid, (keptCount.get(c.cid) ?? 0) + 1)
+    const isLoose = (c: CandidateNode) => c.cid < 0 || (keptCount.get(c.cid) ?? 0) < MIN_CLUSTER
+    const keptById = new Map(kept.map((c) => [c.sn.id, c]))
+    const homeVotes = new Map<string, Map<number, number>>()
+    const vote = (loose: CandidateNode, other: CandidateNode) => {
+      if (!isLoose(loose) || isLoose(other)) return
+      let votes = homeVotes.get(loose.sn.id)
+      if (!votes) homeVotes.set(loose.sn.id, (votes = new Map()))
+      votes.set(other.cid, (votes.get(other.cid) ?? 0) + 1)
+    }
+    for (const e of symbolEdges) {
+      if (e.kind === "contains") continue
+      const from = keptById.get(e.source)
+      const to = keptById.get(e.target)
+      if (!from || !to) continue
+      vote(from, to)
+      vote(to, from)
+    }
+    kept = kept.map((c) => {
+      const votes = homeVotes.get(c.sn.id)
+      return votes ? { ...c, cid: [...votes].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0] } : c
+    })
+
+    // Each cluster is its own round group, best-connected file in the middle.
+    const membersByCommunity = new Map<number, CandidateNode[]>()
+    for (const c of kept) {
+      const members = membersByCommunity.get(c.cid)
+      if (members) members.push(c)
+      else membersByCommunity.set(c.cid, [c])
+    }
+    const clusters = [...membersByCommunity].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
+    const circles = packClusters(clusters.map(([, m]) => m.length), NODE_SPACING, CLUSTER_GAP, NETWORK_ASPECT)
+    const positionById = new Map<string, { x: number; y: number }>()
+    const clusterLabels: { label: string; x: number; y: number }[] = []
+    const usedNames = new Set<string>()
+    clusters.forEach(([cid, members], i) => {
+      const { x, y, r } = circles[i]
+      members.sort((a, b) => b.total - a.total || a.sn.id.localeCompare(b.sn.id))
+      members.forEach((m, k) => {
+        const offset = memberOffset(k, NODE_SPACING)
+        positionById.set(m.sn.id, { x: x + offset.x, y: y + offset.y })
+      })
+      if (cid < 0 || members.length < MIN_NAMED_CLUSTER) return
+      const name = commonFolder(members.map((m) => m.sn.filePath), usedNames)
+      if (!name) return
+      usedNames.add(name)
+      clusterLabels.push({ label: name, x, y: y - r })
+    })
 
     const nodes: NodeRecord[] = []
-    for (const { sn, total, cid, hasBaked, x, y } of kept) {
+    for (const { sn, total, cid } of kept) {
       const color = cid >= 0 ? colorForCommunity(cid) : UNKNOWN_COLOR
-      let initX = x
-      let initY = y
-      if (hasBaked) {
-        bakedCount += 1
-      } else {
-        let cIdx = commIndex.get(cid)
-        if (cIdx === undefined) {
-          cIdx = commIndex.size
-          commIndex.set(cid, cIdx)
-        }
-        const memberIdx = commOffsets.get(cid) ?? 0
-        commOffsets.set(cid, memberIdx + 1)
-        const clusterR = cIdx === 0 ? 0 : 280 * Math.sqrt(cIdx)
-        const clusterA = cIdx * GOLDEN_ANGLE
-        const localR = 32 * Math.sqrt(memberIdx + 1)
-        const localA = memberIdx * GOLDEN_ANGLE
-        initX = Math.cos(clusterA) * clusterR + Math.cos(localA) * localR
-        initY = Math.sin(clusterA) * clusterR + Math.sin(localA) * localR
-      }
-
       nodes.push({
         id: sn.id,
         label: labelFor(sn),
@@ -392,14 +442,12 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         size: sizeFor(sn.kind, total),
         font: { size: sn.kind === "file" ? 11 : 0, color: palette.cream },
         baseColor: color,
-        x: initX,
-        y: initY,
+        ...positionById.get(sn.id),
       })
       if (sn.kind === "file" && total >= landmarkDegree) {
         landmarks.push({ id: sn.id, label: shortLabel(sn.filePath), size: sizeFor(sn.kind, total) })
       }
     }
-    const allBaked = nodes.length > 0 && bakedCount / nodes.length >= 0.9
     const visibleIds = new Set(nodes.map((n) => n.id))
     const nodeDegree = new Map(kept.map((k) => [k.sn.id, k.total]))
 
@@ -407,6 +455,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     // visually: every file already visually owns its symbols via co-location,
     // so drawing the link adds noise without information.
     const nodeColor = new Map(nodes.map((n) => [n.id, n.baseColor]))
+    const communityOf = new Map(kept.map((k) => [k.sn.id, k.cid]))
     const rawEdges: { id: string; from: string; to: string; color: string; weight: number }[] = []
     const seenEdge = new Set<string>()
     for (const e of symbolEdges) {
@@ -421,18 +470,33 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       rawEdges.push({ id, from: e.source, to: e.target, color: edgeColor, weight })
     }
     if (rawEdges.length > MAX_NETWORK_EDGES) {
+      // Every dot keeps its strongest link; the busiest links fill the rest.
       rawEdges.sort((a, b) => b.weight - a.weight)
+      const covered = new Set<string>()
+      const first: typeof rawEdges = []
+      const rest: typeof rawEdges = []
+      for (const e of rawEdges) {
+        if (covered.has(e.from) && covered.has(e.to)) rest.push(e)
+        else first.push(e)
+        covered.add(e.from)
+        covered.add(e.to)
+      }
+      rawEdges.splice(0, rawEdges.length, ...first, ...rest)
       rawEdges.length = MAX_NETWORK_EDGES
     }
-    const edges: EdgeRecord[] = rawEdges.map((e) => ({
-      id: e.id,
-      from: e.from,
-      to: e.to,
-      color: { color: e.color, opacity: 0.5 },
-      baseColor: e.color,
-      arrows: "to",
-      width: 0.8,
-    }))
+    const edges: EdgeRecord[] = rawEdges.map((e) => {
+      const restOpacity = communityOf.get(e.from) === communityOf.get(e.to) ? CLUSTER_EDGE_OPACITY : CROSS_EDGE_OPACITY
+      return {
+        id: e.id,
+        from: e.from,
+        to: e.to,
+        color: { color: e.color, opacity: restOpacity },
+        baseColor: e.color,
+        restOpacity,
+        arrows: "to",
+        width: 0.8,
+      }
+    })
 
     // Filter community summaries to only members that are still visible.
     // Members come pre-sorted by degree desc from the Rust side.
@@ -492,7 +556,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     return {
       nodes,
       edges,
-      allBaked,
+      clusterLabels,
       landmarks,
       landmarkFileCount,
       communityCount: communitySummaries.length,
@@ -626,7 +690,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
 
   // Files the search matches, by the 3D buildings' rule (path, function or type
   // name). Non-matches are dimmed rather than removed: removing them would
-  // rebuild the graph and rerun the physics layout on every keystroke.
+  // rebuild the graph .
   const searchMatches = useMemo(() => {
     const q = searchQuery.toLowerCase()
     if (!q) return null
@@ -644,16 +708,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
   }, [searchQuery, snapshot.files])
 
   // Mount the network when we have data + container.
-  //
-  // NOTE: this effect re-runs on every dataset change (filter toggle,
-  // snapshot swap), which destroys + rebuilds the vis-network instance and
-  // triggers a fresh ForceAtlas2 stabilization. That's a 1-3s freeze on
-  // each filter click. A previous attempt to keep the instance alive and
-  // diff entries into the existing DataSets caused continuous physics
-  // jitter ("vibrating canvas") because vis-network treats any `update`
-  // on an existing node as a position impulse. Reverted to the simpler
-  // remount path until we have a proper "freeze positions, then patch"
-  // strategy.
+  // This effect re-runs on every dataset change (filter toggle, snapshot swap).
   useEffect(() => {
     if (!containerRef.current) return
     if (dataset.nodes.length === 0) {
@@ -686,34 +741,11 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     }
 
     const isLarge = dataset.nodes.length > 400
-    const isHuge = dataset.nodes.length > 800
-    const iterations = isHuge ? 45 : isLarge ? 75 : 140
 
     const data: Data = { nodes: nodesDs as unknown as Data["nodes"], edges: edgesDs as unknown as Data["edges"] }
     const options: Options = {
-      physics: dataset.allBaked
-        ? { enabled: false }
-        : {
-            enabled: true,
-            solver: "forceAtlas2Based",
-            forceAtlas2Based: {
-              gravitationalConstant: -60,
-              centralGravity: 0.005,
-              springLength: 120,
-              springConstant: 0.08,
-              damping: 0.45,
-              avoidOverlap: isLarge ? 0.25 : 0.65,
-            },
-            timestep: isLarge ? 0.7 : 0.5,
-            maxVelocity: 80,
-            minVelocity: isLarge ? 1.5 : 0.75,
-            stabilization: {
-              enabled: true,
-              iterations,
-              fit: true,
-              updateInterval: isLarge ? 3 : 10,
-            },
-          },
+      // Positions come from the cluster layout, so nothing has to settle.
+      physics: { enabled: false },
       interaction: {
         hover: true,
         tooltipDelay: 150,
@@ -724,6 +756,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       },
       nodes: { shape: "dot", borderWidth: 1.5, font: { face: UI_FONT, strokeWidth: 3, strokeColor: palette.bgDeep } },
       edges: {
+        arrows: { to: { scaleFactor: 0.45 } },
         smooth: isLarge ? false : { enabled: true, type: "continuous", roundness: 0.2 },
         selectionWidth: 3,
       },
@@ -732,17 +765,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     const network = new Network(containerRef.current, data, options)
     networkRef.current = network
 
-    let finished = false
-    let safetyTimer: ReturnType<typeof setTimeout> | null = null
-    const finishStabilization = () => {
-      if (finished) return
-      finished = true
-      if (safetyTimer) {
-        clearTimeout(safetyTimer)
-        safetyTimer = null
-      }
-      network.stopSimulation()
-      network.setOptions({ physics: { enabled: false } })
+    const frame = requestAnimationFrame(() => {
       // Fit the graph into the area the insights panel leaves free, not under it
       const width = containerRef.current?.clientWidth ?? 0
       const reserved = panelOpenRef.current && width > PANEL_RESERVED_PX * 2 ? PANEL_RESERVED_PX : 0
@@ -757,19 +780,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       }
       setPhase("ready")
       setProgress(100)
-    }
-
-    if (dataset.allBaked) {
-      requestAnimationFrame(finishStabilization)
-    } else {
-      network.on("stabilizationProgress", (params: { iterations: number; total: number }) => {
-        if (finished) return
-        setProgress(Math.min(99, Math.round((params.iterations / Math.max(1, params.total)) * 100)))
-      })
-      network.once("stabilizationIterationsDone", finishStabilization)
-      // Hard wall-clock cap so huge graphs never hang on "Stabilizing network"
-      safetyTimer = setTimeout(finishStabilization, STABILIZE_TIMEOUT_MS)
-    }
+    })
 
     // Name tags for the landmark files, at a constant size on screen. Once the
     // view is zoomed in far enough for the built-in labels to read, those take over.
@@ -779,7 +790,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       const scale = network.getScale()
       if (scale <= 0.85 && dataset.landmarks.length > 0) {
         const positions = network.getPositions(landmarkIds)
-        const landmarkFontSize = 12 / scale
+        const landmarkFontSize = 11.5 / scale
         const landmarkFontKey = landmarkFontSize.toFixed(2)
         ctx.save()
         ctx.font = `600 ${landmarkFontSize}px ${UI_FONT}`
@@ -792,6 +803,22 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         // Biggest hubs first; a tag that would cover one already drawn is left out
         const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
         const lineHeight = 15 / scale
+        ctx.save()
+        const clusterFontSize = 15 / scale
+        ctx.font = `600 ${clusterFontSize}px ${UI_FONT}`
+        ctx.textBaseline = "bottom"
+        for (const { label, x, y } of dataset.clusterLabels) {
+          const half = measureTextCached(ctx, `cluster${clusterFontSize.toFixed(2)}`, label) / 2 + 6 / scale
+          const bottom = y - 4 / scale
+          const box = { x0: x - half, x1: x + half, y0: bottom - 18 / scale, y1: bottom }
+          if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
+          placed.push(box)
+          ctx.strokeText(label, x, bottom)
+          ctx.fillText(label, x, bottom)
+        }
+        ctx.restore()
+        ctx.font = `500 ${landmarkFontSize}px ${UI_FONT}`
+        ctx.fillStyle = palette.creamDark
         for (const landmark of dataset.landmarks) {
           const at = positions[landmark.id]
           if (!at) continue
@@ -997,8 +1024,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     })
 
     return () => {
-      finished = true
-      if (safetyTimer) clearTimeout(safetyTimer)
+      cancelAnimationFrame(frame)
       network.destroy()
       networkRef.current = null
       nodesDsRef.current = null
@@ -1106,7 +1132,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       const edgeRestore: Partial<EdgeRecord>[] = []
       edges.forEach((e) => {
         const lit = matches(e.from) && matches(e.to)
-        edgeRestore.push({ id: e.id, color: { color: e.baseColor, opacity: lit ? 0.5 : 0.04 }, width: lit ? 0.8 : 0.3 })
+        edgeRestore.push({ id: e.id, color: { color: e.baseColor, opacity: lit ? e.restOpacity : 0.04 }, width: lit ? 0.8 : 0.3 })
       })
       if (edgeRestore.length > 0) edges.update(edgeRestore)
       paintedModeRef.current = { mode: nextMode, palette, nodesDs: nodes }

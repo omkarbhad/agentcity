@@ -1471,22 +1471,15 @@ export default function BrowseWorkspacePage() {
           ) : (
             <FolderExplorer
               folderPath={cityTargetFolder}
-              rootPath={rootPath}
-              rootLabel={rootLabel}
               homePath={homePath}
               entries={childrenByDir[cityTargetFolder] ?? []}
               loading={rootLoading || loadingDirs.has(cityTargetFolder)}
               error={rootError}
-              shortcuts={shortcuts}
               showHidden={showHidden}
               onToggleHidden={() => setShowHidden((v) => !v)}
               onOpenFolder={(dirPath) => {
                 setActiveTabPath(null)
                 void revealFolder(dirPath)
-              }}
-              onOpenRoot={(dirPath) => {
-                setActiveTabPath(null)
-                void loadRoot(dirPath)
               }}
               onOpenFile={(filePath) => void openFile(filePath)}
               onCreateCity={(dirPath) => void handleCreateCity(dirPath)}

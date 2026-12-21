@@ -77,7 +77,7 @@ describe("ProjectRefreshControl", () => {
     expect(html).toContain("text-text-primary")
     expect(html).toContain("bg-primary")
     expect(html).not.toContain("h-7 ")
-    expect(html).toContain("h-3.5 w-px")
+    expect(html).not.toContain("h-3.5 w-px")
     expect(html).toContain('aria-hidden="true"')
   })
 
@@ -150,6 +150,6 @@ describe("ProjectRefreshControl", () => {
     expect(html).not.toContain('aria-label="Change repository path"')
     expect(html).toContain('aria-label="City is up to date · Click to refresh"')
     expect(html).toContain("size-6")
-    expect(html).toContain("h-3.5 w-px")
+    expect(html).not.toContain("h-3.5 w-px")
   })
 })
