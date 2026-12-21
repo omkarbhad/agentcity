@@ -36,8 +36,6 @@ const filteredOpenUiRules = (openuiPromptOptions.additionalRules ?? []).filter(
     !rule.includes('Stack with direction "row"'),
 )
 
-// Keep in sync with src/lib/prompt-options.ts (duplicated here as plain ESM so
-// this script runs on any Node version without a TypeScript loader).
 const promptOptions = {
   ...openuiPromptOptions,
   preamble:

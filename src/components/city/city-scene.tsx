@@ -5,7 +5,6 @@ import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber"
 import { PerformanceMonitor } from "@react-three/drei"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
-import type { AgentProfile, AgentSession } from "@/lib/tauri"
 import { Lighting } from "./lighting"
 import { Ground } from "./ground"
 import { DistrictGround } from "./district-ground"
@@ -34,19 +33,11 @@ import {
 import { useAgentActivity } from "./use-agent-activity"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
 
-interface DemoAgentsData {
-  sessions: AgentSession[]
-  uncommitted: Set<string>
-  profiles: AgentProfile[]
-}
-
 interface CitySceneProps {
   snapshot: CitySnapshot
   onBuildingLoadProgress?: (progress: BuildingLoadProgress | null) => void
   /** Stop rendering (frameloop "never") while the city is hidden, e.g. behind an editor tab. */
   paused?: boolean
-  /** Optional simulated agent sessions for interactive demo pages (e.g. /island-demo). */
-  demoAgents?: DemoAgentsData | null
 }
 
 /** Invisible ground plane to catch clicks on empty space and deselect.
@@ -181,7 +172,7 @@ const MemoNightSky = memo(NightSky)
 const MemoStreetLights = memo(StreetLights)
 
 /** Canvas-only scene — zustand store is global, no provider needed. */
-export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false, demoAgents = null }: CitySceneProps) {
+export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
   const look = useSceneLook()
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
@@ -199,12 +190,10 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
     [groupedSnapshot, isIsland, islandLayout, rawSnapshot]
   )
   // Read here, outside the canvas: react-query's context does not reach inside it
-  const storeAgentMode = useCityStore((s) => s.agentMode)
-  const agentMode = demoAgents ? true : storeAgentMode
+  const agentMode = useCityStore((s) => s.agentMode)
   const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
   const hasSelection = useCityStore((s) => s.selectedFile !== null)
-  const liveAgents = useAgentActivity()
-  const agents = demoAgents ?? liveAgents
+  const agents = useAgentActivity()
   const hasLiveAgents = agentMode && agents.sessions.some((s) => s.active)
   // Full 60fps only when active agents are animating; idle island water/selection ticks at 20fps on demand.
   const needsContinuousLoop = hasLiveAgents

@@ -286,7 +286,6 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
             //       Python methods) and exclude them from the bare-name
             //       index — they're never callable as `foo()` from elsewhere
             //       without resolving the receiver type first.
-            // Tracking in docs/TODO.md (#cross-lang-call-fp).
             let mut unique_target: Option<usize> = None;
             let mut ambiguous = false;
             for &t in targets {

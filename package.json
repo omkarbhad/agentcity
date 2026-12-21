@@ -7,7 +7,7 @@
     "dev:fast": "NODE_OPTIONS='--max-old-space-size=4096' next dev --port 3000",
     "dev:homepage": "pnpm --dir homepage dev --port 3001",
     "desktop": "tauri dev",
-    "build": "next build && rm -f out/dev-island-demo-city.json",
+    "build": "next build",
     "build:homepage": "pnpm --dir homepage build",
     "build:desktop": "tauri build --debug --no-bundle",
     "bundle:desktop": "tauri build",

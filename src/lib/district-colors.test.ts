@@ -134,7 +134,8 @@ describe("buildIslandFolderColorMap", () => {
     const elapsed = performance.now() - start
     expect([...actual]).toEqual([...expected])
     expect(elapsed).toBeLessThan(1500)
-  })
+    // The reference is the slow original, so it needs more than the 5 s default.
+  }, 60_000)
 
   it("returns the cached map for the same snapshot object", () => {
     const snapshot = makeSnapshot(40)

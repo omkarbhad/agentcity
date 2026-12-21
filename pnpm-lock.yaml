@@ -137,9 +137,6 @@ importers:
       vis-network:
         specifier: ^10.1.6
         version: 10.1.6(@egjs/hammerjs@2.0.17)(component-emitter@2.0.0)(keycharm@0.4.0)(uuid@13.0.2)(vis-data@8.0.6(uuid@13.0.2)(vis-util@6.0.0(@egjs/hammerjs@2.0.17)(component-emitter@2.0.0)))(vis-util@6.0.0(@egjs/hammerjs@2.0.17)(component-emitter@2.0.0))
-      vscode-icons-js:
-        specifier: ^11.6.1
-        version: 11.6.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -2334,9 +2331,6 @@ packages:
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
 
-  '@types/jasmine@3.10.19':
-    resolution: {integrity: sha512-Bz6P2XoeIN13AhvVe0nS7+m2RfxVllETDjFQ/s6lyEwEfIVpPCc1Q8vPdFopFAOU5mzrU1zypXJ1xGDl5EVU9Q==}
-
   '@types/katex@0.16.8':
     resolution: {integrity: sha512-trgaNyfU+Xh2Tc+ABIb44a5AYUpicB3uwirOioeOkNPPbmgRNtcWyDeeFRzjPZENO9Vq8gvVqfhaaXWLlevVwg==}
 
@@ -3966,9 +3960,6 @@ packages:
         optional: true
       jsdom:
         optional: true
-
-  vscode-icons-js@11.6.1:
-    resolution: {integrity: sha512-rht18IFYv117UlqBn6o9j258SOtwhDBmtVrGwdoLPpSj6Z5LKQIzarQDd/tCRWneU68KEX25+nsh48tAoknKNw==}
 
   w3c-keyname@2.2.8:
     resolution: {integrity: sha512-dpojBhNsCNN7T82Tm7k26A6G9ML3NkhDsnw9n/eoxSRlVBB4CEtIQ/KTCLI2Fwf3ataSXRhYFkQi3SlnFwPvPQ==}
@@ -6273,8 +6264,6 @@ snapshots:
     dependencies:
       '@types/unist': 3.0.3
 
-  '@types/jasmine@3.10.19': {}
-
   '@types/katex@0.16.8': {}
 
   '@types/mdast@4.0.4':
@@ -8269,10 +8258,6 @@ snapshots:
       '@types/node': 22.20.7
     transitivePeerDependencies:
       - msw
-
-  vscode-icons-js@11.6.1:
-    dependencies:
-      '@types/jasmine': 3.10.19
 
   w3c-keyname@2.2.8: {}
 

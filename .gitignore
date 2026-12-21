@@ -59,3 +59,6 @@ src-tauri/target/
 *.sqlite
 *.sqlite3
 
+
+# Local agent tool config
+.mcp.json
