@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation"
 import { cn } from "@codecity/ui/lib/utils"
 import { ProgressTrack } from "@/components/base/progress/progress"
-import { Spinner, SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { LogoMark } from "@/components/logo"
 import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
@@ -11,6 +11,7 @@ import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/win
 interface LoaderProps {
   size?: "sm" | "md" | "lg"
   text?: string
+  variant?: "card" | "inline"
   className?: string
 }
 
@@ -20,12 +21,22 @@ const sizes = {
   lg: { spinner: "lg" as const, text: "text-[13.5px]", gap: "gap-3" },
 }
 
-export function Loader({ size = "md", text, className }: LoaderProps) {
+export function Loader({ size = "md", text, variant = "card", className }: LoaderProps) {
   const s = sizes[size]
 
   return (
-    <div className={cn("flex items-center", s.gap, className)}>
-      <Spinner size={s.spinner} className="shrink-0 text-primary" />
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "flex items-center",
+        s.gap,
+        variant === "card" &&
+          "rounded-[18px] border border-(--border-pixel) bg-(--bg)/92 px-4 py-2.5 shadow-(--shadow-lg) backdrop-blur-md cc-pop-in",
+        className
+      )}
+    >
+      <SpinnerGlyph size={s.spinner} className="shrink-0 text-primary" />
       {text && (
         <span className={cn("font-medium text-text-secondary", s.text)}>{text}</span>
       )}
@@ -76,7 +87,6 @@ export function CityLoadingSkeleton({
     >
       {/* Unified macOS titlebar matching ProjectShell */}
       <header
-        data-tauri-drag-region
         className="flex h-11 shrink-0 items-center justify-between gap-2 bg-(--bg-deep) pr-2.5"
         style={{ paddingLeft: reserveLights ? 80 : 12 }}
       >
@@ -95,6 +105,8 @@ export function CityLoadingSkeleton({
             </div>
           )}
         </div>
+
+        <div data-tauri-drag-region className="h-full min-h-8 min-w-4 flex-1 self-stretch" />
 
         <div className="flex h-7.5 shrink-0 items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
           <div className="mx-1.5 h-3.5 w-16 animate-pulse rounded-full bg-(--bg-raised)" />
@@ -158,7 +170,7 @@ export function CityLoadingSkeleton({
           />
 
           {/* Centered minimal BoardUI status card */}
-          <div className="relative z-10 flex w-full max-w-[300px] flex-col items-center gap-4 rounded-[18px] border border-(--border-pixel) bg-(--bg)/90 px-6 py-5 text-center shadow-(--shadow-lg) backdrop-blur-md">
+          <div className="relative z-10 flex w-full max-w-[300px] flex-col items-center gap-4 rounded-[18px] border border-(--border-pixel) bg-(--bg)/92 px-6 py-5 text-center shadow-(--shadow-lg) backdrop-blur-md cc-pop-in">
             <div className="flex size-10 items-center justify-center rounded-[12px] border border-(--border-pixel) bg-(--bg-card) shadow-2xs">
               <LogoMark className="size-6 rounded-[6px]" />
             </div>

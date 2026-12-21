@@ -302,14 +302,18 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         navbarActions={navbarActions}
         onFilesChanged={onFilesChanged}
       >
-        <div className={`absolute inset-0 transition-opacity duration-300 ${isTransitioning ? "opacity-60" : "opacity-100"}`} aria-hidden="true">
+        <div className={`absolute inset-0 transition-opacity duration-150 ease-out ${isTransitioning ? "opacity-60" : "opacity-100"}`} aria-hidden="true">
           <SceneErrorBoundary key={viewDimension}>
             {viewDimension === "3d" && (
               <CitySceneCanvas snapshot={currentSnapshot} paused={editorInFront} onBuildingLoadProgress={handleBuildingLoadProgress} />
             )}
             {viewDimension === "2d" && <City2DCanvas snapshot={currentSnapshot} />}
             {viewDimension === "network" && (
-              <CityNetworkCanvas snapshot={currentSnapshot} onStabilizationProgress={setNetworkProgress} />
+              <CityNetworkCanvas
+                snapshot={currentSnapshot}
+                projectId={projectId}
+                onStabilizationProgress={setNetworkProgress}
+              />
             )}
           </SceneErrorBoundary>
         </div>
@@ -326,9 +330,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         {/* Layout transition overlay */}
         {isTransitioning && (
           <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none">
-            <div className="bg-(--bg-card) border border-(--border-pixel) rounded-[10px] shadow-(--shadow-lg) px-5 py-3">
-              <Loader size="sm" text="Rebuilding layout..." />
-            </div>
+            <Loader size="sm" text="Rebuilding layout..." />
           </div>
         )}
       </ProjectShell>

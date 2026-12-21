@@ -33,8 +33,8 @@ export function LoadStrip({
       aria-live="polite"
       className={cx(
         "pointer-events-none absolute bottom-4 left-1/2 z-40 w-[min(340px,calc(100%-32px))] -translate-x-1/2",
-        "rounded-2xl border border-(--border-pixel) bg-(--bg)/90 px-3.5 py-2.5 shadow-dropdown backdrop-blur-md",
-        "transition-all duration-300 ease-out",
+        "rounded-[18px] border border-(--border-pixel) bg-(--bg)/92 px-3.5 py-2.5 shadow-(--shadow-lg) backdrop-blur-md",
+        "transition-[transform,opacity] duration-150 ease-out",
         leaving ? "translate-y-2 scale-[0.98] opacity-0" : "translate-y-0 scale-100 opacity-100",
       )}
     >
