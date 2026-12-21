@@ -28,7 +28,10 @@ Agentcity pairs a local, deterministic codebase map with live agent replay:
 - **Unlike cloud map SaaS:** repositories stay in local SQLite with no account, no analytics, and no upload required.
 
 <p align="center">
-  <img src="docs/assets/agent-mode.webp" width="800" alt="A builder on the roof of the file Claude Code is editing, with scaffolding on files it changed" />
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/agents-light.webp" />
+    <img src="docs/assets/agents-dark.webp" width="800" alt="Agent mode: step 8 of a replay selected on the city, with a panel listing the files Claude Code and Codex read and edited" />
+  </picture>
 </p>
 
 ## Quickstart
@@ -60,16 +63,36 @@ Open a local folder or paste a GitHub URL. Agentcity parses it with Rust and `tr
 
 Switch to the network view to inspect hubs and entry points, or recolor by complexity, unused exports, file size, or type count.
 
-| Network view | 2D map |
-| --- | --- |
-| ![The network view with the most-connected files labelled](docs/assets/view-network.webp) | ![The city as a flat 2D map](docs/assets/view-2d.webp) |
+<table>
+  <tr><th></th><th>Dark</th><th>Light</th></tr>
+  <tr>
+    <th>3D city</th>
+    <td><img src="docs/assets/city-dark.webp" alt="The Excalidraw repository as a 3D city of islands, dark mode" /></td>
+    <td><img src="docs/assets/city-light.webp" alt="The Excalidraw repository as a 3D city of islands, light mode" /></td>
+  </tr>
+  <tr>
+    <th>2D map</th>
+    <td><img src="docs/assets/map-dark.webp" alt="The same repository as a treemap grouped by folder, dark mode" /></td>
+    <td><img src="docs/assets/map-light.webp" alt="The same repository as a treemap grouped by folder, light mode" /></td>
+  </tr>
+  <tr>
+    <th>Network</th>
+    <td><img src="docs/assets/network-dark.webp" alt="The import graph with the most connected files labelled, dark mode" /></td>
+    <td><img src="docs/assets/network-light.webp" alt="The import graph with the most connected files labelled, light mode" /></td>
+  </tr>
+</table>
+
+The app follows your system theme. You can also pick one in Settings.
 
 ## Open any file in place
 
 Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing and syntax highlighting, Agentcity ships **19 specialized viewers** for Markdown (with Mermaid diagrams and read-aloud TTS), PDFs, Office documents, EPUBs, Jupyter notebooks, CSV/TSV tables, JSON/JSONL, logs, HAR files, hex dumps, SQLite databases, ZIP/TAR archives, fonts, media, 3D models, webpages, diffs, and ML tensor files (`.safetensors`, `.gguf`, `.npy`, `.npz`, `.parquet`).
 
 <p align="center">
-  <img src="docs/assets/file-viewer.webp" width="800" alt="The file viewer next to the file tree" />
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/viewer-light.webp" />
+    <img src="docs/assets/viewer-dark.webp" width="800" alt="A TypeScript file open in the editor next to the file tree" />
+  </picture>
 </p>
 
 ## Cody assistant, CLI, and MCP server

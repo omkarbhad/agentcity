@@ -6,7 +6,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 ## See the shape of a codebase
 
 - **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Folders are districts, with streets between them.
-- **2D map.** The same city from above, as a flat map of districts and files, with a minimap.
+- **2D map.** The same files as a treemap: folders are blocks, and a bigger tile is a longer file.
 - **Three ways to group files.** By folder, by file type, or by clusters of files that import each other.
 - **Five colour modes.** Dependencies, complexity, unused exports, file size and type count. Keys `1` to `5` switch between them.
 - **Light and dark themes.** Daylight and dusk versions of the same city.
