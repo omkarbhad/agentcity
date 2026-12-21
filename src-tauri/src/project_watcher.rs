@@ -55,10 +55,14 @@ impl Default for Snapshot {
 /// Cheap change-detection snapshot of a project directory. A deleted or
 /// unreadable directory yields an empty snapshot (no panic, no error).
 pub fn snapshot_dir(dir: &Path, git_fn: GitFn) -> Snapshot {
-    snapshot_dir_capped(dir, git_fn, WATCH_FILE_CAP)
+    snapshot_dir_with_options(dir, git_fn, true)
 }
 
-fn snapshot_dir_capped(dir: &Path, git_fn: GitFn, cap: usize) -> Snapshot {
+pub fn snapshot_dir_with_options(dir: &Path, git_fn: GitFn, respect_gitignore: bool) -> Snapshot {
+    snapshot_dir_capped(dir, git_fn, WATCH_FILE_CAP, respect_gitignore)
+}
+
+fn snapshot_dir_capped(dir: &Path, git_fn: GitFn, cap: usize, respect_gitignore: bool) -> Snapshot {
     let git = git_fn(dir);
     if !dir.is_dir() {
         return Snapshot {
@@ -73,7 +77,12 @@ fn snapshot_dir_capped(dir: &Path, git_fn: GitFn, cap: usize) -> Snapshot {
 
     let walker = WalkBuilder::new(dir)
         .hidden(false)
-        .git_ignore(true)
+        .git_ignore(respect_gitignore)
+        .git_global(false)
+        .git_exclude(respect_gitignore)
+        .require_git(false)
+        .parents(false)
+        .follow_links(false)
         .filter_entry(|entry| {
             if entry.depth() == 0 {
                 return true;
@@ -218,6 +227,7 @@ impl LoopState {
 struct SharedState {
     version: u64,
     target: Option<(String, PathBuf)>,
+    respect_gitignore: bool,
 }
 
 struct Inner {
@@ -240,6 +250,7 @@ impl ProjectWatcher {
             state: Mutex::new(SharedState {
                 version: 0,
                 target: None,
+                respect_gitignore: true,
             }),
             cvar: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -255,12 +266,17 @@ impl ProjectWatcher {
     /// Arm the watcher for one project (`Some`) or go idle (`None`). Only one
     /// project is ever armed at a time.
     pub fn set_target(&self, target: Option<(String, PathBuf)>) {
+        self.set_target_with_options(target, true);
+    }
+
+    pub fn set_target_with_options(&self, target: Option<(String, PathBuf)>, respect_gitignore: bool) {
         let mut guard = self
             .inner
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         guard.target = target;
+        guard.respect_gitignore = respect_gitignore;
         guard.version += 1;
         // Notify while holding the lock: a thread already waiting re-checks
         // the version under the same lock, so its wakeup cannot be missed.
@@ -269,7 +285,7 @@ impl ProjectWatcher {
         let _ = self.inner.cvar.notify_all();
     }
 
-    fn take_snapshot(dir: &Path, git_fn: GitFn, capped_mode: bool) -> Snapshot {
+    fn take_snapshot(dir: &Path, git_fn: GitFn, capped_mode: bool, respect_gitignore: bool) -> Snapshot {
         if capped_mode {
             // Past the file cap, polls cost one `git status` instead of a full
             // walk.
@@ -279,7 +295,7 @@ impl ProjectWatcher {
                 ..Snapshot::default()
             }
         } else {
-            snapshot_dir(dir, git_fn)
+            snapshot_dir_with_options(dir, git_fn, respect_gitignore)
         }
     }
 
@@ -292,12 +308,12 @@ impl ProjectWatcher {
         let mut state = LoopState::new();
 
         while !inner.stop.load(Ordering::Relaxed) {
-            let (current_version, target) = {
+            let (current_version, target, respect_gitignore) = {
                 let guard = inner
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                (guard.version, guard.target.clone())
+                (guard.version, guard.target.clone(), guard.respect_gitignore)
             };
 
             if current_version != state.version {
@@ -308,7 +324,7 @@ impl ProjectWatcher {
                 state.prior_capped = false;
                 if let Some((id, dir)) = target {
                     if dir.is_dir() {
-                        let snap = debounce_shape(&Self::take_snapshot(&dir, git_fn, false));
+                        let snap = debounce_shape(&Self::take_snapshot(&dir, git_fn, false, respect_gitignore));
                         state.prior_capped = snap.capped;
                         debouncer.arm(snap.clone());
                         state.prior = Some(snap);
@@ -328,7 +344,7 @@ impl ProjectWatcher {
                     state.prior = None;
                     state.prior_capped = false;
                 } else {
-                    let snap = debounce_shape(&Self::take_snapshot(&dir, git_fn, state.prior_capped));
+                    let snap = debounce_shape(&Self::take_snapshot(&dir, git_fn, state.prior_capped, respect_gitignore));
                     state.prior_capped = snap.capped;
                     let changed = state.prior.as_ref().is_some_and(|prev| *prev != snap);
                     if changed {
@@ -451,14 +467,14 @@ mod tests {
         for i in 0..5 {
             fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
         }
-        let snap = snapshot_dir_capped(&dir, no_git, 3);
+        let snap = snapshot_dir_capped(&dir, no_git, 3, true);
         assert!(snap.capped, "walk must report hitting the cap");
         assert!(
             snap.file_count <= 3,
             "walk must stop at the cap, counted {}",
             snap.file_count
         );
-        let uncapped = snapshot_dir_capped(&dir, no_git, WATCH_FILE_CAP);
+        let uncapped = snapshot_dir_capped(&dir, no_git, WATCH_FILE_CAP, true);
         assert!(!uncapped.capped);
         assert_eq!(uncapped.file_count, 5);
         let _ = fs::remove_dir_all(&dir);
@@ -543,7 +559,7 @@ mod tests {
         for i in 0..5 {
             fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
         }
-        let walk_baseline = snapshot_dir_capped(&dir, no_git, 3);
+        let walk_baseline = snapshot_dir_capped(&dir, no_git, 3, true);
         assert!(walk_baseline.capped, "baseline walk must hit the cap");
         let git_only = Snapshot {
             git: no_git(&dir),

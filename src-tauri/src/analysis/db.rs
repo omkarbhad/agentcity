@@ -5,8 +5,64 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use codecity_core::layout::CitySnapshot;
+use codecity_core::layout::{
+    Bounds, CitySnapshot, DistrictData, NetworkAnalysis, Position, SubDistrictData,
+};
 use codecity_core::parser::ParsedFile;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailDistrict {
+    pub name: String,
+    pub color: String,
+    pub bounds: Option<Bounds>,
+    pub sub_districts: Vec<ThumbnailDistrict>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailFile {
+    pub position: Position,
+    pub lines: usize,
+    pub width: f32,
+    pub district: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailData {
+    pub districts: Vec<ThumbnailDistrict>,
+    pub files: Vec<ThumbnailFile>,
+}
+
+fn thumbnail_file(f: &codecity_core::layout::FileData) -> ThumbnailFile {
+    ThumbnailFile {
+        position: f.position.clone(),
+        lines: f.lines,
+        width: f
+            .width
+            .unwrap_or_else(|| (1.0 + f.functions.len() as f32 * 0.12).clamp(1.0, 2.2)),
+        district: f.district.clone(),
+    }
+}
+
+fn map_sub_district(d: SubDistrictData) -> ThumbnailDistrict {
+    ThumbnailDistrict {
+        name: d.name,
+        color: d.color,
+        bounds: Some(d.bounds),
+        sub_districts: d.sub_districts.unwrap_or_default().into_iter().map(map_sub_district).collect(),
+    }
+}
+
+fn map_district(d: DistrictData) -> ThumbnailDistrict {
+    ThumbnailDistrict {
+        name: d.name,
+        color: d.color,
+        bounds: Some(d.bounds),
+        sub_districts: d.sub_districts.unwrap_or_default().into_iter().map(map_sub_district).collect(),
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SecurityScanRecord {
@@ -769,7 +825,7 @@ impl Database {
         }
     }
 
-    pub fn get_snapshot(&self, project_id: &str) -> Result<Option<CitySnapshot>, String> {
+    fn load_snapshot_compressed(&self, project_id: &str) -> Result<Option<Vec<u8>>, String> {
         let result = {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn
@@ -785,15 +841,62 @@ impl Database {
         };
 
         match result {
-            Ok(compressed) => {
-                let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
-                let snapshot: CitySnapshot =
-                    serde_json::from_reader(decoder).map_err(|e| e.to_string())?;
-                Ok(Some(snapshot))
-            }
+            Ok(compressed) => Ok(Some(compressed)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    pub fn get_snapshot(&self, project_id: &str) -> Result<Option<CitySnapshot>, String> {
+        let Some(compressed) = self.load_snapshot_compressed(project_id)? else {
+            return Ok(None);
+        };
+        let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
+        let snapshot: CitySnapshot = serde_json::from_reader(decoder)
+            .map_err(|e| format!("Failed to decompress/parse snapshot: {e}"))?;
+        Ok(Some(snapshot))
+    }
+
+    /// Returns snapshot JSON with `network` and `files[].calls` cleared,
+    /// serialized directly to a string so IPC avoids a `serde_json::Value` DOM tree.
+    pub fn get_snapshot_slim_json(&self, project_id: &str) -> Result<Option<String>, String> {
+        let Some(mut snapshot) = self.get_snapshot(project_id)? else {
+            return Ok(None);
+        };
+        snapshot.network = NetworkAnalysis::default();
+        for file in &mut snapshot.files {
+            file.calls.clear();
+        }
+        serde_json::to_string(&snapshot)
+            .map(Some)
+            .map_err(|e| format!("Failed to serialize slim snapshot: {e}"))
+    }
+
+    pub fn get_snapshot_network(&self, project_id: &str) -> Result<Option<NetworkAnalysis>, String> {
+        Ok(self.get_snapshot(project_id)?.map(|snapshot| snapshot.network))
+    }
+
+    pub fn get_snapshot_thumbnail(
+        &self,
+        project_id: &str,
+        max_buildings: usize,
+    ) -> Result<Option<ThumbnailData>, String> {
+        let Some(snapshot) = self.get_snapshot(project_id)? else {
+            return Ok(None);
+        };
+        let districts = snapshot.districts.into_iter().map(map_district).collect();
+        let total = snapshot.files.len();
+        let files = if max_buildings == 0 || total == 0 {
+            Vec::new()
+        } else if total <= max_buildings {
+            snapshot.files.iter().map(thumbnail_file).collect()
+        } else {
+            let step = total as f64 / max_buildings as f64;
+            (0..max_buildings)
+                .map(|i| thumbnail_file(&snapshot.files[((i as f64 * step) as usize).min(total - 1)]))
+                .collect()
+        };
+        Ok(Some(ThumbnailData { districts, files }))
     }
 
     /// The GitHub token lives in the OS keychain, never in the database file or the
@@ -2383,5 +2486,138 @@ mod agents_db_tests {
             )
             .unwrap();
         assert_eq!(ev_count, 0);
+    }
+}
+
+#[cfg(test)]
+mod snapshot_slim_tests {
+    use super::*;
+    use codecity_core::layout::{
+        Bounds, CityStats, CommunitySummary, DistrictData, FileData, NetworkAnalysis, NetworkEdge,
+        NetworkEdgeKind, NetworkNode, NetworkNodeKind, Position, SubDistrictData,
+    };
+    use codecity_core::parser::{CallSite, FileType, FunctionInfo};
+
+    fn test_db() -> Database {
+        Database::new_in_memory().expect("in-memory db")
+    }
+
+    fn sample_file(path: &str, lines: usize, width: Option<f32>, fn_count: usize, calls: usize) -> FileData {
+        FileData {
+            path: path.into(), lines, size_bytes: lines * 20, extension: "rs".into(), language: "Rust".into(),
+            functions: (0..fn_count).map(|i| FunctionInfo { name: format!("fn_{i}"), exported: true, lines: 2, start_line: i + 1, end_line: i + 2 }).collect(),
+            types: vec![], classes: vec![], symbols: vec![], imports: vec![], imported_by: vec![], external_imports: vec![], decorators: vec![],
+            complexity: 1, frontend_frameworks: vec![], is_react_component: false, has_unused_exports: false, file_type: FileType::Rust,
+            position: Position { x: 1.0, z: 2.0 }, width, district: "src".into(), sub_folder: None, in_degree: 0, out_degree: 0,
+            community: 0, network_x: None, network_y: None,
+            calls: (0..calls).map(|i| CallSite { caller: "main".into(), callee: format!("callee_{i}"), line: i + 1 }).collect(),
+        }
+    }
+
+    fn sample_snapshot(file_count: usize) -> CitySnapshot {
+        let edge = NetworkEdge { source: "src/f0.rs".into(), target: "src/f0.rs".into(), kind: NetworkEdgeKind::Calls };
+        CitySnapshot {
+            schema_version: 1,
+            files: (0..file_count).map(|i| sample_file(&format!("src/f{i}.rs"), 10 + i, (i != 0).then_some(1.5), 3, 2)).collect(),
+            districts: vec![DistrictData {
+                name: "src".into(), color: "#0ea5e9".into(), files: vec!["src/f0.rs".into()],
+                bounds: Bounds { x: 0.0, z: 0.0, width: 10.0, depth: 12.0 },
+                sub_districts: Some(vec![SubDistrictData { name: "core".into(), color: "#38bdf8".into(), bounds: Bounds { x: 1.0, z: 1.0, width: 4.0, depth: 4.0 }, sub_districts: None }]),
+            }],
+            stats: CityStats { total_files: file_count, total_functions: file_count * 3, total_classes: 0, total_lines: file_count * 10, total_types: 0, total_imports: 0, external_imports: 0, unused_exports: 0, total_complexity: file_count, average_complexity: 1.0, max_complexity: 1, languages: vec![] },
+            source_tree: vec![], warnings: None,
+            network: NetworkAnalysis {
+                communities: vec![CommunitySummary { id: 0, rank: 0, size: 1, members: vec!["src/f0.rs".into()], hubs: vec!["src/f0.rs".into()] }],
+                entry_points: vec![], hubs: vec![],
+                nodes: vec![NetworkNode { id: "src/f0.rs".into(), label: "f0.rs".into(), kind: NetworkNodeKind::File, file_path: "src/f0.rs".into(), in_degree: 0, out_degree: 1, community: 0, network_x: None, network_y: None }],
+                edges: vec![edge.clone()], file_edges: vec![edge],
+            },
+        }
+    }
+
+    #[test]
+    fn snapshot_slim_strips_network_and_calls_preserving_city_data() {
+        let db = test_db();
+        let proj = db.create_project("slim", "/tmp/slim", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.save_snapshot(&proj.id, &sample_snapshot(3)).unwrap();
+
+        let json = db.get_snapshot_slim_json(&proj.id).unwrap().expect("slim json");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["schemaVersion"], 1);
+        assert_eq!(parsed["files"].as_array().unwrap().len(), 3);
+        assert_eq!(parsed["districts"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["stats"]["totalFiles"], 3);
+        assert_eq!(parsed["network"]["nodes"].as_array().unwrap().len(), 0);
+        assert_eq!(parsed["network"]["edges"].as_array().unwrap().len(), 0);
+        assert_eq!(parsed["network"]["communities"].as_array().unwrap().len(), 0);
+        assert_eq!(parsed["network"]["fileEdges"].as_array().unwrap().len(), 0);
+        for file in parsed["files"].as_array().unwrap() {
+            assert!(file.get("calls").is_none_or(|v| v.as_array().unwrap().is_empty()));
+        }
+    }
+
+    #[test]
+    fn snapshot_slim_leaves_get_snapshot_full() {
+        let db = test_db();
+        let proj = db.create_project("full", "/tmp/full", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.save_snapshot(&proj.id, &sample_snapshot(2)).unwrap();
+
+        let _ = db.get_snapshot_slim_json(&proj.id).unwrap();
+        let full = db.get_snapshot(&proj.id).unwrap().expect("full snapshot");
+        assert_eq!(full.network.nodes.len(), 1);
+        assert_eq!(full.network.edges.len(), 1);
+        assert_eq!(full.files[0].calls.len(), 2);
+    }
+
+    #[test]
+    fn snapshot_slim_network_roundtrips_and_handles_missing() {
+        let db = test_db();
+        assert!(db.get_snapshot_slim_json("missing").unwrap().is_none());
+        assert!(db.get_snapshot_network("missing").unwrap().is_none());
+        assert!(db.get_snapshot_thumbnail("missing", 10).unwrap().is_none());
+
+        let proj = db.create_project("net", "/tmp/net", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.save_snapshot(&proj.id, &sample_snapshot(2)).unwrap();
+        let net = db.get_snapshot_network(&proj.id).unwrap().expect("network");
+        assert_eq!(net.nodes.len(), 1);
+        assert_eq!(net.edges.len(), 1);
+        assert_eq!(net.communities.len(), 1);
+        assert_eq!(net.file_edges.len(), 1);
+    }
+
+    #[test]
+    fn snapshot_slim_thumbnail_subsamples_and_computes_width() {
+        let db = test_db();
+        let proj = db.create_project("thumb", "/tmp/thumb", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.save_snapshot(&proj.id, &sample_snapshot(10)).unwrap();
+
+        let empty = db.get_snapshot_thumbnail(&proj.id, 0).unwrap().expect("zero cap");
+        assert!(empty.files.is_empty());
+        assert_eq!(empty.districts.len(), 1);
+        assert_eq!(empty.districts[0].sub_districts.len(), 1);
+
+        let thumb = db.get_snapshot_thumbnail(&proj.id, 4).unwrap().expect("thumb");
+        assert_eq!(thumb.files.len(), 4);
+        // f0 has width=None and 3 functions -> (1.0 + 3 * 0.12) = 1.36
+        assert!((thumb.files[0].width - 1.36).abs() < 1e-4);
+        assert_eq!(thumb.files[0].district, "src");
+        assert_eq!(thumb.files[0].lines, 10);
+    }
+
+    #[test]
+    fn snapshot_slim_errors_on_corrupt_blob() {
+        let db = test_db();
+        let proj = db.create_project("bad", "/tmp/bad", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.replace_blob(
+            "DELETE FROM snapshots WHERE project_id = ?1",
+            "INSERT INTO snapshots (id, project_id, name, data_compressed, created_at) VALUES (?1, ?2, 'default', ?3, ?4)",
+            &proj.id,
+            b"not gzip data".to_vec(),
+        )
+        .unwrap();
+
+        assert!(db.get_snapshot_slim_json(&proj.id).is_err());
+        assert!(db.get_snapshot_network(&proj.id).is_err());
+        assert!(db.get_snapshot_thumbnail(&proj.id, 10).is_err());
     }
 }

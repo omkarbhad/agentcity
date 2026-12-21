@@ -136,71 +136,97 @@ fn fail_project(
     }
 }
 
-/// Single-pass directory traversal that collects both parseable source file
-/// paths (skipping hidden dot-dirs) and the full source-tree inventory (keeping
-/// dot-dirs like `.github` while skipping heavy build/vendor directories).
+/// Single-pass directory traversal optionally respecting `.gitignore` that collects both
+/// parseable source file paths (skipping hidden dot-dirs) and the full
+/// source-tree inventory (keeping dot-dirs like `.github` while skipping heavy
+/// build/vendor directories and symlinks).
 fn collect_dir_inventory(base_dir: &Path) -> (Vec<PathBuf>, Vec<SourceTreeEntry>) {
-    fn visit(
-        base_dir: &Path,
-        dir: &Path,
-        in_hidden_dir: bool,
-        source_files: &mut Vec<PathBuf>,
-        entries: &mut Vec<SourceTreeEntry>,
-    ) {
-        let Ok(children) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for child in children.flatten() {
-            let path = child.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            // file_type() does not follow symlinks; skipping them avoids
-            // cycles and reading files outside the project.
-            let Ok(file_type) = child.file_type() else {
-                continue;
-            };
+    collect_dir_inventory_with_options(base_dir, true)
+}
 
-            if file_type.is_dir() {
-                if path
-                    .strip_prefix(base_dir)
-                    .is_ok_and(|relative| !relative.as_os_str().is_empty())
-                {
-                    entries.push(SourceTreeEntry {
-                        path: relative_path(base_dir, &path),
-                        is_file: false,
-                        parsed: false,
-                    });
+pub(crate) fn collect_dir_inventory_with_options(
+    base_dir: &Path,
+    respect_gitignore: bool,
+) -> (Vec<PathBuf>, Vec<SourceTreeEntry>) {
+    let mut source_files = Vec::new();
+    let mut entries = Vec::new();
+    let mut builder = ignore::WalkBuilder::new(base_dir);
+    builder
+        .hidden(false)
+        .git_ignore(respect_gitignore)
+        .git_global(false)
+        .git_exclude(respect_gitignore)
+        .require_git(false)
+        .parents(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            // Never follow or emit symlinks (avoids cycles and outside-repo reads).
+            if entry.file_type().is_some_and(|ft| ft.is_symlink()) {
+                return false;
+            }
+            // Heavy build/vendor folders stay visible as collapsed entries; skip their children.
+            if let Some(parent_name) = entry
+                .path()
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+            {
+                if entry.depth() > 1 && should_skip_dir(parent_name) {
+                    return false;
                 }
-                // Heavy build/vendor folders stay visible in Explorer and expand lazily on click.
-                if !should_skip_dir(name) {
-                    visit(
-                        base_dir,
-                        &path,
-                        in_hidden_dir || name.starts_with('.'),
-                        source_files,
-                        entries,
-                    );
-                }
-            } else if file_type.is_file() {
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                let parsed = (is_supported_extension(ext) || is_supported_filename(name))
-                    && !should_skip_file(&path);
-                entries.push(SourceTreeEntry {
-                    path: relative_path(base_dir, &path),
-                    is_file: true,
-                    parsed,
-                });
-                if !in_hidden_dir && parsed {
-                    source_files.push(path);
-                }
+            }
+            true
+        });
+
+    for entry in builder.build().flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(rel) = path.strip_prefix(base_dir) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        if file_type.is_dir() {
+            entries.push(SourceTreeEntry {
+                path: relative_path(base_dir, path),
+                is_file: false,
+                parsed: false,
+            });
+        } else if file_type.is_file() {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            let parsed = (is_supported_extension(ext) || is_supported_filename(name))
+                && !should_skip_file(path);
+            entries.push(SourceTreeEntry {
+                path: relative_path(base_dir, path),
+                is_file: true,
+                parsed,
+            });
+            let in_hidden_dir = rel.parent().is_some_and(|parent| {
+                parent
+                    .components()
+                    .any(|c| c.as_os_str().to_str().is_some_and(|s| s.starts_with('.')))
+            });
+            if !in_hidden_dir && parsed {
+                source_files.push(path.to_path_buf());
             }
         }
     }
 
-    let mut source_files = Vec::new();
-    let mut entries = Vec::new();
-    visit(base_dir, base_dir, false, &mut source_files, &mut entries);
     source_files.sort();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     (source_files, entries)
@@ -724,6 +750,16 @@ pub fn enqueue_analyze(
     visibility: Option<&str>,
     github_token: Option<String>,
 ) -> AnalyzeResult {
+    enqueue_analyze_with_options(db, input, visibility, github_token, true)
+}
+
+pub fn enqueue_analyze_with_options(
+    db: &Database,
+    input: &str,
+    visibility: Option<&str>,
+    github_token: Option<String>,
+    respect_gitignore: bool,
+) -> AnalyzeResult {
     let input = input.trim();
     let visibility = normalize_visibility(visibility);
 
@@ -796,6 +832,8 @@ pub fn enqueue_analyze(
     report_progress(db, &project.id, 1.0, "queued", "Queued", 0, 0);
 
     let project_id = project.id.clone();
+    // Set before spawning worker so the background task never races on the default.
+    set_project_respect_gitignore(&project_id, respect_gitignore);
     let tracked = track(&project_id);
     tokio::spawn(async move {
         let worker_db = match Database::new() {
@@ -822,6 +860,15 @@ pub fn enqueue_refresh(
     db: &Database,
     project_id: &str,
     github_token: Option<String>,
+) -> AnalyzeResult {
+    enqueue_refresh_with_options(db, project_id, github_token, None)
+}
+
+pub fn enqueue_refresh_with_options(
+    db: &Database,
+    project_id: &str,
+    github_token: Option<String>,
+    respect_gitignore: Option<bool>,
 ) -> AnalyzeResult {
     let existing = match db.get_project(project_id) {
         Ok(Some(project)) => project,
@@ -895,6 +942,10 @@ pub fn enqueue_refresh(
     report_progress(db, &project.id, 1.0, "queued", "Queued refresh", 0, 0);
 
     let project_id = project.id.clone();
+    let project_id_for_task = project_id.clone();
+    let effective_gitignore =
+        respect_gitignore.unwrap_or_else(|| project_respect_gitignore(&existing.id));
+    set_project_respect_gitignore(&project_id, effective_gitignore);
     let tracked = track(&project_id);
     let superseded = existing.id;
     tokio::spawn(async move {
@@ -906,6 +957,7 @@ pub fn enqueue_refresh(
             }
         };
 
+        let superseded_for_prune = superseded.clone();
         run_queued_analysis(
             &worker_db,
             project,
@@ -915,6 +967,9 @@ pub fn enqueue_refresh(
             Some(superseded),
         )
         .await;
+        if superseded_for_prune != project_id_for_task {
+            remove_project_respect_gitignore(&superseded_for_prune);
+        }
     });
 
     AnalyzeResult {
@@ -1168,6 +1223,32 @@ fn cancelled_result(project_id: &str) -> AnalyzeResult {
 type DirInputs = (PathBuf, Vec<PathBuf>, Vec<SourceTreeEntry>);
 
 /// Walk `dir` once on a blocking thread to collect inventory.
+fn gitignore_prefs() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {
+    static PREFS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    PREFS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn set_project_respect_gitignore(project_id: &str, respect: bool) {
+    if let Ok(mut map) = gitignore_prefs().lock() {
+        map.insert(project_id.to_string(), respect);
+    }
+}
+
+pub fn project_respect_gitignore(project_id: &str) -> bool {
+    gitignore_prefs()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(project_id).copied())
+        .unwrap_or(true)
+}
+
+pub fn remove_project_respect_gitignore(project_id: &str) {
+    if let Ok(mut map) = gitignore_prefs().lock() {
+        map.remove(project_id);
+    }
+}
+
 async fn read_dir_inputs(
     db: &Database,
     project: &super::db::ProjectRecord,
@@ -1188,8 +1269,9 @@ async fn read_dir_inputs(
     );
 
     let dir_owned = dir.to_path_buf();
+    let respect_gitignore = project_respect_gitignore(&project.id);
     tokio::task::spawn_blocking(move || {
-        let (paths, tree) = collect_dir_inventory(&dir_owned);
+        let (paths, tree) = collect_dir_inventory_with_options(&dir_owned, respect_gitignore);
         (dir_owned, paths, tree)
     })
     .await
@@ -1594,5 +1676,81 @@ mod tests {
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn gitignore_excludes_root_and_nested_ignored_paths() {
+        let dir = temp_dir("codecity-gitignore");
+        std::fs::create_dir_all(dir.join("src/nested")).unwrap();
+        std::fs::create_dir_all(dir.join("scratch/deep")).unwrap();
+        std::fs::create_dir_all(dir.join("trash/old")).unwrap();
+        std::fs::create_dir_all(dir.join(".hidden")).unwrap();
+
+        std::fs::write(dir.join(".gitignore"), "/scratch/\n/trash/\n").unwrap();
+        std::fs::write(dir.join("src/.gitignore"), "generated.rs\n").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.join("src/generated.rs"), "fn gen() {}").unwrap();
+        std::fs::write(dir.join("src/nested/lib.rs"), "pub fn ok() {}").unwrap();
+        std::fs::write(dir.join("scratch/deep/noise.py"), "x = 1").unwrap();
+        std::fs::write(dir.join("trash/old/stale.md"), "# old").unwrap();
+        std::fs::write(dir.join(".hidden/secret.rs"), "fn h() {}").unwrap();
+
+        let (source_files, entries) = collect_dir_inventory(&dir);
+        let rel_sources: Vec<String> = source_files
+            .iter()
+            .map(|p| relative_path(&dir, p))
+            .collect();
+        assert!(rel_sources.contains(&"src/main.rs".to_string()));
+        assert!(rel_sources.contains(&"src/nested/lib.rs".to_string()));
+        assert!(!rel_sources.iter().any(|p| p.starts_with("scratch/")));
+        assert!(!rel_sources.iter().any(|p| p.starts_with("trash/")));
+        assert!(!rel_sources.iter().any(|p| p.ends_with("generated.rs")));
+        assert!(!rel_sources.iter().any(|p| p.starts_with(".hidden/")));
+
+        assert!(!entries.iter().any(|e| e.path.starts_with("scratch")));
+        assert!(!entries.iter().any(|e| e.path.starts_with("trash")));
+        assert!(!entries.iter().any(|e| e.path.ends_with("generated.rs")));
+        assert!(entries.iter().any(|e| e.path == "src/main.rs"));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gitignore_false_includes_ignored_files_while_keeping_safety() {
+        let dir = temp_dir("codecity-gitignore-off");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("scratch")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();
+
+        std::fs::write(dir.join(".gitignore"), "/scratch/\n").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.join("scratch/notes.md"), "# kept when off").unwrap();
+        std::fs::write(dir.join("node_modules/pkg/index.js"), "module.exports = {}").unwrap();
+
+        let (sources_on, entries_on) = collect_dir_inventory_with_options(&dir, true);
+        assert!(!sources_on.iter().any(|p| p.ends_with("notes.md")));
+        assert!(!entries_on.iter().any(|e| e.path == "scratch/notes.md"));
+
+        let (sources_off, entries_off) = collect_dir_inventory_with_options(&dir, false);
+        assert!(sources_off.iter().any(|p| p.ends_with("notes.md")));
+        assert!(entries_off.iter().any(|e| e.path == "scratch/notes.md"));
+        // Heavy build/vendor folder children remain skipped even with gitignore off.
+        assert!(!entries_off.iter().any(|e| e.path.starts_with("node_modules/")));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gitignore_pref_set_read_and_prune() {
+        let old_id = "test-gitignore-old-id";
+        let new_id = "test-gitignore-new-id";
+        set_project_respect_gitignore(old_id, false);
+        assert!(!project_respect_gitignore(old_id));
+        let inherited = project_respect_gitignore(old_id);
+        set_project_respect_gitignore(new_id, inherited);
+        remove_project_respect_gitignore(old_id);
+        assert!(project_respect_gitignore(old_id), "pruned ID should revert to default true");
+        assert!(!project_respect_gitignore(new_id), "new ID should inherit false");
+        remove_project_respect_gitignore(new_id);
     }
 }

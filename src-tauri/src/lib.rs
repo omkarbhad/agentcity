@@ -98,6 +98,8 @@ struct AnalyzeParams {
     visibility: Option<String>,
     #[serde(default)]
     github_token: Option<String>,
+    #[serde(default)]
+    respect_gitignore: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +141,8 @@ struct ProjectStatusResult {
 #[serde(rename_all = "camelCase")]
 struct RefreshAnalysisParams {
     project_id: String,
+    #[serde(default)]
+    respect_gitignore: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -334,6 +338,39 @@ struct OpenUiCancelParams {
     request_id: String,
 }
 
+const DEFAULT_THUMBNAIL_BUILDINGS: usize = 2400;
+
+fn clamp_thumbnail_cap(max_buildings: Option<usize>) -> usize {
+    max_buildings
+        .unwrap_or(DEFAULT_THUMBNAIL_BUILDINGS)
+        .min(DEFAULT_THUMBNAIL_BUILDINGS)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThumbnailParams {
+    project_id: String,
+    #[serde(default)]
+    max_buildings: Option<usize>,
+}
+
+/// Returns slimmed snapshot JSON (`network` and `files[].calls` stripped) directly
+/// as a UTF-8 string so IPC never allocates a `serde_json::Value` DOM tree.
+#[tauri::command]
+async fn get_project_snapshot_slim(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Option<String>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || db.get_snapshot_slim_json(&project_id))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| {
+            log::error!("get_project_snapshot_slim failed: {}", error);
+            format!("snapshot load failed: {}", error)
+        })
+}
+
 #[tauri::command]
 async fn rpc(state: State<'_, AppState>, request: Value) -> Result<JsonRpcResponse, String> {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -385,20 +422,23 @@ async fn dispatch_rpc(
             let token = params
                 .github_token
                 .or_else(|| state.db.github_token());
-            to_value(analysis::enqueue_analyze(
+            let respect_gitignore = params.respect_gitignore.unwrap_or(true);
+            to_value(analysis::pipeline::enqueue_analyze_with_options(
                 &state.db,
                 &params.input,
                 params.visibility.as_deref(),
                 token,
+                respect_gitignore,
             ))
         }
         "analysis.refresh" => {
             let params: RefreshAnalysisParams = parse_params(params)?;
             let token = state.db.github_token();
-            to_value(analysis::enqueue_refresh(
+            to_value(analysis::pipeline::enqueue_refresh_with_options(
                 &state.db,
                 &params.project_id,
                 token,
+                params.respect_gitignore,
             ))
         }
         "analysis.analyzeCode" => {
@@ -460,6 +500,37 @@ async fn dispatch_rpc(
             let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
             files::create(&root, &params.file_path, params.content.as_deref().unwrap_or(""))
                 .map_err(invalid_params)?;
+            Ok(Value::Null)
+        }
+        "files.createDir" => {
+            let params: SourceFileParams = parse_params(params)?;
+            let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            files::create_dir(&root, &params.file_path).map_err(invalid_params)?;
+            Ok(Value::Null)
+        }
+        "files.duplicate" => {
+            let params: SourceFileParams = parse_params(params)?;
+            let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            let created = files::duplicate(&root, &params.file_path).map_err(invalid_params)?;
+            to_value(created)
+        }
+        "files.copy" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct FileCopyParams {
+                repo_url: String,
+                paths: Vec<String>,
+                dest_dir: String,
+            }
+            let params: FileCopyParams = parse_params(params)?;
+            let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            let created = files::copy_into(&root, &params.paths, &params.dest_dir).map_err(invalid_params)?;
+            to_value(created)
+        }
+        "files.revealInOS" => {
+            let params: SourceFileParams = parse_params(params)?;
+            let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
+            files::reveal_in_os(&root, &params.file_path).map_err(invalid_params)?;
             Ok(Value::Null)
         }
         "files.delete" => {
@@ -1136,6 +1207,37 @@ async fn dispatch_rpc(
                 }
             }
         }
+        "projects.getNetwork" => {
+            let params: ProjectIdParams = parse_params(params)?;
+            let db = state.db.clone();
+            let project_id = params.project_id;
+            let res = tokio::task::spawn_blocking(move || db.get_snapshot_network(&project_id))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            match res {
+                Ok(network) => to_value(network),
+                Err(e) => {
+                    log::error!("get_snapshot_network failed: {}", e);
+                    Err(internal_error(format!("network load failed: {}", e)))
+                }
+            }
+        }
+        "projects.getThumbnailData" => {
+            let params: ThumbnailParams = parse_params(params)?;
+            let db = state.db.clone();
+            let project_id = params.project_id;
+            let cap = clamp_thumbnail_cap(params.max_buildings);
+            let res = tokio::task::spawn_blocking(move || db.get_snapshot_thumbnail(&project_id, cap))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?;
+            match res {
+                Ok(thumb) => to_value(thumb),
+                Err(e) => {
+                    log::error!("get_snapshot_thumbnail failed: {}", e);
+                    Err(internal_error(format!("thumbnail load failed: {}", e)))
+                }
+            }
+        }
         "projects.getParsedFiles" => {
             let params: ProjectIdParams = parse_params(params)?;
             let db = state.db.clone();
@@ -1190,9 +1292,10 @@ async fn dispatch_rpc(
                     "Auto-refresh is only supported for local projects".into(),
                 ));
             }
+            let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
             state
                 .project_watcher
-                .set_target(Some((project.id, dir)));
+                .set_target_with_options(Some((project.id, dir)), respect_gitignore);
             to_value(json!({ "enabled": true }))
         }
         "projects.updatePath" => {
@@ -1816,16 +1919,23 @@ const STATUS_SCAN_SKIP: &[&str] = &[
 
 /// Walk `dir`, counting files modified after `since`, stopping at `limit`.
 /// The walk mirrors what the analyzer actually indexes
-/// (`collect_dir_inventory`): gitignore is NOT applied (gitignored
-/// analyzable files are parsed), build/vendor directories are skipped, and
-/// hidden directories are skipped (files inside them are never parsed).
-fn count_files_newer_than(dir: &Path, since: std::time::SystemTime, limit: usize) -> usize {
+/// (`collect_dir_inventory`): `.gitignore` is honored, build/vendor
+/// directories are skipped, and hidden directories are skipped.
+fn count_files_newer_than_with_options(
+    dir: &Path,
+    since: std::time::SystemTime,
+    limit: usize,
+    respect_gitignore: bool,
+) -> usize {
     let mut builder = ignore::WalkBuilder::new(dir);
     builder
         .hidden(false)
-        .git_ignore(false)
+        .git_ignore(respect_gitignore)
         .git_global(false)
-        .git_exclude(false)
+        .git_exclude(respect_gitignore)
+        .require_git(false)
+        .parents(false)
+        .follow_links(false)
         .filter_entry(|entry| {
             if entry.depth() == 0 {
                 return true;
@@ -2003,7 +2113,8 @@ fn check_project_status_impl(
                 .map(std::time::SystemTime::from)
                 .or(analyzed_sys)
                 .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            if count_files_newer_than(&dir, since, 1) > 0 {
+            let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
+            if count_files_newer_than_with_options(&dir, since, 1, respect_gitignore) > 0 {
                 (
                     true,
                     Some("Files modified since last analysis".to_string()),
@@ -2043,8 +2154,9 @@ fn check_project_status_impl(
 
     // Fallback tier: no saved fingerprint (pre-upgrade projects) or git could
     // not be read. The pre-fingerprint rule, uncached.
+    let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
     let changed_files = analyzed_sys
-        .map(|since| count_files_newer_than(&dir, since, 200))
+        .map(|since| count_files_newer_than_with_options(&dir, since, 200, respect_gitignore))
         .unwrap_or(0);
     let stale = analysis::pipeline::git_fingerprint::compute_project_staleness(
         changed_files,
@@ -2524,7 +2636,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc])
+        .invoke_handler(tauri::generate_handler![rpc, get_project_snapshot_slim])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -2642,13 +2754,10 @@ mod check_project_status_tests {
     }
 
     #[test]
-    fn check_project_status_edit_to_gitignored_file_reports_files_changed() {
-        // Regression: the Tauri analyzer's
-        // `collect_dir_inventory` never consults `.gitignore`, so a
-        // gitignored-but-analyzable file IS part of the snapshot. Tier 4
-        // must therefore not apply gitignore either, or edits to such
-        // files are silently missed. HEAD and status digest are unchanged
-        // here (the file is ignored), so only the walk can decide.
+    fn check_project_status_edit_to_gitignored_file_is_not_files_changed() {
+        // Mirror of `collect_dir_inventory`, which now honors `.gitignore`:
+        // gitignored files are excluded from the snapshot, so edits to them
+        // must not mark the project stale.
         let dir = temp_repo("ignored_edit");
         fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
         git(&dir, &["add", ".gitignore"]);
@@ -2658,8 +2767,8 @@ mod check_project_status_tests {
         let project = record(&dir, "ignored_edit");
 
         let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
-        assert!(result.stale, "edit to gitignored analyzable file must be stale: {:?}", result.reason);
-        assert_eq!(result.stale_check, StaleCheck::FilesChanged);
+        assert!(!result.stale, "edit to gitignored file must not be stale: {:?}", result.reason);
+        assert_eq!(result.stale_check, StaleCheck::Clean);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2786,5 +2895,23 @@ mod check_project_status_tests {
             .as_deref()
             .is_some_and(|r| r.contains("working tree")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_rpc_caps_thumbnail_and_returns_none_for_missing_project() {
+        use crate::analysis::Database;
+        use crate::{clamp_thumbnail_cap, DEFAULT_THUMBNAIL_BUILDINGS};
+
+        assert_eq!(clamp_thumbnail_cap(None), DEFAULT_THUMBNAIL_BUILDINGS);
+        assert_eq!(clamp_thumbnail_cap(Some(100)), 100);
+        assert_eq!(clamp_thumbnail_cap(Some(50_000)), DEFAULT_THUMBNAIL_BUILDINGS);
+        assert_eq!(clamp_thumbnail_cap(Some(0)), 0);
+
+        let db = Database::new_in_memory().expect("in-memory db");
+        assert!(db.get_snapshot_network("missing").unwrap().is_none());
+        assert!(db
+            .get_snapshot_thumbnail("missing", clamp_thumbnail_cap(None))
+            .unwrap()
+            .is_none());
     }
 }

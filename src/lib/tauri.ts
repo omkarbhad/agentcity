@@ -143,12 +143,13 @@ export interface CommitSummary {
 
 export async function enqueueAnalysis(
   input: string,
-  options?: { githubToken?: string }
+  options?: { githubToken?: string; respectGitignore?: boolean }
 ): Promise<{ projectId: string }> {
   const result = await rpc<AnalyzeResult>("analysis.enqueue", {
     input,
     visibility: "PRIVATE",
     githubToken: options?.githubToken ?? null,
+    respectGitignore: options?.respectGitignore ?? true,
   })
 
   if (!result.success) {
@@ -160,9 +161,13 @@ export async function enqueueAnalysis(
   }
 }
 
-export async function refreshAnalysis(projectId: string): Promise<{ projectId: string }> {
+export async function refreshAnalysis(
+  projectId: string,
+  options?: { respectGitignore?: boolean }
+): Promise<{ projectId: string }> {
   const result = await rpc<AnalyzeResult>("analysis.refresh", {
     projectId,
+    respectGitignore: options?.respectGitignore,
   })
 
   if (!result.success) {
@@ -386,6 +391,22 @@ export async function createFile(repoUrl: string, filePath: string, content = ""
   await rpc<null>("files.create", { repoUrl, filePath, content })
 }
 
+export async function createDir(repoUrl: string, dirPath: string): Promise<void> {
+  await rpc<null>("files.createDir", { repoUrl, filePath: dirPath })
+}
+
+export async function duplicatePath(repoUrl: string, filePath: string): Promise<string> {
+  return rpc<string>("files.duplicate", { repoUrl, filePath })
+}
+
+export async function copyPaths(repoUrl: string, paths: string[], destDir: string): Promise<string[]> {
+  return rpc<string[]>("files.copy", { repoUrl, paths, destDir })
+}
+
+export async function revealInOS(repoUrl: string, filePath: string): Promise<void> {
+  await rpc<null>("files.revealInOS", { repoUrl, filePath })
+}
+
 /** Moves the file to the Trash. */
 export async function deleteFile(repoUrl: string, filePath: string): Promise<void> {
   await rpc<null>("files.delete", { repoUrl, filePath })
@@ -433,10 +454,46 @@ export async function getProject(projectId: string): Promise<ProjectRecord | nul
   return rpc<ProjectRecord | null>("projects.get", { id: projectId }).catch(emptyWhenBackendUnavailable(null))
 }
 
+export interface ThumbnailDistrict {
+  name: string
+  color: string
+  bounds?: { x: number; z: number; width: number; depth: number }
+  subDistricts?: ThumbnailDistrict[]
+}
+
+export interface ThumbnailData {
+  districts: ThumbnailDistrict[]
+  files: Array<{
+    position: { x: number; z: number }
+    lines: number
+    width: number
+    district: string
+  }>
+}
+
 export async function getProjectSnapshot(projectId: string): Promise<Record<string, unknown> | null> {
-  return rpc<Record<string, unknown> | null>("projects.getSnapshot", { projectId })
-    .then(recolorSnapshot)
+  if (!isTauri()) {
+    return null
+  }
+  const raw = await invoke<string | null>("get_project_snapshot_slim", { projectId })
+  if (!raw) return null
+  return recolorSnapshot(JSON.parse(raw) as Record<string, unknown>)
+}
+
+export async function getProjectNetwork(projectId: string): Promise<Record<string, unknown> | null> {
+  return rpc<Record<string, unknown> | null>("projects.getNetwork", { projectId })
     .catch(emptyWhenBackendUnavailable(null))
+}
+
+export async function getProjectThumbnailData(
+  projectId: string,
+  maxBuildings?: number,
+): Promise<ThumbnailData | null> {
+  const params: Record<string, unknown> = { projectId }
+  if (typeof maxBuildings === "number") params.maxBuildings = maxBuildings
+  const data = await rpc<ThumbnailData | null>("projects.getThumbnailData", params)
+    .catch(emptyWhenBackendUnavailable(null))
+  return recolorSnapshot(data)
 }
 
 export async function deleteProject(id: string): Promise<void> {

@@ -1889,9 +1889,16 @@ mod tests {
             .unwrap();
         let token = db.get_or_create_ingest_token().unwrap();
 
-        let (port, shutdown_tx) = ingest::spawn_listener(0, token.clone(), db.clone(), None)
-            .await
-            .unwrap();
+        let listener = ingest::spawn_listener(0, token.clone(), db.clone(), None).await;
+        let (port, shutdown_tx) = match listener {
+            Ok(listener) => listener,
+            // Sandboxes that deny all sockets (macOS sandbox-exec) cannot run this test.
+            Err(e) if e.contains("Operation not permitted") => {
+                eprintln!("skipping loopback ingest test: binding is not permitted here ({e})");
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
 
         async fn send_raw(port: u16, raw: &[u8]) -> (u16, String) {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();

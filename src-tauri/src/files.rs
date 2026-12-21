@@ -592,6 +592,171 @@ pub fn create(root: &Path, file_path: &str, content: &str) -> Result<(), String>
         .map_err(|error| format!("Could not write {file_path}: {error}"))
 }
 
+pub fn create_dir(root: &Path, dir_path: &str) -> Result<(), String> {
+    let path = resolve_in_root(root, dir_path)?;
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(format!("A file or folder named {dir_path} already exists."));
+    }
+    std::fs::create_dir_all(&path)
+        .map_err(|error| format!("Could not create folder {dir_path}: {error}"))
+}
+
+fn unique_copy_path(parent: &Path, file_name: &str, is_dir: bool) -> PathBuf {
+    let (stem, ext) = if is_dir {
+        (file_name.to_string(), String::new())
+    } else if let Some(idx) = file_name.rfind('.') {
+        if idx == 0 {
+            (file_name.to_string(), String::new())
+        } else {
+            (file_name[..idx].to_string(), file_name[idx..].to_string())
+        }
+    } else {
+        (file_name.to_string(), String::new())
+    };
+    let first = parent.join(format!("{stem}-copy{ext}"));
+    if std::fs::symlink_metadata(&first).is_err() {
+        return first;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = parent.join(format!("{stem}-copy-{n}{ext}"));
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(src)
+        .map_err(|error| format!("Could not inspect {}: {error}", src.display()))?;
+    if meta.is_symlink() {
+        return Err(format!("Refusing to copy symlink {}", src.display()));
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst)
+            .map_err(|error| format!("Could not create folder {}: {error}", dst.display()))?;
+        for entry in std::fs::read_dir(src)
+            .map_err(|error| format!("Could not read folder {}: {error}", src.display()))?
+        {
+            let entry = entry.map_err(|error| format!("Could not read entry: {error}"))?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create parent folder: {error}"))?;
+        }
+        std::fs::copy(src, dst)
+            .map(|_| ())
+            .map_err(|error| format!("Could not copy {}: {error}", src.display()))
+    }
+}
+
+fn rel_from_root(root: &Path, path: &Path) -> String {
+    let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    path.strip_prefix(&canon_root)
+        .or_else(|_| path.strip_prefix(root))
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+pub fn duplicate(root: &Path, rel_path: &str) -> Result<String, String> {
+    if rel_path.trim().is_empty() {
+        return Err("Cannot duplicate the project root.".into());
+    }
+    let src = resolve_in_root(root, rel_path)?;
+    let meta = std::fs::symlink_metadata(&src)
+        .map_err(|_| format!("File or folder not found: {rel_path}"))?;
+    let parent = src
+        .parent()
+        .ok_or_else(|| format!("Cannot duplicate {rel_path}."))?;
+    let file_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("Invalid path: {rel_path}"))?;
+    let dst = unique_copy_path(parent, file_name, meta.is_dir());
+    copy_recursive(&src, &dst)?;
+    Ok(rel_from_root(root, &dst))
+}
+
+pub fn copy_into(root: &Path, from_paths: &[String], dest_dir: &str) -> Result<Vec<String>, String> {
+    let dest = if dest_dir.trim().is_empty() {
+        root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+    } else {
+        resolve_in_root(root, dest_dir)?
+    };
+    if !dest.is_dir() {
+        return Err(format!("Destination folder not found: {dest_dir}"));
+    }
+    let canon_dest = dest.canonicalize().unwrap_or_else(|_| dest.clone());
+    let mut created = Vec::new();
+    for rel in from_paths {
+        if rel.trim().is_empty() {
+            return Err("Cannot copy the project root.".into());
+        }
+        let src = resolve_in_root(root, rel)?;
+        let meta = std::fs::symlink_metadata(&src)
+            .map_err(|_| format!("File or folder not found: {rel}"))?;
+        let canon_src = src.canonicalize().unwrap_or_else(|_| src.clone());
+        if meta.is_dir() && canon_dest.starts_with(&canon_src) {
+            return Err(format!("Can't copy {rel} into itself."));
+        }
+        let file_name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("Invalid path: {rel}"))?;
+        let direct = dest.join(file_name);
+        let dst = if std::fs::symlink_metadata(&direct).is_err() {
+            direct
+        } else {
+            unique_copy_path(&dest, file_name, meta.is_dir())
+        };
+        copy_recursive(&src, &dst)?;
+        created.push(rel_from_root(root, &dst));
+    }
+    Ok(created)
+}
+
+pub fn reveal_in_os(root: &Path, rel_path: &str) -> Result<(), String> {
+    let target = if rel_path.trim().is_empty() {
+        root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+    } else {
+        resolve_in_root(root, rel_path)?
+    };
+    if std::fs::symlink_metadata(&target).is_err() {
+        return Err(format!("Path not found: {rel_path}"));
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(&target);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("explorer");
+        c.arg(format!("/select,{}", target.display()));
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let open_target = if target.is_dir() {
+            &target
+        } else {
+            target.parent().unwrap_or(&target)
+        };
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(open_target);
+        c
+    };
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not reveal {rel_path}: {error}"))
+}
+
 pub fn delete(root: &Path, file_path: &str) -> Result<(), String> {
     let path = resolve_in_root(root, file_path)?;
     if std::fs::symlink_metadata(&path).is_err() {
@@ -3556,6 +3721,54 @@ mod move_tests {
         assert!(err.contains("into itself"), "{err}");
         rename(&root, "lib/sub", "sub").unwrap();
         assert!(root.join("sub").is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn create_dir_creates_nested_and_rejects_escape() {
+        let root = tmp();
+        create_dir(&root, "a/b/c").unwrap();
+        assert!(root.join("a/b/c").is_dir());
+        assert!(create_dir(&root, "a/b/c").is_err());
+        assert!(create_dir(&root, "../escape").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn duplicate_suffixes_without_overwrite_and_copies_dirs() {
+        let root = tmp();
+        std::fs::write(root.join("note.md"), "hello").unwrap();
+        let c1 = duplicate(&root, "note.md").unwrap();
+        assert_eq!(c1, "note-copy.md");
+        let c2 = duplicate(&root, "note.md").unwrap();
+        assert_eq!(c2, "note-copy-2.md");
+        assert_eq!(std::fs::read_to_string(root.join("note.md")).unwrap(), "hello");
+        assert_eq!(std::fs::read_to_string(root.join("note-copy-2.md")).unwrap(), "hello");
+
+        std::fs::create_dir_all(root.join("pkg/sub")).unwrap();
+        std::fs::write(root.join("pkg/sub/a.ts"), "1").unwrap();
+        let d1 = duplicate(&root, "pkg").unwrap();
+        assert_eq!(d1, "pkg-copy");
+        assert!(root.join("pkg-copy/sub/a.ts").is_file());
+        assert!(duplicate(&root, "").is_err());
+        assert!(duplicate(&root, "../nope").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copy_into_copies_and_rejects_self_descendant() {
+        let root = tmp();
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "a").unwrap();
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let copied = copy_into(&root, &["src/a.ts".into()], "out").unwrap();
+        assert_eq!(copied, vec!["out/a.ts"]);
+        let copied_again = copy_into(&root, &["src/a.ts".into()], "out").unwrap();
+        assert_eq!(copied_again, vec!["out/a-copy.ts"]);
+
+        let err = copy_into(&root, &["src".into()], "src/nested").unwrap_err();
+        assert!(err.contains("into itself"), "{err}");
+        assert!(copy_into(&root, &["../escape".into()], "out").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }
