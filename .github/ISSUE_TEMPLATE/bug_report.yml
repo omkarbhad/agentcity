@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in CodeCity does not work as expected
+description: Something in Agentcity does not work as expected
 labels: [bug]
 body:
   - type: textarea
@@ -21,7 +21,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: CodeCity version
+      label: Agentcity version
       placeholder: "0.1.2"
     validations:
       required: true

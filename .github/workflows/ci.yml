@@ -22,6 +22,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm type-check
+      - run: pnpm test
       # The desktop app ships the static export, so a broken `next build` must fail CI.
       - run: pnpm build
       - run: pnpm --dir homepage install --frozen-lockfile
