@@ -33,7 +33,7 @@
   --bg-on:        #262626;   /* neutral-800 — selected segment/tab */
 
   /* ── Borders (BoardUI dark separator & button borders) ─── */
-  --border-pixel:        #262626;   /* neutral-800 */
+  --border-pixel:        #323236;   /* visible hairline on #171717 and #262626 */
   --border-light:        #404040;   /* neutral-700 */
   --border-strong:       #0a0a0a;   /* neutral-950 */
 
@@ -41,8 +41,8 @@
   --cream:        #fafafa;   /* neutral-50  — text-primary */
   --cream-dark:   #a3a3a3;   /* neutral-400 */
   --warm:         #e5e5e5;   /* neutral-200 */
-  --muted:        #a3a3a3;   /* neutral-400 — text-secondary (WCAG AA on dark) */
-  --dim:          #8f8f98;   /* neutral-400-muted — text-tertiary (WCAG AA on dark) */
+  --muted:        #a3a3a8;   /* neutral-400 — text-secondary (WCAG AA on dark) */
+  --dim:          #94949e;   /* neutral-400-muted — text-tertiary (WCAG AA on dark) */
   --very-dim:     #404040;   /* neutral-700 */
 
   --fg-1: var(--cream);
@@ -73,10 +73,10 @@
   --md-quote-border:   rgba(96, 165, 250, 0.45);
 
   /* ── Severity / status ─────────────────────────────────── */
-  --sev-high:     #f43f5e;  --sev-high-shadow:    #881337;
-  --sev-med:      #f97316;  --sev-med-shadow:     #7c2d12;
-  --sev-low:      #3392ff;  --sev-low-shadow:     #1e3a8a;
-  --sev-ok:       #22c55e;  --sev-ok-shadow:      #14532d;
+  --sev-high:     #fb7185;  --sev-high-shadow:    #881337;
+  --sev-med:      #fb923c;  --sev-med-shadow:     #7c2d12;
+  --sev-low:      #60a5fa;  --sev-low-shadow:     #1e3a8a;
+  --sev-ok:       #4ade80;  --sev-ok-shadow:      #14532d;
 
   /* ── Soft shadows ──────────────────────────────────────── */
   /* Cards never cast shadows; only floating windows (menus, dialogs, popups) do. */
@@ -94,6 +94,7 @@
   --r-pill: 999px;
   --ground-lit: none;
   --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 
   --br:        1px solid var(--border-pixel);
   --br-light:  1px solid var(--border-light);
@@ -138,7 +139,7 @@
   --color-popover: #262626;
   --color-popover-foreground: #fafafa;
 
-  --color-primary: #ef4444;
+  --color-primary: #dc2626;
   --color-primary-foreground: #ffffff;
 
   --color-secondary: #262626;
@@ -150,9 +151,9 @@
   --color-accent: #262626;
   --color-accent-foreground: #fafafa;
 
-  --color-border: #262626;
+  --color-border: #323236;
   --color-input: #404040;
-  --color-ring: #ef4444;
+  --color-ring: #dc2626;
 
   --color-destructive: #f43f5e;
   --color-destructive-foreground: #ffffff;
@@ -267,16 +268,22 @@
 .animate-fade-in        { animation: fade-in 0.25s ease-out both; }
 .cc-fade-fast           { animation: fade-in 90ms ease-out both; }
 .cc-overlay-in          { animation: fade-in 120ms ease-out both; }
-.cc-pop-in              { animation: cc-pop-in 130ms var(--ease) both; }
+.cc-pop-in              { animation: cc-pop-in 130ms var(--ease-out-quart) both; }
 
 /* A sidebar section or panel list sliding in after you pick it from a list. */
 @keyframes drill-in {
   from { opacity: 0; transform: translateX(8px); }
   to   { opacity: 1; transform: none; }
 }
-.cc-drill-in { animation: drill-in 160ms var(--ease) both; }
+.cc-drill-in { animation: drill-in 160ms var(--ease-out-quart) both; }
 @media (prefers-reduced-motion: reduce) {
-  .cc-drill-in { animation: none; }
+  .animate-fade-in,
+  .cc-fade-fast,
+  .cc-overlay-in,
+  .cc-pop-in,
+  .cc-drill-in {
+    animation: none;
+  }
 }
 
 /* ── Scrollbar styling (minimal overlay-like hairlines, transparent track) ──
@@ -356,7 +363,7 @@
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #262626;
   --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #262626;
+  --sidebar-border: #323236;
   --sidebar-ring: #ef4444;
 }
 
@@ -374,12 +381,15 @@
 .dark {
   --sidebar: #121212;
   --sidebar-foreground: #fafafa;
-  --sidebar-primary: #ef4444;
+  --sidebar-primary: #dc2626;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #262626;
   --sidebar-accent-foreground: #fafafa;
-  --sidebar-border: #262626;
-  --sidebar-ring: #ef4444;
+  --sidebar-border: #323236;
+  --sidebar-ring: #dc2626;
+  --color-separator-border: #323236;
+  --color-foreground-icon-tertiary: #94949e;
+  --color-foreground-icon-quaternary: #73737d;
 }
 
 /* ============================================================
@@ -389,7 +399,7 @@
   --syn-keyword:  #c4a1ff;
   --syn-string:   #b5e08a;
   --syn-number:   #f5a97f;
-  --syn-comment:  #6e6e76;
+  --syn-comment:  #8e8e99;
   --syn-function: #8ab4ff;
   --syn-type:     #f0c674;
   --syn-property: #8fd6e8;
@@ -407,15 +417,15 @@
   --bg-deep:      #f7f7f7;   /* BoardUI neutral-100 — window frame & sidebar */
   --bg-on:        #ffffff;   /* BoardUI segmented-control-selected-background */
 
-  --border-pixel: #ebebeb;   /* BoardUI neutral-200 — separator & button border */
+  --border-pixel: #e2e2e6;   /* visible hairline on #ffffff */
   --border-light: #d4d4d4;   /* BoardUI neutral-300 — hover border */
-  --border-strong:#f7f7f7;
+  --border-strong:#d4d4d8;
 
-  --cream:        #0a0a0a;   /* BoardUI neutral-950 — text-primary */
+  --cream:        #0d0d0f;   /* near-black — optical comfort, avoids harsh #000 halation */
   --cream-dark:   #525252;   /* BoardUI neutral-600 */
   --warm:         #262626;   /* BoardUI neutral-800 */
-  --muted:        #737373;   /* BoardUI neutral-500 — text-secondary */
-  --dim:          #a3a3a3;   /* BoardUI neutral-400 — text-tertiary */
+  --muted:        #5c5c66;   /* text-secondary (WCAG AA on #fff and #f7f7f7) */
+  --dim:          #6b6b76;   /* text-tertiary (WCAG AA on #fff and #f7f7f7) */
   --very-dim:     #d4d4d4;   /* BoardUI neutral-300 */
 
   /* CodeCity crimson red accent on light surfaces */
@@ -432,10 +442,10 @@
   --md-code-bg:        rgba(21, 93, 252, 0.08);
   --md-link:           #155dfc;
   --md-quote-border:   rgba(21, 93, 252, 0.4);
-  --sev-high:     #e11d48;
-  --sev-med:      #ea580c;
-  --sev-low:      #155dfc;
-  --sev-ok:       #16a34a;
+  --sev-high:     #be123c;
+  --sev-med:      #c2410c;
+  --sev-low:      #1d4ed8;
+  --sev-ok:       #15803d;
 
   --shadow-lg:    0 12px 36px rgba(10, 10, 10, 0.10), 0 2px 6px rgba(10, 10, 10, 0.05);
   --ground-lit: none;
@@ -454,10 +464,14 @@
   --color-secondary: #ebebeb;
   --color-secondary-foreground: #0a0a0a;
   --color-muted: #f7f7f7;
-  --color-muted-foreground: #969696;
+  --color-muted-foreground: #6b6b76;
+  --color-text-secondary: #5c5c66;
+  --color-text-tertiary: #6b6b76;
+  --color-foreground-icon-tertiary: #6b6b76;
   --color-accent: #ebebeb;
   --color-accent-foreground: #0a0a0a;
-  --color-border: #ebebeb;
+  --color-border: #e2e2e6;
+  --color-separator-border: #e2e2e6;
   --color-input: #d4d4d4;
   --color-destructive: #e11d48;
 
@@ -465,12 +479,12 @@
   --sidebar-foreground: #0a0a0a;
   --sidebar-accent: #ebebeb;
   --sidebar-accent-foreground: #0a0a0a;
-  --sidebar-border: #ebebeb;
+  --sidebar-border: #e2e2e6;
 
   --syn-keyword:  #7c3aed;
   --syn-string:   #15803d;
   --syn-number:   #c2410c;
-  --syn-comment:  #8a8a96;
+  --syn-comment:  #63636e;
   --syn-function: #2563eb;
   --syn-type:     #a16207;
   --syn-property: #0369a1;
@@ -485,7 +499,7 @@
   box-shadow: 0 1px 2px rgba(15, 15, 20, 0.08), 0 0 0 1px rgba(15, 15, 20, 0.05);
 }
 
-/* Light mode: lime fails as text on white (1.4:1), so primary-coloured text uses the dark lime. */
+/* Light mode: darken primary-colored text slightly for extra legibility on white & card surfaces. */
 :root[data-theme="light"] .text-primary {
   color: var(--lime-dark);
 }
@@ -1272,103 +1286,53 @@
 /* ── VS Code Dark+ / Light+ syntax highlighting for Markdown code blocks ── */
 .cc-github-md .cc-md-pre .hljs-comment,
 .cc-github-md .cc-md-pre .hljs-quote {
-  color: #6a9955;
+  color: var(--syn-comment);
   font-style: italic;
 }
 .cc-github-md .cc-md-pre .hljs-keyword,
 .cc-github-md .cc-md-pre .hljs-selector-tag,
 .cc-github-md .cc-md-pre .hljs-meta-keyword {
-  color: #c586c0;
+  color: var(--syn-keyword);
 }
 .cc-github-md .cc-md-pre .hljs-string,
 .cc-github-md .cc-md-pre .hljs-regexp,
 .cc-github-md .cc-md-pre .hljs-addition,
 .cc-github-md .cc-md-pre .hljs-attribute {
-  color: #ce9178;
+  color: var(--syn-string);
 }
 .cc-github-md .cc-md-pre .hljs-number,
 .cc-github-md .cc-md-pre .hljs-literal,
 .cc-github-md .cc-md-pre .hljs-symbol {
-  color: #b5cea8;
+  color: var(--syn-number);
 }
 .cc-github-md .cc-md-pre .hljs-title,
 .cc-github-md .cc-md-pre .hljs-title\.function_,
 .cc-github-md .cc-md-pre .hljs-built_in,
 .cc-github-md .cc-md-pre .hljs-section {
-  color: #dcdcaa;
+  color: var(--syn-function);
 }
 .cc-github-md .cc-md-pre .hljs-type,
 .cc-github-md .cc-md-pre .hljs-title\.class_,
 .cc-github-md .cc-md-pre .hljs-class .hljs-title {
-  color: #4ec9b0;
+  color: var(--syn-type);
 }
 .cc-github-md .cc-md-pre .hljs-variable,
 .cc-github-md .cc-md-pre .hljs-template-variable,
 .cc-github-md .cc-md-pre .hljs-params,
 .cc-github-md .cc-md-pre .hljs-attr,
 .cc-github-md .cc-md-pre .hljs-property {
-  color: #9cdcfe;
+  color: var(--syn-property);
 }
 .cc-github-md .cc-md-pre .hljs-tag,
 .cc-github-md .cc-md-pre .hljs-name {
-  color: #569cd6;
+  color: var(--syn-tag);
 }
 .cc-github-md .cc-md-pre .hljs-meta,
 .cc-github-md .cc-md-pre .hljs-doctag {
-  color: #569cd6;
+  color: var(--syn-function);
 }
 .cc-github-md .cc-md-pre .hljs-deletion {
-  color: #f87171;
-}
-
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-comment,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-quote {
-  color: #008000;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-keyword,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-selector-tag,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-meta-keyword {
-  color: #af00db;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-string,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-regexp,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-addition,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-attribute {
-  color: #a31515;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-number,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-literal,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-symbol {
-  color: #098658;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title\.function_,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-built_in,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-section {
-  color: #795e26;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-type,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-title\.class_,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-class .hljs-title {
-  color: #267f99;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-variable,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-template-variable,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-params,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-attr,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-property {
-  color: #001080;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-tag,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-name {
-  color: #800000;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-meta,
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-doctag {
-  color: #0000ff;
-}
-:root[data-theme="light"] .cc-github-md .cc-md-pre .hljs-deletion {
-  color: #b91c1c;
+  color: var(--sev-high);
 }
 
 /* ── Jupyter Notebook code & Pandas DataFrame HTML outputs ─────────── */
