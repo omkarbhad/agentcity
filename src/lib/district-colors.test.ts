@@ -126,14 +126,17 @@ describe("buildIslandFolderColorMap", () => {
     expect([...buildIslandFolderColorMap(snapshot)]).toEqual([...referenceColorMap(snapshot)])
   })
 
-  it("matches the reference on a 2,000-folder district in under 1,500 ms", () => {
+  it("matches the reference on a 2,000-folder district and is at least twice as fast", () => {
     const snapshot = makeSnapshot(2000, 11)
+    const referenceStart = performance.now()
     const expected = referenceColorMap(snapshot)
+    const referenceElapsed = performance.now() - referenceStart
     const start = performance.now()
     const actual = buildIslandFolderColorMap(snapshot)
     const elapsed = performance.now() - start
     expect([...actual]).toEqual([...expected])
-    expect(elapsed).toBeLessThan(1500)
+    // Compare with the reference, not a fixed time: CI machines vary in speed.
+    expect(elapsed).toBeLessThan(referenceElapsed / 2)
     // The reference is the slow original, so it needs more than the 5 s default.
   }, 60_000)
 
