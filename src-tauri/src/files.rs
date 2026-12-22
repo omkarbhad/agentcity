@@ -2256,123 +2256,119 @@ fn parse_docx_blocks(xml: &str) -> Vec<DocBlock> {
     blocks
 }
 
+/// Column index from a cell reference such as `AB12`.
+fn sheet_column(reference: &str) -> Option<usize> {
+    let letters = reference.bytes().take_while(u8::is_ascii_alphabetic);
+    let number = letters.fold(0usize, |n, b| n.saturating_mul(26) + usize::from(b.to_ascii_uppercase() - b'A') + 1);
+    number.checked_sub(1).filter(|&column| column < 16_384)
+}
+
+/// The rows of a worksheet, each cell in its own column: a sheet leaves out the empty ones.
+fn parse_sheet_rows(xml: &str, shared_strings: &[String]) -> (Vec<Vec<String>>, bool) {
+    const MAX_ROWS: usize = 100_000;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut rest = xml;
+    while let Some(r_start) = rest.find("<row") {
+        let Some(r_end) = rest[r_start..].find("</row>") else { break };
+        if rows.len() >= MAX_ROWS {
+            return (rows, true);
+        }
+        let mut cells: Vec<String> = Vec::new();
+        let mut c_rest = &rest[r_start..r_start + r_end];
+        while let Some(c_start) = c_rest.find("<c ") {
+            let Some(tag_end) = c_rest[c_start..].find('>') else { break };
+            let open_tag = &c_rest[c_start..c_start + tag_end + 1];
+            let cell_xml = if open_tag.ends_with("/>") {
+                c_rest = &c_rest[c_start + tag_end + 1..];
+                ""
+            } else if let Some(c_end) = c_rest[c_start..].find("</c>") {
+                let slice = &c_rest[c_start + tag_end + 1..c_start + c_end];
+                c_rest = &c_rest[c_start + c_end + 4..];
+                slice
+            } else {
+                break;
+            };
+
+            let value = if open_tag.contains("t=\"inlineStr\"") {
+                extract_tag_texts(cell_xml, "<t", "</t>")
+            } else {
+                let raw = extract_tag_texts(cell_xml, "<v", "</v>");
+                let shared = open_tag.contains("t=\"s\"").then(|| raw.trim().parse::<usize>().ok()).flatten();
+                shared.and_then(|i| shared_strings.get(i).cloned()).unwrap_or(raw)
+            };
+            if value.is_empty() {
+                continue;
+            }
+            let reference = open_tag.split_once(" r=\"").map_or("", |(_, after)| after);
+            let column = sheet_column(reference).unwrap_or(cells.len());
+            if cells.len() <= column {
+                cells.resize(column + 1, String::new());
+            }
+            cells[column] = value;
+        }
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+        rest = &rest[r_start + r_end + 6..];
+    }
+    (rows, false)
+}
+
 fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocSheet> {
     use std::io::Read;
+    const MAX_XML_BYTES: u64 = 128 * 1024 * 1024;
 
-    // 1. Read shared strings if present
+    // Bytes, not `read_to_string`: a cut in the middle of a character would lose the whole sheet.
+    fn read_xml(archive: &mut zip::ZipArchive<std::fs::File>, path: &str) -> String {
+        let mut bytes = Vec::new();
+        if let Ok(entry) = archive.by_name(path) {
+            let _ = entry.take(MAX_XML_BYTES).read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    // 1. Shared strings, if there are any
     let mut shared_strings: Vec<String> = Vec::new();
-    if let Ok(ss_entry) = archive.by_name("xl/sharedStrings.xml") {
-        let mut ss_xml = String::new();
-        let _ = ss_entry.take(8 * 1024 * 1024).read_to_string(&mut ss_xml);
-        let mut rest = ss_xml.as_str();
-        while let Some(si_start) = rest.find("<si") {
-            let Some(si_end) = rest[si_start..].find("</si>") else { break };
-            let si_xml = &rest[si_start..si_start + si_end];
-            shared_strings.push(extract_tag_texts(si_xml, "<t", "</t>"));
-            rest = &rest[si_start + si_end + 5..];
-        }
+    let strings_xml = read_xml(archive, "xl/sharedStrings.xml");
+    let mut rest = strings_xml.as_str();
+    while let Some(si_start) = rest.find("<si") {
+        let Some(si_end) = rest[si_start..].find("</si>") else { break };
+        shared_strings.push(extract_tag_texts(&rest[si_start..si_start + si_end], "<t", "</t>"));
+        rest = &rest[si_start + si_end + 5..];
     }
+    drop(strings_xml);
 
-    // 2. Read sheet names from workbook.xml
+    // 2. Sheet names
     let mut sheet_names: Vec<String> = Vec::new();
-    if let Ok(wb_entry) = archive.by_name("xl/workbook.xml") {
-        let mut wb_xml = String::new();
-        let _ = wb_entry.take(2 * 1024 * 1024).read_to_string(&mut wb_xml);
-        let mut rest = wb_xml.as_str();
-        while let Some(pos) = rest.find("<sheet ") {
-            let Some(end) = rest[pos..].find('>') else { break };
-            let tag = &rest[pos..pos + end];
-            if let Some(n_pos) = tag.find("name=\"") {
-                let after = &tag[n_pos + 6..];
-                if let Some(q) = after.find('"') {
-                    sheet_names.push(decode_xml_entities(&after[..q]));
-                }
+    let workbook_xml = read_xml(archive, "xl/workbook.xml");
+    let mut rest = workbook_xml.as_str();
+    while let Some(pos) = rest.find("<sheet ") {
+        let Some(end) = rest[pos..].find('>') else { break };
+        if let Some((_, after)) = rest[pos..pos + end].split_once("name=\"") {
+            if let Some((name, _)) = after.split_once('"') {
+                sheet_names.push(decode_xml_entities(name));
             }
-            rest = &rest[pos + end + 1..];
         }
+        rest = &rest[pos + end + 1..];
     }
 
-    // 3. Collect worksheet paths sorted numerically
-    let mut sheet_paths: Vec<(usize, String)> = Vec::new();
-    for i in 0..archive.len() {
-        let Ok(entry) = archive.by_index_raw(i) else { continue };
-        let name = entry.name().to_string();
-        if name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml") {
-            let num = name
-                .trim_start_matches("xl/worksheets/sheet")
-                .trim_end_matches(".xml")
-                .parse::<usize>()
-                .unwrap_or(999);
-            sheet_paths.push((num, name));
-        }
-    }
-    sheet_paths.sort_by_key(|(n, _)| *n);
+    // 3. Worksheets, in number order
+    let mut sheet_paths: Vec<(usize, String)> = archive
+        .file_names()
+        .filter(|name| name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
+        .map(|name| {
+            let number = name.trim_start_matches("xl/worksheets/sheet").trim_end_matches(".xml");
+            (number.parse().unwrap_or(999), name.to_string())
+        })
+        .collect();
+    sheet_paths.sort_by_key(|(number, _)| *number);
 
-    const MAX_ROWS: usize = 500;
     let mut sheets = Vec::new();
     for (idx, (_, path)) in sheet_paths.into_iter().enumerate() {
-        let Ok(entry) = archive.by_name(&path) else { continue };
-        let mut xml = String::new();
-        let _ = entry.take(8 * 1024 * 1024).read_to_string(&mut xml);
-
-        let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut truncated = false;
-        let mut rest = xml.as_str();
-        while let Some(r_start) = rest.find("<row") {
-            let Some(r_end) = rest[r_start..].find("</row>") else { break };
-            if rows.len() >= MAX_ROWS {
-                truncated = true;
-                break;
-            }
-            let row_xml = &rest[r_start..r_start + r_end];
-            let mut cells: Vec<String> = Vec::new();
-            let mut c_rest = row_xml;
-            while let Some(c_start) = c_rest.find("<c ") {
-                let Some(tag_end) = c_rest[c_start..].find('>') else { break };
-                let open_tag = &c_rest[c_start..c_start + tag_end + 1];
-                let is_self_closing = open_tag.ends_with("/>");
-                let cell_xml = if is_self_closing {
-                    c_rest = &c_rest[c_start + tag_end + 1..];
-                    ""
-                } else if let Some(c_end) = c_rest[c_start..].find("</c>") {
-                    let slice = &c_rest[c_start + tag_end + 1..c_start + c_end];
-                    c_rest = &c_rest[c_start + c_end + 4..];
-                    slice
-                } else {
-                    break;
-                };
-
-                let is_shared = open_tag.contains("t=\"s\"");
-                let is_inline = open_tag.contains("t=\"inlineStr\"");
-                let val = if is_inline {
-                    extract_tag_texts(cell_xml, "<t", "</t>")
-                } else {
-                    let raw = extract_tag_texts(cell_xml, "<v", "</v>");
-                    if is_shared {
-                        raw.trim()
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|i| shared_strings.get(i).cloned())
-                            .unwrap_or(raw)
-                    } else {
-                        raw
-                    }
-                };
-                cells.push(val);
-            }
-            if !cells.is_empty() {
-                rows.push(cells);
-            }
-            rest = &rest[r_start + r_end + 6..];
-        }
-
-        let name = sheet_names
-            .get(idx)
-            .cloned()
-            .unwrap_or_else(|| format!("Sheet {}", idx + 1));
+        let (rows, truncated) = parse_sheet_rows(&read_xml(archive, &path), &shared_strings);
+        let name = sheet_names.get(idx).cloned().unwrap_or_else(|| format!("Sheet {}", idx + 1));
         sheets.push(DocSheet { name, rows, truncated });
     }
-
     sheets
 }
 
@@ -3571,6 +3567,18 @@ pub fn set_default_markdown_app(bundle_id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheet_cells_stay_in_their_columns_when_empty_ones_are_left_out() {
+        let shared = vec!["name".to_string(), "city".to_string()];
+        let xml = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>
+            <row r="2"><c r="B2"><v>7</v></c><c r="AA2" t="inlineStr"><is><t>far</t></is></c></row></sheetData>"#;
+        let (rows, truncated) = parse_sheet_rows(xml, &shared);
+        assert_eq!(rows[0], ["name", "", "city"]);
+        assert_eq!(rows[1][1], "7");
+        assert_eq!((rows[1].len(), rows[1][26].as_str()), (27, "far"));
+        assert!(!truncated);
+    }
 
     struct TempDir(PathBuf);
     impl Drop for TempDir {
