@@ -1,5 +1,5 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://codecity.magnova.ai',
+  site: 'https://agentcity.magnova.ai',
 });

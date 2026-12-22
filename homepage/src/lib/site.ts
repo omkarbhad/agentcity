@@ -1,7 +1,7 @@
 // Facts the page states. Keep them true: each one is checked against the repo or a release.
 export const SITE = {
   name: "Agentcity",
-  url: "https://codecity.magnova.ai",
+  url: "https://agentcity.magnova.ai",
   repo: "https://github.com/omkarbhad/agentcity",
   releases: "https://github.com/omkarbhad/agentcity/releases/latest",
   license: "https://github.com/omkarbhad/agentcity/blob/main/LICENSE",

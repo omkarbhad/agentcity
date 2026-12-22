@@ -1,6 +1,6 @@
 # Agentcity homepage
 
-The marketing site for Agentcity at <https://codecity.magnova.ai>. It is a static
+The marketing site for Agentcity at <https://agentcity.magnova.ai>. It is a static
 [Astro](https://astro.build) site: plain `.astro` components, one stylesheet of
 design tokens, and no client framework.
 
