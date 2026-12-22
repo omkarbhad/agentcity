@@ -24,6 +24,9 @@ const WARM_POLL_TICK: Duration = Duration::from_secs(5);
 const IDLE_POLL_TICK: Duration = Duration::from_secs(15);
 const SLEEP_SLICE: Duration = Duration::from_millis(250);
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(250);
+/// The window polls agent activity every 10s while its overlay is on. Past this long without
+/// a request nobody is listening, so scanning stops until the next one.
+const WANTED_FOR: Duration = Duration::from_secs(30);
 const MAX_WATCH_DEPTH: usize = 3;
 const MAX_TRACKED_FILES: usize = 1024;
 
@@ -79,6 +82,7 @@ struct FileStamp {
 
 struct TrackerInner {
     watched_paths: HashSet<PathBuf>,
+    wanted_until: Option<Instant>,
 }
 
 /// Managed in Tauri `AppState` to push `"agents:activity"` events when transcripts,
@@ -171,6 +175,7 @@ impl AgentTracker {
         let existing_roots: HashSet<PathBuf> = roots.into_iter().filter(|p| p.is_dir()).collect();
         let inner = Arc::new(Mutex::new(TrackerInner {
             watched_paths: existing_roots,
+            wanted_until: None,
         }));
         let stop_flag = Arc::new(AtomicBool::new(false));
 
@@ -180,25 +185,47 @@ impl AgentTracker {
         let _ = std::thread::Builder::new()
             .name("agent-fs-watcher".to_string())
             .spawn(move || {
-                // Establish initial baseline snapshot off the startup thread.
-                let mut prev_stamps = HashMap::new();
-                {
-                    let roots_snapshot: Vec<PathBuf> = inner_bg
-                        .lock()
-                        .map(|g| g.watched_paths.iter().cloned().collect())
-                        .unwrap_or_default();
-                    for root in roots_snapshot {
-                        scan_dir_stamps(&root, 0, &mut prev_stamps);
-                    }
-                }
-
-                let mut curr_stamps: HashMap<PathBuf, FileStamp> =
-                    HashMap::with_capacity(prev_stamps.len());
+                // `None` until the first scan, and again after a pause: that scan is only a baseline.
+                let mut prev_stamps: Option<HashMap<PathBuf, FileStamp>> = None;
                 let mut pending: HashSet<String> = HashSet::new();
                 let mut debounce_deadline: Option<Instant> = None;
                 let mut last_activity_at = Instant::now();
 
                 while !stop_bg.load(Ordering::Relaxed) {
+                    let wanted_roots = inner_bg.lock().ok().and_then(|g| {
+                        let wanted = g.wanted_until.is_some_and(|until| Instant::now() < until);
+                        wanted.then(|| g.watched_paths.iter().cloned().collect::<Vec<_>>())
+                    });
+                    let Some(roots) = wanted_roots else {
+                        prev_stamps = None;
+                        pending.clear();
+                        debounce_deadline = None;
+                        std::thread::sleep(SLEEP_SLICE);
+                        continue;
+                    };
+
+                    let mut curr_stamps = HashMap::new();
+                    for root in &roots {
+                        scan_dir_stamps(root, 0, &mut curr_stamps);
+                    }
+                    let delta = match &prev_stamps {
+                        Some(prev) => diff_stamps(prev, &curr_stamps),
+                        None => Vec::new(),
+                    };
+                    prev_stamps = Some(curr_stamps);
+
+                    if !delta.is_empty() {
+                        last_activity_at = Instant::now();
+                        pending.extend(delta);
+                        if debounce_deadline.is_none() {
+                            debounce_deadline = Some(Instant::now() + DEBOUNCE_WINDOW);
+                        }
+                    }
+                    if debounce_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        debounce_deadline = None;
+                        on_activity(pending.drain().take(64).collect());
+                    }
+
                     let idle_for = last_activity_at.elapsed();
                     let tick = if debounce_deadline.is_some() {
                         DEBOUNCE_WINDOW
@@ -209,47 +236,20 @@ impl AgentTracker {
                     } else {
                         IDLE_POLL_TICK
                     };
-
                     if !sleep_interruptible(tick, &stop_bg) {
                         break;
-                    }
-
-                    let roots_snapshot: Vec<PathBuf> = inner_bg
-                        .lock()
-                        .map(|g| g.watched_paths.iter().cloned().collect())
-                        .unwrap_or_default();
-
-                    curr_stamps.clear();
-                    for root in &roots_snapshot {
-                        if root.is_dir() {
-                            scan_dir_stamps(root, 0, &mut curr_stamps);
-                        }
-                    }
-
-                    let delta = diff_stamps(&prev_stamps, &curr_stamps);
-                    std::mem::swap(&mut prev_stamps, &mut curr_stamps);
-
-                    if !delta.is_empty() {
-                        last_activity_at = Instant::now();
-                        for p in delta {
-                            pending.insert(p);
-                        }
-                        if debounce_deadline.is_none() {
-                            debounce_deadline = Some(Instant::now() + DEBOUNCE_WINDOW);
-                        }
-                    }
-
-                    if let Some(deadline) = debounce_deadline {
-                        if Instant::now() >= deadline && !pending.is_empty() {
-                            let batch: Vec<String> = pending.drain().take(64).collect();
-                            debounce_deadline = None;
-                            on_activity(batch);
-                        }
                     }
                 }
             });
 
         Self { inner, stop_flag }
+    }
+
+    /// Keeps the scan running for a while; called whenever the window asks for agent activity.
+    pub fn keep_watching(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.wanted_until = Some(Instant::now() + WANTED_FOR);
+        }
     }
 
     /// Synchronizes watched directories after profiles are added, toggled, or deleted.

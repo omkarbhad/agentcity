@@ -628,6 +628,7 @@ async fn dispatch_rpc(
         }
         "agents.activity" => {
             let params: RepoUrlParams = parse_params(params)?;
+            state.agent_tracker.keep_watching();
             let root = files::local_project_root(&state.db, &params.repo_url).map_err(invalid_params)?;
             let project_id = state
                 .db

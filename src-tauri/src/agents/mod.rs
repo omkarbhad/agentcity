@@ -2048,8 +2048,15 @@ mod tests {
         // Only existing directories are watched; missing dirs never block or fail
         assert_eq!(tracker.watched_count(), 1);
 
-        // Give initial baseline scan a moment, then write a new transcript file
+        // Nobody has asked for agent activity yet, so nothing is scanned or reported
         std::thread::sleep(Duration::from_millis(100));
+        fs::write(watch_dir.join("before-anyone-asked.jsonl"), "{}\n").unwrap();
+        std::thread::sleep(Duration::from_millis(2_000));
+        assert!(notified.lock().unwrap().is_empty());
+
+        // Once asked, give the baseline scan a moment, then write a new transcript file
+        tracker.keep_watching();
+        std::thread::sleep(Duration::from_millis(600));
         let new_file = watch_dir.join("session-live.jsonl");
         fs::write(&new_file, "{\"kind\":\"edit\"}\n").unwrap();
 
