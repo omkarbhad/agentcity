@@ -14,7 +14,7 @@ Start with [Getting Started](GETTING-STARTED.md) for the tools you need. See
 | `pnpm build` | Writes the static export to `out/` |
 | `pnpm build:desktop` | Builds a debug app binary without an installer |
 | `pnpm bundle:desktop` | Builds the release installers |
-| `pnpm dev:homepage`, `pnpm build:homepage` | Runs or builds the marketing site in `homepage/` |
+| `pnpm dev:homepage`, `pnpm lint:homepage`, `pnpm build:homepage` | Runs, type-checks or builds the marketing site in `homepage/` |
 | `pnpm openui:spec` | Regenerates the assistant's component spec and prompts |
 | `pnpm icons:material` | Refreshes the file icons in `public/icons/material/` |
 | `cargo test --workspace` | Runs the Rust tests |

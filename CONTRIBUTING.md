@@ -35,8 +35,8 @@ cargo test --workspace
 ```
 
 If you changed Rust code, also run `cargo clippy --workspace --all-targets`. If
-you changed the homepage, run `pnpm --dir homepage install` and
-`pnpm build:homepage`.
+you changed the homepage, run `pnpm --dir homepage install`,
+`pnpm lint:homepage` and `pnpm build:homepage`.
 
 - Branch from `main` and keep each pull request to one change.
 - Add screenshots or a short clip for visible changes.

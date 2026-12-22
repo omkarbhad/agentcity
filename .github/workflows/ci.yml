@@ -26,6 +26,7 @@ jobs:
       # The desktop app ships the static export, so a broken `next build` must fail CI.
       - run: pnpm build
       - run: pnpm --dir homepage install --frozen-lockfile
+      - run: pnpm lint:homepage
       - run: pnpm build:homepage
 
   rust:
