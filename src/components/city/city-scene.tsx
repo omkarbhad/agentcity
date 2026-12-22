@@ -24,6 +24,7 @@ import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
 import { regroupSnapshotByFolderDepth } from "@/lib/visualization/island-folder-depth"
+import { sceneFps } from "@/lib/visualization/scene-fps"
 import { useCityStore } from "./use-city-store"
 import { AgentWorkers } from "./agent-workers"
 import { AgentTrails } from "./agent-trails"
@@ -153,15 +154,49 @@ function ContextLossHandler({ onLost }: { onLost: () => void }) {
   return null
 }
 
-function AmbientFrameDriver({ enabled, fps = 20 }: { enabled: boolean; fps?: number }) {
+/** Draws the demand-driven canvas at a fixed rate; 0 leaves it still. */
+function FrameDriver({ fps }: { fps: number }) {
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => {
-    if (!enabled) return
-    const intervalMs = Math.max(16, Math.round(1000 / fps))
-    const id = window.setInterval(() => invalidate(), intervalMs)
+    if (fps <= 0) return
+    const id = window.setInterval(() => invalidate(), Math.round(1000 / fps))
     return () => window.clearInterval(id)
-  }, [enabled, fps, invalidate])
+  }, [fps, invalidate])
   return null
+}
+
+const IDLE_AFTER_MS = 60_000
+
+/** Whether the window has focus, and whether the person has left it alone for a minute. */
+function useWindowAttention() {
+  const [focused, setFocused] = useState(true)
+  const [idle, setIdle] = useState(false)
+  useEffect(() => {
+    let timer = 0
+    const active = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setIdle(true), IDLE_AFTER_MS)
+      setIdle(false)
+    }
+    const onFocus = () => {
+      setFocused(true)
+      active()
+    }
+    const onBlur = () => setFocused(false)
+    const inputs = ["pointermove", "pointerdown", "wheel", "keydown"] as const
+    setFocused(document.hasFocus())
+    active()
+    window.addEventListener("focus", onFocus)
+    window.addEventListener("blur", onBlur)
+    for (const name of inputs) window.addEventListener(name, active, { passive: true })
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener("focus", onFocus)
+      window.removeEventListener("blur", onBlur)
+      for (const name of inputs) window.removeEventListener(name, active)
+    }
+  }, [])
+  return { focused, idle }
 }
 
 const MemoLighting = memo(Lighting)
@@ -196,9 +231,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
   const hasSelection = useCityStore((s) => s.selectedFile !== null)
   const agents = useAgentActivity()
   const hasLiveAgents = agentMode && agents.sessions.some((s) => s.active)
-  // Full 60fps only when active agents are animating; idle island water/selection ticks at 20fps on demand.
-  const needsContinuousLoop = hasLiveAgents
-  const needsAmbientTick = !needsContinuousLoop && (isIsland || hasSelection || agentMode)
+  const attention = useWindowAttention()
+  const fps = sceneFps({ liveAgents: hasLiveAgents, ambient: isIsland || hasSelection || agentMode, ...attention })
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
   const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
   const labelChannel = useMemo(() => createLabelChannel(), [])
@@ -266,7 +300,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
         toneMappingExposure: 1.0,
       }}
       // Pause WebGL completely when covered by an editor tab or when window is hidden.
-      frameloop={paused || docHidden ? "never" : needsContinuousLoop ? "always" : "demand"}
+      frameloop={paused || docHidden ? "never" : "demand"}
       shadows
       dpr={dpr}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
@@ -275,7 +309,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
     >
       <ContextLossHandler onLost={handleContextLost} />
       <ReleaseOnClose />
-      <AmbientFrameDriver enabled={needsAmbientTick && !paused && !docHidden} fps={20} />
+      <FrameDriver fps={paused || docHidden ? 0 : fps} />
       <ShadowMapManager
         snapshot={snapshot}
         terrainStyle={terrainStyle}
