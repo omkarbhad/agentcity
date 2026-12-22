@@ -34,7 +34,6 @@ import {
   RobotIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import { checkProjectStatus, isTauri } from "@/lib/tauri"
@@ -53,7 +52,7 @@ import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
 import { SidePanel } from "./side-panel"
 import { HelpDialog } from "./help-dialog"
-import { SETTINGS_DIALOG_MAX_WIDTH, SETTINGS_TABS, SettingsPanel, type SettingsTab } from "./settings-panel"
+import { SettingsDialog } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
@@ -63,8 +62,6 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
-
-export const SETTINGS_DIALOG_CLASSNAME = `flex w-[92vw] ${SETTINGS_DIALOG_MAX_WIDTH} flex-col gap-0 overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) p-0 shadow-(--shadow-lg)`
 
 export const PILL_DOCK_CLASS =
   "flex h-7.5 shrink-0 items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg) px-1 py-0.5"
@@ -494,17 +491,6 @@ export function ProjectShell({
   }, [])
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance")
-  useEffect(() => {
-    const onOpenSettings = (event: Event) => {
-      const tab = (event as CustomEvent<string | undefined>).detail
-      const isValid = typeof tab === "string" && (SETTINGS_TABS as readonly string[]).includes(tab)
-      setSettingsTab(isValid ? (tab as SettingsTab) : "appearance")
-      setSettingsOpen(true)
-    }
-    window.addEventListener("codecity:open-settings", onOpenSettings)
-    return () => window.removeEventListener("codecity:open-settings", onOpenSettings)
-  }, [])
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(250)
   const [secondaryWidth, setSecondaryWidth] = useState(280)
@@ -646,21 +632,7 @@ export function ProjectShell({
       <FileDialogs />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
 
-      {/* BoardUI Settings Modal (opened from bottom-left Settings button, Cody, or ⌘,) */}
-      <Dialog
-        open={settingsOpen}
-        onOpenChange={(open) => {
-          setSettingsOpen(open)
-          if (!open) setSettingsTab("appearance")
-        }}
-      >
-        <DialogContent className={SETTINGS_DIALOG_CLASSNAME}>
-          <DialogHeader className="flex h-11 flex-row items-center border-b border-(--border-pixel) px-5">
-            <DialogTitle className="text-[14px] font-semibold text-(--cream)">Settings</DialogTitle>
-          </DialogHeader>
-          <SettingsPanel initialTab={settingsTab} />
-        </DialogContent>
-      </Dialog>
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       {/* Sculpted macOS titlebar with top-right pill dock */}
       <header

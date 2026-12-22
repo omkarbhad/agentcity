@@ -2,24 +2,6 @@ import type { ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-vi.mock("radix-ui", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("radix-ui")>()
-  const Pass = ({ children, ...props }: ComponentProps<"div">) => <div {...props}>{children}</div>
-  return {
-    ...actual,
-    Dialog: {
-      Root: Pass,
-      Trigger: Pass,
-      Portal: Pass,
-      Close: Pass,
-      Overlay: Pass,
-      Content: Pass,
-      Title: Pass,
-      Description: Pass,
-    },
-  }
-})
-
 vi.mock("next/dynamic", () => ({ default: () => () => null }))
 vi.mock("next/link", () => ({ default: ({ children, ...props }: ComponentProps<"a">) => <a {...props}>{children}</a> }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
@@ -40,9 +22,7 @@ vi.mock("./search-modal", () => ({ SearchModal: () => null }))
 vi.mock("./side-panel", () => ({ SidePanel: () => null }))
 vi.mock("./help-dialog", () => ({ HelpDialog: () => null }))
 vi.mock("./settings-panel", () => ({
-  SETTINGS_DIALOG_MAX_WIDTH: "sm:max-w-[920px]",
-  SETTINGS_TABS: [],
-  SettingsPanel: () => null,
+  SettingsDialog: () => null,
 }))
 vi.mock("./city-tooltip", () => ({ CityTooltip: () => null }))
 vi.mock("./editor-pane", () => ({
@@ -62,33 +42,11 @@ vi.mock("@/components/window-frame", () => ({
   useReserveTrafficLights: () => false,
 }))
 
-import { DialogContent } from "@codecity/ui/components/dialog"
 import {
   PILL_DOCK_CLASS,
   ProjectShellPillDock,
-  SETTINGS_DIALOG_CLASSNAME,
   shouldShowSyncDivider,
 } from "./project-shell"
-
-describe("ProjectShell Settings DialogContent className", () => {
-  it("merges SETTINGS_DIALOG_CLASSNAME with w-[92vw], sm:max-w-[920px], max-w-[calc(100%-2rem)], and flex-col gap-0", () => {
-    const html = renderToStaticMarkup(
-      <DialogContent className={SETTINGS_DIALOG_CLASSNAME}>
-        <span>settings</span>
-      </DialogContent>,
-    )
-    const match = html.match(/data-slot="dialog-content" class="([^"]*)"/)
-    expect(match).not.toBeNull()
-    const classes = (match?.[1] ?? "").split(/\s+/)
-    expect(classes).toContain("w-[92vw]")
-    expect(classes).toContain("sm:max-w-[920px]")
-    expect(classes).toContain("max-w-[calc(100%-2rem)]")
-    expect(classes).toContain("flex-col")
-    expect(classes).toContain("gap-0")
-    expect(classes).not.toContain("sm:max-w-lg")
-    expect(classes).not.toContain("max-w-[920px]")
-  })
-})
 
 describe("ProjectShellPillDock", () => {
   const countDividers = (html: string) => (html.match(/h-3\.5 w-px/g) ?? []).length

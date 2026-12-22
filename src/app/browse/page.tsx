@@ -38,7 +38,7 @@ import { ViewerBarProvider } from "@/components/city/viewer-bar"
 import { FileView } from "@/components/city/file-view"
 import { isEditableText, loadFile } from "@/components/city/load-file"
 import { SearchModal } from "@/components/city/search-modal"
-import { SettingsPanel, type SettingsTab } from "@/components/city/settings-panel"
+import { SettingsDialog } from "@/components/city/settings-panel"
 import { ProjectIcon } from "@/components/project-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
@@ -135,16 +135,6 @@ export default function BrowseWorkspacePage() {
   const [pinnedFolders, setPinnedFolders] = useState<string[]>([])
   const [recentFolders, setRecentFolders] = useState<string[]>([])
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance")
-  useEffect(() => {
-    const onOpenSettings = (event: Event) => {
-      const tab = (event as CustomEvent<SettingsTab | undefined>).detail
-      setSettingsTab(tab === "appearance" || tab === "explorer" || tab === "ai" ? tab : "appearance")
-      setSettingsOpen(true)
-    }
-    window.addEventListener("codecity:open-settings", onOpenSettings)
-    return () => window.removeEventListener("codecity:open-settings", onOpenSettings)
-  }, [])
   const [searchOpen, setSearchOpen] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
@@ -942,21 +932,7 @@ export default function BrowseWorkspacePage() {
         </DialogContent>
       </Dialog>
 
-      {/* BoardUI Settings Modal */}
-      <Dialog
-        open={settingsOpen}
-        onOpenChange={(open) => {
-          setSettingsOpen(open)
-          if (!open) setSettingsTab("appearance")
-        }}
-      >
-        <DialogContent className="max-w-[660px] overflow-hidden p-0">
-          <DialogHeader className="border-b border-separator-border px-4 py-3">
-            <DialogTitle className="text-[14px] font-semibold text-text-primary">Settings</DialogTitle>
-          </DialogHeader>
-          <SettingsPanel initialTab={settingsTab} />
-        </DialogContent>
-      </Dialog>
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       {/* Large-folder warning dialog */}
       <Dialog open={pendingWarning !== null} onOpenChange={(open) => { if (!open && !enqueueing) setPendingWarning(null) }}>

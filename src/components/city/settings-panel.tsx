@@ -79,8 +79,8 @@ import {
   useIngestServer,
 } from "./use-agent-activity"
 
-export const SETTINGS_TABS = ["appearance", "explorer", "agents", "ai"] as const
-export type SettingsTab = (typeof SETTINGS_TABS)[number]
+const SETTINGS_TABS = ["appearance", "explorer", "agents", "ai"] as const
+type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 interface ProviderPreset {
   id: string
@@ -1957,8 +1957,6 @@ function AgentsSettings() {
   )
 }
 
-export const SETTINGS_DIALOG_MAX_WIDTH = "sm:max-w-[920px]"
-
 export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: SettingsTab }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const appearance = useSettings((s) => s.appearance)
@@ -1986,12 +1984,12 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
     setTab(initialTab)
   }, [initialTab])
 
-  const navItems: { id: SettingsTab; label: string; icon: "palette" | "explorer" | "agents" | "cody" }[] = [
-    { id: "appearance", label: "Appearance", icon: "palette" },
-    { id: "explorer", label: "Explorer", icon: "explorer" },
-    { id: "agents", label: "Agents", icon: "agents" },
-    { id: "ai", label: "Cody AI", icon: "cody" },
-  ]
+  const navItems = [
+    { id: "appearance", label: "Appearance", icon: PaletteIcon },
+    { id: "explorer", label: "Explorer", icon: FolderTreeIcon },
+    { id: "agents", label: "Agents", icon: RobotIcon },
+    { id: "ai", label: "Cody AI", icon: null },
+  ] as const
 
   return (
     <div className="flex h-[min(72vh,560px)] min-h-0 overflow-hidden bg-(--bg)">
@@ -2014,17 +2012,11 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
                   : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
               )}
             >
-              {item.icon === "cody" ? (
+              {item.icon === null ? (
                 <AssistantMascot className="size-4" />
               ) : (
                 <AppIcon
-                  icon={
-                    item.icon === "palette"
-                      ? PaletteIcon
-                      : item.icon === "explorer"
-                        ? FolderTreeIcon
-                        : RobotIcon
-                  }
+                  icon={item.icon}
                   active={active}
                   className={cx("size-4 shrink-0", active ? "text-text-primary" : "text-text-tertiary")}
                 />
@@ -2275,5 +2267,38 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
         {tab === "ai" && <CodyAiSettings />}
       </div>
     </div>
+  )
+}
+
+/** The settings window. Also opens on `codecity:open-settings`, whose detail names the tab. */
+export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [tab, setTab] = useState<SettingsTab>("appearance")
+  useEffect(() => {
+    const show = (event: Event) => {
+      const wanted = (event as CustomEvent<string | undefined>).detail
+      setTab(SETTINGS_TABS.find((known) => known === wanted) ?? "appearance")
+      onOpenChange(true)
+    }
+    window.addEventListener("codecity:open-settings", show)
+    return () => window.removeEventListener("codecity:open-settings", show)
+  }, [onOpenChange])
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next)
+        if (!next) setTab("appearance")
+      }}
+    >
+      <DialogContent
+        className="flex w-[92vw] flex-col gap-0 overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) p-0 shadow-(--shadow-lg) sm:max-w-[920px]"
+      >
+        <DialogHeader className="flex h-11 flex-row items-center border-b border-(--border-pixel) px-5">
+          <DialogTitle className="text-[14px] font-semibold text-(--cream)">Settings</DialogTitle>
+        </DialogHeader>
+        <SettingsPanel initialTab={tab} />
+      </DialogContent>
+    </Dialog>
   )
 }

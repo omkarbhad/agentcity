@@ -86,7 +86,7 @@ vi.mock("@/components/logo", () => ({
 }))
 
 import { DialogContent } from "@codecity/ui/components/dialog"
-import { SETTINGS_DIALOG_MAX_WIDTH, SettingsPanel } from "./settings-panel"
+import { SettingsDialog, SettingsPanel } from "./settings-panel"
 
 describe("SettingsPanel layout", () => {
   it("renders wider w-[208px] rail, h-[min(72vh,560px)] landscape height, --border-pixel divider, and px-7 py-5 padding", () => {
@@ -117,12 +117,9 @@ describe("SettingsPanel layout", () => {
     expect(html).toContain("max-w-[640px]")
   })
 
-  it("strips sm:max-w-lg from DialogContent when given SETTINGS_DIALOG_MAX_WIDTH", () => {
-    const html = renderToStaticMarkup(
-      <DialogContent className={SETTINGS_DIALOG_MAX_WIDTH}>
-        <span>content</span>
-      </DialogContent>,
-    )
+  it("opens wider than an ordinary dialog", () => {
+    const html = renderToStaticMarkup(<SettingsDialog open onOpenChange={() => {}} />)
+    expect(html).toContain(">Settings<")
     expect(html).toContain("sm:max-w-[920px]")
     expect(html).not.toContain("sm:max-w-lg")
   })
