@@ -657,7 +657,7 @@ export function FolderExplorer({
           value={query}
           onChange={setQuery}
           className="w-[160px] shrink-0"
-          fieldClassName="!h-7 bg-(--bg-raised) [&_input]:!text-[12px] [&_svg]:!size-3.5"
+          fieldClassName="!h-7 bg-(--bg-raised) [&_input]:!text-[12px] [&_span[aria-hidden]>svg]:!scale-75"
         />
 
         <div className="flex shrink-0 items-center gap-1">

@@ -471,7 +471,7 @@ export function BrowseFileTree({
         aria-label="Local files"
         aria-multiselectable="true"
         onKeyDown={handleTreeKeyDown}
-        className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1.5"
+        className="no-scrollbar min-h-0 flex-1 select-none overflow-y-auto py-1.5"
       >
         {loading && <p className="px-3.5 py-6 text-[12px] text-(--muted)">Loading folder…</p>}
         {error && <p className="px-3.5 py-6 text-[12px] text-(--sev-high)">{error}</p>}

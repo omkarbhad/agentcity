@@ -1068,7 +1068,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const collapseAll = () => { setRootExpanded(false); setExpandedFolders(new Set()) }
 
   return (
-    <div role="tree" aria-label="Project files" aria-multiselectable="true" onKeyDown={handleTreeKeyDown} {...rootDrag.target("")} className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${rootDrag.over === "" ? DROP_HIGHLIGHT : ""}`}>
+    <div role="tree" aria-label="Project files" aria-multiselectable="true" onKeyDown={handleTreeKeyDown} {...rootDrag.target("")} className={`flex h-full min-h-0 select-none flex-1 flex-col overflow-hidden ${rootDrag.over === "" ? DROP_HIGHLIGHT : ""}`}>
       {rootName && !isFiltering && (
         <FileTreeRootHeader rootName={rootName} rootExpanded={rootExpanded} hiddenSummary={hiddenSummary} headerModel={headerModel} toggleAction={toggleAction} multiSelectMode={multiSelectMode} multiSelectedCount={multiSelected.size} sortMode={sortMode} onSortModeChange={setSortMode} hiddenMenuOpen={hiddenMenuOpen} onHiddenMenuOpenChange={setHiddenMenuOpen} onToggleRoot={() => setRootExpanded((v) => !v)} onToggleExpandCollapse={() => (toggleAction.action === "collapse" ? collapseAll() : expandAll())} onExpandAll={expandAll} onCollapseAll={collapseAll} onToggleMultiSelect={() => setMultiSelectMode((v) => { if (v) setMultiSelected(new Set()); return !v })} onUnhideItem={(item) => (item.kind === "extension" ? toggleExtension(item.value) : togglePathVisibility(item.value))} onShowAll={() => { showAllPaths(); showAllExtensions(); setHiddenMenuOpen(false) }} />
       )}
