@@ -459,11 +459,11 @@ export function AssistantPanel({
           id: "demo-turn-seeded-2",
           question: "Is the SQLite inspector strictly read-only?",
           content:
-            "Yes, `inspect_sqlite` in `src-tauri/src/files.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX`, caps page size at 200 rows, and validates paths against the project root or OS-opened allowlist.",
+            "Yes, `src-tauri/src/sqlite_view.rs` opens databases with `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` and reads only the rows on screen. Paths are checked against the project root or the files you opened.",
           status: "done",
           startedAt: Date.now() - 1000 * 60 * 60 * 2,
           elapsedMs: 940,
-          tools: [{ id: "t3", name: "get_source", args: '{"path":"src-tauri/src/files.rs"}', status: "done" }],
+          tools: [{ id: "t3", name: "get_source", args: '{"path":"src-tauri/src/sqlite_view.rs"}', status: "done" }],
         },
       ],
     },

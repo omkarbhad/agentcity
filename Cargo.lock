@@ -701,6 +701,7 @@ dependencies = [
  "jiff 0.2.46",
  "keyring",
  "log",
+ "memchr",
  "objc2",
  "octocrab",
  "once_cell",

@@ -1,85 +1,26 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CopyIcon,
-  MinusIcon,
-} from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { useMemo, useRef, useState } from "react"
 import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
-import { SearchField } from "@/components/base/search-field/search-field"
-import { ViewerBarSlot } from "./viewer-bar"
+import { Button } from "@/components/base/buttons/button"
+import { AppIcon } from "@/components/ui/app-icon"
+import { CheckIcon, CopyIcon } from "@/components/ui/icons"
+import { cellSplitter, splitCells, useTextRows, type TextSource } from "@/lib/text-rows"
+import { useDebounced } from "@/lib/use-debounced"
+import { DataGrid, widthFor, type GridColumn, type GridSort } from "./data-grid"
+import { GoToRow } from "./go-to-row"
+import { ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
+import type { VirtualListHandle } from "./virtual-list"
 
-export const INITIAL_BATCH_SIZE = 100
-export const BATCH_STEP = 100
-const SCROLL_PRELOAD_PX = 240
+const SAMPLE_ROWS = 80
 
-export function getNextVisibleCount(current: number, total: number, step: number = BATCH_STEP): number {
-  const safeTotal = Math.max(0, total)
-  return Math.min(Math.max(0, current) + Math.max(1, step), safeTotal)
-}
-
-function detectDelimiter(name: string, sample: string): string {
-  const lower = name.toLowerCase()
-  if (lower.endsWith(".tsv")) return "\t"
-  if (lower.endsWith(".psv")) return "|"
-  if (lower.endsWith(".ssv")) return ";"
-  const firstLine = sample.split(/\r?\n/, 1)[0] ?? ""
-  const candidates = [",", "\t", ";", "|"]
-  let best = ","
-  let bestCount = -1
-  for (const d of candidates) {
-    const count = firstLine.split(d).length - 1
-    if (count > bestCount) {
-      bestCount = count
-      best = d
-    }
-  }
-  return best
-}
-
-function parseDelimited(text: string, delimiter: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let cell = ""
-  let inQuotes = false
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          cell += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        cell += ch
-      }
-    } else if (ch === '"') {
-      inQuotes = true
-    } else if (ch === delimiter) {
-      row.push(cell)
-      cell = ""
-    } else if (ch === "\r" || ch === "\n") {
-      if (ch === "\r" && text[i + 1] === "\n") i++
-      row.push(cell)
-      if (row.length > 1 || row[0] !== "") rows.push(row)
-      row = []
-      cell = ""
-    } else {
-      cell += ch
-    }
-  }
-  row.push(cell)
-  if (row.length > 1 || row[0] !== "") rows.push(row)
-  return rows
+function detectDelimiter(name: string, header: string): string {
+  const byExtension: Record<string, string> = { tsv: "\t", psv: "|", ssv: ";" }
+  const known = byExtension[name.split(".").pop()?.toLowerCase() ?? ""]
+  if (known) return known
+  const uses = (d: string) => splitCells(header, d).length
+  return [",", "\t", ";", "|"].reduce((best, d) => (uses(d) > uses(best) ? d : best))
 }
 
 function chipColorForValue(val: string): "lime" | "rose" | "orange" | "neutral" {
@@ -96,421 +37,183 @@ function chipColorForValue(val: string): "lime" | "rose" | "orange" | "neutral" 
   return "neutral"
 }
 
-const CHIP_HEADER_RE = /^(status|state|result|verdict|pass|passed|severity|level|priority|tier|category|type|kind|label|grade|outcome)$/i
+const CHIP_HEADER_RE =
+  /^(status|state|result|verdict|pass|passed|severity|level|priority|tier|category|type|kind|label|grade|outcome)$/i
 
-interface IndexedRow {
-  idx: number
-  cells: string[]
+function compareCells(a: string, b: string): number {
+  const an = Number(a)
+  const bn = Number(b)
+  return a !== "" && b !== "" && !Number.isNaN(an) && !Number.isNaN(bn)
+    ? an - bn
+    : a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
 }
 
-export function TableViewer({ source, fileName }: { source: string; fileName: string }) {
+interface Layout {
+  key: string
+  names: string[]
+  widths: number[]
+  chips: boolean[]
+}
+
+function layoutFor(header: string[], sample: string[][]): Omit<Layout, "key"> {
+  const length = Math.max(header.length, ...sample.map((cells) => cells.length))
+  const names = Array.from({ length }, (_, i) => header[i]?.trim() || `Column ${i + 1}`)
+  const column = (i: number) => sample.map((cells) => cells[i] ?? "").filter(Boolean)
+  return {
+    names,
+    widths: names.map((name, i) => widthFor(name, column(i))),
+    chips: names.map((name, i) => CHIP_HEADER_RE.test(name) && column(i).every((value) => value.length <= 24)),
+  }
+}
+
+/** A CSV or similar file as a table, in memory or straight from disk when it is too big for that. */
+export function TableViewer({ source, fileName }: { source: TextSource; fileName: string }) {
   const [query, setQuery] = useState("")
-  const [sortCol, setSortCol] = useState<number | null>(null)
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc")
-  const [visibleCount, setVisibleCount] = useState(INITIAL_BATCH_SIZE)
-  const [selectedRows, setSelectedRows] = useState<Set<number>>(() => new Set())
+  const [sort, setSort] = useState<GridSort | null>(null)
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
   const [copied, setCopied] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  const loadPendingRef = useRef(false)
-  const lastScrollTopRef = useRef(0)
-  const copyTimerRef = useRef<number | null>(null)
+  const grid = useRef<VirtualListHandle>(null)
 
-  const { headers, rows, chipColumns } = useMemo(() => {
-    const delimiter = detectDelimiter(fileName, source)
-    const parsed = parseDelimited(source, delimiter)
-    if (parsed.length === 0) {
-      return { headers: [] as string[], rows: [] as IndexedRow[], chipColumns: new Set<number>() }
-    }
-    const cols = Math.max(...parsed.slice(0, 50).map((r) => r.length))
-    const hdr = parsed[0].map((h, i) => h.trim() || `Column ${i + 1}`)
-    while (hdr.length < cols) hdr.push(`Column ${hdr.length + 1}`)
-    const indexed: IndexedRow[] = parsed.slice(1).map((cells, idx) => ({ idx, cells }))
+  const settledQuery = useDebounced(query.trim(), "file" in source ? 300 : 0)
+  const rows = useTextRows(source, { query: settledQuery }, { quoted: true, header: true, skipBlank: true })
+  const { all, header, read } = rows
+  const delimiter = detectDelimiter(fileName, header ?? "")
+  const cellsOf = useMemo(() => cellSplitter(delimiter), [delimiter])
 
-    // Detect status/categorical columns that render cleanly as BoardUI Chips.
-    const chips = new Set<number>()
-    hdr.forEach((h, cIdx) => {
-      if (!CHIP_HEADER_RE.test(h)) return
-      const sample = indexed.slice(0, 80).map((r) => (r.cells[cIdx] ?? "").trim()).filter(Boolean)
-      if (sample.length > 0 && sample.every((v) => v.length <= 24)) {
-        chips.add(cIdx)
-      }
+  // Widths and chips come from the first rows, once, so columns stay put while scrolling and filtering.
+  const [layout, setLayout] = useState<Layout | null>(null)
+  const layoutKey = `${fileName}\n${header}`
+  if (header !== null && layout?.key !== layoutKey && (rows.count === 0 || rows.at(0) !== undefined)) {
+    const sample = Array.from({ length: SAMPLE_ROWS }, (_, i) => rows.at(i)?.text)
+    setLayout({
+      key: layoutKey,
+      ...layoutFor(header === "" ? [] : cellsOf(header), sample.filter((text) => text !== undefined).map(cellsOf)),
     })
-    return { headers: hdr, rows: indexed, chipColumns: chips }
-  }, [source, fileName])
+  }
 
-  // Reset filters, sort, batch window, selection & scroll position when switching files
-  useEffect(() => {
-    setQuery("")
-    setSortCol(null)
-    setSortDir("asc")
-    setVisibleCount(INITIAL_BATCH_SIZE)
-    setSelectedRows(new Set())
-    loadPendingRef.current = false
-    lastScrollTopRef.current = 0
-    if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [source, fileName])
+  // Sorting needs every row, so it is only offered for text in memory.
+  const sorted = useMemo(() => {
+    if (!all || !sort) return null
+    const column = Number(sort.column)
+    const cells = new Map(all.map((r) => [r.row, cellsOf(r.text)[column] ?? ""]))
+    const direction = sort.descending ? -1 : 1
+    return [...all].sort((a, b) => direction * compareCells(cells.get(a.row)!, cells.get(b.row)!))
+  }, [all, sort, cellsOf])
+  const rowAt = (index: number) => (sorted ? sorted[index] : rows.at(index))
 
-  // Reset batch window & scroll position when filter or sort changes
-  useEffect(() => {
-    setVisibleCount(INITIAL_BATCH_SIZE)
-    loadPendingRef.current = false
-    lastScrollTopRef.current = 0
-    if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [query, sortCol, sortDir])
-
-  // Release the per-batch guard after React commits the updated visibleCount
-  useEffect(() => {
-    loadPendingRef.current = false
-  }, [visibleCount])
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-    }
-  }, [])
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    const base = needle
-      ? rows.filter((r) => r.cells.some((cell) => cell.toLowerCase().includes(needle)))
-      : rows
-    if (sortCol === null) return base
-    return [...base].sort((a, b) => {
-      const av = a.cells[sortCol] ?? ""
-      const bv = b.cells[sortCol] ?? ""
-      const an = Number(av)
-      const bn = Number(bv)
-      const cmp =
-        av !== "" && bv !== "" && !Number.isNaN(an) && !Number.isNaN(bn)
-          ? an - bn
-          : av.localeCompare(bv, undefined, { numeric: true, sensitivity: "base" })
-      return sortDir === "asc" ? cmp : -cmp
-    })
-  }, [rows, query, sortCol, sortDir])
-
-  const safeVisibleCount = Math.min(visibleCount, filtered.length)
-  const visibleRows = filtered.slice(0, safeVisibleCount)
-  const hasMore = safeVisibleCount < filtered.length
-  const nextBatchCount = Math.min(BATCH_STEP, filtered.length - safeVisibleCount)
-
-  const loadMore = useCallback(() => {
-    if (loadPendingRef.current) return
-    loadPendingRef.current = true
-    setVisibleCount((cur) => getNextVisibleCount(cur, filtered.length, BATCH_STEP))
-  }, [filtered.length])
-
-  useEffect(() => {
-    if (!hasMore || typeof IntersectionObserver === "undefined") return
-    const root = scrollRef.current
-    const sentinel = sentinelRef.current
-    if (!root || !sentinel) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          loadMore()
-        }
-      },
-      { root, rootMargin: `${SCROLL_PRELOAD_PX}px 0px` },
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [hasMore, loadMore])
-
-  const handleScroll = useCallback(() => {
-    if (!hasMore) return
-    const el = scrollRef.current
-    if (!el) return
-    // Ignore pure horizontal scrolls or non-vertically-scrollable containers.
-    if (el.scrollHeight <= el.clientHeight || el.scrollTop === lastScrollTopRef.current) return
-    lastScrollTopRef.current = el.scrollTop
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_PRELOAD_PX) {
-      loadMore()
-    }
-  }, [hasMore, loadMore])
-
-  const visibleSelectedCount = visibleRows.filter((r) => selectedRows.has(r.idx)).length
-  const allVisibleSelected = visibleRows.length > 0 && visibleSelectedCount === visibleRows.length
-  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected
-
-  const toggleAllVisible = useCallback(() => {
-    setSelectedRows((prev) => {
-      const next = new Set(prev)
-      if (allVisibleSelected) {
-        for (const r of visibleRows) next.delete(r.idx)
-      } else {
-        for (const r of visibleRows) next.add(r.idx)
-      }
+  const toggle = (row: number) =>
+    setSelected((current) => {
+      const next = new Set(current)
+      if (!next.delete(row)) next.add(row)
       return next
     })
-  }, [allVisibleSelected, visibleRows])
 
-  const toggleRow = useCallback((rowIdx: number) => {
-    setSelectedRows((prev) => {
-      const next = new Set(prev)
-      if (next.has(rowIdx)) next.delete(rowIdx)
-      else next.add(rowIdx)
-      return next
+  const copyAsJson = async () => {
+    const texts =
+      selected.size > 0
+        ? await read([...selected].sort((a, b) => a - b))
+        : (sorted ?? all ?? []).map((row) => row.text)
+    const names = layout?.names ?? []
+    const objects = texts.map((text) => {
+      const cells = cellsOf(text)
+      return Object.fromEntries(names.map((name, i) => [name, cells[i] ?? ""]))
     })
-  }, [])
+    await navigator.clipboard.writeText(JSON.stringify(objects, null, 2))
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
 
-  const toggleSort = useCallback(
-    (col: number) => {
-      if (sortCol !== col) {
-        setSortCol(col)
-        setSortDir("asc")
-      } else if (sortDir === "asc") {
-        setSortDir("desc")
-      } else {
-        setSortCol(null)
-      }
-    },
-    [sortCol, sortDir],
-  )
-
-  const matchingSelectedRows = useMemo(
-    () => (selectedRows.size > 0 ? filtered.filter((r) => selectedRows.has(r.idx)) : []),
-    [filtered, selectedRows],
-  )
-
-  const copyAsJson = useCallback(() => {
-    const targetRows = selectedRows.size > 0 ? matchingSelectedRows : filtered
-    const objs = targetRows.map((r) => {
-      const o: Record<string, string> = {}
-      headers.forEach((h, i) => {
-        o[h] = r.cells[i] ?? ""
-      })
-      return o
-    })
-    void navigator.clipboard
-      .writeText(JSON.stringify(objs, null, 2))
-      .then(() => {
-        setCopied(true)
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500)
-      })
-      .catch(() => {})
-  }, [filtered, headers, matchingSelectedRows, selectedRows.size])
-
-  const controls = (
-    <div className="flex shrink-0 items-center gap-2">
-      <SearchField
-        aria-label="Filter table rows"
-        placeholder="Filter rows…"
-        size="small"
-        shape="pill"
-        value={query}
-        onChange={setQuery}
-        className="w-[164px] shrink-0"
-        fieldClassName="!h-7 !text-[12px]"
-      />
-      <Counter
-        color="neutral"
-        className="shrink-0"
-        title={`${filtered.length.toLocaleString()} rows × ${headers.length} columns`}
-      >
-        {filtered.length.toLocaleString()} × {headers.length}
-      </Counter>
-      {matchingSelectedRows.length > 0 && (
-        <BuiButton
-          variant="quiet"
-          size="xs"
-          onClick={() => setSelectedRows(new Set())}
-          className="h-7 shrink-0 rounded-2lg px-2 text-[11.5px] text-text-secondary hover:text-text-primary"
-        >
-          {matchingSelectedRows.length} selected · Clear
-        </BuiButton>
-      )}
-      <BuiButton
-        variant="quiet"
-        size="xs"
-        onClick={copyAsJson}
-        className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
-      >
-        <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-        {copied ? "Copied" : matchingSelectedRows.length > 0 ? `Copy ${matchingSelectedRows.length} JSON` : "Copy JSON"}
-      </BuiButton>
-    </div>
-  )
+  const columns: GridColumn[] = [
+    { id: "select", label: "", width: 40, unsortable: true },
+    ...(layout?.names ?? []).map((name, i) => ({ id: String(i), label: name, width: layout!.widths[i] })),
+  ]
+  const count = rows.count ?? 0
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
-
-      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-        {headers.length === 0 ? (
-          <p className="p-6 text-[12.5px] text-(--muted)">Empty table.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-[14px] border border-separator-border bg-background-primary-default scroll-thin">
-            <table className="bui-table bui-table-sm">
-              <thead>
-                <tr>
-                  <th className="w-10 !px-3">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-label="Select all loaded rows"
-                      aria-checked={allVisibleSelected ? true : someVisibleSelected ? "mixed" : false}
-                      disabled={visibleRows.length === 0}
-                      onClick={toggleAllVisible}
-                      className={`flex size-4 items-center justify-center rounded-[5px] border transition-colors ${
-                        visibleRows.length === 0 ? "cursor-not-allowed opacity-40" : "cursor-pointer"
-                      } ${
-                        allVisibleSelected || someVisibleSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-(--border-light) bg-transparent hover:border-(--cream-dark)"
-                      }`}
-                    >
-                      {allVisibleSelected ? (
-                        <AppIcon icon={CheckIcon} className="size-2.5" />
-                      ) : someVisibleSelected ? (
-                        <AppIcon icon={MinusIcon} className="size-2.5" />
-                      ) : null}
-                    </button>
-                  </th>
-                  <th className="w-10 !px-2 text-right tabular-nums">#</th>
-                  {headers.map((h, i) => {
-                    const active = sortCol === i
-                    return (
-                      <th
-                        key={`${h}-${i}`}
-                        data-allows-sorting=""
-                        aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => toggleSort(i)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                        >
-                          <span>{h}</span>
-                          {active ? (
-                            <AppIcon
-                              icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon}
-                              className="size-3.5 text-primary"
-                            />
-                          ) : (
-                            <AppIcon icon={ChevronDownIcon} className="size-3 opacity-30" />
-                          )}
-                        </button>
-                      </th>
-                    )
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={headers.length + 2} className="py-10 text-center text-[12.5px] text-text-tertiary">
-                      {query.trim() ? "No matching rows." : "No rows in this table."}
-                    </td>
-                  </tr>
-                ) : (
-                  visibleRows.map((row, localIdx) => {
-                  const isSelected = selectedRows.has(row.idx)
-                  return (
-                    <tr
-                      key={row.idx}
-                      data-selected={isSelected ? "true" : undefined}
-                      className={isSelected ? "bg-primary/6" : undefined}
-                    >
-                      <td className="w-10 !px-3">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-label={`Select row ${localIdx + 1}`}
-                          aria-checked={isSelected}
-                          onClick={() => toggleRow(row.idx)}
-                          className={`flex size-4 cursor-pointer items-center justify-center rounded-[5px] border transition-colors ${
-                            isSelected
-                              ? "border-primary bg-primary text-primary-foreground"
-                              : "border-(--border-light) bg-transparent hover:border-(--cream-dark)"
-                          }`}
-                        >
-                          {isSelected && <AppIcon icon={CheckIcon} className="size-2.5" />}
-                        </button>
-                      </td>
-                      <td className="w-10 !px-2 text-right text-[11.5px] tabular-nums text-text-tertiary">
-                        {localIdx + 1}
-                      </td>
-                      {headers.map((_, cIdx) => {
-                        const val = row.cells[cIdx] ?? ""
-                        const isNum = val !== "" && !Number.isNaN(Number(val))
-                        const showChip = chipColumns.has(cIdx) && val.trim().length > 0
-                        return (
-                          <td
-                            key={cIdx}
-                            title={val}
-                            className={`max-w-[320px] truncate text-[12.5px] ${
-                              isNum ? "tabular-nums" : ""
-                            }`}
-                          >
-                            {showChip ? (
-                              <Chip variant="caption" color={chipColorForValue(val)} className="py-0 text-[11px]">
-                                {val}
-                              </Chip>
-                            ) : val ? (
-                              val
-                            ) : (
-                              <span className="text-text-tertiary">-</span>
-                            )}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  )
-                })
-                )}
-              </tbody>
-            </table>
-          </div>
+      <ViewerToolbar>
+        <ViewerSearch
+          aria-label="Filter table rows"
+          placeholder="Filter rows…"
+          value={query}
+          onChange={setQuery}
+          isLoading={rows.count === null && rows.error === null}
+        />
+        <Counter color="neutral" className="shrink-0 tabular-nums">
+          {rows.count === null
+            ? "Counting…"
+            : `${rows.truncated ? "First " : ""}${count.toLocaleString()} × ${layout?.names.length ?? 0}`}
+        </Counter>
+        <span className="flex-1" />
+        <GoToRow count={count} onGo={(row) => grid.current?.showRow(row)} />
+        {selected.size > 0 && (
+          <Button variant="quiet" size="xs" onClick={() => setSelected(new Set())}>
+            {selected.size.toLocaleString()} selected · Clear
+          </Button>
         )}
-        {hasMore && (
-          <div ref={sentinelRef} className="flex h-9 items-center justify-center text-[11.5px] text-text-tertiary">
-            <span>Scroll down for next {nextBatchCount.toLocaleString()}</span>
-          </div>
+        {(all !== null || selected.size > 0) && (
+          <Button variant="quiet" size="xs" disabled={count === 0} onClick={() => void copyAsJson().catch(() => {})}>
+            <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+            {copied ? "Copied" : selected.size > 0 ? `Copy ${selected.size.toLocaleString()} as JSON` : "Copy JSON"}
+          </Button>
         )}
-      </div>
+      </ViewerToolbar>
 
-      {/* Scroll-to-load-next status footer */}
-      {filtered.length > 0 && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-(--border-pixel) bg-(--bg) px-4 text-[12px] text-text-tertiary"
-        >
-          <div className="flex items-center gap-2 tabular-nums">
-            <span>
-              Showing <strong className="font-medium text-text-primary">{visibleRows.length.toLocaleString()}</strong> of{" "}
-              <strong className="font-medium text-text-primary">{filtered.length.toLocaleString()}</strong> rows
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 tabular-nums">
-            {hasMore ? (
-              <BuiButton
-                variant="secondary"
-                size="xs"
-                onClick={loadMore}
-                className="h-6.5 px-2.5 text-[11.5px]"
-              >
-                Load next {nextBatchCount.toLocaleString()}
-              </BuiButton>
-            ) : (
-              <span className="text-[11.5px] text-text-tertiary">
-                All {filtered.length.toLocaleString()} rows loaded
-              </span>
-            )}
-          </div>
+      {rows.error ? (
+        <ViewerMessage error>{rows.error}</ViewerMessage>
+      ) : header === "" && rows.total === 0 ? (
+        <ViewerMessage>Empty table.</ViewerMessage>
+      ) : rows.count === 0 ? (
+        <ViewerMessage>{settledQuery ? "No matching rows." : "No rows in this table."}</ViewerMessage>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <DataGrid
+            resetKey={`${settledQuery}\n${sort?.column}\n${sort?.descending}`}
+            ref={grid}
+            label={fileName}
+            columns={columns}
+            rowCount={count}
+            rowNumber={(index) => rowAt(index)?.row}
+            lastRowNumber={rows.total ?? undefined}
+            onRows={rows.want}
+            sort={sort}
+            onSort={all ? setSort : undefined}
+            selected={(index) => selected.has(rowAt(index)?.row ?? -1)}
+            cell={(index, column) => {
+              const row = rowAt(index)
+              if (!row || !layout) return undefined
+              if (column === 0) {
+                return (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select row ${row.row}`}
+                    checked={selected.has(row.row)}
+                    onChange={() => toggle(row.row)}
+                    className="size-3.5 accent-primary"
+                  />
+                )
+              }
+              return <Cell value={cellsOf(row.text)[column - 1] ?? ""} chip={layout.chips[column - 1]} />
+            }}
+          />
         </div>
       )}
     </div>
+  )
+}
+
+function Cell({ value, chip }: { value: string; chip: boolean }) {
+  if (value === "") return <span className="text-(--dim)">-</span>
+  if (chip) {
+    return (
+      <Chip variant="caption" color={chipColorForValue(value)} className="py-0 text-[11px]">
+        {value}
+      </Chip>
+    )
+  }
+  return (
+    <span title={value} className={`truncate ${Number.isNaN(Number(value)) ? "" : "tabular-nums"}`}>
+      {value}
+    </span>
   )
 }

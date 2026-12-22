@@ -150,7 +150,7 @@ const CodeCityJsonView = defineComponent({
         </div>
       ) : null}
       <div className="h-[320px] min-h-[220px] bg-background-primary-default">
-        <JsonViewer source={props.json} editable={false} />
+        <JsonViewer source={props.json} />
       </div>
     </div>
   ),

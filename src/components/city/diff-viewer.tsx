@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -8,15 +8,16 @@ import {
   CopyIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Button } from "@/components/base/buttons/button"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
+import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
+import { VirtualList } from "./virtual-list"
 
 type DiffLineType = "context" | "add" | "del"
 
@@ -316,54 +317,83 @@ function fileBasename(path: string): string {
   return parts[parts.length - 1] || clean
 }
 
+type DiffRow =
+  | { kind: "gap" }
+  | { kind: "file"; file: DiffFile }
+  | { kind: "note"; text: string }
+  | { kind: "hunk"; header: string }
+  | { kind: "unified"; line: DiffLine }
+  | ({ kind: "split" } & SplitRow)
+
+/** Every row of the diff in order, so the list can draw just the ones on screen. */
+function diffRows(files: DiffFile[], split: boolean, collapsed: ReadonlySet<string>): DiffRow[] {
+  const rows: DiffRow[] = []
+  for (const file of files) {
+    if (rows.length > 0) rows.push({ kind: "gap" })
+    rows.push({ kind: "file", file })
+    if (collapsed.has(file.id)) continue
+    if (file.isBinary) rows.push({ kind: "note", text: "Binary file changed" })
+    else if (file.hunks.length === 0) rows.push({ kind: "note", text: "Only the file's details changed" })
+    for (const hunk of file.hunks) {
+      rows.push({ kind: "hunk", header: hunk.header })
+      if (split) for (const row of buildSplitRows(hunk.lines)) rows.push({ kind: "split", ...row })
+      else for (const line of hunk.lines) rows.push({ kind: "unified", line })
+    }
+  }
+  return rows
+}
+
+const ROW_HEIGHT = 22
+/** Longer lines are cut off; the Source view has all of them. */
+const MAX_LINE_CHARS = 2_000
+const GUTTER = "w-12 shrink-0 select-none border-r border-(--border-pixel)/50 pr-2 text-right text-[11px] tabular-nums"
+
+/** A unified diff or patch, one file after another. */
 export function DiffViewer({ source, fileName }: { source: string; fileName: string }) {
-  const [viewMode, setViewMode] = useState<"unified" | "split">("unified")
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [split, setSplit] = useState(false)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [copied, setCopied] = useState(false)
 
   const files = useMemo(() => parseUnifiedDiff(source, fileName), [source, fileName])
+  useEffect(() => setCollapsed(new Set()), [files])
+  const rows = useMemo(() => diffRows(files, split, collapsed), [files, split, collapsed])
 
   const totals = useMemo(() => {
     let additions = 0
     let deletions = 0
-    for (const f of files) {
-      additions += f.additions
-      deletions += f.deletions
+    let longest = 0
+    for (const file of files) {
+      additions += file.additions
+      deletions += file.deletions
+      for (const hunk of file.hunks) for (const line of hunk.lines) longest = Math.max(longest, line.content.length)
     }
-    return { additions, deletions }
+    return { additions, deletions, longest: Math.min(longest, MAX_LINE_CHARS) }
   }, [files])
 
-  useEffect(() => {
-    setCollapsed(new Set())
-  }, [source, fileName])
-
-  const toggleFile = useCallback((id: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+  const toggle = (id: string) =>
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
       return next
     })
-  }, [])
+  const allCollapsed = collapsed.size === files.length
 
-  const copyDiff = useCallback(() => {
+  const copyDiff = () =>
     void navigator.clipboard.writeText(source).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     })
-  }, [source])
 
-  const controls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
+  if (files.length === 0) return <ViewerMessage>No changes found in {fileName}.</ViewerMessage>
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+      <ViewerToolbar>
         <SegmentedControl
-          aria-label="Diff view mode"
+          aria-label="Diff layout"
           variant="solid"
-          selectedKeys={new Set([viewMode])}
-          onSelectionChange={(keys) => {
-            const first = [...keys][0]
-            if (first === "unified" || first === "split") setViewMode(first)
-          }}
+          selectedKeys={new Set([split ? "split" : "unified"])}
+          onSelectionChange={(keys) => setSplit([...keys][0] === "split")}
         >
           <SegmentedControlItem id="unified" className="h-6 px-2.5 text-[11.5px]">
             Unified
@@ -372,317 +402,143 @@ export function DiffViewer({ source, fileName }: { source: string; fileName: str
             Split
           </SegmentedControlItem>
         </SegmentedControl>
-
-        <div className="flex items-center gap-1.5">
-          <Chip variant="caption" color="lime" className="py-0 text-[11px] tabular-nums">
-            +{totals.additions.toLocaleString()}
-          </Chip>
-          <Chip variant="caption" color="rose" className="py-0 text-[11px] tabular-nums">
-            -{totals.deletions.toLocaleString()}
-          </Chip>
-        </div>
-
+        <Changes additions={totals.additions} deletions={totals.deletions} />
         <Counter color="neutral" className="shrink-0 tabular-nums">
-          {files.length} {files.length === 1 ? "file" : "files"}
+          {files.length.toLocaleString()} {files.length === 1 ? "file" : "files"}
         </Counter>
-      </div>
+        <span className="flex-1" />
+        {files.length > 1 && (
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(files.map((file) => file.id)))}
+          >
+            {allCollapsed ? "Expand files" : "Collapse files"}
+          </Button>
+        )}
+        <Button variant="quiet" size="xs" onClick={copyDiff}>
+          <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+          {copied ? "Copied" : "Copy diff"}
+        </Button>
+      </ViewerToolbar>
 
-      <BuiButton
-        type="button"
-        variant="quiet"
-        size="xs"
-        onClick={copyDiff}
-        className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
+      <VirtualList
+        role="list"
+        aria-label={fileName}
+        count={rows.length}
+        rowHeight={ROW_HEIGHT}
+        contentWidth={split ? `${2 * totals.longest + 24}ch` : `${totals.longest + 20}ch`}
+        className="flex-1 font-mono text-[12px]"
       >
-        <AppIcon
-          icon={copied ? CheckIcon : CopyIcon}
-          className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"}
-        />
-        {copied ? "Copied" : "Copy diff"}
-      </BuiButton>
-    </div>
-  )
-
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
-
-      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-        {files.length === 0 ? (
-          <div className="flex h-40 items-center justify-center rounded-[14px] border border-separator-border bg-background-primary-default text-[13px] text-text-tertiary">
-            No diff hunks found in {fileName}.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {files.map((file) => {
-              const isCollapsed = collapsed.has(file.id)
-              const label = displayPath(file)
-              const iconName = fileBasename(label)
-
-              return (
-                <section
-                  key={file.id}
-                  className="overflow-hidden rounded-[14px] border border-separator-border bg-background-primary-default"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleFile(file.id)}
-                    aria-expanded={!isCollapsed}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-separator-border bg-background-secondary-default/70 px-3 py-2 text-left transition-colors hover:bg-background-secondary-default"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <AppIcon
-                        icon={isCollapsed ? ChevronRightIcon : ChevronDownIcon}
-                        className="size-3.5 shrink-0 text-text-tertiary"
-                      />
-                      <FileIcon name={iconName} className="size-4 shrink-0" />
-                      <span
-                        className="truncate text-[12.5px] font-medium text-text-primary"
-                        title={label}
-                      >
-                        {label}
-                      </span>
-                      {file.isNew && (
-                        <Chip variant="caption" color="lime" className="py-0 text-[10.5px]">
-                          Added
-                        </Chip>
-                      )}
-                      {file.isDeleted && (
-                        <Chip variant="caption" color="rose" className="py-0 text-[10.5px]">
-                          Deleted
-                        </Chip>
-                      )}
-                      {file.isRenamed && (
-                        <Chip variant="caption" color="blue" className="py-0 text-[10.5px]">
-                          Renamed
-                        </Chip>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {file.additions > 0 && (
-                        <Chip variant="caption" color="lime" className="py-0 text-[11px] tabular-nums">
-                          +{file.additions}
-                        </Chip>
-                      )}
-                      {file.deletions > 0 && (
-                        <Chip variant="caption" color="rose" className="py-0 text-[11px] tabular-nums">
-                          -{file.deletions}
-                        </Chip>
-                      )}
-                    </div>
-                  </button>
-
-                  {!isCollapsed && (
-                    <div className="overflow-x-auto scroll-thin">
-                      {file.isBinary ? (
-                        <div className="px-4 py-3 text-[12.5px] text-text-tertiary">
-                          Binary file changed: diff preview unavailable.
-                        </div>
-                      ) : file.hunks.length === 0 ? (
-                        <div className="px-4 py-3 text-[12.5px] text-text-tertiary">
-                          File metadata changed with no line hunks.
-                        </div>
-                      ) : viewMode === "unified" ? (
-                        <table className="w-full border-collapse text-[12px] leading-[1.55]">
-                          <tbody>
-                            {file.hunks.map((hunk, hIdx) => (
-                              <UnifiedHunkRows key={hIdx} hunk={hunk} />
-                            ))}
-                          </tbody>
-                        </table>
-                      ) : (
-                        <table className="w-full table-fixed border-collapse text-[12px] leading-[1.55]">
-                          <colgroup>
-                            <col className="w-11" />
-                            <col className="w-5" />
-                            <col className="w-[calc(50%-64px)]" />
-                            <col className="w-11" />
-                            <col className="w-5" />
-                            <col className="w-[calc(50%-64px)]" />
-                          </colgroup>
-                          <tbody>
-                            {file.hunks.map((hunk, hIdx) => (
-                              <SplitHunkRows key={hIdx} hunk={hunk} />
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  )}
-                </section>
-              )
-            })}
+        {(index) => (
+          <div key={index} role="listitem" className="flex overflow-hidden" style={{ height: ROW_HEIGHT, lineHeight: `${ROW_HEIGHT}px` }}>
+            <DiffRowView row={rows[index]} collapsed={collapsed} onToggle={toggle} />
           </div>
         )}
-      </div>
+      </VirtualList>
     </div>
   )
 }
 
-function UnifiedHunkRows({ hunk }: { hunk: DiffHunk }) {
+function DiffRowView({
+  row,
+  collapsed,
+  onToggle,
+}: {
+  row: DiffRow
+  collapsed: ReadonlySet<string>
+  onToggle: (id: string) => void
+}) {
+  switch (row.kind) {
+    case "gap":
+      return null
+    case "note":
+      return <span className="sticky left-0 pl-4 font-sans text-(--muted)">{row.text}</span>
+    case "hunk":
+      return (
+        <div className="flex-1 bg-status-blue-background/35 text-[11.5px] text-status-blue-text">
+          <span className="sticky left-0 whitespace-pre pl-4">{row.header}</span>
+        </div>
+      )
+    case "file": {
+      const { file } = row
+      const label = displayPath(file)
+      const isOpen = !collapsed.has(file.id)
+      return (
+        <div className="flex-1 bg-(--bg-raised)">
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => onToggle(file.id)}
+            className="sticky left-0 flex h-full cursor-pointer items-center gap-2 pl-3 pr-4 font-sans text-[12.5px] font-medium text-(--cream) hover:text-primary"
+          >
+            <AppIcon icon={isOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3.5 shrink-0 text-(--muted)" />
+            <FileIcon name={fileBasename(label)} className="size-3.5 shrink-0" />
+            <span className="whitespace-pre">{label}</span>
+            {file.isNew && <span className="font-normal text-status-lime-text">added</span>}
+            {file.isDeleted && <span className="font-normal text-status-rose-text">deleted</span>}
+            {file.isRenamed && <span className="font-normal text-status-blue-text">renamed</span>}
+            <Changes additions={file.additions} deletions={file.deletions} />
+          </button>
+        </div>
+      )
+    }
+    case "unified": {
+      const { line } = row
+      return (
+        <div className={cn("flex flex-1", TINT[line.type])}>
+          <span className={cn(GUTTER, GUTTER_TINT[line.type])}>{line.oldLine}</span>
+          <span className={cn(GUTTER, GUTTER_TINT[line.type])}>{line.newLine}</span>
+          <LineText line={line} />
+        </div>
+      )
+    }
+    case "split":
+      return (
+        <>
+          <SplitSide line={row.left} number={row.left?.oldLine} />
+          <SplitSide line={row.right} number={row.right?.newLine} />
+        </>
+      )
+  }
+}
+
+const TINT: Record<DiffLineType, string> = {
+  context: "",
+  add: "bg-status-lime-background/45",
+  del: "bg-status-rose-background/45",
+}
+const GUTTER_TINT: Record<DiffLineType, string> = {
+  context: "text-(--muted)",
+  add: "bg-status-lime-background/70 text-status-lime-text",
+  del: "bg-status-rose-background/70 text-status-rose-text",
+}
+
+function SplitSide({ line, number }: { line: DiffLine | null; number?: number | null }) {
+  return (
+    <div className={cn("flex w-1/2 shrink-0 overflow-hidden border-r border-(--border-pixel)", line ? TINT[line.type] : "bg-(--bg-deep)/60")}>
+      <span className={cn(GUTTER, line && GUTTER_TINT[line.type])}>{number}</span>
+      {line && <LineText line={line} />}
+    </div>
+  )
+}
+
+function LineText({ line }: { line: DiffLine }) {
   return (
     <>
-      <tr className="border-y border-separator-border/70 bg-status-blue-background/35">
-        <td
-          colSpan={2}
-          className="select-none px-2 py-1 text-right text-[11px] text-status-blue-text/80"
-        >
-          ⋯
-        </td>
-        <td colSpan={2} className="px-2.5 py-1 text-[11.5px] text-status-blue-text">
-          {hunk.header}
-        </td>
-      </tr>
-      {hunk.lines.map((line, idx) => {
-        const isAdd = line.type === "add"
-        const isDel = line.type === "del"
-        const rowBg = isAdd
-          ? "bg-status-lime-background/45"
-          : isDel
-            ? "bg-status-rose-background/45"
-            : ""
-        const gutterBg = isAdd
-          ? "bg-status-lime-background/70 text-status-lime-text"
-          : isDel
-            ? "bg-status-rose-background/70 text-status-rose-text"
-            : "text-text-tertiary"
-        const sign = isAdd ? "+" : isDel ? "-" : " "
-
-        return (
-          <tr key={idx} className={rowBg}>
-            <td
-              className={`w-11 select-none border-r border-separator-border/40 px-2 py-px text-right text-[11px] tabular-nums ${gutterBg}`}
-            >
-              {line.oldLine ?? ""}
-            </td>
-            <td
-              className={`w-11 select-none border-r border-separator-border/50 px-2 py-px text-right text-[11px] tabular-nums ${gutterBg}`}
-            >
-              {line.newLine ?? ""}
-            </td>
-            <td
-              className={`w-5 select-none pl-2 pr-1 py-px text-center font-mono text-[12px] ${
-                isAdd
-                  ? "text-status-lime-text"
-                  : isDel
-                    ? "text-status-rose-text"
-                    : "text-text-tertiary"
-              }`}
-            >
-              {sign}
-            </td>
-            <td className="whitespace-pre-wrap break-all pr-3 py-px font-mono text-[12px] text-text-primary">
-              {line.content || " "}
-            </td>
-          </tr>
-        )
-      })}
+      <span className="w-6 shrink-0 select-none text-center text-(--muted)">
+        {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
+      </span>
+      <span className="whitespace-pre text-(--cream)">{line.content.slice(0, MAX_LINE_CHARS)}</span>
     </>
   )
 }
 
-function SplitHunkRows({ hunk }: { hunk: DiffHunk }) {
-  const rows = useMemo(() => buildSplitRows(hunk.lines), [hunk.lines])
-
+function Changes({ additions, deletions }: { additions: number; deletions: number }) {
   return (
-    <>
-      <tr className="border-y border-separator-border/70 bg-status-blue-background/35">
-        <td className="select-none px-2 py-1 text-right text-[11px] text-status-blue-text/80">
-          ⋯
-        </td>
-        <td colSpan={5} className="px-2.5 py-1 text-[11.5px] text-status-blue-text">
-          {hunk.header}
-        </td>
-      </tr>
-      {rows.map((row, idx) => {
-        const left = row.left
-        const right = row.right
-        const leftDel = left?.type === "del"
-        const rightAdd = right?.type === "add"
-
-        return (
-          <tr key={idx}>
-            {/* Left side (old) */}
-            <td
-              className={`select-none border-r border-separator-border/40 px-2 py-px text-right text-[11px] tabular-nums ${
-                leftDel
-                  ? "bg-status-rose-background/70 text-status-rose-text"
-                  : left
-                    ? "text-text-tertiary"
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {left?.oldLine ?? ""}
-            </td>
-            <td
-              className={`select-none px-1 py-px text-center font-mono text-[12px] ${
-                leftDel
-                  ? "bg-status-rose-background/45 text-status-rose-text"
-                  : left
-                    ? "text-text-tertiary"
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {leftDel ? "-" : left ? " " : ""}
-            </td>
-            <td
-              className={`border-r border-separator-border whitespace-pre-wrap break-all pr-2 py-px font-mono text-[12px] text-text-primary ${
-                leftDel
-                  ? "bg-status-rose-background/45"
-                  : left
-                    ? ""
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {left ? left.content || " " : ""}
-            </td>
-
-            {/* Right side (new) */}
-            <td
-              className={`select-none border-r border-separator-border/40 px-2 py-px text-right text-[11px] tabular-nums ${
-                rightAdd
-                  ? "bg-status-lime-background/70 text-status-lime-text"
-                  : right
-                    ? "text-text-tertiary"
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {right?.newLine ?? ""}
-            </td>
-            <td
-              className={`select-none px-1 py-px text-center font-mono text-[12px] ${
-                rightAdd
-                  ? "bg-status-lime-background/45 text-status-lime-text"
-                  : right
-                    ? "text-text-tertiary"
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {rightAdd ? "+" : right ? " " : ""}
-            </td>
-            <td
-              className={`whitespace-pre-wrap break-all pr-2 py-px font-mono text-[12px] text-text-primary ${
-                rightAdd
-                  ? "bg-status-lime-background/45"
-                  : right
-                    ? ""
-                    : "bg-background-secondary-default/40"
-              }`}
-            >
-              {right ? right.content || " " : ""}
-            </td>
-          </tr>
-        )
-      })}
-    </>
+    <span className="flex shrink-0 gap-1.5 text-[11.5px] font-normal tabular-nums">
+      <span className="text-status-lime-text">+{additions.toLocaleString()}</span>
+      <span className="text-status-rose-text">-{deletions.toLocaleString()}</span>
+    </span>
   )
 }

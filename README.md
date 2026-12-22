@@ -86,7 +86,7 @@ The app follows your system theme. You can also pick one in Settings.
 
 ## Open any file in place
 
-Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing and syntax highlighting, Agentcity ships **19 specialized viewers** for Markdown (with Mermaid diagrams and read-aloud TTS), PDFs, Office documents, EPUBs, Jupyter notebooks, CSV/TSV tables, JSON/JSONL, logs, HAR files, hex dumps, SQLite databases, ZIP/TAR archives, fonts, media, 3D models, webpages, diffs, and ML tensor files (`.safetensors`, `.gguf`, `.npy`, `.npz`, `.parquet`).
+Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing and syntax highlighting, Agentcity ships **19 specialized viewers** for Markdown (with Mermaid diagrams and read-aloud TTS), PDFs, Office documents, EPUBs, Jupyter notebooks, CSV/TSV tables, JSON/JSONL, logs, HAR files, hex dumps, SQLite databases, ZIP/TAR archives, fonts, media, 3D models, webpages, diffs, and ML tensor files (`.safetensors`, `.gguf`, `.npy`, `.npz`, `.parquet`). Databases, tables, logs and traces scroll through millions of rows without loading the file into memory.
 
 <p align="center">
   <picture>

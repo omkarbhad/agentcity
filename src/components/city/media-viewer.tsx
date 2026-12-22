@@ -6,14 +6,8 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { mediaFileUrl } from "@/lib/media-url"
 import { cn } from "@codecity/ui/lib/utils"
 import { Button } from "@/components/base/buttons/button"
+import { formatBytes } from "@/lib/format-bytes"
 import { HexViewer } from "./hex-viewer"
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00"

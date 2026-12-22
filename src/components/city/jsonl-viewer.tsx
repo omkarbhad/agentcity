@@ -1,28 +1,23 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CopyIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { cn } from "@codecity/ui/lib/utils"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Counter } from "@/components/base/badges/counter"
-import { Button as BuiButton } from "@/components/base/buttons/button"
-import { SearchField } from "@/components/base/search-field/search-field"
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@/components/base/segmented-control/segmented-control"
+import { Button } from "@/components/base/buttons/button"
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control"
+import { AppIcon } from "@/components/ui/app-icon"
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, TriangleAlertIcon } from "@/components/ui/icons"
+import { cn } from "@codecity/ui/lib/utils"
+import { useTextRows, type TextRow, type TextSource } from "@/lib/text-rows"
+import { useDebounced } from "@/lib/use-debounced"
+import { DataGrid, widthFor } from "./data-grid"
+import { GoToRow } from "./go-to-row"
 import { JsonViewer } from "./json-viewer"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerBarProvider, ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
+import { VirtualList, type VirtualListHandle } from "./virtual-list"
 
-const PAGE_SIZE = 200
+const RECORD_HEIGHT = 48
+const SAMPLE_ROWS = 100
+const MAX_COLUMNS = 12
 const SUMMARY_KEYS = [
   "task_id",
   "id",
@@ -43,16 +38,29 @@ const SUMMARY_KEYS = [
 const STATUS_KEYS = ["outcome", "status", "result", "level", "state", "severity"]
 
 interface JsonlRecord {
-  index: number
-  lineNumber: number
-  raw: string
   value: unknown
   error: string | null
-  summary: string
-  badge: { label: string; tone: "ok" | "high" | "med" | "low" } | null
 }
 
-function extractBadge(val: unknown): JsonlRecord["badge"] {
+interface Badge {
+  label: string
+  tone: "ok" | "high" | "med" | "low"
+}
+
+function parseRecord(text: string): JsonlRecord {
+  try {
+    return { value: JSON.parse(text), error: null }
+  } catch (e) {
+    return { value: null, error: e instanceof Error ? e.message : "Invalid JSON" }
+  }
+}
+
+/** The fields of a record, when it is an object. */
+function fieldsOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+}
+
+function extractBadge(val: unknown): Badge | null {
   if (!val || typeof val !== "object" || Array.isArray(val)) return null
   const rec = val as Record<string, unknown>
   for (const k of STATUS_KEYS) {
@@ -74,7 +82,7 @@ function extractBadge(val: unknown): JsonlRecord["badge"] {
   return null
 }
 
-function badgeClasses(tone: "ok" | "high" | "med" | "low") {
+function badgeClasses(tone: Badge["tone"]) {
   switch (tone) {
     case "high":
       return "border-(--sev-high)/30 bg-(--sev-high)/12 text-(--sev-high)"
@@ -129,116 +137,99 @@ function formatCell(val: unknown): string {
   return `{${Object.keys(val as Record<string, unknown>).length}}`
 }
 
-export interface JsonlViewerProps {
-  source: string
+/** The most common fields of the first records, as columns. */
+function columnsFor(sample: JsonlRecord[]) {
+  const uses = new Map<string, number>()
+  for (const { value } of sample) {
+    for (const key of Object.keys(fieldsOf(value) ?? {})) uses.set(key, (uses.get(key) ?? 0) + 1)
+  }
+  const names = [...uses].sort((a, b) => b[1] - a[1]).slice(0, MAX_COLUMNS).map(([name]) => name)
+  return names.map((name) => ({
+    id: name,
+    label: name,
+    width: widthFor(name, sample.map(({ value }) => formatCell(fieldsOf(value)?.[name]))),
+  }))
 }
 
-export function JsonlViewer({ source }: JsonlViewerProps) {
+/** One JSON record per line, as a list beside the open record or as a table. */
+export function JsonlViewer({ source, fileName }: { source: TextSource; fileName: string }) {
   const [query, setQuery] = useState("")
   const [mode, setMode] = useState<"split" | "table">("split")
-  const [onlyErrors, setOnlyErrors] = useState(false)
-  const [selectedIdx, setSelectedIdx] = useState<number>(0)
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE)
-  const [copied, setCopied] = useState<"record" | "array" | null>(null)
+  const [onlyInvalid, setOnlyInvalid] = useState(false)
+  const [openIndex, setOpenIndex] = useState(0)
+  const [copied, setCopied] = useState(false)
+  const list = useRef<VirtualListHandle>(null)
 
-  const parsed = useMemo(() => {
-    const rawLines = source.split(/\r?\n/)
-    const records: JsonlRecord[] = []
-    let errorCount = 0
-    const keyFreq = new Map<string, number>()
+  const settledQuery = useDebounced(query.trim(), "file" in source ? 300 : 0)
+  const rows = useTextRows(source, { query: settledQuery }, { skipBlank: true })
 
-    for (let i = 0; i < rawLines.length; i++) {
-      const raw = rawLines[i].trim()
-      if (!raw) continue
-      const idx = records.length
-      try {
-        const value = JSON.parse(raw)
-        if (value && typeof value === "object" && !Array.isArray(value)) {
-          for (const k of Object.keys(value as Record<string, unknown>)) {
-            keyFreq.set(k, (keyFreq.get(k) ?? 0) + 1)
-          }
-        }
-        records.push({
-          index: idx,
-          lineNumber: i + 1,
-          raw,
-          value,
-          error: null,
-          summary: summarizeValue(value),
-          badge: extractBadge(value),
-        })
-      } catch (e) {
-        errorCount++
-        records.push({
-          index: idx,
-          lineNumber: i + 1,
-          raw,
-          value: null,
-          error: e instanceof Error ? e.message : "Invalid JSON",
-          summary: raw.slice(0, 120),
-          badge: null,
-        })
+  // Finding invalid records means parsing every one, so it is only done for text in memory.
+  const { all } = rows
+  const invalid = useMemo(() => all?.filter((row) => parseRecord(row.text).error !== null) ?? [], [all])
+  const showInvalid = onlyInvalid && invalid.length > 0
+  const count = showInvalid ? invalid.length : (rows.count ?? 0)
+  const rowAt = (index: number): TextRow | undefined => (showInvalid ? invalid[index] : rows.at(index))
+
+  const recordOf = useMemo(() => {
+    const recent = new Map<string, JsonlRecord>()
+    return (text: string) => {
+      let record = recent.get(text)
+      if (!record) {
+        if (recent.size >= 500) recent.clear()
+        record = parseRecord(text)
+        recent.set(text, record)
       }
+      return record
     }
-
-    // Top 6 most frequent columns for Table mode
-    const columns = [...keyFreq.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([k]) => k)
-
-    return { records, errorCount, columns }
-  }, [source])
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return parsed.records.filter((r) => {
-      if (onlyErrors && !r.error) return false
-      if (!q) return true
-      return (
-        r.raw.toLowerCase().includes(q) ||
-        String(r.lineNumber).includes(q) ||
-        `#${r.index + 1}`.includes(q)
-      )
-    })
-  }, [parsed.records, query, onlyErrors])
-
-  const activeRecord = useMemo(() => {
-    if (filtered.length === 0) return null
-    return filtered.find((r) => r.index === selectedIdx) ?? filtered[0]
-  }, [filtered, selectedIdx])
-
-  const activePos = activeRecord ? filtered.findIndex((r) => r.index === activeRecord.index) : -1
-
-  const stepRecord = useCallback(
-    (delta: number) => {
-      if (filtered.length === 0 || activePos < 0) return
-      const nextPos = Math.max(0, Math.min(filtered.length - 1, activePos + delta))
-      setSelectedIdx(filtered[nextPos].index)
-    },
-    [activePos, filtered]
-  )
-
-  const copyText = useCallback((kind: "record" | "array", text: string) => {
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(kind)
-      window.setTimeout(() => setCopied(null), 1500)
-    })
   }, [])
 
-  const visibleRows = filtered.slice(0, visibleLimit)
+  const [columns, setColumns] = useState<ReturnType<typeof columnsFor> | null>(null)
+  if (columns === null && rows.at(0) !== undefined) {
+    const sample = Array.from({ length: SAMPLE_ROWS }, (_, i) => rows.at(i)?.text)
+    setColumns(columnsFor(sample.filter((text) => text !== undefined).map(recordOf)))
+  }
 
-  const toolbarControls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+  const index = Math.min(openIndex, Math.max(0, count - 1))
+  const openRow = count > 0 ? rowAt(index) : undefined
+  const show = (next: number) => {
+    setOpenIndex(next)
+    list.current?.showRow(next)
+  }
+
+  // A long record on disk was clipped for the list, so the whole of it is read when it is opened.
+  const { read } = rows
+  const [full, setFull] = useState<TextRow | null>(null)
+  const clippedRow = "file" in source && openRow?.text.endsWith("…") ? openRow.row : null
+  useEffect(() => {
+    if (clippedRow === null) return
+    let live = true
+    read([clippedRow]).then(([text]) => live && setFull({ row: clippedRow, text }), () => {})
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` only changes with the file
+  }, [clippedRow])
+  const openText = clippedRow === null ? openRow?.text : full?.row === clippedRow ? full.text : undefined
+  const openRecord = openText === undefined ? null : recordOf(openText)
+
+  const copyAll = (from: TextRow[]) => {
+    const valid = from.map((row) => parseRecord(row.text)).filter((record) => !record.error)
+    void navigator.clipboard.writeText(JSON.stringify(valid.map((record) => record.value), null, 2)).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    })
+  }
+
+  const resetKey = `${settledQuery}\n${showInvalid}`
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+      <ViewerToolbar>
         <SegmentedControl
-          aria-label="JSONL layout"
+          aria-label="Layout"
           variant="solid"
           selectedKeys={new Set([mode])}
-          onSelectionChange={(keys) => {
-            const first = [...keys][0]
-            if (first === "split" || first === "table") setMode(first)
-          }}
+          onSelectionChange={(keys) => setMode([...keys][0] === "table" ? "table" : "split")}
         >
           <SegmentedControlItem id="split" className="h-6 px-2 text-[11.5px]">
             Records
@@ -247,298 +238,165 @@ export function JsonlViewer({ source }: JsonlViewerProps) {
             Table
           </SegmentedControlItem>
         </SegmentedControl>
-
-        <SearchField
-          aria-label="Filter JSONL records"
+        <ViewerSearch
+          aria-label="Filter records"
           placeholder="Filter…"
-          size="small"
-          shape="pill"
           value={query}
           onChange={setQuery}
-          className="w-[144px] shrink-0"
-          fieldClassName="!h-7 !text-[11.5px]"
+          isLoading={rows.count === null && rows.error === null}
+          className="w-[144px]"
         />
-
-        <Counter
-          color="neutral"
-          className="shrink-0"
-          title={`${filtered.length.toLocaleString()} of ${parsed.records.length.toLocaleString()} records`}
-        >
-          {filtered.length === parsed.records.length
-            ? parsed.records.length.toLocaleString()
-            : `${filtered.length.toLocaleString()}/${parsed.records.length.toLocaleString()}`}
+        <Counter color="neutral" className="shrink-0 tabular-nums">
+          {rows.count === null
+            ? "Counting…"
+            : count === rows.total
+              ? `${count.toLocaleString()} records`
+              : `${rows.truncated ? "First " : ""}${count.toLocaleString()} / ${(rows.total ?? 0).toLocaleString()}`}
         </Counter>
-
-        {parsed.errorCount > 0 && (
-          <BuiButton
-            type="button"
-            variant={onlyErrors ? "primary" : "secondary"}
+        {invalid.length > 0 && (
+          <Button
+            variant={showInvalid ? "primary" : "secondary"}
             size="xs"
-            onClick={() => setOnlyErrors((v) => !v)}
-            aria-pressed={onlyErrors}
-            className="gap-1 text-(--sev-med)"
+            aria-pressed={showInvalid}
+            onClick={() => setOnlyInvalid((on) => !on)}
+            className="shrink-0 gap-1"
           >
-            <AppIcon icon={TriangleAlertIcon} className="size-3" />
-            {parsed.errorCount} invalid
-          </BuiButton>
+            <AppIcon icon={TriangleAlertIcon} className="size-3 text-(--sev-med)" />
+            {invalid.length.toLocaleString()} invalid
+          </Button>
         )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1">
-        <BuiButton
-          type="button"
-          variant="quiet"
-          size="xs"
-          disabled={activePos <= 0}
-          onClick={() => stepRecord(-1)}
-          title="Previous record"
-          aria-label="Previous record"
-        >
-          <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
-        </BuiButton>
-        <span className="min-w-[40px] text-center text-[11px] tabular-nums text-(--cream-dark)">
-          {activePos >= 0 ? `#${activeRecord!.index + 1}` : "-"}
-        </span>
-        <BuiButton
-          type="button"
-          variant="quiet"
-          size="xs"
-          disabled={activePos < 0 || activePos >= filtered.length - 1}
-          onClick={() => stepRecord(1)}
-          title="Next record"
-          aria-label="Next record"
-        >
-          <AppIcon icon={ChevronRightIcon} className="size-3.5" />
-        </BuiButton>
-
-        <span className="mx-1 h-3.5 w-px bg-(--border-pixel)" aria-hidden="true" />
-
-        {activeRecord && (
-          <BuiButton
-            type="button"
-            variant="secondary"
-            size="xs"
-            onClick={() =>
-              copyText(
-                "record",
-                activeRecord.error
-                  ? activeRecord.raw
-                  : JSON.stringify(activeRecord.value, null, 2)
-              )
-            }
-            className="gap-1"
-          >
-            <AppIcon icon={copied === "record" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "record" && "text-(--sev-ok)")} />
-            {copied === "record" ? "Copied" : "Copy record"}
-          </BuiButton>
+        <span className="flex-1" />
+        <Button variant="quiet" size="xs" iconOnly leadingIcon={ChevronLeftIcon} aria-label="Previous record" disabled={index <= 0} onClick={() => show(index - 1)} />
+        <Button variant="quiet" size="xs" iconOnly leadingIcon={ChevronRightIcon} aria-label="Next record" disabled={index >= count - 1} onClick={() => show(index + 1)} />
+        <GoToRow name="record" count={count} onGo={show} />
+        {all && (
+          <Button variant="quiet" size="xs" onClick={() => copyAll(all)}>
+            <AppIcon icon={copied ? CheckIcon : CopyIcon} className="size-3.5" />
+            {copied ? "Copied" : "Copy all"}
+          </Button>
         )}
+      </ViewerToolbar>
 
-        <BuiButton
-          type="button"
-          variant="secondary"
-          size="xs"
-          onClick={() => {
-            const valid = filtered.filter((r) => !r.error).map((r) => r.value)
-            copyText("array", JSON.stringify(valid, null, 2))
-          }}
-          className="gap-1"
-        >
-          <AppIcon icon={copied === "array" ? CheckIcon : CopyIcon} className={cn("size-3", copied === "array" && "text-(--sev-ok)")} />
-          {copied === "array" ? "Copied" : "Copy JSON[]"}
-        </BuiButton>
-      </div>
-    </div>
-  )
-
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep) px-2.5">
-            {toolbarControls}
-          </div>
-        }
-      >
-        {toolbarControls}
-      </ViewerBarSlot>
-
-      {/* Body */}
-      {parsed.records.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center text-[12.5px] text-(--muted)">
-          Empty JSONL file
-        </div>
+      {rows.error ? (
+        <ViewerMessage error>{rows.error}</ViewerMessage>
+      ) : rows.count === null ? (
+        <ViewerMessage>{settledQuery ? "Searching…" : "Counting records…"}</ViewerMessage>
+      ) : count === 0 ? (
+        <ViewerMessage>{rows.total === 0 ? `${fileName} is empty.` : "No records match."}</ViewerMessage>
       ) : mode === "table" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
-          <div className="min-h-0 flex-1 overflow-auto rounded-[14px] border border-separator-border bg-background-primary-default scroll-thin">
-            <table className="bui-table text-left text-[12px]">
-              <thead>
-                <tr>
-                  <th className="w-12">#</th>
-                  <th className="w-16">Line</th>
-                  {parsed.columns.length > 0 ? (
-                    parsed.columns.map((col) => (
-                      <th key={col} className="max-w-[220px] truncate">
-                        {col}
-                      </th>
-                    ))
-                  ) : (
-                    <th>Value</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.map((rec) => {
-                  const selected = activeRecord?.index === rec.index
-                  const obj =
-                    rec.value && typeof rec.value === "object" && !Array.isArray(rec.value)
-                      ? (rec.value as Record<string, unknown>)
-                      : null
-                  return (
-                    <tr
-                      key={rec.index}
-                      data-selected={selected ? "true" : undefined}
-                      onClick={() => {
-                        setSelectedIdx(rec.index)
-                        setMode("split")
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <td className="text-[11.5px] tabular-nums text-text-tertiary">
-                        {rec.index + 1}
-                      </td>
-                      <td className="text-[11.5px] tabular-nums text-text-tertiary">
-                        {rec.lineNumber}
-                      </td>
-                      {parsed.columns.length > 0 ? (
-                        parsed.columns.map((col) => (
-                          <td
-                            key={col}
-                            className={cn(
-                              "max-w-[240px] truncate text-[12px]",
-                              rec.error ? "text-(--sev-med)" : obj ? cellColorClass(obj[col]) : "text-text-tertiary"
-                            )}
-                          >
-                            {rec.error ? "Invalid JSON" : obj ? formatCell(obj[col]) : "-"}
-                          </td>
-                        ))
-                      ) : (
-                        <td className="max-w-[400px] truncate text-[12px] text-text-secondary">
-                          {rec.summary}
-                        </td>
-                      )}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-            {filtered.length > visibleLimit && (
-              <div className="flex justify-center border-t border-separator-border p-2">
-                <BuiButton
-                  type="button"
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                >
-                  Load more ({(filtered.length - visibleLimit).toLocaleString()} remaining)
-                </BuiButton>
-              </div>
-            )}
-          </div>
+        <div className="min-h-0 flex-1">
+          <DataGrid
+            ref={list}
+            label={fileName}
+            columns={columns && columns.length > 0 ? columns : [{ id: "value", label: "Value", width: 640 }]}
+            rowCount={count}
+            rowNumber={(i) => rowAt(i) && rowAt(i)!.row + 1}
+            lastRowNumber={rows.total ?? undefined}
+            resetKey={resetKey}
+            onRows={rows.want}
+            selected={(i) => i === index}
+            onRowClick={(i) => {
+              setOpenIndex(i)
+              setMode("split")
+            }}
+            cell={(i, column) => {
+              const row = rowAt(i)
+              if (!row) return undefined
+              const { value, error } = recordOf(row.text)
+              const fields = fieldsOf(value)
+              if (error) return column === 0 && <span className="truncate text-(--sev-med)">{error}</span>
+              if (!fields || !columns?.length) return column === 0 && <span className="truncate">{summarizeValue(value)}</span>
+              const field = fields[columns[column].id]
+              const text = formatCell(field)
+              return (
+                <span title={text} className={cn("truncate", cellColorClass(field))}>
+                  {text}
+                </span>
+              )
+            }}
+          />
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left: scrollable record stream */}
-          <div className="flex w-[300px] shrink-0 flex-col overflow-hidden border-r border-(--border-pixel) bg-(--bg-deep)">
-            <div className="flex-1 overflow-y-auto p-1.5 scroll-thin">
-              {visibleRows.map((rec) => {
-                const selected = activeRecord?.index === rec.index
-                return (
-                  <button
-                    key={rec.index}
-                    type="button"
-                    onClick={() => setSelectedIdx(rec.index)}
-                    className={cn(
-                      "mb-0.5 flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors",
-                      selected
-                        ? "bg-(--bg-on) text-(--cream)"
-                        : "text-(--cream-dark) hover:bg-(--bg-raised)/70 hover:text-(--cream)"
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="text-[11px] font-semibold tabular-nums text-(--cream)">
-                          #{rec.index + 1}
-                        </span>
-                        {rec.badge && (
-                          <span
-                            className={cn(
-                              "max-w-[110px] truncate rounded border px-1.5 py-px text-[10px] font-medium",
-                              badgeClasses(rec.badge.tone)
-                            )}
-                          >
-                            {rec.badge.label}
-                          </span>
-                        )}
-                      </div>
-                      <span className="shrink-0 text-[10.5px] tabular-nums text-(--dim)">
-                        L{rec.lineNumber}
-                      </span>
-                    </div>
-                    {rec.error ? (
-                      <span className="flex items-center gap-1 truncate text-[11px] text-(--sev-med)">
-                        <AppIcon icon={TriangleAlertIcon} className="size-3 shrink-0" />
-                        {rec.error}
-                      </span>
-                    ) : (
-                      <span className="truncate text-[11.5px] text-(--syn-property)">
-                        {rec.summary}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-              {filtered.length > visibleLimit && (
-                <div className="mt-1 flex justify-center">
-                  <BuiButton
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setVisibleLimit((v) => v + PAGE_SIZE)}
-                    className="w-full"
-                  >
-                    Load more ({(filtered.length - visibleLimit).toLocaleString()} left)
-                  </BuiButton>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right: full JsonViewer for the selected record */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {activeRecord ? (
-              activeRecord.error ? (
-                <div className="flex flex-1 flex-col gap-3 overflow-auto p-4 scroll-thin">
-                  <div className="flex items-center gap-2 rounded-lg border border-(--sev-med)/30 bg-(--sev-med)/10 px-3 py-2 text-[12px] text-(--sev-med)">
-                    <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
-                    <span>
-                      Line {activeRecord.lineNumber}: {activeRecord.error}
-                    </span>
-                  </div>
-                  <pre className="overflow-auto rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[12px] leading-relaxed text-(--cream) scroll-thin">
-                    {activeRecord.raw}
-                  </pre>
-                </div>
-              ) : (
-                <JsonViewer key={activeRecord.index} source={activeRecord.raw} editable={false} />
-              )
-            ) : (
-              <div className="flex flex-1 items-center justify-center text-[12px] text-(--muted)">
-                No matching records
+        <div className="flex min-h-0 flex-1">
+          <VirtualList
+            ref={list}
+            role="listbox"
+            aria-label={fileName}
+            count={count}
+            rowHeight={RECORD_HEIGHT}
+            resetKey={resetKey}
+            onRows={rows.want}
+            className="w-[300px] shrink-0 border-r border-(--border-pixel) bg-(--bg-deep)"
+          >
+            {(i) => <RecordRow key={i} row={rowAt(i)} recordOf={recordOf} selected={i === index} onOpen={() => setOpenIndex(i)} />}
+          </VirtualList>
+          <div className="flex min-w-0 flex-1 flex-col">
+            {!openRow || !openRecord ? (
+              <ViewerMessage>Reading record…</ViewerMessage>
+            ) : openRecord.error ? (
+              <div className="flex flex-1 flex-col gap-3 overflow-auto p-4 scroll-thin">
+                <p className="flex items-center gap-2 text-[12px] text-(--sev-med)">
+                  <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
+                  Line {(openRow.row + 1).toLocaleString()}: {openRecord.error}
+                </p>
+                <pre className="whitespace-pre-wrap break-words rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[12px] leading-relaxed">
+                  {openText}
+                </pre>
               </div>
+            ) : (
+              <ViewerBarProvider target={null}>
+                <JsonViewer key={openRow.row} source={openText!} />
+              </ViewerBarProvider>
             )}
           </div>
         </div>
       )}
     </div>
+  )
+}
+
+function RecordRow({
+  row,
+  recordOf,
+  selected,
+  onOpen,
+}: {
+  row: TextRow | undefined
+  recordOf: (text: string) => JsonlRecord
+  selected: boolean
+  onOpen: () => void
+}) {
+  const record = row && recordOf(row.text)
+  const badge = record ? extractBadge(record.value) : null
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      onClick={onOpen}
+      style={{ height: RECORD_HEIGHT }}
+      className={cn(
+        "flex w-full flex-col justify-center gap-0.5 border-b border-(--border-pixel)/50 px-3 text-left",
+        selected ? "bg-(--bg-on)" : "hover:bg-(--bg-raised)/70",
+      )}
+    >
+      {row && record ? (
+        <>
+          <span className="flex items-center gap-1.5">
+            <span className="text-[11px] tabular-nums text-(--muted)">{(row.row + 1).toLocaleString()}</span>
+            {badge && (
+              <span className={cn("max-w-[130px] truncate rounded border px-1.5 text-[10px] font-medium", badgeClasses(badge.tone))}>
+                {badge.label}
+              </span>
+            )}
+          </span>
+          <span className={cn("truncate text-[11.5px]", record.error ? "text-(--sev-med)" : "text-(--cream-dark)")}>
+            {record.error ?? summarizeValue(record.value)}
+          </span>
+        </>
+      ) : (
+        <span className="h-2 w-2/3 rounded-full bg-(--bg-raised)" />
+      )}
+    </button>
   )
 }

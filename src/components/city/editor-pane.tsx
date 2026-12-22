@@ -21,9 +21,11 @@ import { LogoMark } from "@/components/logo"
 import { fileCapabilities, revealInOS } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
+import { FileView } from "./file-view"
+import { isEditableText } from "./load-file"
 import { SpeakButton } from "./speak-button"
 import { ViewerBarProvider } from "./viewer-bar"
-import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
+import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode } from "./editor-utils"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
 import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
@@ -37,26 +39,6 @@ const ViewerLoading = () => (
 )
 
 const CodeEditorView = dynamic(() => import("./code-editor-view").then((m) => ({ default: m.CodeEditorView })), { ssr: false, loading: ViewerLoading })
-const ArchiveViewer = dynamic(() => import("./archive-viewer").then((m) => ({ default: m.ArchiveViewer })), { ssr: false, loading: ViewerLoading })
-const DiffViewer = dynamic(() => import("./diff-viewer").then((m) => ({ default: m.DiffViewer })), { ssr: false, loading: ViewerLoading })
-const DocViewer = dynamic(() => import("./doc-viewer").then((m) => ({ default: m.DocViewer })), { ssr: false, loading: ViewerLoading })
-const EpubViewer = dynamic(() => import("./epub-viewer").then((m) => ({ default: m.EpubViewer })), { ssr: false, loading: ViewerLoading })
-const FontViewer = dynamic(() => import("./font-viewer").then((m) => ({ default: m.FontViewer })), { ssr: false, loading: ViewerLoading })
-const HarViewer = dynamic(() => import("./har-viewer").then((m) => ({ default: m.HarViewer })), { ssr: false, loading: ViewerLoading })
-const HexViewer = dynamic(() => import("./hex-viewer").then((m) => ({ default: m.HexViewer })), { ssr: false, loading: ViewerLoading })
-const LogViewer = dynamic(() => import("./log-viewer").then((m) => ({ default: m.LogViewer })), { ssr: false, loading: ViewerLoading })
-const Model3DViewer = dynamic(() => import("./model-3d-viewer").then((m) => ({ default: m.Model3DViewer })), { ssr: false, loading: ViewerLoading })
-const TensorViewer = dynamic(() => import("./tensor-viewer").then((m) => ({ default: m.TensorViewer })), { ssr: false, loading: ViewerLoading })
-const JsonViewer = dynamic(() => import("./json-viewer").then((m) => ({ default: m.JsonViewer })), { ssr: false, loading: ViewerLoading })
-const JsonlViewer = dynamic(() => import("./jsonl-viewer").then((m) => ({ default: m.JsonlViewer })), { ssr: false, loading: ViewerLoading })
-const MarkdownPreview = dynamic(() => import("./markdown-preview").then((m) => ({ default: m.MarkdownPreview })), { ssr: false, loading: ViewerLoading })
-const MediaViewer = dynamic(() => import("./media-viewer").then((m) => ({ default: m.MediaViewer })), { ssr: false, loading: ViewerLoading })
-const MermaidDiagram = dynamic(() => import("./mermaid-diagram").then((m) => ({ default: m.MermaidDiagram })), { ssr: false, loading: ViewerLoading })
-const NotebookViewer = dynamic(() => import("./notebook-viewer").then((m) => ({ default: m.NotebookViewer })), { ssr: false, loading: ViewerLoading })
-const PdfViewer = dynamic(() => import("./pdf-viewer").then((m) => ({ default: m.PdfViewer })), { ssr: false, loading: ViewerLoading })
-const SqliteViewer = dynamic(() => import("./sqlite-viewer").then((m) => ({ default: m.SqliteViewer })), { ssr: false, loading: ViewerLoading })
-const TableViewer = dynamic(() => import("./table-viewer").then((m) => ({ default: m.TableViewer })), { ssr: false, loading: ViewerLoading })
-const WebpageViewer = dynamic(() => import("./webpage-viewer").then((m) => ({ default: m.WebpageViewer })), { ssr: false, loading: ViewerLoading })
 
 const baseName = (path: string) => path.split("/").pop() ?? path
 const errorText = (e: unknown) => cleanErrorMessage(e instanceof Error ? e.message : String(e))
@@ -176,10 +158,8 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const { editable, reason } = useFileCapabilities()
   const lang = getLang(tab.path)
   const kind = getFileKind(tab.path)
-  const isMedia = isMediaKind(kind)
-  const isStructured = isStructuredBinaryKind(kind)
-  const isBinaryFallback = !isMedia && !isStructured && Boolean(tab.stat?.isBinary)
-  const hasPreview = !isMedia && !isStructured && !isBinaryFallback && hasPreviewMode(kind)
+  const isText = isEditableText(kind, tab.stat)
+  const hasPreview = isText && hasPreviewMode(kind)
   const [preview, setPreview] = useState(hasPreview)
   const [saving, setSaving] = useState(false)
   const [copiedPath, setCopiedPath] = useState(false)
@@ -309,7 +289,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           </span>
         )}
         {/* Saved is a quiet note; only unsaved changes get a button */}
-        {editable && (dirty || saving ? (
+        {editable && isText && (dirty || saving ? (
           <Button variant="primary" size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
             {saving ? "Saving…" : "Save"}
           </Button>
@@ -320,7 +300,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
           </span>
         ))}
 
-        {!tab.loading && !tab.error && !isMedia && !isStructured && !isBinaryFallback && tab.content.trim().length > 0 && (
+        {!tab.loading && !tab.error && isText && tab.content.trim().length > 0 && (
           <SpeakButton text={tab.content} fileKey={tab.path} />
         )}
 
@@ -389,12 +369,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
 
       {/* Body */}
       <ViewerBarProvider target={viewerBarTarget}>
-      <div
-        className={cn(
-          "relative min-h-0 flex-1 scroll-thin",
-          preview && (kind === "markdown" || kind === "mdx") ? "overflow-auto" : "overflow-hidden"
-        )}
-      >
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {tab.loading && <p className="p-6 text-[13px] text-(--muted)">Loading {baseName(tab.path)}…</p>}
         {tab.error && (
           <div className="m-6 flex max-w-lg items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-4 py-3 text-[13px] text-(--sev-high)">
@@ -402,92 +377,27 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
             {tab.error}
           </div>
         )}
-        {!tab.loading && !tab.error && (kind === "sqlite" ? (
-          <SqliteViewer repoUrl={repoUrl} filePath={tab.path} />
-        ) : kind === "archive" ? (
-          <ArchiveViewer repoUrl={repoUrl} filePath={tab.path} />
-        ) : kind === "document" ? (
-          <DocViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
-        ) : kind === "epub" ? (
-          <EpubViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
-        ) : kind === "tensor" ? (
-          <TensorViewer repoUrl={repoUrl} filePath={tab.path} displayPath={tab.path} />
-        ) : kind === "model3d" ? (
-          <Model3DViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} size={tab.stat?.size} />
-        ) : kind === "font" ? (
-          <FontViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} size={tab.stat?.size} />
-        ) : kind === "hex" ? (
-          <HexViewer repoUrl={repoUrl} filePath={tab.path} fileName={baseName(tab.path)} />
-        ) : kind === "pdf" && tab.stat ? (
-          <PdfViewer
+        {!tab.loading && !tab.error && (
+          <FileView
             name={baseName(tab.path)}
-            absolutePath={tab.stat.absolutePath}
+            file={{ repoUrl, filePath: tab.path }}
             displayPath={tab.path}
-            size={tab.stat.size}
-          />
-        ) : isMedia && kind !== "pdf" && tab.stat ? (
-          <MediaViewer
-            kind={kind}
-            name={baseName(tab.path)}
-            absolutePath={tab.stat.absolutePath}
-            size={tab.stat.size}
-            mime={tab.stat.mime}
-          />
-        ) : isBinaryFallback && tab.stat ? (
-          <MediaViewer
-            kind="binary"
-            name={baseName(tab.path)}
-            absolutePath={tab.stat.absolutePath}
-            size={tab.stat.size}
-            mime={tab.stat.mime}
-          />
-        ) : preview && kind === "notebook" ? (
-          <NotebookViewer
-            source={tab.content}
-            fileName={baseName(tab.path)}
-            displayPath={tab.path}
-            filePath={tab.path}
-            absolutePath={tab.stat?.absolutePath}
-            repoUrl={repoUrl}
-            onOpenRelativeFile={(rel) => useEditorStore.getState().open(rel)}
-          />
-        ) : preview && kind === "table" ? (
-          <TableViewer source={tab.content} fileName={baseName(tab.path)} />
-        ) : preview && kind === "diff" ? (
-          <DiffViewer source={tab.content} fileName={baseName(tab.path)} />
-        ) : preview && kind === "log" ? (
-          <LogViewer source={tab.content} fileName={baseName(tab.path)} />
-        ) : preview && kind === "har" ? (
-          <HarViewer source={tab.content} fileName={baseName(tab.path)} />
-        ) : preview && (kind === "markdown" || kind === "mdx") ? (
-          <MarkdownPreview
-            source={tab.content}
-            mdx={kind === "mdx"}
-            filePath={tab.path}
-            absolutePath={tab.stat?.absolutePath}
-            repoUrl={repoUrl}
-            onOpenRelativeFile={(rel) => useEditorStore.getState().open(rel)}
-          />
-        ) : preview && kind === "mermaid" ? (
-          <MermaidDiagram code={tab.content} variant="standalone" />
-        ) : preview && kind === "jsonl" ? (
-          <div className="h-full min-h-0 flex-1 overflow-hidden">
-            <JsonlViewer source={tab.content} />
-          </div>
-        ) : preview && kind === "json" ? (
-          <JsonViewer source={tab.content} editable={editable} onChange={(val) => edit(tab.path, val)} />
-        ) : preview && (kind === "webpage" || kind === "svg") ? (
-          <WebpageViewer source={tab.content} isSvg={kind === "svg"} />
-        ) : (
-          <CodeEditorView
-            path={tab.path}
-            value={tab.content}
-            editable={editable}
-            revealLine={preview ? null : revealLine}
-            onRevealHandled={handleRevealHandled}
-            onChange={(value) => edit(tab.path, value)}
-          />
-        ))}
+            stat={tab.stat}
+            text={tab.content}
+            preview={preview}
+            onChange={editable ? (value) => edit(tab.path, value) : undefined}
+            onOpenRelativeFile={(path) => useEditorStore.getState().open(path)}
+          >
+            <CodeEditorView
+              path={tab.path}
+              value={tab.content}
+              editable={editable}
+              revealLine={preview ? null : revealLine}
+              onRevealHandled={handleRevealHandled}
+              onChange={(value) => edit(tab.path, value)}
+            />
+          </FileView>
+        )}
       </div>
       </ViewerBarProvider>
     </div>

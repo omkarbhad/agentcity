@@ -22,6 +22,7 @@ import {
   type EpubChapterContent,
   type EpubInspectResult,
 } from "@/lib/tauri"
+import { formatBytes } from "@/lib/format-bytes"
 import { ArchiveViewer } from "./archive-viewer"
 import { SpeakButton } from "./speak-button"
 import { ViewerBarSlot } from "./viewer-bar"
@@ -87,13 +88,6 @@ function saveBookChapter(bookKey: string, chapterIndex: number) {
   } catch {
     // ignore storage errors
   }
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 export function EpubViewer({

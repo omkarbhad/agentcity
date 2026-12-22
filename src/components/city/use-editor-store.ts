@@ -3,7 +3,8 @@
 import { create } from "zustand"
 import { copyPaths, createDir, createFile, deleteFile, duplicatePath, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
-import { cleanErrorMessage, getFileKind, isMediaKind, isStructuredBinaryKind } from "./editor-utils"
+import { getFileKind } from "./editor-utils"
+import { isEditableText, loadFile } from "./load-file"
 
 export interface EditorTab {
   path: string
@@ -131,36 +132,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     const current = () => get().repoUrl === repoUrl
     const kind = getFileKind(path)
 
-    // Media, image, SQLite DB, and compressed archive files skip UTF-8 text reads.
-    if (isMediaKind(kind) || isStructuredBinaryKind(kind)) {
-      statProjectFile(repoUrl, path)
-        .then((stat) => current() && patch(path, { stat, loading: false, error: null }))
-        .catch((e) => current() && patch(path, { loading: false, error: cleanErrorMessage(e instanceof Error ? e.message : String(e)) }))
-      return
-    }
-
-    getSourceFile(repoUrl, path)
-      .then((text) => {
-        if (!current()) return
-        patch(path, { content: text, saved: text, stat: null, loading: false, error: null })
-        if (kind === "markdown" || kind === "mdx") {
-          void statProjectFile(repoUrl, path)
-            .then((stat) => current() && patch(path, { stat }))
-            .catch(() => {})
-        }
-      })
-      .catch((e) => {
-        if (!current()) return
-        const msg = cleanErrorMessage(e instanceof Error ? e.message : String(e))
-        // Unknown binary files that fail UTF-8 decoding fall back cleanly to a metadata card.
-        if (/utf-?8/i.test(msg)) {
-          statProjectFile(repoUrl, path)
-            .then((stat) => current() && patch(path, { stat: { ...stat, isBinary: true }, loading: false, error: null }))
-            .catch(() => current() && patch(path, { loading: false, error: msg }))
-          return
-        }
-        patch(path, { loading: false, error: msg })
-      })
+    loadFile(kind, () => statProjectFile(repoUrl, path), () => getSourceFile(repoUrl, path))
+      .then(({ stat, text }) => current() && patch(path, { content: text, saved: text, stat, loading: false, error: null }))
+      .catch((e: Error) => current() && patch(path, { loading: false, error: e.message }))
   }
 
   const sortTabs = (tabs: EditorTab[], pinned: string[]) => {
@@ -513,9 +487,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         (t) =>
           !t.loading &&
           !isDirty(t) &&
-          !t.stat?.isBinary &&
-          !isMediaKind(getFileKind(t.path)) &&
-          !isStructuredBinaryKind(getFileKind(t.path))
+          isEditableText(getFileKind(t.path), t.stat)
       )
       await Promise.all(
         cleanTabs.map(async (tab) => {

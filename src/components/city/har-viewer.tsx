@@ -1,22 +1,22 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   CheckIcon,
   CopyIcon,
-  TriangleAlertIcon,
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Chip, type ChipColor } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button as BuiButton } from "@/components/base/buttons/button"
-import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { ViewerBarSlot } from "./viewer-bar"
+import { formatBytes } from "@/lib/format-bytes"
+import { DataGrid, type GridColumn, type GridSort } from "./data-grid"
+import { ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
 
 interface HarNameValue {
   name: string
@@ -107,14 +107,6 @@ function shortTypeLabel(mimeType: string): string {
   if (clean.includes("octet-stream")) return "bin"
   const sub = clean.split("/")[1]
   return sub ? sub.slice(0, 12) : clean.slice(0, 12)
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "-"
-  if (bytes === 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
 function formatDuration(ms: number): string {
@@ -239,257 +231,185 @@ function parseHar(source: string): { entries: ParsedHarEntry[]; error: string | 
   return { entries, error: null }
 }
 
+const COLUMNS: GridColumn[] = [
+  { id: "method", label: "Method", width: 84 },
+  { id: "status", label: "Status", width: 72 },
+  { id: "path", label: "Path", width: 300 },
+  { id: "host", label: "Host", width: 160 },
+  { id: "type", label: "Type", width: 76 },
+  { id: "size", label: "Size", width: 88, align: "right" },
+  { id: "time", label: "Time", width: 84, align: "right" },
+  { id: "start", label: "Timeline", width: 160 },
+]
+
+const COMPARE: Record<string, (a: ParsedHarEntry, b: ParsedHarEntry) => number> = {
+  method: (a, b) => a.method.localeCompare(b.method),
+  status: (a, b) => a.status - b.status,
+  path: (a, b) => a.path.localeCompare(b.path),
+  host: (a, b) => a.host.localeCompare(b.host),
+  type: (a, b) => a.typeLabel.localeCompare(b.typeLabel),
+  size: (a, b) => a.size - b.size,
+  time: (a, b) => a.time - b.time,
+  start: (a, b) => a.startMs - b.startMs,
+}
+
+const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "2xx", label: "2xx" },
+  { id: "3xx", label: "3xx" },
+  { id: "4xx5xx", label: "4xx/5xx" },
+]
+
+/** When the shown requests started and ended, for placing each one on the timeline. */
+function timelineOf(entries: ParsedHarEntry[]) {
+  let start = Number.POSITIVE_INFINITY
+  let end = 0
+  let size = 0
+  let busy = 0
+  for (const entry of entries) {
+    size += entry.size
+    busy += entry.time
+    if (entry.startMs === 0) continue
+    start = Math.min(start, entry.startMs)
+    end = Math.max(end, entry.startMs + entry.time)
+  }
+  return end === 0 ? { start: 0, span: Math.max(1, busy), size } : { start, span: Math.max(1, end - start), size }
+}
+
+/** The requests in a HAR capture, with the details of the selected one below. */
 export function HarViewer({ source, fileName }: { source: string; fileName: string }) {
   const [query, setQuery] = useState("")
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all")
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null)
+  const [sort, setSort] = useState<GridSort | null>(null)
+  const [selected, setSelected] = useState<ParsedHarEntry | null>(null)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("headers")
-  const [copiedPayload, setCopiedPayload] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   const { entries, error } = useMemo(() => parseHar(source), [source])
+  useEffect(() => setSelected(null), [source])
 
-  useEffect(() => {
-    setSelectedIndex(null)
-    setInspectorTab("headers")
-  }, [source, fileName])
-
-  const filtered = useMemo(() => {
+  const shown = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return entries.filter((entry) => {
+    const found = entries.filter((entry) => {
       if (statusFilter === "2xx" && (entry.status < 200 || entry.status >= 300)) return false
       if (statusFilter === "3xx" && (entry.status < 300 || entry.status >= 400)) return false
       if (statusFilter === "4xx5xx" && entry.status < 400) return false
-      if (!needle) return true
-      return (
-        entry.url.toLowerCase().includes(needle) ||
-        entry.method.toLowerCase().includes(needle) ||
-        entry.typeLabel.toLowerCase().includes(needle) ||
-        String(entry.status).includes(needle)
-      )
+      return `${entry.url}\n${entry.method}\n${entry.typeLabel}\n${entry.status}`.toLowerCase().includes(needle)
     })
-  }, [entries, query, statusFilter])
+    if (!sort) return found
+    const direction = sort.descending ? -1 : 1
+    return found.sort((a, b) => direction * COMPARE[sort.column](a, b))
+  }, [entries, query, statusFilter, sort])
+  const timeline = useMemo(() => timelineOf(shown), [shown])
 
-  const timeline = useMemo(() => {
-    const validStarts = filtered.map((e) => e.startMs).filter((t) => t > 0)
-    const minStart = validStarts.length > 0 ? Math.min(...validStarts) : 0
-    let maxEnd = minStart
-    let totalSize = 0
-    let sumDuration = 0
-    for (const e of filtered) {
-      totalSize += e.size
-      sumDuration += e.time
-      const end = (e.startMs > 0 ? e.startMs : minStart) + e.time
-      if (end > maxEnd) maxEnd = end
-    }
-    const spanMs = Math.max(1, maxEnd - minStart)
-    return { minStart, spanMs, totalSize, totalDuration: validStarts.length > 0 ? maxEnd - minStart : sumDuration }
-  }, [filtered])
-
-  const selectedEntry = useMemo(
-    () => (selectedIndex === null ? null : entries.find((e) => e.index === selectedIndex) ?? null),
-    [entries, selectedIndex],
-  )
-
-  const copyText = useCallback((text: string) => {
+  const copy = (text: string) =>
     void navigator.clipboard.writeText(text).then(() => {
-      setCopiedPayload(true)
-      window.setTimeout(() => setCopiedPayload(false), 1500)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
     })
-  }, [])
 
-  const controls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <SearchField
-          aria-label="Filter HAR requests by URL"
-          placeholder="Filter URL…"
-          size="small"
-          shape="pill"
+  const cell = (row: number, column: number) => {
+    const entry = shown[row]
+    if (!entry) return undefined
+    switch (COLUMNS[column].id) {
+      case "method":
+        return <Chip variant="caption" color={methodChipColor(entry.method)} className="py-0 text-[10.5px]">{entry.method}</Chip>
+      case "status":
+        return (
+          <Chip variant="caption" color={statusChipColor(entry.status)} className="py-0 text-[10.5px] tabular-nums" title={entry.statusText || undefined}>
+            {entry.status || "-"}
+          </Chip>
+        )
+      case "path":
+        return <span className="truncate text-(--cream)" title={entry.url}>{entry.path}</span>
+      case "host":
+        return <span className="truncate" title={entry.host}>{entry.host || "-"}</span>
+      case "type":
+        return <span className="truncate">{entry.typeLabel}</span>
+      case "size":
+        return <span className="tabular-nums">{formatBytes(entry.size)}</span>
+      case "time":
+        return <span className="tabular-nums">{formatDuration(entry.time)}</span>
+      default: {
+        const offset = entry.startMs > 0 ? entry.startMs - timeline.start : 0
+        const left = Math.min(98.5, (offset / timeline.span) * 100)
+        return (
+          <span
+            className="relative h-2 w-full overflow-hidden rounded-full bg-(--bg-raised)"
+            title={`Starts at ${formatDuration(offset)}, takes ${formatDuration(entry.time)}`}
+          >
+            <span
+              className={`absolute inset-y-0 rounded-full ${waterfallBarColor(entry.status)}`}
+              style={{ left: `${left}%`, width: `${Math.min(100 - left, Math.max(1.5, (entry.time / timeline.span) * 100))}%` }}
+            />
+          </span>
+        )
+      }
+    }
+  }
+
+  if (error) return <ViewerMessage error>This is not a valid HAR file: {error}</ViewerMessage>
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
+      <ViewerToolbar>
+        <ViewerSearch
+          aria-label="Filter requests"
+          placeholder="Filter requests…"
           value={query}
           onChange={setQuery}
-          className="w-[164px] shrink-0"
-          fieldClassName="!h-7 !text-[12px]"
         />
-
         <SegmentedControl
           aria-label="Filter by HTTP status"
           variant="solid"
           selectedKeys={new Set([statusFilter])}
-          onSelectionChange={(keys) => {
-            const first = [...keys][0]
-            if (first === "all" || first === "2xx" || first === "3xx" || first === "4xx5xx") {
-              setStatusFilter(first)
-            }
-          }}
+          onSelectionChange={(keys) => setStatusFilter([...keys][0] as StatusFilter)}
         >
-          <SegmentedControlItem id="all" className="h-6 px-2 text-[11.5px]">
-            All
-          </SegmentedControlItem>
-          <SegmentedControlItem id="2xx" className="h-6 px-2 text-[11.5px]">
-            2xx
-          </SegmentedControlItem>
-          <SegmentedControlItem id="3xx" className="h-6 px-2 text-[11.5px]">
-            3xx
-          </SegmentedControlItem>
-          <SegmentedControlItem id="4xx5xx" className="h-6 px-2 text-[11.5px]">
-            4xx/5xx
-          </SegmentedControlItem>
+          {STATUS_FILTERS.map(({ id, label }) => (
+            <SegmentedControlItem key={id} id={id} className="h-6 px-2 text-[11.5px]">
+              {label}
+            </SegmentedControlItem>
+          ))}
         </SegmentedControl>
-
         <Counter color="neutral" className="shrink-0 tabular-nums">
-          {filtered.length === entries.length
-            ? `${entries.length.toLocaleString()} req`
-            : `${filtered.length.toLocaleString()} / ${entries.length.toLocaleString()}`}
+          {shown.length === entries.length ? "" : `${shown.length.toLocaleString()} / `}
+          {entries.length.toLocaleString()} requests
         </Counter>
-      </div>
+        <span className="flex-1" />
+        <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)">
+          {formatBytes(timeline.size)} · {formatDuration(timeline.span)}
+        </span>
+      </ViewerToolbar>
 
-      {!error && entries.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2 text-[11.5px] tabular-nums text-text-secondary">
-          <span>{formatBytes(timeline.totalSize)}</span>
-          <span className="text-text-tertiary">·</span>
-          <span>{formatDuration(timeline.totalDuration)}</span>
+      {shown.length === 0 ? (
+        <ViewerMessage>{entries.length === 0 ? `No requests in ${fileName}.` : "No requests match."}</ViewerMessage>
+      ) : (
+        <div className="min-h-0 flex-1">
+          <DataGrid
+            label="Requests"
+            columns={COLUMNS}
+            rowCount={shown.length}
+            rowNumber={(row) => (shown[row] ? shown[row].index + 1 : undefined)}
+            lastRowNumber={entries.length}
+            cell={cell}
+            sort={sort}
+            onSort={setSort}
+            resetKey={`${query}\n${statusFilter}\n${sort?.column}\n${sort?.descending}`}
+            selected={(row) => shown[row] === selected}
+            onRowClick={(row) => setSelected((now) => (now === shown[row] ? null : shown[row]))}
+          />
         </div>
       )}
-    </div>
-  )
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
-
-      {error ? (
-        <div className="flex flex-1 items-center justify-center p-6">
-          <div className="flex max-w-md items-start gap-3 rounded-[14px] border border-separator-border bg-background-primary-default p-4">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4.5 shrink-0 text-status-rose-text" />
-            <div className="min-w-0">
-              <p className="text-[13px] font-medium text-text-primary">Invalid HAR archive</p>
-              <p className="mt-1 text-[12px] text-text-secondary">{error}</p>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-            {filtered.length === 0 ? (
-              <div className="flex h-40 items-center justify-center rounded-[14px] border border-separator-border bg-background-primary-default text-[13px] text-text-tertiary">
-                {entries.length === 0
-                  ? `No network entries in ${fileName}.`
-                  : "No requests match the current filter."}
-              </div>
-            ) : (
-              <div className="overflow-x-auto rounded-[14px] border border-separator-border bg-background-primary-default scroll-thin">
-                <table className="bui-table bui-table-sm">
-                  <thead>
-                    <tr>
-                      <th className="w-18">Method</th>
-                      <th className="w-16">Status</th>
-                      <th>Host / Path</th>
-                      <th className="w-18">Type</th>
-                      <th className="w-20 text-right">Size</th>
-                      <th className="w-20 text-right">Time</th>
-                      <th className="w-40">Waterfall</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((entry) => {
-                      const isSelected = selectedEntry?.index === entry.index
-                      const offsetMs =
-                        entry.startMs > 0 ? Math.max(0, entry.startMs - timeline.minStart) : 0
-                      const leftPct = Math.min(100, (offsetMs / timeline.spanMs) * 100)
-                      const widthPct = Math.max(
-                        1.5,
-                        Math.min(100 - leftPct, (entry.time / timeline.spanMs) * 100),
-                      )
-
-                      return (
-                        <tr
-                          key={entry.index}
-                          data-selected={isSelected ? "true" : undefined}
-                          onClick={() =>
-                            setSelectedIndex((prev) => (prev === entry.index ? null : entry.index))
-                          }
-                          className={`cursor-pointer ${isSelected ? "bg-primary/8" : ""}`}
-                        >
-                          <td>
-                            <Chip
-                              variant="caption"
-                              color={methodChipColor(entry.method)}
-                              className="py-0 text-[10.5px]"
-                            >
-                              {entry.method}
-                            </Chip>
-                          </td>
-                          <td>
-                            <Chip
-                              variant="caption"
-                              color={statusChipColor(entry.status)}
-                              className="py-0 text-[10.5px] tabular-nums"
-                              title={entry.statusText || undefined}
-                            >
-                              {entry.status || "-"}
-                            </Chip>
-                          </td>
-                          <td className="max-w-[340px]" title={entry.url}>
-                            <div className="flex min-w-0 flex-col">
-                              <span className="truncate text-[12.5px] font-medium text-text-primary">
-                                {entry.path}
-                              </span>
-                              {entry.host && (
-                                <span className="truncate text-[11px] text-text-tertiary">
-                                  {entry.host}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="text-[12px] text-text-secondary">{entry.typeLabel}</td>
-                          <td className="text-right text-[12px] tabular-nums text-text-secondary">
-                            {formatBytes(entry.size)}
-                          </td>
-                          <td className="text-right text-[12px] tabular-nums text-text-secondary">
-                            {formatDuration(entry.time)}
-                          </td>
-                          <td>
-                            <div
-                              className="relative h-2.5 w-full overflow-hidden rounded-full bg-background-tertiary-default"
-                              title={`+${formatDuration(offsetMs)} · ${formatDuration(entry.time)}`}
-                            >
-                              <div
-                                className={`absolute top-0 bottom-0 rounded-full opacity-85 ${waterfallBarColor(entry.status)}`}
-                                style={{
-                                  left: `${leftPct}%`,
-                                  width: `${widthPct}%`,
-                                }}
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {selectedEntry && (
-            <HarDetailInspector
-              entry={selectedEntry}
-              tab={inspectorTab}
-              onTabChange={setInspectorTab}
-              copied={copiedPayload}
-              onCopy={copyText}
-              onClose={() => setSelectedIndex(null)}
-            />
-          )}
-        </div>
+      {selected && (
+        <HarDetailInspector
+          entry={selected}
+          tab={inspectorTab}
+          onTabChange={setInspectorTab}
+          copied={copied}
+          onCopy={copy}
+          onClose={() => setSelected(null)}
+        />
       )}
     </div>
   )

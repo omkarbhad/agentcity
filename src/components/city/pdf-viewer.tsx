@@ -15,15 +15,9 @@ import { Chip } from "@/components/base/badges/chip"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { mediaFileUrl } from "@/lib/media-url"
 import { isTauri, readBinaryFileBase64 } from "@/lib/tauri"
+import { formatBytes } from "@/lib/format-bytes"
 import type { PDFDocumentProxy } from "pdfjs-dist"
 import { ViewerBarSlot } from "./viewer-bar"
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64)

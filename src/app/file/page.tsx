@@ -41,30 +41,12 @@ import {
 } from "@codecity/ui/components/dialog"
 import { PageLoader } from "@/components/ui/loader"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
-import { ArchiveViewer } from "@/components/city/archive-viewer"
-import { DiffViewer } from "@/components/city/diff-viewer"
-import { DocViewer } from "@/components/city/doc-viewer"
-import { EpubViewer } from "@/components/city/epub-viewer"
-import { FontViewer } from "@/components/city/font-viewer"
-import { HarViewer } from "@/components/city/har-viewer"
-import { HexViewer } from "@/components/city/hex-viewer"
-import { LogViewer } from "@/components/city/log-viewer"
-import { Model3DViewer } from "@/components/city/model-3d-viewer"
-import { TensorViewer } from "@/components/city/tensor-viewer"
+import { getFileKind, hasPreviewMode, languageFilenameFor } from "@/components/city/editor-utils"
 import { FileIcon } from "@/components/city/file-icons"
-import { JsonViewer } from "@/components/city/json-viewer"
-import { JsonlViewer } from "@/components/city/jsonl-viewer"
-import { TranslatableMarkdown } from "@/components/city/translatable-markdown"
-import { MediaViewer } from "@/components/city/media-viewer"
-import { MermaidDiagram } from "@/components/city/mermaid-diagram"
-import { NotebookViewer } from "@/components/city/notebook-viewer"
-import { PdfViewer } from "@/components/city/pdf-viewer"
 import { SpeakButton } from "@/components/city/speak-button"
-import { SqliteViewer } from "@/components/city/sqlite-viewer"
-import { TableViewer } from "@/components/city/table-viewer"
 import { ViewerBarProvider } from "@/components/city/viewer-bar"
-import { WebpageViewer } from "@/components/city/webpage-viewer"
+import { FileView } from "@/components/city/file-view"
+import { isEditableText, loadFile } from "@/components/city/load-file"
 import { shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
 import {
   SegmentedControl,
@@ -194,8 +176,6 @@ function FileViewer() {
   const name = path.split(/[\\/]/).pop() ?? path
   const ext = name.includes(".") ? name.split(".").pop()?.toUpperCase() ?? "" : ""
   const kind = getFileKind(path)
-  const isMedia = isMediaKind(kind)
-  const isStructured = isStructuredBinaryKind(kind)
   const reserveLights = useReserveTrafficLights()
 
   const [content, setContent] = useState<string | null>(null)
@@ -217,8 +197,8 @@ function FileViewer() {
   const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
   const activeItemRef = useRef<HTMLButtonElement | null>(null)
   const treeRootRef = useRef<string | null>(null)
-  const isBinaryFallback = !isMedia && !isStructured && Boolean(stat?.isBinary)
-  const hasPreview = !isMedia && !isStructured && !isBinaryFallback && hasPreviewMode(kind)
+  const isText = isEditableText(kind, stat)
+  const hasPreview = isText && hasPreviewMode(kind)
 
   useEffect(() => {
     let live = true
@@ -229,36 +209,18 @@ function FileViewer() {
     setError(null)
     if (!path) return
 
-    if (isMedia || isStructured) {
-      statOpenedFile(path)
-        .then((info) => live && setStat(info))
-        .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)))
-      return () => {
-        live = false
-      }
-    }
-
-    readOpenedFile(path)
-      .then((text) => {
+    loadFile(kind, () => statOpenedFile(path), () => readOpenedFile(path))
+      .then((loaded) => {
         if (!live) return
-        setContent(text)
-        setSavedContent(text)
+        setStat(loaded.stat)
+        setContent(loaded.text)
+        setSavedContent(loaded.text)
       })
-      .catch((e: unknown) => {
-        if (!live) return
-        const msg = e instanceof Error ? e.message : String(e)
-        if (/utf-?8/i.test(msg)) {
-          statOpenedFile(path)
-            .then((info) => live && setStat({ ...info, isBinary: true }))
-            .catch(() => live && setError(msg))
-          return
-        }
-        setError(msg)
-      })
+      .catch((e: Error) => live && setError(e.message))
     return () => {
       live = false
     }
-  }, [path, isMedia, isStructured])
+  }, [path, kind])
 
   // Load the folder/project tree once per root, and auto-expand ancestors of the active file.
   useEffect(() => {
@@ -451,11 +413,11 @@ function FileViewer() {
     setTimeout(() => setCopiedLocation(false), 1500)
   }, [tree])
 
-  const isEditableText = !isMedia && !isStructured && !isBinaryFallback && content !== null && !error
-  const isDirty = isEditableText && content !== savedContent
+  const canSave = isText && content !== null && !error
+  const isDirty = canSave && content !== savedContent
 
   const saveCurrentFile = useCallback(async () => {
-    if (!path || !isEditableText || !isDirty || saving || content === null) return
+    if (!path || !isDirty || saving || content === null) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -466,10 +428,10 @@ function FileViewer() {
     } finally {
       setSaving(false)
     }
-  }, [path, isEditableText, isDirty, saving, content, stat?.absolutePath])
+  }, [path, isDirty, saving, content, stat?.absolutePath])
 
   useEffect(() => {
-    if (!isEditableText) return
+    if (!canSave) return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault()
@@ -478,7 +440,7 @@ function FileViewer() {
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [isEditableText, saveCurrentFile])
+  }, [canSave, saveCurrentFile])
 
   const activeRelative = tree?.activeRelative ?? ""
   const activeFolderParts = activeRelative ? activeRelative.split("/").slice(0, -1) : []
@@ -686,7 +648,7 @@ function FileViewer() {
           </Button>
         )}
 
-        {!isMedia && !isStructured && !isBinaryFallback && content && content.trim().length > 0 && (
+        {isText && content && content.trim().length > 0 && (
           <SpeakButton text={content} fileKey={path} />
         )}
 
@@ -708,7 +670,7 @@ function FileViewer() {
             </SegmentedControlItem>
           </SegmentedControl>
         )}
-        {isEditableText && (
+        {canSave && (
           isDirty ? (
             <Button
               variant="primary"
@@ -853,76 +815,28 @@ function FileViewer() {
             <div className="flex h-full items-center justify-center text-[13px] text-(--muted)">
               Open a file to view it here.
             </div>
-          ) : kind === "sqlite" ? (
-            <SqliteViewer path={stat?.absolutePath ?? path} />
-          ) : kind === "archive" ? (
-            <ArchiveViewer path={stat?.absolutePath ?? path} />
-          ) : kind === "document" ? (
-            <DocViewer path={stat?.absolutePath ?? path} displayPath={path} />
-          ) : kind === "epub" ? (
-            <EpubViewer path={stat?.absolutePath ?? path} displayPath={path} />
-          ) : kind === "tensor" ? (
-            <TensorViewer path={stat?.absolutePath ?? path} displayPath={path} />
-          ) : kind === "model3d" ? (
-            <Model3DViewer path={stat?.absolutePath ?? path} fileName={name} size={stat?.size} />
-          ) : kind === "font" ? (
-            <FontViewer path={stat?.absolutePath ?? path} fileName={name} size={stat?.size} />
-          ) : kind === "hex" ? (
-            <HexViewer path={stat?.absolutePath ?? path} fileName={name} />
-          ) : kind === "pdf" ? (
-            stat ? (
-              <PdfViewer name={name} absolutePath={stat.absolutePath} displayPath={path} size={stat.size} />
-            ) : (
-              <PageLoader fullScreen={false} text="Opening PDF..." />
-            )
-          ) : isMedia ? (
-            stat ? (
-              <MediaViewer kind={kind} name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
-            ) : (
-              <PageLoader fullScreen={false} text="Opening media..." />
-            )
-          ) : isBinaryFallback && stat ? (
-            <MediaViewer kind="binary" name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
-          ) : content === null ? (
-            <PageLoader fullScreen={false} text="Opening file..." />
-          ) : kind === "notebook" && preview ? (
-            <NotebookViewer
-              source={content}
-              fileName={name}
-              displayPath={path}
-              absolutePath={path}
-            />
-          ) : kind === "table" && preview ? (
-            <TableViewer source={content} fileName={name} />
-          ) : kind === "diff" && preview ? (
-            <DiffViewer source={content} fileName={name} />
-          ) : kind === "log" && preview ? (
-            <LogViewer source={content} fileName={name} />
-          ) : kind === "har" && preview ? (
-            <HarViewer source={content} fileName={name} />
-          ) : (kind === "markdown" || kind === "mdx") && preview ? (
-            <TranslatableMarkdown source={content} mdx={kind === "mdx"} absolutePath={path} />
-          ) : kind === "mermaid" && preview ? (
-            <MermaidDiagram code={content} variant="standalone" />
-          ) : kind === "jsonl" && preview ? (
-            <div className="h-full min-h-0 flex-1 overflow-hidden">
-              <JsonlViewer source={content} />
-            </div>
-          ) : kind === "json" && preview ? (
-            <JsonViewer source={content} editable onChange={setContent} />
-          ) : (kind === "webpage" || kind === "svg") && preview ? (
-            <WebpageViewer source={content} isSvg={kind === "svg"} />
           ) : (
-            <CodeMirror
-              value={content}
-              editable
-              theme="none"
-              height="100%"
-              className="h-full"
-              extensions={extensions}
-              basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+            <FileView
+              key={path}
+              name={name}
+              file={{ path }}
+              displayPath={path}
+              stat={stat}
+              text={content}
+              preview={preview}
               onChange={setContent}
-            />
+            >
+              <CodeMirror
+                value={content ?? ""}
+                editable
+                theme="none"
+                height="100%"
+                className="h-full"
+                extensions={extensions}
+                basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+                onChange={setContent}
+              />
+            </FileView>
           )}
         </main>
         </ViewerBarProvider>

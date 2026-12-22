@@ -26,6 +26,7 @@ import {
 import { cn } from "@codecity/ui/lib/utils"
 import { readBinaryFileBase64 } from "@/lib/tauri"
 import { useResolvedTheme } from "@/lib/settings"
+import { formatBytes } from "@/lib/format-bytes"
 import { ViewerBarSlot } from "./viewer-bar"
 import { ReleaseOnClose } from "./release-on-close"
 
@@ -68,13 +69,6 @@ const TEXTURE_MATERIAL_KEYS = [
   "roughnessMap",
   "specularMap",
 ] as const
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function formatCompactCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`

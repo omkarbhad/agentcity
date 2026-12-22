@@ -32,29 +32,11 @@ import {
   DialogTitle,
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, isMediaKind, isStructuredBinaryKind, languageFilenameFor } from "@/components/city/editor-utils"
-import { ArchiveViewer } from "@/components/city/archive-viewer"
-import { DiffViewer } from "@/components/city/diff-viewer"
-import { DocViewer } from "@/components/city/doc-viewer"
-import { EpubViewer } from "@/components/city/epub-viewer"
-import { FontViewer } from "@/components/city/font-viewer"
-import { HarViewer } from "@/components/city/har-viewer"
-import { HexViewer } from "@/components/city/hex-viewer"
-import { LogViewer } from "@/components/city/log-viewer"
-import { Model3DViewer } from "@/components/city/model-3d-viewer"
-import { TensorViewer } from "@/components/city/tensor-viewer"
-import { JsonViewer } from "@/components/city/json-viewer"
-import { JsonlViewer } from "@/components/city/jsonl-viewer"
-import { TranslatableMarkdown } from "@/components/city/translatable-markdown"
-import { MediaViewer } from "@/components/city/media-viewer"
-import { MermaidDiagram } from "@/components/city/mermaid-diagram"
-import { NotebookViewer } from "@/components/city/notebook-viewer"
-import { PdfViewer } from "@/components/city/pdf-viewer"
+import { getFileKind, hasPreviewMode, languageFilenameFor } from "@/components/city/editor-utils"
 import { SpeakButton } from "@/components/city/speak-button"
-import { SqliteViewer } from "@/components/city/sqlite-viewer"
-import { TableViewer } from "@/components/city/table-viewer"
 import { ViewerBarProvider } from "@/components/city/viewer-bar"
-import { WebpageViewer } from "@/components/city/webpage-viewer"
+import { FileView } from "@/components/city/file-view"
+import { isEditableText, loadFile } from "@/components/city/load-file"
 import { SearchModal } from "@/components/city/search-modal"
 import { SettingsPanel, type SettingsTab } from "@/components/city/settings-panel"
 import { ProjectIcon } from "@/components/project-icon"
@@ -331,9 +313,7 @@ export default function BrowseWorkspacePage() {
 
     try {
       const canonical = (await openLocalFileInViewer(filePath)) ?? filePath
-      const stat = await statOpenedFile(canonical).catch(() => null)
-      const shouldReadText = !isMediaKind(kind) && !isStructuredBinaryKind(kind) && !(stat && stat.isBinary)
-      const content = shouldReadText ? await readOpenedFile(canonical) : ""
+      const { stat, text: content } = await loadFile(kind, () => statOpenedFile(canonical), () => readOpenedFile(canonical))
       setTabs((prev) =>
         prev.map((t) =>
           t.path === filePath
@@ -397,9 +377,7 @@ export default function BrowseWorkspacePage() {
 
       try {
         const canonical = (await openLocalFileInViewer(filePath)) ?? filePath
-        const stat = await statOpenedFile(canonical).catch(() => null)
-        const shouldReadText = !isMediaKind(kind) && !isStructuredBinaryKind(kind) && !(stat && stat.isBinary)
-        const content = shouldReadText ? await readOpenedFile(canonical) : ""
+        const { stat, text: content } = await loadFile(kind, () => statOpenedFile(canonical), () => readOpenedFile(canonical))
         setTabs((prev) =>
           prev.map((t) =>
             t.path === filePath
@@ -645,12 +623,10 @@ export default function BrowseWorkspacePage() {
     [tabs, activeTabPath]
   )
   const activeKind = activeTab ? getFileKind(activeTab.name) : "code"
-  const activeIsMedia = isMediaKind(activeKind)
-  const activeIsStructured = isStructuredBinaryKind(activeKind)
-  const activeIsBinary = Boolean(activeTab?.stat?.isBinary && !activeIsMedia && !activeIsStructured)
-  const activeHasPreview = activeTab && !activeIsMedia && !activeIsStructured && !activeIsBinary ? hasPreviewMode(activeKind) : false
+  const activeIsText = isEditableText(activeKind, activeTab?.stat)
+  const activeHasPreview = activeIsText && hasPreviewMode(activeKind)
   const activePreview = activeTab ? (previewByPath[activeTab.path] ?? activeHasPreview) : false
-  const langExt = useCodeLanguage(activeTab && !activePreview && !activeIsMedia && !activeIsStructured ? activeTab.path : null)
+  const langExt = useCodeLanguage(activeTab && !activePreview && activeIsText ? activeTab.path : null)
   const cmExtensions = useMemo(
     () => (langExt ? [viewerTheme, editorSyntax, langExt] : [viewerTheme, editorSyntax]),
     [langExt]
@@ -1318,7 +1294,7 @@ export default function BrowseWorkspacePage() {
 
                 <CopyPathButton path={activeTab.path} />
 
-                {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && (
+                {!activeTab.loading && !activeTab.error && activeIsText && (
                   activeTab.content !== activeTab.savedContent ? (
                     <BuiButton
                       variant="primary"
@@ -1338,7 +1314,7 @@ export default function BrowseWorkspacePage() {
                   )
                 )}
 
-                {!activeTab.loading && !activeTab.error && !activeIsMedia && !activeIsStructured && !activeIsBinary && activeTab.content.trim().length > 0 && (
+                {!activeTab.loading && !activeTab.error && activeIsText && activeTab.content.trim().length > 0 && (
                   <SpeakButton text={activeTab.content} fileKey={activeTab.path} />
                 )}
 
@@ -1366,12 +1342,7 @@ export default function BrowseWorkspacePage() {
 
               {/* Universal viewer body */}
               <ViewerBarProvider target={viewerBarTarget}>
-              <div
-                className={cn(
-                  "relative min-h-0 flex-1 scroll-thin",
-                  activePreview && (activeKind === "markdown" || activeKind === "mdx") ? "overflow-auto" : "overflow-hidden"
-                )}
-              >
+              <div className="relative min-h-0 flex-1 overflow-hidden">
                 {activeTab.loading && (
                   <p className="p-6 text-[13px] text-(--muted)">Loading {activeTab.name}…</p>
                 )}
@@ -1382,77 +1353,16 @@ export default function BrowseWorkspacePage() {
                   </div>
                 )}
                 {!activeTab.loading && !activeTab.error && (
-                  activeKind === "sqlite" ? (
-                    <SqliteViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
-                  ) : activeKind === "archive" ? (
-                    <ArchiveViewer path={activeTab.stat?.absolutePath ?? activeTab.path} />
-                  ) : activeKind === "document" ? (
-                    <DocViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
-                  ) : activeKind === "epub" ? (
-                    <EpubViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
-                  ) : activeKind === "tensor" ? (
-                    <TensorViewer path={activeTab.stat?.absolutePath ?? activeTab.path} displayPath={activeTab.path} />
-                  ) : activeKind === "model3d" ? (
-                    <Model3DViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} size={activeTab.stat?.size} />
-                  ) : activeKind === "font" ? (
-                    <FontViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} size={activeTab.stat?.size} />
-                  ) : activeKind === "hex" ? (
-                    <HexViewer path={activeTab.stat?.absolutePath ?? activeTab.path} fileName={activeTab.name} />
-                  ) : activeKind === "pdf" && activeTab.stat ? (
-                    <PdfViewer
-                      name={activeTab.name}
-                      absolutePath={activeTab.stat.absolutePath}
-                      displayPath={activeTab.path}
-                      size={activeTab.stat.size}
-                    />
-                  ) : activeIsMedia && activeKind !== "pdf" && activeTab.stat ? (
-                    <MediaViewer
-                      kind={activeKind}
-                      name={activeTab.name}
-                      absolutePath={activeTab.stat.absolutePath}
-                      size={activeTab.stat.size}
-                      mime={activeTab.stat.mime}
-                    />
-                  ) : activeIsBinary && activeTab.stat ? (
-                    <MediaViewer
-                      kind="binary"
-                      name={activeTab.name}
-                      absolutePath={activeTab.stat.absolutePath}
-                      size={activeTab.stat.size}
-                      mime={activeTab.stat.mime}
-                    />
-                  ) : activePreview && activeKind === "notebook" ? (
-                    <NotebookViewer
-                      source={activeTab.content}
-                      fileName={activeTab.name}
-                      displayPath={activeTab.path}
-                      absolutePath={activeTab.path}
-                    />
-                  ) : activePreview && activeKind === "table" ? (
-                    <TableViewer source={activeTab.content} fileName={activeTab.name} />
-                  ) : activePreview && activeKind === "diff" ? (
-                    <DiffViewer source={activeTab.content} fileName={activeTab.name} />
-                  ) : activePreview && activeKind === "log" ? (
-                    <LogViewer source={activeTab.content} fileName={activeTab.name} />
-                  ) : activePreview && activeKind === "har" ? (
-                    <HarViewer source={activeTab.content} fileName={activeTab.name} />
-                  ) : activePreview && (activeKind === "markdown" || activeKind === "mdx") ? (
-                    <TranslatableMarkdown source={activeTab.content} mdx={activeKind === "mdx"} absolutePath={activeTab.path} />
-                  ) : activePreview && activeKind === "mermaid" ? (
-                    <MermaidDiagram code={activeTab.content} variant="standalone" />
-                  ) : activePreview && activeKind === "jsonl" ? (
-                    <div className="h-full min-h-0 flex-1 overflow-hidden">
-                      <JsonlViewer source={activeTab.content} />
-                    </div>
-                  ) : activePreview && activeKind === "json" ? (
-                    <JsonViewer
-                      source={activeTab.content}
-                      editable
-                      onChange={(val) => editTabContent(activeTab.path, val)}
-                    />
-                  ) : activePreview && (activeKind === "webpage" || activeKind === "svg") ? (
-                    <WebpageViewer source={activeTab.content} isSvg={activeKind === "svg"} />
-                  ) : (
+                  <FileView
+                    key={activeTab.path}
+                    name={activeTab.name}
+                    file={{ path: activeTab.stat?.absolutePath ?? activeTab.path }}
+                    displayPath={activeTab.path}
+                    stat={activeTab.stat}
+                    text={activeTab.content}
+                    preview={activePreview}
+                    onChange={(text) => editTabContent(activeTab.path, text)}
+                  >
                     <CodeMirror
                       value={activeTab.content}
                       height="100%"
@@ -1463,7 +1373,7 @@ export default function BrowseWorkspacePage() {
                       basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
                       onChange={(val) => editTabContent(activeTab.path, val)}
                     />
-                  )
+                  </FileView>
                 )}
               </div>
               </ViewerBarProvider>

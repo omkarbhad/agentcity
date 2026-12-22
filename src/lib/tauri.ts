@@ -910,31 +910,82 @@ export async function openLocalFileInViewer(path: string): Promise<string | null
   return rpc<string | null>("files.openLocalFile", { path })
 }
 
-export interface SqliteTableInfo {
-  name: string
-  kind: string
-  rowCount: number
-  sql: string | null
-}
-
-export interface SqliteInspectResult {
-  fileSize: number
-  tables: SqliteTableInfo[]
-  activeTable: string | null
-  columns: string[]
-  rows: unknown[][]
-  totalRows: number
-}
-
-export async function inspectSqliteFile(params: {
+/** A file in an analysed project, or one the user opened by path. */
+export interface FileTarget {
   repoUrl?: string
   filePath?: string
   path?: string
-  table?: string
-  limit?: number
-  offset?: number
-}): Promise<SqliteInspectResult> {
-  return rpc<SqliteInspectResult>("files.inspectSqlite", params)
+}
+
+/** The whole text of a document too big for the editor, up to 50 MB. */
+export function readDocument(file: FileTarget): Promise<string> {
+  return rpc("files.readDocument", { ...file })
+}
+
+export interface SqliteTableInfo {
+  name: string
+  kind: string
+  sql: string | null
+}
+
+/** Which rows of which table, in what order. */
+export interface SqliteSelection {
+  table: string
+  query?: string
+  sort?: { column: string; descending: boolean }
+}
+
+export type SqliteCell = string | number | null
+
+export function listSqliteTables(file: FileTarget): Promise<SqliteTableInfo[]> {
+  return rpc("files.sqliteTables", { ...file })
+}
+
+/** Rows in a table, or null when counting takes too long. */
+export function countSqliteRows(file: FileTarget, table: string): Promise<number | null> {
+  return rpc("files.sqliteCount", { ...file, table })
+}
+
+/** Counts and orders the selected rows; pages of the same selection are fast from then on. */
+export function openSqliteRows(
+  file: FileTarget,
+  selection: SqliteSelection,
+): Promise<{ total: number; truncated: boolean }> {
+  return rpc("files.sqliteOpen", { ...file, ...selection })
+}
+
+export function readSqliteRows(
+  file: FileTarget,
+  selection: SqliteSelection,
+  offset: number,
+  limit: number,
+): Promise<{ columns: string[]; rows: SqliteCell[][] }> {
+  return rpc("files.sqlitePage", { ...file, ...selection, offset, limit })
+}
+
+/** Counts the lines of a file of any size; with `quoted`, the rows of a CSV. */
+export function openRecords(file: FileTarget, quoted: boolean): Promise<{ total: number; size: number }> {
+  return rpc("files.recordsOpen", { ...file, quoted })
+}
+
+/** At most 1,000 rows at once. Long rows are clipped unless read on their own. */
+export function readRecords(file: FileTarget, quoted: boolean, rows: number[]): Promise<string[]> {
+  return rpc("files.recordsRead", { ...file, quoted, rows })
+}
+
+export interface RecordFilter {
+  query: string
+  level?: "error" | "warn" | "info" | "debug"
+}
+
+/** Numbers of the rows from `skip` on that match, up to a million. */
+export function findRecords(
+  file: FileTarget,
+  quoted: boolean,
+  filter: RecordFilter,
+  skip: number,
+): Promise<{ rows: number[]; truncated: boolean }> {
+  return rpc("files.recordsFind", { ...file, quoted, ...filter, skip })
 }
 
 export interface ArchiveEntryInfo {

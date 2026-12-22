@@ -1,34 +1,49 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { CheckIcon, CopyIcon, FileDocIcon, FileZipIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button as BuiButton } from "@/components/base/buttons/button"
-import { inspectDocumentFile, type DocumentInspectResult } from "@/lib/tauri"
+import { inspectDocumentFile, type DocumentInspectResult, type FileTarget } from "@/lib/tauri"
+import { formatBytes } from "@/lib/format-bytes"
 import { ArchiveViewer } from "./archive-viewer"
 import { SpeakButton } from "./speak-button"
-import { ViewerBarSlot } from "./viewer-bar"
+import { DataGrid, widthFor, type GridColumn } from "./data-grid"
+import { ViewerBarSlot, ViewerMessage } from "./viewer-bar"
 
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+/** One spreadsheet sheet; its first row names the columns. */
+function Sheet({ sheet }: { sheet: DocumentInspectResult["sheets"][number] }) {
+  const columns = useMemo<GridColumn[]>(() => {
+    const sample = sheet.rows.slice(0, 100)
+    const count = Math.max(0, ...sample.map((row) => row.length))
+    return Array.from({ length: count }, (_, i) => {
+      const label = sheet.rows[0][i] || `Column ${i + 1}`
+      return { id: String(i), label, width: widthFor(label, sample.map((row) => row[i] ?? "")) }
+    })
+  }, [sheet])
+  if (sheet.rows.length === 0) return <ViewerMessage>This sheet is empty.</ViewerMessage>
+  return (
+    <DataGrid
+      label={sheet.name}
+      columns={columns}
+      rowCount={sheet.rows.length - 1}
+      cell={(row, column) => {
+        const value = sheet.rows[row + 1]?.[column]
+        return value ? <span className="truncate" title={value}>{value}</span> : <span className="text-(--dim)">-</span>
+      }}
+    />
+  )
 }
 
+/** A Word, PowerPoint, OpenDocument or RTF file as text, or a spreadsheet as a grid. */
 export function DocViewer({
   repoUrl,
   filePath,
   path,
   displayPath,
-}: {
-  repoUrl?: string
-  filePath?: string
-  path?: string
-  displayPath?: string
-}) {
+}: FileTarget & { displayPath?: string }) {
   const [data, setData] = useState<DocumentInspectResult | null>(null)
   const [activeSheet, setActiveSheet] = useState(0)
   const [inspectZip, setInspectZip] = useState(false)
@@ -82,6 +97,7 @@ export function DocViewer({
   }
 
   const sheet = data?.sheets[activeSheet]
+  const hasText = sheet ? sheet.rows.length > 0 : Boolean(data?.plainText.trim())
 
   const controls = (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -101,15 +117,21 @@ export function DocViewer({
             {data.sheets.length} {data.sheets.length === 1 ? "sheet" : "sheets"}
           </Counter>
         )}
+        {sheet && (
+          <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
+            {sheet.truncated ? "First " : ""}
+            {Math.max(0, sheet.rows.length - 1).toLocaleString()} rows
+          </span>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {data && data.plainText.trim().length > 0 && (
+        {data && hasText && (
           <BuiButton
             variant="secondary"
             size="xs"
             onClick={() => {
-              void navigator.clipboard.writeText(data.plainText).then(() => {
+              void navigator.clipboard.writeText(sheet ? sheet.rows.map((row) => row.join("\t")).join("\n") : data.plainText).then(() => {
                 setCopiedText(true)
                 window.setTimeout(() => setCopiedText(false), 1500)
               })
@@ -187,48 +209,7 @@ export function DocViewer({
         {loading ? (
           <p className="p-6 text-[12.5px] text-(--muted)">Reading document…</p>
         ) : sheet ? (
-          <div className="min-w-0">
-            {sheet.rows.length === 0 ? (
-              <p className="p-6 text-[12.5px] text-(--muted)">This sheet is empty.</p>
-            ) : (
-              <table className="w-full border-collapse text-left text-[12px]">
-                <thead className="sticky top-0 z-10 bg-(--bg-card) text-[11px] font-semibold text-(--cream-dark)">
-                  <tr className="border-b border-(--border-pixel)">
-                    <th className="w-10 border-r border-(--border-pixel)/60 px-2.5 py-2 text-right text-(--dim)">#</th>
-                    {sheet.rows[0].map((col, idx) => (
-                      <th
-                        key={idx}
-                        className="whitespace-nowrap border-r border-(--border-pixel)/60 px-3 py-2 last:border-r-0"
-                      >
-                        {col || `Col ${idx + 1}`}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-(--border-pixel)/50 text-[11.5px]">
-                  {sheet.rows.slice(1).map((row, rIdx) => (
-                    <tr key={rIdx} className="hover:bg-(--bg-card)/60">
-                      <td className="border-r border-(--border-pixel)/50 px-2.5 py-1.5 text-right tabular-nums text-(--dim)">
-                        {rIdx + 1}
-                      </td>
-                      {sheet.rows[0].map((_, cIdx) => (
-                        <td
-                          key={cIdx}
-                          title={row[cIdx] ?? ""}
-                          className="max-w-[320px] truncate border-r border-(--border-pixel)/50 px-3 py-1.5 text-(--cream-dark) last:border-r-0"
-                        >
-                          {row[cIdx] || <span className="text-(--dim)">-</span>}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {sheet.truncated && (
-              <p className="px-4 py-3 text-[11.5px] text-(--muted)">Showing first 500 rows of this sheet.</p>
-            )}
-          </div>
+          <Sheet key={activeSheet} sheet={sheet} />
         ) : data && data.blocks.length > 0 ? (
           <article className="mx-auto max-w-[820px] space-y-3.5 px-8 py-8 font-sans">
             {data.blocks.map((block, idx) => {

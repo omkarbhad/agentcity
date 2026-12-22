@@ -22,6 +22,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 - **File panel.** For the selected file: lines, functions and complexity, then lists of its functions, types, imports, the files that use it and the packages it needs.
 - **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview. Jump straight to a function.
+- **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
 - **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
 - **Explorer.** A file tree with search, per-file and per-folder hide switches, and a filter by file type.
 

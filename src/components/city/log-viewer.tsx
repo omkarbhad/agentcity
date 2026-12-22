@@ -1,331 +1,198 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CopyIcon,
-} from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
+import { useEffect, useRef, useState } from "react"
 import { Chip, type ChipColor } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
-import { Button as BuiButton } from "@/components/base/buttons/button"
-import { SearchField } from "@/components/base/search-field/search-field"
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@/components/base/segmented-control/segmented-control"
-import { ViewerBarSlot } from "./viewer-bar"
+import { Button } from "@/components/base/buttons/button"
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control"
+import { AppIcon } from "@/components/ui/app-icon"
+import { CheckIcon, CopyIcon, XIcon } from "@/components/ui/icons"
+import { logLevel, useTextRows, type LogLevel, type TextSource } from "@/lib/text-rows"
+import { useDebounced } from "@/lib/use-debounced"
+import { GoToRow } from "./go-to-row"
+import { ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
+import { VirtualList, type VirtualListHandle } from "./virtual-list"
 
-const PAGE_SIZE = 200
+const ROW_HEIGHT = 22
 
-type LogLevel = "ERROR" | "WARN" | "INFO" | "DEBUG" | "OTHER"
-type LevelFilter = "all" | "ERROR" | "WARN" | "INFO" | "DEBUG"
-
-interface ParsedLogLine {
-  lineNumber: number
-  level: LogLevel
-  timestamp: string | null
-  message: string
-  raw: string
+const LEVELS: Record<LogLevel, { label: string; chip: ChipColor; row: string }> = {
+  error: { label: "Error", chip: "rose", row: "bg-status-rose-background/35" },
+  warn: { label: "Warn", chip: "orange", row: "bg-status-orange-background/30" },
+  info: { label: "Info", chip: "blue", row: "" },
+  debug: { label: "Debug", chip: "neutral", row: "" },
 }
 
-const LEADING_TS_RE =
-  /^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?|\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?)\]?(?:\s+|$)/
-
-const LEVEL_ERROR_RE = /\b(FATAL|CRITICAL|CRIT|PANIC|EMERG|ALERT|ERROR|ERR)\b/i
-const LEVEL_WARN_RE = /\b(WARNING|WARN)\b/i
-const LEVEL_INFO_RE = /\b(INFO|NOTICE)\b/i
-const LEVEL_DEBUG_RE = /\b(DEBUG|TRACE|VERBOSE)\b/i
-
-function detectLevel(line: string): LogLevel {
-  // Prefer bracketed / structured prefix tokens first to reduce false positives in payload text
-  const head = line.slice(0, 120)
-  if (LEVEL_ERROR_RE.test(head)) return "ERROR"
-  if (LEVEL_WARN_RE.test(head)) return "WARN"
-  if (LEVEL_INFO_RE.test(head)) return "INFO"
-  if (LEVEL_DEBUG_RE.test(head)) return "DEBUG"
-  if (LEVEL_ERROR_RE.test(line)) return "ERROR"
-  if (LEVEL_WARN_RE.test(line)) return "WARN"
-  if (LEVEL_INFO_RE.test(line)) return "INFO"
-  if (LEVEL_DEBUG_RE.test(line)) return "DEBUG"
-  return "OTHER"
-}
-
-function parseLogLines(source: string): ParsedLogLine[] {
-  const rawLines = source.split(/\r?\n/)
-  // Trim single trailing empty line produced by POSIX trailing newline
-  if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") {
-    rawLines.pop()
-  }
-
-  return rawLines.map((raw, idx) => {
-    const tsMatch = raw.match(LEADING_TS_RE)
-    const timestamp = tsMatch ? tsMatch[1] : null
-    const remainder = tsMatch ? raw.slice(tsMatch[0].length) : raw
-    const level = detectLevel(remainder || raw)
-
-    return {
-      lineNumber: idx + 1,
-      level,
-      timestamp,
-      message: remainder,
-      raw,
-    }
-  })
-}
-
-function chipColorForLevel(level: LogLevel): ChipColor {
-  switch (level) {
-    case "ERROR":
-      return "rose"
-    case "WARN":
-      return "orange"
-    case "INFO":
-      return "blue"
-    case "DEBUG":
-      return "neutral"
-    default:
-      return "soft"
-  }
-}
-
-function levelLabel(level: LogLevel): string {
-  switch (level) {
-    case "ERROR":
-      return "Error"
-    case "WARN":
-      return "Warn"
-    case "INFO":
-      return "Info"
-    case "DEBUG":
-      return "Debug"
-    default:
-      return "Other"
-  }
-}
-
-export function LogViewer({ source, fileName }: { source: string; fileName: string }) {
+/** Lines of text, however many: a log with its levels, or any text file too big for the editor. */
+export function LogViewer({
+  source,
+  fileName,
+  levels = true,
+}: {
+  source: TextSource
+  fileName: string
+  levels?: boolean
+}) {
   const [query, setQuery] = useState("")
-  const [levelFilter, setLevelFilter] = useState<LevelFilter>("all")
-  const [page, setPage] = useState(0)
+  const [level, setLevel] = useState<LogLevel | "all">("all")
+  const [open, setOpen] = useState<{ row: number; text: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  const [widest, setWidest] = useState(0)
+  const list = useRef<VirtualListHandle>(null)
 
-  const lines = useMemo(() => parseLogLines(source), [source])
+  const settledQuery = useDebounced(query.trim(), "file" in source ? 300 : 0)
+  const rows = useTextRows(source, { query: settledQuery, level: level === "all" ? undefined : level })
+  const count = rows.count ?? 0
+  const resetKey = `${settledQuery}\n${level}`
+  const numberWidth = `${Math.max(4, String(rows.total ?? 0).length) + 2}ch`
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return lines.filter((entry) => {
-      if (levelFilter !== "all" && entry.level !== levelFilter) return false
-      if (!needle) return true
-      return entry.raw.toLowerCase().includes(needle)
-    })
-  }, [lines, query, levelFilter])
+  // Lines do not wrap, so the list is as wide as the longest line seen so far.
+  const noteWidths = (first: number, end: number) => {
+    rows.want(first, end)
+    let longest = widest
+    for (let i = first; i < end; i++) longest = Math.max(longest, Math.min(2_000, rows.at(i)?.text.length ?? 0))
+    if (longest > widest) setWidest(longest)
+  }
 
-  useEffect(() => {
-    setPage(0)
-  }, [source, fileName, query, levelFilter])
+  // A line on disk may have been clipped for the list; the panel shows all of it.
+  const { read } = rows
+  const openLine = (row: number, text: string) => {
+    if (open?.row === row) return setOpen(null)
+    setOpen({ row, text })
+    read([row]).then(([full]) => setOpen((now) => (now?.row === row ? { row, text: full } : now)), () => {})
+  }
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const safePage = Math.min(page, totalPages - 1)
-  const startOffset = safePage * PAGE_SIZE
-  const pageRows = filtered.slice(startOffset, startOffset + PAGE_SIZE)
-
-  const copyFiltered = useCallback(() => {
-    const text = filtered.map((l) => l.raw).join("\n")
+  const copy = (text: string) =>
     void navigator.clipboard.writeText(text).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     })
-  }, [filtered])
 
-  const controls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        <SearchField
-          aria-label="Filter log lines"
-          placeholder="Filter logs…"
-          size="small"
-          shape="pill"
-          value={query}
-          onChange={setQuery}
-          className="w-[164px] shrink-0"
-          fieldClassName="!h-7 !text-[12px]"
-        />
-
-        <SegmentedControl
-          aria-label="Filter by log level"
-          variant="solid"
-          selectedKeys={new Set([levelFilter])}
-          onSelectionChange={(keys) => {
-            const first = [...keys][0]
-            if (
-              first === "all" ||
-              first === "ERROR" ||
-              first === "WARN" ||
-              first === "INFO" ||
-              first === "DEBUG"
-            ) {
-              setLevelFilter(first)
-            }
-          }}
-        >
-          <SegmentedControlItem id="all" className="h-6 px-2 text-[11.5px]">
-            All
-          </SegmentedControlItem>
-          <SegmentedControlItem id="ERROR" className="h-6 px-2 text-[11.5px]">
-            Error
-          </SegmentedControlItem>
-          <SegmentedControlItem id="WARN" className="h-6 px-2 text-[11.5px]">
-            Warn
-          </SegmentedControlItem>
-          <SegmentedControlItem id="INFO" className="h-6 px-2 text-[11.5px]">
-            Info
-          </SegmentedControlItem>
-          <SegmentedControlItem id="DEBUG" className="h-6 px-2 text-[11.5px]">
-            Debug
-          </SegmentedControlItem>
-        </SegmentedControl>
-
-        <Counter
-          color="neutral"
-          className="shrink-0 tabular-nums"
-          title={`${filtered.length.toLocaleString()} of ${lines.length.toLocaleString()} lines`}
-        >
-          {filtered.length === lines.length
-            ? `${lines.length.toLocaleString()} lines`
-            : `${filtered.length.toLocaleString()} / ${lines.length.toLocaleString()}`}
-        </Counter>
-      </div>
-
-      <BuiButton
-        type="button"
-        variant="quiet"
-        size="xs"
-        disabled={filtered.length === 0}
-        onClick={copyFiltered}
-        className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
-      >
-        <AppIcon
-          icon={copied ? CheckIcon : CopyIcon}
-          className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"}
-        />
-        {copied ? "Copied" : "Copy filtered"}
-      </BuiButton>
-    </div>
-  )
+  useEffect(() => setOpen(null), [resetKey])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
-
-      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-        {lines.length === 0 ? (
-          <div className="flex h-40 items-center justify-center rounded-[14px] border border-separator-border bg-background-primary-default text-[13px] text-text-tertiary">
-            Empty log file ({fileName}).
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="flex h-40 items-center justify-center rounded-[14px] border border-separator-border bg-background-primary-default text-[13px] text-text-tertiary">
-            No log lines match the current filter.
-          </div>
-        ) : (
-          <div className="overflow-hidden rounded-[14px] border border-separator-border bg-background-primary-default">
-            <div className="divide-y divide-separator-border/50">
-              {pageRows.map((entry) => {
-                const rowTint =
-                  entry.level === "ERROR"
-                    ? "bg-status-rose-background/35"
-                    : entry.level === "WARN"
-                      ? "bg-status-orange-background/30"
-                      : "hover:bg-background-secondary-default/40"
-
-                return (
-                  <div
-                    key={entry.lineNumber}
-                    className={`flex items-start gap-2.5 px-3 py-1.5 transition-colors ${rowTint}`}
-                  >
-                    <span className="w-10 shrink-0 select-none pt-0.5 text-right text-[11px] tabular-nums text-text-tertiary">
-                      {entry.lineNumber}
-                    </span>
-
-                    <div className="w-13 shrink-0 pt-0.5">
-                      {entry.level !== "OTHER" ? (
-                        <Chip
-                          variant="caption"
-                          color={chipColorForLevel(entry.level)}
-                          className="w-full justify-center py-0 text-[10.5px]"
-                        >
-                          {levelLabel(entry.level)}
-                        </Chip>
-                      ) : (
-                        <span className="block text-center text-[11px] text-text-tertiary">-</span>
-                      )}
-                    </div>
-
-                    {entry.timestamp && (
-                      <span className="shrink-0 pt-0.5 text-[11.5px] tabular-nums text-text-tertiary">
-                        {entry.timestamp}
-                      </span>
-                    )}
-
-                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.55] text-text-primary">
-                      {entry.message || entry.raw || " "}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
+      <ViewerToolbar>
+        <ViewerSearch
+          aria-label="Filter lines"
+          placeholder="Filter lines…"
+          value={query}
+          onChange={setQuery}
+          isLoading={rows.count === null && rows.error === null}
+        />
+        {levels && (
+          <SegmentedControl
+            aria-label="Filter by log level"
+            variant="solid"
+            selectedKeys={new Set([level])}
+            onSelectionChange={(keys) => setLevel([...keys][0] as LogLevel | "all")}
+          >
+            {(["all", "error", "warn", "info", "debug"] as const).map((id) => (
+              <SegmentedControlItem key={id} id={id} className="h-6 px-2 text-[11.5px]">
+                {id === "all" ? "All" : LEVELS[id].label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
         )}
-      </div>
+        <Counter color="neutral" className="shrink-0 tabular-nums">
+          {rows.count === null
+            ? "Counting…"
+            : count === rows.total
+              ? `${count.toLocaleString()} lines`
+              : `${rows.truncated ? "First " : ""}${count.toLocaleString()} / ${(rows.total ?? 0).toLocaleString()}`}
+        </Counter>
+        <span className="flex-1" />
+        <GoToRow name="line" count={count} onGo={(row) => list.current?.showRow(row)} />
+        {rows.all && (
+          <Button
+            variant="quiet"
+            size="xs"
+            disabled={count === 0}
+            onClick={() => copy(rows.all!.map((line) => line.text).join("\n"))}
+          >
+            <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+            {copied ? "Copied" : "Copy lines"}
+          </Button>
+        )}
+      </ViewerToolbar>
 
-      {filtered.length > 0 && (
-        <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-4 text-[12px] text-text-tertiary">
-          <div className="tabular-nums">
-            Showing <strong className="font-medium text-text-primary">{startOffset + 1}</strong>–
-            <strong className="font-medium text-text-primary">
-              {Math.min(startOffset + pageRows.length, filtered.length)}
-            </strong>{" "}
-            of <strong className="font-medium text-text-primary">{filtered.length.toLocaleString()}</strong> lines
-          </div>
+      {rows.error ? (
+        <ViewerMessage error>{rows.error}</ViewerMessage>
+      ) : rows.count === null ? (
+        <ViewerMessage>{settledQuery || level !== "all" ? "Searching…" : "Counting lines…"}</ViewerMessage>
+      ) : count === 0 ? (
+        <ViewerMessage>{rows.total === 0 ? `${fileName} is empty.` : "No lines match."}</ViewerMessage>
+      ) : (
+        <VirtualList
+          ref={list}
+          role="list"
+          aria-label={fileName}
+          count={count}
+          rowHeight={ROW_HEIGHT}
+          resetKey={resetKey}
+          contentWidth={`${widest + 24}ch`}
+          onRows={noteWidths}
+          className="flex-1 font-mono text-[12px]"
+        >
+          {(index) => {
+            const line = rows.at(index)
+            const lineLevel = levels && line ? logLevel(line.text) : null
+            return (
+              <div
+                key={index}
+                role="listitem"
+                onClick={line && (() => openLine(line.row, line.text))}
+                className={`flex cursor-pointer items-center gap-2.5 pr-3 hover:bg-(--bg-card) ${
+                  line && open?.row === line.row ? "bg-(--bg-on)" : lineLevel ? LEVELS[lineLevel].row : ""
+                }`}
+                style={{ height: ROW_HEIGHT }}
+              >
+                <span
+                  className="shrink-0 select-none text-right text-[11px] tabular-nums text-(--muted)"
+                  style={{ width: numberWidth }}
+                >
+                  {line && line.row + 1}
+                </span>
+                {levels && (
+                  <span className="w-12 shrink-0">
+                    {lineLevel && (
+                      <Chip
+                        variant="caption"
+                        color={LEVELS[lineLevel].chip}
+                        className="w-full justify-center py-0 text-[10.5px]"
+                      >
+                        {LEVELS[lineLevel].label}
+                      </Chip>
+                    )}
+                  </span>
+                )}
+                {line ? (
+                  <span className="whitespace-pre text-(--cream-dark)">{line.text.slice(0, 2_000)}</span>
+                ) : (
+                  <span className="h-2 w-1/3 rounded-full bg-(--bg-raised)" />
+                )}
+              </div>
+            )
+          }}
+        </VirtualList>
+      )}
 
-          <div className="flex items-center gap-1">
-            <BuiButton
-              type="button"
-              variant="secondary"
-              size="xs"
-              iconOnly
-              leadingIcon={ChevronLeftIcon}
-              disabled={safePage === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              aria-label="Previous page"
-              className="size-6.5"
-            />
-            <span className="px-1.5 text-[11.5px] tabular-nums text-text-secondary">
-              {safePage + 1} / {totalPages}
-            </span>
-            <BuiButton
-              type="button"
-              variant="secondary"
-              size="xs"
-              iconOnly
-              leadingIcon={ChevronRightIcon}
-              disabled={safePage + 1 >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-              aria-label="Next page"
-              className="size-6.5"
-            />
-          </div>
-        </div>
+      {open && (
+        <section
+          aria-label={`Line ${open.row + 1}`}
+          className="flex max-h-[45%] shrink-0 flex-col border-t border-(--border-pixel) bg-(--bg-card)"
+        >
+          <header className="flex h-9 shrink-0 items-center gap-2 px-3 text-[12px] text-(--muted)">
+            <span className="flex-1 tabular-nums">Line {(open.row + 1).toLocaleString()}</span>
+            <Button variant="quiet" size="xs" onClick={() => copy(open.text)}>
+              <AppIcon icon={copied ? CheckIcon : CopyIcon} className="size-3.5" />
+              {copied ? "Copied" : "Copy"}
+            </Button>
+            <Button variant="quiet" size="xs" iconOnly aria-label="Close line" leadingIcon={XIcon} onClick={() => setOpen(null)} />
+          </header>
+          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-3 pb-3 font-mono text-[12px] leading-relaxed text-(--cream) scroll-thin">
+            {open.text}
+          </pre>
+        </section>
       )}
     </div>
   )

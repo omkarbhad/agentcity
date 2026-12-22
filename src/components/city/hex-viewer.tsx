@@ -1,402 +1,196 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CodeXmlIcon,
-  CopyIcon,
-  TriangleAlertIcon,
-} from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { useRef, useState } from "react"
 import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
-import { inspectHexFile } from "@/lib/tauri"
-import { ViewerBarSlot } from "./viewer-bar"
+import { Button } from "@/components/base/buttons/button"
+import { AppIcon } from "@/components/ui/app-icon"
+import { CheckIcon, CopyIcon } from "@/components/ui/icons"
+import { cn } from "@codecity/ui/lib/utils"
+import { formatBytes } from "@/lib/format-bytes"
+import { useRowChunks } from "@/lib/row-chunks"
+import { inspectHexFile, type FileTarget } from "@/lib/tauri"
+import { GoToRow } from "./go-to-row"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
+import { VirtualList, type VirtualListHandle } from "./virtual-list"
 
-export interface HexViewerProps {
-  repoUrl?: string
-  filePath?: string
-  path?: string
-  fileName?: string
-}
+const PER_ROW = 16
+const ROW_HEIGHT = 22
+const COLUMNS = Array.from({ length: PER_ROW }, (_, i) => i)
 
-type HexInspectData = Awaited<ReturnType<typeof inspectHexFile>>
+const hex = (value: number, digits: number) => value.toString(16).toUpperCase().padStart(digits, "0")
+const printable = (byte: number) => byte >= 0x20 && byte <= 0x7e
+const asciiOf = (byte: number) => (printable(byte) ? String.fromCharCode(byte) : ".")
 
-const CHUNK_SIZE = 4096
-const BYTES_PER_ROW = 16
-const COLUMN_HEADERS = Array.from({ length: BYTES_PER_ROW }, (_, i) =>
-  i.toString(16).toUpperCase().padStart(2, "0"),
-)
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
-function toHexByte(b: number): string {
-  return (b & 0xff).toString(16).toUpperCase().padStart(2, "0")
-}
-
-function toHexOffset(n: number): string {
-  return n.toString(16).toUpperCase().padStart(8, "0")
-}
-
-function toPrintableAscii(b: number): string {
-  return b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : "."
-}
-
-export function HexViewer({ repoUrl, filePath, path, fileName }: HexViewerProps) {
-  const [offset, setOffset] = useState(0)
-  const [data, setData] = useState<HexInspectData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null)
+/** The bytes of any file, from the first to the last. */
+export function HexViewer({ fileName, ...file }: FileTarget & { fileName?: string }) {
+  const [info, setInfo] = useState<{ size: number; label: string | null } | null>(null)
+  const [hovered, setHovered] = useState<number | null>(null)
   const [copied, setCopied] = useState(false)
+  const list = useRef<VirtualListHandle>(null)
+  const shown = useRef({ first: 0, end: 0 })
 
-  // Reset pagination when file changes
-  useEffect(() => {
-    setOffset(0)
-    setHoveredIdx(null)
-  }, [repoUrl, filePath, path])
+  const key = JSON.stringify([file.repoUrl, file.filePath, file.path])
+  const rows = useRowChunks<number[]>(async (offset, limit) => {
+    const read = await inspectHexFile({ ...file, offset: offset * PER_ROW, length: limit * PER_ROW })
+    setInfo({ size: read.fileSize, label: read.magicLabel })
+    return Array.from({ length: Math.ceil(read.bytes.length / PER_ROW) }, (_, i) =>
+      read.bytes.slice(i * PER_ROW, (i + 1) * PER_ROW),
+    )
+  }, key)
 
-  useEffect(() => {
-    let live = true
-    setLoading(true)
-    setError(null)
+  // The size comes with the first bytes, so one row is asked for before it is known.
+  const count = info ? Math.ceil(info.size / PER_ROW) : 1
+  const hoveredByte = hovered === null ? undefined : rows.at(Math.floor(hovered / PER_ROW))?.[hovered % PER_ROW]
 
-    void inspectHexFile({ repoUrl, filePath, path, offset, length: CHUNK_SIZE })
-      .then((res) => {
-        if (live) {
-          setData(res)
-          setHoveredIdx(null)
-        }
-      })
-      .catch((err) => {
-        if (live) setError(err instanceof Error ? err.message : String(err))
-      })
-      .finally(() => {
-        if (live) setLoading(false)
-      })
-
-    return () => {
-      live = false
+  const copyShown = () => {
+    const lines: string[] = []
+    for (let row = shown.current.first; row < shown.current.end; row++) {
+      const bytes = rows.at(row)
+      if (!bytes) continue
+      const half = (from: number) =>
+        bytes.slice(from, from + 8).map((byte) => hex(byte, 2)).join(" ").padEnd(23)
+      lines.push(`${hex(row * PER_ROW, 8)}  ${half(0)}  ${half(8)}  |${bytes.map(asciiOf).join("")}|`)
     }
-  }, [repoUrl, filePath, path, offset])
-
-  const totalPages = useMemo(() => {
-    const size = data?.fileSize ?? 0
-    return Math.max(1, Math.ceil(size / CHUNK_SIZE))
-  }, [data?.fileSize])
-
-  const currentPage = Math.floor(offset / CHUNK_SIZE)
-  const canPrev = offset > 0
-  const canNext = data !== null && offset + CHUNK_SIZE < data.fileSize
-
-  const rows = useMemo(() => {
-    const bytes = data?.bytes ?? []
-    const baseOffset = data?.offset ?? offset
-    const out: { rowOffset: number; startIndex: number; slice: number[] }[] = []
-    for (let i = 0; i < bytes.length; i += BYTES_PER_ROW) {
-      out.push({
-        rowOffset: baseOffset + i,
-        startIndex: i,
-        slice: bytes.slice(i, i + BYTES_PER_ROW),
-      })
-    }
-    return out
-  }, [data?.bytes, data?.offset, offset])
-
-  const copyHex = useCallback(() => {
-    if (!data || data.bytes.length === 0) return
-    const lines = rows.map((row) => {
-      const left = row.slice.slice(0, 8).map(toHexByte).join(" ").padEnd(23, " ")
-      const right = row.slice.slice(8, 16).map(toHexByte).join(" ").padEnd(23, " ")
-      const ascii = row.slice.map(toPrintableAscii).join("")
-      return `${toHexOffset(row.rowOffset)}  ${left}  ${right}  |${ascii}|`
-    })
     void navigator.clipboard.writeText(lines.join("\n")).then(() => {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     })
-  }, [data, rows])
-
-  const hoveredByte =
-    hoveredIdx !== null && data && hoveredIdx < data.bytes.length
-      ? data.bytes[hoveredIdx]
-      : null
-
-  const controls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2">
-        {data?.magicLabel && (
-          <Chip variant="caption" color="cyan" className="shrink-0 py-0 text-[10.5px]">
-            {data.magicLabel}
-          </Chip>
-        )}
-        {data && (
-          <Counter color="neutral" className="shrink-0 tabular-nums" title={`${data.fileSize.toLocaleString()} bytes`}>
-            {formatBytes(data.fileSize)}
-          </Counter>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        <div className="flex items-center gap-1">
-          <BuiButton
-            variant="secondary"
-            size="xs"
-            disabled={!canPrev || loading}
-            onClick={() => setOffset((o) => Math.max(0, o - CHUNK_SIZE))}
-            className="h-7 gap-1 px-2 text-[11.5px]"
-          >
-            <AppIcon icon={ChevronLeftIcon} className="size-3" />
-            Prev 4KB
-          </BuiButton>
-          <span className="px-1.5 text-[11.5px] tabular-nums text-text-secondary">
-            {currentPage + 1} / {totalPages.toLocaleString()}
-          </span>
-          <BuiButton
-            variant="secondary"
-            size="xs"
-            disabled={!canNext || loading}
-            onClick={() => setOffset((o) => o + CHUNK_SIZE)}
-            className="h-7 gap-1 px-2 text-[11.5px]"
-          >
-            Next 4KB
-            <AppIcon icon={ChevronRightIcon} className="size-3" />
-          </BuiButton>
-        </div>
-
-        <BuiButton
-          variant="quiet"
-          size="xs"
-          disabled={!data || data.bytes.length === 0}
-          onClick={copyHex}
-          className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
-        >
-          <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-          {copied ? "Copied" : "Copy Hex"}
-        </BuiButton>
-      </div>
-    </div>
-  )
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            <AppIcon icon={CodeXmlIcon} className="size-4 shrink-0 text-primary" />
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
-
-      <div className="min-h-0 flex-1 overflow-auto p-3 scroll-thin">
-        {error ? (
-          <div className="flex items-start gap-2.5 p-4 text-[13px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        ) : loading && !data ? (
-          <p className="p-4 text-[12.5px] text-(--muted)">Reading binary chunk…</p>
-        ) : !data || data.bytes.length === 0 ? (
-          <div className="rounded-[14px] border border-separator-border bg-background-primary-default p-6 text-center text-[12.5px] text-text-tertiary">
-            {fileName ? `${fileName} is empty (0 bytes).` : "Empty file (0 bytes)."}
-          </div>
-        ) : (
-          <div className="inline-block min-w-full overflow-x-auto rounded-[14px] border border-separator-border bg-background-primary-default scroll-thin">
-            <div className="min-w-[660px] select-text px-4 py-3 font-mono text-[12px] leading-[1.65]">
-              {/* Column Header */}
-              <div className="mb-1.5 flex items-center border-b border-separator-border pb-1.5 text-[11px] font-semibold text-text-tertiary select-none">
-                <span className="w-[78px] shrink-0">OFFSET</span>
-                <div className="flex items-center">
-                  <div className="grid grid-cols-8 gap-x-1">
-                    {COLUMN_HEADERS.slice(0, 8).map((h) => (
-                      <span key={h} className="w-[22px] text-center">
-                        {h}
-                      </span>
-                    ))}
-                  </div>
-                  <span className="w-4 shrink-0" />
-                  <div className="grid grid-cols-8 gap-x-1">
-                    {COLUMN_HEADERS.slice(8, 16).map((h) => (
-                      <span key={h} className="w-[22px] text-center">
-                        {h}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <span className="ml-5 pl-4 border-l border-separator-border">ASCII</span>
-              </div>
-
-              {/* Byte Rows */}
-              <div
-                className="flex flex-col"
-                onMouseLeave={() => setHoveredIdx(null)}
-              >
-                {rows.map((row) => (
-                  <div
-                    key={row.rowOffset}
-                    className="flex items-center rounded-[4px] py-[1px] hover:bg-background-secondary-default/60"
-                  >
-                    <span className="w-[78px] shrink-0 text-text-tertiary select-none">
-                      {toHexOffset(row.rowOffset)}
-                    </span>
-
-                    {/* Hex Bytes (two 8-byte groups) */}
-                    <div className="flex items-center">
-                      <div className="grid grid-cols-8 gap-x-1">
-                        {Array.from({ length: 8 }, (_, col) => {
-                          const byte = row.slice[col]
-                          const absIdx = row.startIndex + col
-                          if (byte === undefined) {
-                            return <span key={col} className="w-[22px]" />
-                          }
-                          const isHovered = hoveredIdx === absIdx
-                          return (
-                            <span
-                              key={col}
-                              onMouseEnter={() => setHoveredIdx(absIdx)}
-                              className={`w-[22px] rounded-[3px] text-center transition-colors ${
-                                isHovered
-                                  ? "bg-primary text-primary-foreground font-semibold"
-                                  : byte === 0
-                                    ? "text-text-tertiary/60"
-                                    : "text-text-primary"
-                              }`}
-                            >
-                              {toHexByte(byte)}
-                            </span>
-                          )
-                        })}
-                      </div>
-
-                      <span className="w-4 shrink-0" />
-
-                      <div className="grid grid-cols-8 gap-x-1">
-                        {Array.from({ length: 8 }, (_, col) => {
-                          const byteIdxInRow = col + 8
-                          const byte = row.slice[byteIdxInRow]
-                          const absIdx = row.startIndex + byteIdxInRow
-                          if (byte === undefined) {
-                            return <span key={col} className="w-[22px]" />
-                          }
-                          const isHovered = hoveredIdx === absIdx
-                          return (
-                            <span
-                              key={col}
-                              onMouseEnter={() => setHoveredIdx(absIdx)}
-                              className={`w-[22px] rounded-[3px] text-center transition-colors ${
-                                isHovered
-                                  ? "bg-primary text-primary-foreground font-semibold"
-                                  : byte === 0
-                                    ? "text-text-tertiary/60"
-                                    : "text-text-primary"
-                              }`}
-                            >
-                              {toHexByte(byte)}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    {/* ASCII Column */}
-                    <div className="ml-5 flex items-center border-l border-separator-border pl-4">
-                      {row.slice.map((byte, col) => {
-                        const absIdx = row.startIndex + col
-                        const isHovered = hoveredIdx === absIdx
-                        const printable = byte >= 0x20 && byte <= 0x7e
-                        return (
-                          <span
-                            key={col}
-                            onMouseEnter={() => setHoveredIdx(absIdx)}
-                            className={`inline-block w-[9.5px] rounded-[2px] text-center transition-colors ${
-                              isHovered
-                                ? "bg-primary text-primary-foreground font-semibold"
-                                : printable
-                                  ? "text-text-primary"
-                                  : "text-text-tertiary/50"
-                            }`}
-                          >
-                            {toPrintableAscii(byte)}
-                          </span>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+      <ViewerToolbar>
+        {info?.label && (
+          <Chip variant="caption" color="cyan" className="shrink-0 py-0 text-[10.5px]">
+            {info.label}
+          </Chip>
         )}
-      </div>
+        {info && (
+          <Counter color="neutral" className="shrink-0 tabular-nums" title={`${info.size.toLocaleString()} bytes`}>
+            {formatBytes(info.size)}
+          </Counter>
+        )}
+        <span className="flex-1" />
+        <GoToRow
+          name="offset"
+          from={0}
+          count={info?.size ?? 0}
+          onGo={(offset) => list.current?.showRow(Math.floor(offset / PER_ROW))}
+        />
+        <Button variant="quiet" size="xs" disabled={!info || info.size === 0} title="Copy the rows on screen" onClick={copyShown}>
+          <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
+          {copied ? "Copied" : "Copy view"}
+        </Button>
+      </ViewerToolbar>
 
-      {/* Inspector Status Footer */}
-      {data && data.bytes.length > 0 && (
-        <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-4 text-[12px] text-text-tertiary tabular-nums">
-          <div className="flex items-center gap-3">
-            <span>
-              Bytes{" "}
-              <strong className="font-medium text-text-primary">
-                {data.offset.toLocaleString()}
-              </strong>
-              –
-              <strong className="font-medium text-text-primary">
-                {(data.offset + data.bytes.length - 1).toLocaleString()}
-              </strong>{" "}
-              of{" "}
-              <strong className="font-medium text-text-primary">
-                {data.fileSize.toLocaleString()}
-              </strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {hoveredByte !== null && hoveredIdx !== null ? (
-              <>
-                <span>
-                  Offset{" "}
-                  <strong className="font-medium text-text-primary">
-                    0x{toHexOffset(data.offset + hoveredIdx)}
-                  </strong>
+      {rows.error && !info ? (
+        <ViewerMessage error>{rows.error}</ViewerMessage>
+      ) : info?.size === 0 ? (
+        <ViewerMessage>{fileName ?? "This file"} is empty.</ViewerMessage>
+      ) : (
+        <VirtualList
+          ref={list}
+          role="list"
+          aria-label={`Bytes of ${fileName ?? "file"}`}
+          count={count}
+          rowHeight={ROW_HEIGHT}
+          resetKey={key}
+          contentWidth={700}
+          headerHeight={28}
+          header={
+            <div className="flex h-full select-none items-center border-b border-(--border-pixel) bg-(--bg-card) px-4 font-mono text-[11px] text-(--muted)">
+              <span className="w-[92px] shrink-0">Offset</span>
+              {COLUMNS.map((column) => (
+                <span key={column} className={cn("w-[26px] shrink-0 text-center", column === 8 && "ml-3")}>
+                  {hex(column, 2)}
                 </span>
-                <span>
-                  Hex{" "}
-                  <strong className="font-medium text-text-primary">
-                    0x{toHexByte(hoveredByte)}
-                  </strong>
+              ))}
+              <span className="ml-5">ASCII</span>
+            </div>
+          }
+          onRows={(first, end) => {
+            shown.current = { first, end }
+            rows.want(first, end)
+          }}
+          onMouseLeave={() => setHovered(null)}
+          className="flex-1 font-mono text-[12px]"
+        >
+          {(row) => {
+            const bytes = rows.at(row)
+            const start = row * PER_ROW
+            return (
+              <div
+                key={row}
+                role="listitem"
+                className="flex items-center px-4 hover:bg-(--bg-card)"
+                style={{ height: ROW_HEIGHT }}
+              >
+                <span className="w-[92px] shrink-0 select-none text-(--muted)">{hex(start, 8)}</span>
+                {COLUMNS.map((column) => {
+                  const byte = bytes?.[column]
+                  return (
+                    <span
+                      key={column}
+                      onMouseEnter={() => setHovered(byte === undefined ? null : start + column)}
+                      className={cn(
+                        "w-[26px] shrink-0 rounded-[3px] text-center",
+                        column === 8 && "ml-3",
+                        hovered === start + column
+                          ? "bg-primary text-primary-foreground"
+                          : byte === 0
+                            ? "text-(--dim)"
+                            : "text-(--cream)",
+                      )}
+                    >
+                      {byte === undefined ? "" : hex(byte, 2)}
+                    </span>
+                  )
+                })}
+                <span className="ml-5 flex">
+                  {bytes?.map((byte, column) => (
+                    <span
+                      key={column}
+                      onMouseEnter={() => setHovered(start + column)}
+                      className={cn(
+                        "w-[9px] text-center",
+                        hovered === start + column
+                          ? "bg-primary text-primary-foreground"
+                          : printable(byte)
+                            ? "text-(--cream-dark)"
+                            : "text-(--dim)",
+                      )}
+                    >
+                      {asciiOf(byte)}
+                    </span>
+                  ))}
                 </span>
-                <span>
-                  Dec{" "}
-                  <strong className="font-medium text-text-primary">
-                    {hoveredByte}
-                  </strong>
-                </span>
-                <span>
-                  ASCII{" "}
-                  <strong className="font-medium text-text-primary">
-                    {hoveredByte >= 0x20 && hoveredByte <= 0x7e
-                      ? `'${String.fromCharCode(hoveredByte)}'`
-                      : "non-printable"}
-                  </strong>
-                </span>
-              </>
-            ) : (
-              <span>Hover any byte to inspect offset and value</span>
-            )}
-          </div>
-        </div>
+              </div>
+            )
+          }}
+        </VirtualList>
       )}
+
+      <footer className="flex h-8 shrink-0 items-center gap-4 border-t border-(--border-pixel) px-4 text-[11.5px] tabular-nums text-(--muted)">
+        {hovered !== null && hoveredByte !== undefined ? (
+          <>
+            <Fact name="Offset" value={`0x${hex(hovered, 8)} (${hovered.toLocaleString()})`} />
+            <Fact name="Hex" value={`0x${hex(hoveredByte, 2)}`} />
+            <Fact name="Decimal" value={String(hoveredByte)} />
+            <Fact name="Character" value={printable(hoveredByte) ? String.fromCharCode(hoveredByte) : "none"} />
+          </>
+        ) : (
+          (rows.error ?? "Point at a byte to see its offset and value")
+        )}
+      </footer>
     </div>
+  )
+}
+
+function Fact({ name, value }: { name: string; value: string }) {
+  return (
+    <span>
+      {name} <span className="text-(--cream)">{value}</span>
+    </span>
   )
 }

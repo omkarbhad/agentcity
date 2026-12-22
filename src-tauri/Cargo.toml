@@ -43,6 +43,7 @@ dirs = "6"
 once_cell.workspace = true
 rayon.workspace = true
 regex.workspace = true
+memchr = "2"
 zip = "4"
 thiserror.workspace = true
 trash = "5"

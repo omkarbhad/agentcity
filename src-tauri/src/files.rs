@@ -16,16 +16,29 @@ pub const MAX_WRITE_BYTES: usize = 5 * 1024 * 1024;
 /// The viewer reads whole files into memory; refuse anything bigger.
 pub const MAX_READ_BYTES: u64 = 10 * 1024 * 1024;
 
+/// Largest document read whole for a viewer that needs all of it, such as the JSON tree.
+const MAX_DOCUMENT_BYTES: u64 = 50 * 1024 * 1024;
+
 /// A text file, refused when it is not a regular file or is over `MAX_READ_BYTES`.
 pub fn read_text(path: &Path) -> Result<String, String> {
+    read_text_within(path, MAX_READ_BYTES)
+}
+
+/// A document to look at but not edit, so it may be larger than `read_text` allows.
+pub fn read_document(path: &Path) -> Result<String, String> {
+    read_text_within(path, MAX_DOCUMENT_BYTES)
+}
+
+fn read_text_within(path: &Path, limit: u64) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
     if !meta.is_file() {
         return Err(format!("Not a file: {}", path.display()));
     }
-    if meta.len() > MAX_READ_BYTES {
+    if meta.len() > limit {
         return Err(format!(
-            "File is too large to open ({:.1} MB; the limit is 10 MB).",
-            meta.len() as f64 / (1024.0 * 1024.0)
+            "File is too large to open ({:.1} MB; the limit is {} MB).",
+            meta.len() as f64 / (1024.0 * 1024.0),
+            limit / (1024 * 1024)
         ));
     }
     std::fs::read_to_string(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))
@@ -151,6 +164,8 @@ pub struct FileStat {
     pub size: u64,
     pub mime: String,
     pub is_binary: bool,
+    /// Too large for the editor; viewers read it from disk as it scrolls instead.
+    pub too_large: bool,
     pub absolute_path: String,
 }
 
@@ -231,6 +246,7 @@ pub fn stat_file(canonical: &Path) -> Result<FileStat, String> {
         size: meta.len(),
         mime,
         is_binary,
+        too_large: meta.len() > MAX_READ_BYTES,
         absolute_path: canonical.to_string_lossy().into_owned(),
     })
 }
@@ -1498,145 +1514,6 @@ pub fn estimate_folder_size(dir: &str) -> Result<FolderEstimate, String> {
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SqliteTableInfo {
-    pub name: String,
-    pub kind: String,
-    pub row_count: i64,
-    pub sql: Option<String>,
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SqliteInspectResult {
-    pub file_size: u64,
-    pub tables: Vec<SqliteTableInfo>,
-    pub active_table: Option<String>,
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<serde_json::Value>>,
-    pub total_rows: i64,
-}
-
-fn quote_sqlite_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
-}
-
-/// Inspect a local SQLite database strictly read-only.
-pub fn inspect_sqlite(
-    canonical: &Path,
-    table: Option<&str>,
-    limit: usize,
-    offset: usize,
-) -> Result<SqliteInspectResult, String> {
-    let meta = std::fs::metadata(canonical)
-        .map_err(|e| format!("Failed to read {}: {e}", canonical.display()))?;
-    if !meta.is_file() {
-        return Err("Not a regular file".into());
-    }
-    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = rusqlite::Connection::open_with_flags(canonical, flags)
-        .map_err(|e| format!("Not a valid SQLite database: {e}"))?;
-    let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
-
-    let mut stmt = conn
-        .prepare(
-            "SELECT name, type, sql FROM sqlite_master \
-             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-             ORDER BY type, name",
-        )
-        .map_err(|e| format!("Failed to list SQLite tables: {e}"))?;
-
-    let raw_tables: Vec<(String, String, Option<String>)> = stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .map_err(|e| format!("Failed to query sqlite_master: {e}"))?
-        .filter_map(Result::ok)
-        .collect();
-
-    let mut tables = Vec::with_capacity(raw_tables.len());
-    for (name, kind, sql) in raw_tables {
-        let count_sql = format!("SELECT COUNT(*) FROM {}", quote_sqlite_ident(&name));
-        let row_count: i64 = conn
-            .query_row(&count_sql, [], |r| r.get(0))
-            .unwrap_or(-1);
-        tables.push(SqliteTableInfo {
-            name,
-            kind,
-            row_count,
-            sql,
-        });
-    }
-
-    let chosen = table
-        .and_then(|wanted| tables.iter().find(|t| t.name == wanted))
-        .or_else(|| tables.first());
-
-    let mut columns = Vec::new();
-    let mut rows = Vec::new();
-    let mut total_rows = 0;
-    let active_table = chosen.map(|t| t.name.clone());
-
-    if let Some(tbl) = chosen {
-        total_rows = tbl.row_count.max(0);
-        let safe_limit = limit.clamp(1, 200) as i64;
-        let safe_offset = offset.min(100_000) as i64;
-        let q = format!(
-            "SELECT * FROM {} LIMIT ?1 OFFSET ?2",
-            quote_sqlite_ident(&tbl.name)
-        );
-        let mut qstmt = conn
-            .prepare(&q)
-            .map_err(|e| format!("Failed to query table {}: {e}", tbl.name))?;
-        columns = qstmt
-            .column_names()
-            .into_iter()
-            .map(|s| s.to_string())
-            .collect();
-        let col_count = columns.len();
-        let mut iter = qstmt
-            .query(rusqlite::params![safe_limit, safe_offset])
-            .map_err(|e| format!("Failed to read rows from {}: {e}", tbl.name))?;
-        while let Some(row) = iter.next().map_err(|e| e.to_string())? {
-            let mut vals = Vec::with_capacity(col_count);
-            for i in 0..col_count {
-                let v = match row.get_ref(i) {
-                    Ok(rusqlite::types::ValueRef::Null) => serde_json::Value::Null,
-                    Ok(rusqlite::types::ValueRef::Integer(n)) => serde_json::json!(n),
-                    Ok(rusqlite::types::ValueRef::Real(f)) => serde_json::json!(f),
-                    Ok(rusqlite::types::ValueRef::Text(bytes)) => {
-                        let s = String::from_utf8_lossy(bytes);
-                        if s.len() > 1000 {
-                            let mut end = 1000;
-                            while !s.is_char_boundary(end) {
-                                end -= 1;
-                            }
-                            serde_json::Value::String(format!("{}…", &s[..end]))
-                        } else {
-                            serde_json::Value::String(s.into_owned())
-                        }
-                    }
-                    Ok(rusqlite::types::ValueRef::Blob(b)) => {
-                        serde_json::Value::String(format!("<BLOB {} bytes>", b.len()))
-                    }
-                    Err(_) => serde_json::Value::Null,
-                };
-                vals.push(v);
-            }
-            rows.push(vals);
-        }
-    }
-
-    Ok(SqliteInspectResult {
-        file_size: meta.len(),
-        tables,
-        active_table,
-        columns,
-        rows,
-        total_rows,
-    })
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ArchiveEntryInfo {
     pub name: String,
     pub is_dir: bool,
@@ -1657,8 +1534,10 @@ pub struct ArchiveInspectResult {
     pub text_preview: Option<String>,
 }
 
+/// Entries listed for one archive; more than any real one has, but a crafted one could claim millions.
+const MAX_ARCHIVE_ENTRIES: usize = 200_000;
+
 fn parse_tar_entries<R: std::io::Read>(mut reader: R) -> (Vec<ArchiveEntryInfo>, usize, u64, bool) {
-    const MAX_ENTRIES: usize = 2000;
     let mut entries = Vec::new();
     let mut total_entries = 0usize;
     let mut total_uncompressed = 0u64;
@@ -1691,7 +1570,7 @@ fn parse_tar_entries<R: std::io::Read>(mut reader: R) -> (Vec<ArchiveEntryInfo>,
         if !full_name.is_empty() && typeflag != b'x' && typeflag != b'g' && typeflag != b'L' {
             total_entries += 1;
             total_uncompressed = total_uncompressed.saturating_add(size);
-            if entries.len() < MAX_ENTRIES {
+            if entries.len() < MAX_ARCHIVE_ENTRIES {
                 entries.push(ArchiveEntryInfo {
                     name: full_name,
                     is_dir,
@@ -1807,9 +1686,8 @@ pub fn inspect_archive(canonical: &Path) -> Result<ArchiveInspectResult, String>
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| format!("Could not read archive: {e}"))?;
     let total_entries = archive.len();
-    const MAX_ENTRIES: usize = 2000;
-    let truncated = total_entries > MAX_ENTRIES;
-    let mut entries = Vec::with_capacity(total_entries.min(MAX_ENTRIES));
+    let truncated = total_entries > MAX_ARCHIVE_ENTRIES;
+    let mut entries = Vec::with_capacity(total_entries.min(MAX_ARCHIVE_ENTRIES));
     let mut total_uncompressed = 0u64;
     let mut total_compressed = 0u64;
 
@@ -1817,7 +1695,7 @@ pub fn inspect_archive(canonical: &Path) -> Result<ArchiveInspectResult, String>
         let Ok(entry) = archive.by_index_raw(i) else { continue };
         total_uncompressed = total_uncompressed.saturating_add(entry.size());
         total_compressed = total_compressed.saturating_add(entry.compressed_size());
-        if entries.len() < MAX_ENTRIES {
+        if entries.len() < MAX_ARCHIVE_ENTRIES {
             entries.push(ArchiveEntryInfo {
                 name: entry.name().to_string(),
                 is_dir: entry.is_dir(),
@@ -1878,7 +1756,7 @@ pub struct ArchiveEntryContent {
 
 fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+    const MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
     if entry_name.is_empty() || entry_name.contains('\0') {
         return Err("Invalid archive entry name".into());
@@ -1910,7 +1788,7 @@ fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8
             .read_to_end(&mut buf)
             .map_err(|e| format!("Failed to decompress gzip file: {e}"))?;
         if buf.len() > MAX_ENTRY_BYTES {
-            return Err("Archive entry exceeds 16 MB preview limit".into());
+            return Err("Archive entry exceeds 64 MB preview limit".into());
         }
         return Ok(buf);
     }
@@ -1937,7 +1815,7 @@ fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8
     }
     if entry.size() > MAX_ENTRY_BYTES as u64 {
         return Err(format!(
-            "Archive entry is too large to preview ({:.1} MB, limit 16 MB)",
+            "Archive entry is too large to preview ({:.1} MB, limit 64 MB)",
             entry.size() as f64 / (1024.0 * 1024.0)
         ));
     }
@@ -1947,7 +1825,7 @@ fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8
         .read_to_end(&mut buf)
         .map_err(|e| format!("Failed to read archive entry: {e}"))?;
     if buf.len() > MAX_ENTRY_BYTES {
-        return Err("Archive entry exceeds 16 MB preview limit".into());
+        return Err("Archive entry exceeds 64 MB preview limit".into());
     }
     Ok(buf)
 }
@@ -1985,7 +1863,7 @@ fn extract_tar_entry_bytes<R: std::io::Read>(
         if !is_dir && (norm_full == target || full_name == target) {
             if size > max_bytes as u64 {
                 return Err(format!(
-                    "Archive entry is too large to preview ({:.1} MB, limit 16 MB)",
+                    "Archive entry is too large to preview ({:.1} MB, limit 64 MB)",
                     size as f64 / (1024.0 * 1024.0)
                 ));
             }
@@ -2046,7 +1924,7 @@ pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveE
     let has_nul = bytes.iter().take(4096).any(|&b| b == 0);
     let is_binary = force_file || has_nul || std::str::from_utf8(&bytes).is_err();
 
-    if !is_binary {
+    if !is_binary && size <= MAX_READ_BYTES {
         let text = String::from_utf8(bytes)
             .map_err(|e| format!("Archive entry is not valid UTF-8: {e}"))?;
         return Ok(ArchiveEntryContent {
@@ -2073,7 +1951,7 @@ pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveE
         name: entry_name.to_string(),
         size,
         mime,
-        is_binary: true,
+        is_binary,
         text: None,
         absolute_path: Some(out_canon.to_string_lossy().into_owned()),
     })
@@ -2106,6 +1984,7 @@ pub struct DocumentInspectResult {
     pub file_size: u64,
     pub blocks: Vec<DocBlock>,
     pub sheets: Vec<DocSheet>,
+    /// The text of `blocks`; a spreadsheet has none.
     pub plain_text: String,
 }
 
@@ -2264,7 +2143,8 @@ fn sheet_column(reference: &str) -> Option<usize> {
 }
 
 /// The rows of a worksheet, each cell in its own column: a sheet leaves out the empty ones.
-fn parse_sheet_rows(xml: &str, shared_strings: &[String]) -> (Vec<Vec<String>>, bool) {
+/// Stops when the cells need more bytes than `room`, which one far cell in every row can do.
+fn parse_sheet_rows(xml: &str, shared_strings: &[String], room: &mut usize) -> (Vec<Vec<String>>, bool) {
     const MAX_ROWS: usize = 100_000;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut rest = xml;
@@ -2301,7 +2181,13 @@ fn parse_sheet_rows(xml: &str, shared_strings: &[String]) -> (Vec<Vec<String>>, 
             }
             let reference = open_tag.split_once(" r=\"").map_or("", |(_, after)| after);
             let column = sheet_column(reference).unwrap_or(cells.len());
-            if cells.len() <= column {
+            let added = (column + 1).saturating_sub(cells.len());
+            let needed = added * std::mem::size_of::<String>() + value.len();
+            if needed > *room {
+                return (rows, true);
+            }
+            *room -= needed;
+            if added > 0 {
                 cells.resize(column + 1, String::new());
             }
             cells[column] = value;
@@ -2317,6 +2203,7 @@ fn parse_sheet_rows(xml: &str, shared_strings: &[String]) -> (Vec<Vec<String>>, 
 fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocSheet> {
     use std::io::Read;
     const MAX_XML_BYTES: u64 = 128 * 1024 * 1024;
+    let mut room = 128 * 1024 * 1024;
 
     // Bytes, not `read_to_string`: a cut in the middle of a character would lose the whole sheet.
     fn read_xml(archive: &mut zip::ZipArchive<std::fs::File>, path: &str) -> String {
@@ -2365,7 +2252,7 @@ fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocShe
 
     let mut sheets = Vec::new();
     for (idx, (_, path)) in sheet_paths.into_iter().enumerate() {
-        let (rows, truncated) = parse_sheet_rows(&read_xml(archive, &path), &shared_strings);
+        let (rows, truncated) = parse_sheet_rows(&read_xml(archive, &path), &shared_strings, &mut room);
         let name = sheet_names.get(idx).cloned().unwrap_or_else(|| format!("Sheet {}", idx + 1));
         sheets.push(DocSheet { name, rows, truncated });
     }
@@ -2619,27 +2506,7 @@ pub fn inspect_document(canonical: &Path) -> Result<DocumentInspectResult, Strin
         _ => return Err(format!("Unsupported document format: .{ext}")),
     }
 
-    let plain_text = if !sheets.is_empty() {
-        sheets
-            .iter()
-            .map(|s| {
-                let rows_txt = s
-                    .rows
-                    .iter()
-                    .map(|r| r.join("\t"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                format!("## {}\n{}", s.name, rows_txt)
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    } else {
-        blocks
-            .iter()
-            .filter_map(|b| b.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    };
+    let plain_text = blocks.iter().filter_map(|b| b.text.as_deref()).collect::<Vec<_>>().join("\n\n");
 
     Ok(DocumentInspectResult {
         format: ext,
@@ -3573,11 +3440,15 @@ mod tests {
         let shared = vec!["name".to_string(), "city".to_string()];
         let xml = r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>
             <row r="2"><c r="B2"><v>7</v></c><c r="AA2" t="inlineStr"><is><t>far</t></is></c></row></sheetData>"#;
-        let (rows, truncated) = parse_sheet_rows(xml, &shared);
+        let (rows, truncated) = parse_sheet_rows(xml, &shared, &mut usize::MAX.clone());
         assert_eq!(rows[0], ["name", "", "city"]);
         assert_eq!(rows[1][1], "7");
         assert_eq!((rows[1].len(), rows[1][26].as_str()), (27, "far"));
         assert!(!truncated);
+
+        let wide = r#"<row r="1"><c r="XFD1"><v>1</v></c></row>"#.repeat(1_000);
+        let (rows, truncated) = parse_sheet_rows(&wide, &[], &mut 1_000_000);
+        assert_eq!((rows.len(), truncated), (2, true));
     }
 
     struct TempDir(PathBuf);

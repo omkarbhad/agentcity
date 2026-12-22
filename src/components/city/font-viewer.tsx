@@ -17,6 +17,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { readBinaryFileBase64 } from "@/lib/tauri"
+import { formatBytes } from "@/lib/format-bytes"
 import { ViewerBarSlot } from "./viewer-bar"
 
 export interface FontViewerProps {
@@ -45,13 +46,6 @@ const GLYPH_GROUPS: { label: string; chars: string[] }[] = [
     chars: Array.from("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
   },
 ]
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function fontExtension(fileName: string): string {
   const dot = fileName.lastIndexOf(".")

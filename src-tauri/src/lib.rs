@@ -17,8 +17,11 @@ mod inspect_ml;
 mod openui;
 mod openui_trace;
 mod project_watcher;
+mod records;
 mod search;
+mod sqlite_view;
 mod translate;
+mod turns;
 
 pub struct AppState {
     db: analysis::Database,
@@ -1009,45 +1012,54 @@ async fn dispatch_rpc(
             opened.add(&canonical);
             to_value(canonical.to_string_lossy().to_string())
         }
-        "files.inspectSqlite" => {
+        "files.sqliteTables" => {
+            let params: StatFileParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params)?;
+            read_off_thread(move || sqlite_view::tables(&file)).await
+        }
+        "files.sqliteCount" => {
             #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct InspectSqliteParams {
-                repo_url: Option<String>,
-                file_path: Option<String>,
-                path: Option<String>,
-                table: Option<String>,
-                limit: Option<usize>,
-                offset: Option<usize>,
+            struct CountParams {
+                #[serde(flatten)]
+                file: StatFileParams,
+                table: String,
             }
-            let params: InspectSqliteParams = parse_params(params)?;
-            let canonical = if let (Some(repo_url), Some(file_path)) =
-                (params.repo_url.as_deref(), params.file_path.as_deref())
-            {
-                let root = readable_project_root(&state.db, repo_url)?;
-                files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
-            } else if let Some(path) = params.path.as_deref() {
-                let opened = app_handle.state::<files::OpenedFiles>();
-                let canonical = Path::new(path)
-                    .canonicalize()
-                    .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
-                if !opened.is_allowed(&canonical) {
-                    return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
-                }
-                canonical
-            } else {
-                return Err(invalid_params("Provide path or (repoUrl, filePath)".into()));
-            };
-            let table = params.table;
-            let limit = params.limit.unwrap_or(100);
-            let offset = params.offset.unwrap_or(0);
-            let res = tokio::task::spawn_blocking(move || {
-                files::inspect_sqlite(&canonical, table.as_deref(), limit, offset)
+            let params: CountParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || sqlite_view::count(&file, &params.table)).await
+        }
+        "files.sqliteOpen" => {
+            let params: SqliteParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || sqlite_view::open(&file, &params.selection)).await
+        }
+        "files.sqlitePage" => {
+            let params: SqliteParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || sqlite_view::page(&file, &params.selection, params.offset, params.limit)).await
+        }
+        "files.readDocument" => {
+            let params: StatFileParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params)?;
+            read_off_thread(move || files::read_document(&file)).await
+        }
+        "files.recordsOpen" => {
+            let params: RecordsParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || records::open(&file, params.quoted)).await
+        }
+        "files.recordsRead" => {
+            let params: RecordsParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || records::read(&file, params.quoted, &params.rows)).await
+        }
+        "files.recordsFind" => {
+            let params: RecordsParams = parse_params(params)?;
+            let file = resolve_inspect_target(&state.db, app_handle, &params.file)?;
+            read_off_thread(move || {
+                records::find(&file, params.quoted, &params.query, params.level.as_deref(), params.skip)
             })
             .await
-            .map_err(|e| internal_error(e.to_string()))?
-            .map_err(invalid_params)?;
-            to_value(res)
         }
         "files.inspectArchive" => {
             let params: StatFileParams = parse_params(params)?;
@@ -2216,6 +2228,40 @@ pub(crate) fn readable_project_root_path(
 
 fn readable_project_root(db: &analysis::Database, repo_url: &str) -> Result<PathBuf, JsonRpcError> {
     readable_project_root_path(db, repo_url).map_err(invalid_params)
+}
+
+#[derive(Deserialize)]
+struct SqliteParams {
+    #[serde(flatten)]
+    file: StatFileParams,
+    #[serde(flatten)]
+    selection: sqlite_view::Selection,
+    #[serde(default)]
+    offset: u64,
+    #[serde(default)]
+    limit: usize,
+}
+
+#[derive(Deserialize)]
+struct RecordsParams {
+    #[serde(flatten)]
+    file: StatFileParams,
+    quoted: bool,
+    #[serde(default)]
+    rows: Vec<u64>,
+    #[serde(default)]
+    query: String,
+    level: Option<String>,
+    #[serde(default)]
+    skip: u64,
+}
+
+/// Runs a file read off the async runtime's threads; its error text is shown to the user as-is.
+async fn read_off_thread<T: serde::Serialize + Send + 'static>(
+    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<Value, JsonRpcError> {
+    let read = tokio::task::spawn_blocking(read).await.map_err(|e| internal_error(e.to_string()))?;
+    to_value(read.map_err(invalid_params)?)
 }
 
 fn resolve_inspect_target(

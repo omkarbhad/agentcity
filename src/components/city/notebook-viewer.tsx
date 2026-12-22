@@ -22,14 +22,13 @@ import {
 } from "@/components/ui/icons"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { Chip } from "@/components/base/badges/chip"
-import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { JsonViewer } from "./json-viewer"
 import { MarkdownPreview } from "./markdown-preview"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerBarProvider, ViewerBarSlot, ViewerSearch } from "./viewer-bar"
 
 export interface NotebookViewerProps {
   source: string
@@ -576,7 +575,9 @@ function RichDataOutput({
       <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-2.5">
         {execBadge && <div className="mb-1.5">{execBadge}</div>}
         <div className="h-[260px] overflow-hidden rounded-[8px] border border-(--border-pixel)">
-          <JsonViewer source={jsonText} editable={false} />
+          <ViewerBarProvider target={null}>
+            <JsonViewer source={jsonText} />
+          </ViewerBarProvider>
         </div>
       </div>
     )
@@ -941,15 +942,12 @@ export function NotebookViewer({
           </SegmentedControlItem>
         </SegmentedControl>
 
-        <SearchField
+        <ViewerSearch
           aria-label="Search notebook cells"
           placeholder="Search cells…"
-          size="small"
-          shape="pill"
           value={query}
           onChange={setQuery}
-          className="w-36 shrink-0"
-          fieldClassName="!h-7 !text-[11.5px]"
+          className="w-36"
         />
 
         <BuiButton

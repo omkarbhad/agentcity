@@ -6,7 +6,7 @@ use std::path::Path;
 
 const MAX_HEADER_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB
 const MAX_NPY_HEADER_BYTES: u64 = 1024 * 1024; // 1 MiB
-const MAX_TENSORS: usize = 2_000;
+const MAX_TENSORS: usize = 100_000;
 const MAX_NPZ_ENTRIES: usize = 500;
 const MAX_METADATA_ENTRIES: usize = 60;
 const MAX_GGUF_KEY_BYTES: u64 = 4096;

@@ -43,6 +43,8 @@ export interface FileStat {
   size: number
   mime: string
   isBinary: boolean
+  /** Too large for the editor; viewers read it from disk as it scrolls instead. */
+  tooLarge: boolean
   absolutePath: string
 }
 

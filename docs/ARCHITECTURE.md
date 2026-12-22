@@ -189,6 +189,9 @@ agentcity/
 │   ├── src/
 │   │   ├── main.rs         # Boot: `codecity_lib::run()`.
 │   │   ├── lib.rs          # Tauri builder, AppState, JSON-RPC dispatcher.
+│   │   ├── files.rs        # Reading, writing and inspecting files for the viewers.
+│   │   ├── records.rs      # Any line of a huge text file by number, without loading it.
+│   │   ├── sqlite_view.rs  # Any row of a SQLite table by number, sorted or searched.
 │   │   ├── agents/         # Coding-agent trail engine & PC auto-discovery.
 │   │   │   ├── mod.rs      # Public facade (discover, activity, history, ingest, test_profile).
 │   │   │   ├── types.rs    # Canonical AgentEvent, AgentSession, AgentProfile, DiscoveredAgent.
