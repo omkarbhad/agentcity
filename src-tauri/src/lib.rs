@@ -2619,12 +2619,43 @@ fn disable_writing_tools() {
     }
 }
 
+/// macOS stops a window's web process when memory runs out, which leaves the window blank.
+/// Loads the page again, or the first page if this one keeps stopping.
+#[cfg(target_os = "macos")]
+fn recover_window(webview: &tauri::Webview) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let page = webview.url().ok();
+    let place = page.as_ref().map(|url| url.path().to_string()).unwrap_or_default();
+    errors::record(
+        errors::Source::Crash,
+        "The window stopped, most likely because memory ran out, and was loaded again.",
+        &place,
+    );
+
+    let again = LAST
+        .lock()
+        .ok()
+        .and_then(|mut last| last.replace(Instant::now()))
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(60));
+    let _ = match page {
+        Some(mut url) if again => {
+            url.set_path("/");
+            url.set_query(None);
+            webview.navigate(url)
+        }
+        _ => webview.reload(),
+    };
+}
+
 pub fn run() {
     errors::start();
     #[cfg(target_os = "macos")]
     disable_writing_tools();
 
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(recover_window);
+    let app = builder
         // First, so a second launch hands its files to this one and exits before
         // anything else starts (it would otherwise mark our running jobs failed).
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {

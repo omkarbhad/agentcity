@@ -55,6 +55,6 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 ## Built to stay on your machine
 
 - **Runs locally.** Analysis happens on your computer. No account is needed for local folders or public repositories.
-- **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report.
+- **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report. If macOS stops the window because memory ran out, it loads again by itself.
 - **Open source.** Free to use, change and share under the MIT License.
 - **macOS and Windows.** A desktop app with verified updates. A Linux build is coming soon; until then it builds from source.
