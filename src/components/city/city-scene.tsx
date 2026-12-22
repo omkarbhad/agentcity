@@ -11,6 +11,7 @@ import { DistrictGround } from "./district-ground"
 import { InstancedBuildings, type BuildingLoadProgress } from "./instanced-buildings"
 import { DependencyPipes } from "./dependency-pipes"
 import { CameraController } from "./camera-controller"
+import { ReleaseOnClose } from "./release-on-close"
 import { SelectionMarker } from "./selection-marker"
 import {
   BuildingLabelsProjector,
@@ -273,6 +274,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
       eventSource={containerRef as React.RefObject<HTMLElement>}
     >
       <ContextLossHandler onLost={handleContextLost} />
+      <ReleaseOnClose />
       <AmbientFrameDriver enabled={needsAmbientTick && !paused && !docHidden} fps={20} />
       <ShadowMapManager
         snapshot={snapshot}

@@ -27,6 +27,7 @@ import { cn } from "@codecity/ui/lib/utils"
 import { readBinaryFileBase64 } from "@/lib/tauri"
 import { useResolvedTheme } from "@/lib/settings"
 import { ViewerBarSlot } from "./viewer-bar"
+import { ReleaseOnClose } from "./release-on-close"
 
 export interface Model3DViewerProps {
   repoUrl?: string
@@ -556,6 +557,7 @@ export function Model3DViewer({
             camera={{ position: DEFAULT_CAMERA_POSITION, fov: 45, near: 0.05, far: 100 }}
             gl={{ antialias: true, powerPreference: "high-performance" }}
           >
+            <ReleaseOnClose />
             <ModelScene
               model={model}
               wireframe={renderMode === "wireframe"}
