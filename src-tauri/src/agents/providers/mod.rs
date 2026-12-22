@@ -626,6 +626,20 @@ pub fn count_lines(text: &str) -> i64 {
 
 /// Redacts common secret patterns and caps `summary` to 200 Unicode characters.
 pub fn redact_and_cap_summary(raw: &str) -> String {
+    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = redact_secrets(&collapsed);
+
+    if s.chars().count() <= MAX_SUMMARY_CHARS {
+        s
+    } else {
+        let mut truncated: String = s.chars().take(MAX_SUMMARY_CHARS - 3).collect();
+        truncated.push_str("...");
+        truncated
+    }
+}
+
+/// Replaces keys, tokens and passwords with `[REDACTED]`.
+pub fn redact_secrets(text: &str) -> String {
     static ENV_SECRET_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
             r#"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH))\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;|&'"]+)"#,
@@ -642,6 +656,16 @@ pub fn redact_and_cap_summary(raw: &str) -> String {
         )
         .expect("valid flag secret regex")
     });
+    // `"api_key": "..."` and `password: ...`. A bare `key:` or `token:` is ordinary error text.
+    static FIELD_SECRET_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r#"(?i)("token\\?"|\b[\w-]*(?:(?:api|access|private|secret)[_-]?key|[_-]token|secret|password|passwd)\\?"?)(\s*:\s*)(?:\\?"[^"]*"|'[^']*'|[^\s,;}'"]+)"#,
+        )
+        .expect("valid field secret regex")
+    });
+    static URL_SECRET_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(://)[^/\s:@]*:[^/\s@]+@").expect("valid url credential regex")
+    });
     static KNOWN_PREFIX_RE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
             r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]{5,})?)\b",
@@ -654,12 +678,11 @@ pub fn redact_and_cap_summary(raw: &str) -> String {
         Regex::new(r"\b[A-Za-z0-9+/=_-]{40,}\b").expect("valid base64 regex")
     });
 
-    // Normalize whitespace to single spaces.
-    let collapsed: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-
-    let s = ENV_SECRET_RE.replace_all(&collapsed, "$1=[REDACTED]");
+    let s = ENV_SECRET_RE.replace_all(text, "$1=[REDACTED]");
     let s = AUTH_HEADER_RE.replace_all(&s, "$1[REDACTED]");
     let s = FLAG_SECRET_RE.replace_all(&s, "$1 [REDACTED]");
+    let s = FIELD_SECRET_RE.replace_all(&s, "$1$2[REDACTED]");
+    let s = URL_SECRET_RE.replace_all(&s, "$1[REDACTED]@");
     let s = KNOWN_PREFIX_RE.replace_all(&s, "[REDACTED]");
     let s = LONG_HEX_RE.replace_all(&s, "[REDACTED]");
     let s = LONG_B64_RE.replace_all(&s, |caps: &regex::Captures<'_>| {
@@ -677,14 +700,7 @@ pub fn redact_and_cap_summary(raw: &str) -> String {
             token.to_string()
         }
     });
-
-    if s.chars().count() <= MAX_SUMMARY_CHARS {
-        s.into_owned()
-    } else {
-        let mut truncated: String = s.chars().take(MAX_SUMMARY_CHARS - 3).collect();
-        truncated.push_str("...");
-        truncated
-    }
+    s.into_owned()
 }
 
 /// Helper to build a `ProviderPollOutput` entry for a single file-backed session.

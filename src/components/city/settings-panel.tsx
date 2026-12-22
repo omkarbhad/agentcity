@@ -26,6 +26,7 @@ import { AssistantMascot } from "@/components/logo"
 import { AppIcon } from "@/components/ui/app-icon"
 import {
   CheckIcon,
+  CircleAlertIcon,
   CodeXmlIcon,
   CopyIcon,
   EyeIcon,
@@ -69,6 +70,7 @@ import {
 } from "@/lib/tauri"
 import { DISTRICT_PALETTE as P } from "@/lib/theme"
 import { cx } from "@/utils/cx"
+import { DiagnosticsSettings } from "./diagnostics-settings"
 import { FileIcon } from "./file-icons"
 import { useCityStore } from "./use-city-store"
 import {
@@ -79,7 +81,7 @@ import {
   useIngestServer,
 } from "./use-agent-activity"
 
-const SETTINGS_TABS = ["appearance", "explorer", "agents", "ai"] as const
+const SETTINGS_TABS = ["appearance", "explorer", "agents", "ai", "diagnostics"] as const
 type SettingsTab = (typeof SETTINGS_TABS)[number]
 
 interface ProviderPreset {
@@ -1989,6 +1991,7 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
     { id: "explorer", label: "Explorer", icon: FolderTreeIcon },
     { id: "agents", label: "Agents", icon: RobotIcon },
     { id: "ai", label: "Cody AI", icon: null },
+    { id: "diagnostics", label: "Diagnostics", icon: CircleAlertIcon },
   ] as const
 
   return (
@@ -2265,6 +2268,8 @@ export function SettingsPanel({ initialTab = "appearance" }: { initialTab?: Sett
         {tab === "agents" && <AgentsSettings />}
 
         {tab === "ai" && <CodyAiSettings />}
+
+        {tab === "diagnostics" && <DiagnosticsSettings />}
       </div>
     </div>
   )

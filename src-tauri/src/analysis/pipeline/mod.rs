@@ -114,6 +114,7 @@ fn fail_project(
     files_parsed: i64,
 ) -> AnalyzeResult {
     let message = message.into();
+    log::error!("Analysis failed: {}", message);
 
     if let Err(error) = db.update_project_status(project_id, "FAILED", 0, 0, Some(&message)) {
         log::error!("Failed to store analysis failure: {}", error);

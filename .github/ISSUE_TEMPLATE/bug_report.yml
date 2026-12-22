@@ -36,5 +36,5 @@ body:
     id: logs
     attributes:
       label: Logs or screenshots
-      description: Paste any error text. Remove private paths or code you do not want public.
+      description: Settings → Diagnostics → Copy report copies the app's recent errors. Remove private paths or code you do not want public.
       render: text

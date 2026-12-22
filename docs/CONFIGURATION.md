@@ -11,7 +11,7 @@ All are optional. `.env.example` lists the two developer switches.
 | --- | --- | --- |
 | `CODECITY_TIMING` | `codecity-core` | Any value prints timings for each phase of the network analysis. |
 | `CODECITY_MCP_NO_CACHE` | `codecity-mcp` | Any value analyzes the repository again instead of using the cached snapshot. |
-| `RUST_LOG` | all binaries | Log filter, for example `codecity=debug`. |
+| `RUST_LOG` | all binaries | What to print to the terminal, for example `codecity=debug`. The app prints warnings and errors unless told otherwise. |
 | `AGENTCITY_INGEST_URL`, `AGENTCITY_INGEST_TOKEN` | `codecity-cli hook` | Where to post agent events, and the bearer token to use. |
 | `AGENTCITY_TRAILS_DIR` | CLI, MCP server, app | Replaces the drop folder `~/.agentcity/trails`. |
 | `THESYS_API_KEY` | app | API key for the OpenUI gateway, if none is saved in Settings. |

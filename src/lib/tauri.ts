@@ -35,6 +35,9 @@ class DesktopBackendUnavailableError extends Error {
   }
 }
 
+/** The backend answered a request with an error. */
+export class RequestError extends Error {}
+
 function emptyWhenBackendUnavailable<T>(fallback: T) {
   return (error: unknown) => {
     if (error instanceof DesktopBackendUnavailableError) return fallback
@@ -58,10 +61,45 @@ async function rpc<T>(method: string, params: Record<string, unknown> = {}): Pro
   })
 
   if (response.error) {
-    throw new Error(`${response.error.message} (${response.error.code})`)
+    throw new RequestError(`${response.error.message} (${response.error.code})`)
   }
 
   return response.result as T
+}
+
+// ── Diagnostics ──
+
+/** One thing that went wrong, however often it happened. */
+export interface RecordedError {
+  source: "crash" | "interface" | "request" | "backend"
+  message: string
+  /** Where it happened: a request, a source line or a stack. */
+  detail: string
+  count: number
+  firstMs: number
+  lastMs: number
+}
+
+export interface ErrorReport {
+  /** Newest first. */
+  entries: RecordedError[]
+  /** The file they are kept in. */
+  path: string
+  version: string
+  platform: string
+}
+
+export async function listErrors(): Promise<ErrorReport> {
+  return rpc<ErrorReport>("errors.list")
+}
+
+/** Records an error of the interface. */
+export async function sendError(message: string, detail: string): Promise<void> {
+  await rpc<null>("errors.report", { message, detail })
+}
+
+export async function clearErrors(): Promise<void> {
+  await rpc<null>("errors.clear")
 }
 
 // ── Types ──

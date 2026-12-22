@@ -1,7 +1,7 @@
 "use client"
 
 import { TriangleAlertIcon as AlertTriangle } from "@/components/ui/icons"
-import { Component, type ErrorInfo, type ReactNode, useState, useEffect, useRef, useCallback } from "react"
+import { Component, type ReactNode, useState, useEffect, useRef, useCallback } from "react"
 import dynamic from "next/dynamic"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import { recomputeSnapshot } from "@/lib/tauri"
@@ -63,8 +63,8 @@ class SceneErrorBoundary extends Component<
     return { hasError: true, error }
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("3D Scene Error:", error, errorInfo)
+  componentDidCatch(error: Error) {
+    reportError(error)
   }
 
   render() {

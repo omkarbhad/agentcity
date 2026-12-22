@@ -12,6 +12,7 @@ use codecity_core::{
 
 pub mod analysis;
 mod agents;
+mod errors;
 mod files;
 mod inspect_ml;
 mod openui;
@@ -392,7 +393,12 @@ async fn rpc(state: State<'_, AppState>, request: Value) -> Result<JsonRpcRespon
 
     let response = match dispatch_rpc(&state, &state.app_handle.clone(), &parsed.method, parsed.params).await {
         Ok(result) => rpc_result(parsed.id, result),
-        Err(error) => rpc_error(parsed.id, error.code, error.message),
+        Err(error) => {
+            if error.message != turns::SUPERSEDED {
+                errors::record(errors::Source::Request, &error.message, &parsed.method);
+            }
+            rpc_error(parsed.id, error.code, error.message)
+        }
     };
 
     Ok(response)
@@ -1174,6 +1180,18 @@ async fn dispatch_rpc(
             .map_err(invalid_params)?;
             to_value(res)
         }
+        "errors.list" => to_value(errors::report()),
+        "errors.report" => {
+            #[derive(Deserialize)]
+            struct ReportParams {
+                message: String,
+                detail: String,
+            }
+            let params: ReportParams = parse_params(params)?;
+            errors::record(errors::Source::Interface, &params.message, &params.detail);
+            Ok(Value::Null)
+        }
+        "errors.clear" => to_value(errors::clear().map_err(internal_error)?),
         "files.readBinaryBase64" => {
             let params: StatFileParams = parse_params(params)?;
             let canonical = resolve_inspect_target(&state.db, app_handle, &params)?;
@@ -2602,6 +2620,7 @@ fn disable_writing_tools() {
 }
 
 pub fn run() {
+    errors::start();
     #[cfg(target_os = "macos")]
     disable_writing_tools();
 

@@ -5,6 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useState } from "react"
 import { ThemeApplier } from "@/lib/settings"
 import { OpenedFilesListener } from "@/lib/opened-files"
+import { watchErrors } from "@/lib/watch-errors"
+
+// Before anything is drawn, so errors of the first render are recorded too.
+if (typeof window !== "undefined") watchErrors()
 
 export function Providers({
   children,
