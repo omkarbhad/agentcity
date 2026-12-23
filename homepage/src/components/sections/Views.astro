@@ -1,6 +1,7 @@
 ---
 import Shot from "../ui/Shot.astro"
 
+const half = "(min-width: 1200px) 564px, (min-width: 768px) 46vw, calc(100vw - 48px)"
 const facts = [
   { title: "Height is lines of code", body: "In the 3D city, long files are tall towers. Width grows with the number of functions." },
   { title: "Color is up to you", body: "Color files by folder, dependencies, complexity, unused exports, file size or types." },
@@ -17,8 +18,8 @@ const facts = [
       </p>
     </div>
     <div class="pair">
-      <Shot name="network" alt="The network view of Excalidraw: 908 files and 3,600 links, with the most connected files labelled and a list of entry points, hubs and clusters" />
-      <Shot name="map" alt="The 2D map of the same repository, with one colored block per folder and one tile per file" />
+      <Shot name="network" sizes={half} alt="The network view of Excalidraw: 908 files and 3,600 links, with the most connected files labelled and a list of entry points, hubs and clusters" />
+      <Shot name="map" sizes={half} alt="The 2D map of the same repository, with one colored block per folder and one tile per file" />
     </div>
     <ul class="points">
       {facts.map((f) => (

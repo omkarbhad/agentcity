@@ -1,5 +1,6 @@
 ---
 import Downloads from "../ui/Downloads.astro"
+import Film from "../ui/Film.astro"
 import Shot from "../ui/Shot.astro"
 ---
 <section class="hero" aria-labelledby="hero-title">
@@ -12,11 +13,13 @@ import Shot from "../ui/Shot.astro"
     <Downloads />
   </div>
   <div class="container">
-    <Shot
-      name="city"
-      eager
-      alt="The Agentcity app with the Excalidraw repository open: folders are islands, files are colored towers, and the file tree is on the left"
-    />
+    <Film>
+      <Shot
+        name="city"
+        eager
+        alt="The Agentcity app with the Excalidraw repository open: folders are islands, files are colored towers, and the file tree is on the left"
+      />
+    </Film>
   </div>
 </section>
 

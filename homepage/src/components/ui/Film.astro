@@ -1,0 +1,53 @@
+---
+import Icon from "./Icon.astro"
+
+// Plays the film in place of the picture it lies on. Without JavaScript the link opens the file.
+---
+<div class="film">
+  <slot />
+  <a class="film-play body-4" href="/film/agentcity.mp4"><Icon name="play" size={20} /> Watch the film, 29 seconds</a>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>(".film").forEach((film) => {
+    film.querySelector(".film-play")?.addEventListener("click", (event) => {
+      event.preventDefault()
+      const video = document.createElement("video")
+      video.src = "/film/agentcity.mp4"
+      video.controls = true
+      video.autoplay = true
+      video.playsInline = true
+      const captions = document.createElement("track")
+      captions.kind = "captions"
+      captions.src = "/film/agentcity.vtt"
+      captions.srclang = "en"
+      captions.label = "English"
+      video.append(captions)
+      film.replaceChildren(video)
+      video.focus()
+    })
+  })
+</script>
+
+<style>
+  .film { position: relative; }
+  .film-play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-75);
+    padding: var(--s-100) var(--s-200);
+    border-radius: var(--r);
+    background: rgba(10, 10, 10, 0.86);
+    color: #ffffff;
+    text-decoration: none;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+    transition: background-color var(--t-fade) var(--ease);
+  }
+  .film-play:hover { background: #000000; }
+  .film :global(video) { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-lg); background: #000000; }
+  @media (max-width: 767px) { .film-play { padding: var(--s-75) var(--s-100); } }
+</style>

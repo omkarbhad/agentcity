@@ -1,5 +1,6 @@
 ---
 import "@fontsource-variable/instrument-sans"
+import textFont from "@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url"
 import "@fontsource/dm-mono/400.css"
 import "@fontsource/dm-mono/500.css"
 import "../styles/global.css"
@@ -17,7 +18,7 @@ interface Props {
 
 const {
   title = "Agentcity: see your codebase as a 3D city",
-  description = "Agentcity (formerly Codecity) maps any repository as a 3D city on your own computer and replays what Claude Code, Codex and 12 other coding agents changed in it. Free and open source for macOS and Windows.",
+  description = "Agentcity (formerly Codecity) maps any repository as a 3D city on your own computer and replays what Claude Code, Codex and 12 other coding agents changed in it. Free and open source for macOS, Windows and Linux.",
   path = "/",
   schema = [],
   noindex = false,
@@ -37,6 +38,7 @@ const ogImage = new URL("/og.png", SITE.url).toString()
     {noindex && <meta name="robots" content="noindex" />}
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 

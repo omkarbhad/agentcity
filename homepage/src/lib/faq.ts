@@ -22,7 +22,7 @@ export const FAQ = [
   },
   {
     q: "Can I analyze private repositories?",
-    a: "Yes. Connect GitHub from the sidebar and your private repositories appear in the list. The access token is stored in the app on your computer. You can also pick a folder on your disk instead.",
+    a: "Yes. Connect GitHub from the sidebar and your private repositories appear in the list. The access token is stored in the keychain of your system. You can also pick a folder on your disk instead.",
   },
   {
     q: "What do height, width and color mean?",
@@ -30,7 +30,7 @@ export const FAQ = [
   },
   {
     q: "How large a repository can it open?",
-    a: "Large repositories load folder by folder, so you can start exploring while the rest of the city appears.",
+    a: "The Linux kernel, with 85,000 files on the map, takes about half a minute to analyze and then opens in seconds. Large repositories load folder by folder, so you can look around while the rest appears.",
   },
   {
     q: "Can I use it from the terminal or with an AI agent?",
@@ -38,7 +38,11 @@ export const FAQ = [
   },
   {
     q: "Which platforms are supported?",
-    a: "macOS on Apple silicon and Intel, and Windows 64 bit. A Linux build is coming soon. Until then you can build the app from source on Linux.",
+    a: "macOS 11 or newer on Apple silicon and Intel, 64-bit Windows, and 64-bit Linux from Ubuntu 22.04 on. For Linux there is an AppImage that runs on any distribution, and a .deb for Debian and Ubuntu.",
+  },
+  {
+    q: "Why does my computer warn me the first time?",
+    a: "The app is not notarized by Apple or signed for Windows yet. On macOS, open System Settings, Privacy & Security, and click Open Anyway. On Windows, click More info, then Run anyway. You only do this once.",
   },
   {
     q: "How can I check a download is genuine?",

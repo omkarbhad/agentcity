@@ -1,0 +1,29 @@
+---
+import Shot from "../ui/Shot.astro"
+
+const points = [
+  { title: "Commits on the map", body: "Pick a commit and the files it changed light up in the city." },
+  { title: "Stage and commit", body: "Read each diff, stage the files you want and commit them. Your own hooks run as usual." },
+  { title: "Your Git, on your disk", body: "The app uses the Git you already have. It never fetches or pushes." },
+]
+---
+<section id="git" class="section" aria-labelledby="git-title">
+  <div class="container">
+    <div class="section-head">
+      <h2 id="git-title" class="heading-2">Check the changes, then commit them</h2>
+      <p class="body-3 muted">
+        Branches, commits and changed files sit in the sidebar next to the file tree, so you can review what an agent
+        did and commit it without leaving the city.
+      </p>
+    </div>
+    <Shot name="git" alt="The Git sidebar with the commit graph of a repository, and the files of the picked commit lit up in the city" />
+    <ul class="points">
+      {points.map((p) => (
+        <li>
+          <h3 class="title-1">{p.title}</h3>
+          <p class="body-3 muted">{p.body}</p>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

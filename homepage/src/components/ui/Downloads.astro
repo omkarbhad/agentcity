@@ -1,50 +1,47 @@
 ---
 import Icon from "./Icon.astro"
-import { SITE } from "../../lib/site"
+import { DOWNLOADS } from "../../lib/site"
 
-// The download choices: macOS and Windows link to the latest release; Linux is
-// not built yet and says so. A script puts the visitor's own system first.
-interface Props {
-  align?: "start" | "center"
-}
-const { align = "center" } = Astro.props
+// The download choices. A script puts the visitor's own system first.
+const systems = [
+  { id: "macos", icon: "apple", label: "macOS" },
+  { id: "windows", icon: "windows", label: "Windows" },
+  { id: "linux", icon: "linux", label: "Linux" },
+] as const
 ---
-<div class:list={["downloads", `downloads--${align}`]}>
+<div class="downloads">
   <div class="downloads-row">
-    <a class="button button--primary button-md" href={SITE.releases} rel="noopener" data-os="macos">
-      <Icon name="apple" size={20} /> Download for macOS
-    </a>
-    <a class="button button--secondary button-md" href={SITE.releases} rel="noopener" data-os="windows">
-      <Icon name="windows" size={20} /> Download for Windows
-    </a>
+    {systems.map(({ id, icon, label }, i) => (
+      <a class:list={["button button-md", i === 0 ? "button--primary" : "button--secondary"]} href={DOWNLOADS[id]} data-os={id}>
+        <Icon name={icon} size={20} /> Download for {label}
+      </a>
+    ))}
   </div>
-  <p class="downloads-note caption-2">
-    <Icon name="linux" size={16} /> Linux is coming soon.
-    <a class="text-link" href={SITE.repo} rel="noopener">Build it from source today</a>
+  <p class="caption-2 muted">
+    Free, and no account needed. On Debian and Ubuntu you can take <a class="text-link" href={DOWNLOADS.deb}>the .deb</a> instead.
   </p>
 </div>
 
 <script>
-  // Lead with the system the visitor is on; the other button stays one click away.
-  const ua = navigator.userAgent
-  if (/Windows/i.test(ua)) {
-    document.querySelectorAll<HTMLElement>(".downloads-row").forEach((row) => {
-      const mac = row.querySelector<HTMLElement>('[data-os="macos"]')
-      const win = row.querySelector<HTMLElement>('[data-os="windows"]')
-      if (!mac || !win) return
-      win.classList.replace("button--secondary", "button--primary")
-      mac.classList.replace("button--primary", "button--secondary")
-      row.prepend(win)
-    })
-  }
+  import { visitorSystem } from "../../lib/visitor"
+
+  const system = visitorSystem()
+  document.querySelectorAll<HTMLElement>(".downloads-row").forEach((row) => {
+    const own = row.querySelector(`[data-os="${system}"]`)
+    if (!own) return
+    row.prepend(own)
+    for (const button of row.children) {
+      button.classList.toggle("button--primary", button === own)
+      button.classList.toggle("button--secondary", button !== own)
+    }
+  })
 </script>
 
 <style>
-  .downloads { display: grid; gap: var(--s-150, 12px); }
-  .downloads--center { justify-items: center; }
-  .downloads-row { display: flex; flex-wrap: wrap; gap: var(--s-100); }
-  .downloads--center .downloads-row { justify-content: center; }
-  .downloads-note { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-75); margin: 0; color: var(--text-2); }
-  .downloads--center .downloads-note { justify-content: center; }
-  .downloads-note :global(svg) { color: var(--text-3, var(--text-2)); }
+  .downloads { display: grid; justify-items: center; gap: var(--s-200); }
+  .downloads-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-100); }
+  @media (max-width: 479px) {
+    .downloads, .downloads-row { width: 100%; }
+    .downloads-row .button { width: 100%; }
+  }
 </style>

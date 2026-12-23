@@ -40,9 +40,9 @@ homepage/
 ├── public/
 │   ├── brand/logo.webp         the Agentcity mark (also favicon-32.png)
 │   ├── og.png                  1200x630 share image
-│   └── assets/
-│       └── screens/            screenshots of the app, one light and one dark each
+│   └── film/                   the demo film and its captions
 └── src/
+    ├── assets/screens/         screenshots of the app, one light and one dark each
     ├── pages/                  index, privacy, terms, 404
     ├── layouts/BaseLayout.astro
     ├── components/sections/    one file per page section

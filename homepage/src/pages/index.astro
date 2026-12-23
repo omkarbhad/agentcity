@@ -4,6 +4,7 @@ import Hero from "../components/sections/Hero.astro"
 import Agents from "../components/sections/Agents.astro"
 import Views from "../components/sections/Views.astro"
 import Viewers from "../components/sections/Viewers.astro"
+import Git from "../components/sections/Git.astro"
 import Developers from "../components/sections/Developers.astro"
 import OpenSource from "../components/sections/OpenSource.astro"
 import Faq from "../components/sections/Faq.astro"
@@ -17,7 +18,7 @@ const schema = [
     "@type": "SoftwareApplication",
     name: "Agentcity",
     applicationCategory: "DeveloperApplication",
-    operatingSystem: "macOS, Windows",
+    operatingSystem: "macOS, Windows, Linux",
     softwareVersion: SITE.version,
     license: "https://opensource.org/license/mit",
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
@@ -40,6 +41,7 @@ const schema = [
   <Agents />
   <Views />
   <Viewers />
+  <Git />
   <Developers />
   <OpenSource />
   <Faq />

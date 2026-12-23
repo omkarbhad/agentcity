@@ -12,10 +12,20 @@ export const SITE = {
   year: 2026,
 } as const
 
+// The newest release under names that never change (see releaseAssetNamePattern in release.yml).
+const latest = `${SITE.releases}/download`
+export const DOWNLOADS = {
+  macos: `${latest}/Agentcity_universal.dmg`,
+  windows: `${latest}/Agentcity_x64-setup.exe`,
+  linux: `${latest}/Agentcity_amd64.AppImage`,
+  deb: `${latest}/Agentcity_amd64.deb`,
+} as const
+
 export const NAV_LINKS = [
   { href: "/#agents", id: "agents", label: "Agent replay" },
   { href: "/#views", id: "views", label: "Views" },
   { href: "/#viewers", id: "viewers", label: "File viewers" },
+  { href: "/#git", id: "git", label: "Git" },
   { href: "/#developers", id: "developers", label: "CLI and MCP" },
   { href: "/#faq", id: "faq", label: "FAQ" },
 ] as const
