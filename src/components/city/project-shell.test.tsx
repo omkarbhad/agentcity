@@ -48,7 +48,7 @@ describe("TitleBarTools", () => {
           onAgentsClick={() => {}}
           onDetailsClick={() => {}}
         />,
-      ).match(/<button[^>]*aria-label="File details panel"[^>]*>/)?.[0]
+      ).match(/<button[^>]*aria-label="File details"[^>]*>/)?.[0]
     expect(button(true)).toContain('aria-pressed="true"')
     expect(button(false)).toContain('aria-pressed="false"')
   })

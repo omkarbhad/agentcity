@@ -22,7 +22,7 @@ import {
   LayoutGridIcon,
   WaypointsIcon,
   SearchIcon,
-  PanelLeftIcon,
+  FileTextIcon,
   PaletteIcon,
   AgentIcon,
   TreesIcon,
@@ -98,14 +98,15 @@ export function TitleBarTools({
       <Button
         variant="quiet"
         size="small"
-        iconOnly
-        leadingIcon={PanelLeftIcon}
+        leadingIcon={FileTextIcon}
         onClick={onDetailsClick}
         aria-pressed={detailsOpen}
         title={detailsOpen ? "File details open with a building. Click to keep them closed" : "Open file details with a building"}
-        aria-label="File details panel"
-        className={cx(PANEL_TOGGLE, "-scale-x-100")}
-      />
+        aria-label="File details"
+        className={TITLE_BUTTON}
+      >
+        <span className="hidden sm:inline">Details</span>
+      </Button>
     </div>
   )
 }
