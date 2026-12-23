@@ -6,11 +6,14 @@ import { AppIcon } from "@/components/ui/app-icon"
 import { CheckIcon } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
 
+/** Selected rows that touch read as one block. */
+export const JOINED = "[[aria-selected=true]+&]:rounded-t-none [&:has(+[aria-selected=true])]:rounded-b-none"
+
 /** One line of a sidebar list: a file, a folder, a place. */
 export const treeRow = (on = false) =>
   cx(
     "group relative mx-1 flex h-7 cursor-pointer select-none items-center gap-1.5 rounded-[10px] px-2 text-[13px] transition-colors duration-100",
-    on ? "bg-(--selected) text-(--cream)" : "text-(--cream-dark) hover:bg-(--hover) hover:text-(--cream)",
+    on ? cx("bg-(--selected) text-(--cream)", JOINED) : "text-(--cream-dark) hover:bg-(--hover) hover:text-(--cream)",
   )
 
 /** A tool of a row that shows up with the pointer or the keyboard. */

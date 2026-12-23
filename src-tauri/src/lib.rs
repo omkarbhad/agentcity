@@ -181,6 +181,11 @@ struct OpenedFileParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct LocalPathParams {
+    path: String,
+}
+
+#[derive(Deserialize)]
 struct TrashLocalParams {
     paths: Vec<String>,
 }
@@ -643,6 +648,29 @@ async fn dispatch_rpc(
                 .map_err(|error| internal_error(error.to_string()))?
                 .map_err(invalid_params)?;
             to_value(moved)
+        }
+        "files.copyLocal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct CopyLocalParams {
+                paths: Vec<String>,
+                dest_dir: String,
+            }
+            let params: CopyLocalParams = parse_params(params)?;
+            let copied = tokio::task::spawn_blocking(move || files::copy_local_paths(&params.paths, &params.dest_dir))
+                .await
+                .map_err(|error| internal_error(error.to_string()))?
+                .map_err(invalid_params)?;
+            to_value(copied)
+        }
+        "files.createLocalDir" => {
+            let params: LocalPathParams = parse_params(params)?;
+            to_value(files::create_local_folder(&params.path).map_err(invalid_params)?)
+        }
+        "files.revealLocal" => {
+            let params: LocalPathParams = parse_params(params)?;
+            files::reveal_in_os(std::path::Path::new(&params.path), "").map_err(invalid_params)?;
+            Ok(Value::Null)
         }
         "files.createLocal" => {
             #[derive(Deserialize)]

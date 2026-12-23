@@ -10,6 +10,7 @@ import {
   readStoredViewMode,
   writeStoredViewMode,
 } from "./folder-explorer"
+import type { FileActions } from "./local-files"
 
 function makeStorage(initial: Record<string, string> = {}) {
   const map = new Map(Object.entries(initial))
@@ -22,8 +23,8 @@ function makeStorage(initial: Record<string, string> = {}) {
 }
 
 const SAMPLE_ENTRIES: BrowseEntry[] = [
-  { name: "agentcity", path: "/repo/agentcity", isDir: true, isRepo: true, isHidden: false, size: 0 },
-  { name: "notes.md", path: "/repo/notes.md", isDir: false, isRepo: false, isHidden: false, size: 1024 },
+  { name: "agentcity", path: "/repo/agentcity", isDir: true, isRepo: true, isHidden: false, size: 0, modified: 0 },
+  { name: "notes.md", path: "/repo/notes.md", isDir: false, isRepo: false, isHidden: false, size: 1024, modified: 1 },
 ]
 
 describe("AppIcon", () => {
@@ -35,6 +36,12 @@ describe("AppIcon", () => {
     expect(html).toContain('fill="currentColor"')
   })
 })
+
+const ACTIONS: FileActions = {
+  clipboard: null, setClipboard: vi.fn(), paste: vi.fn(), transfer: vi.fn(), duplicate: vi.fn(),
+  rename: vi.fn(), newFolder: vi.fn(), trash: vi.fn(), undo: vi.fn(), reveal: vi.fn(),
+  createCity: vi.fn(), togglePin: vi.fn(), pinnedFolders: [],
+}
 
 describe("FolderExplorer", () => {
   it("persists and restores grid/list choice under codecity:browse-view-mode and falls back safely", () => {
@@ -73,7 +80,7 @@ describe("FolderExplorer", () => {
         onToggleHidden={vi.fn()}
         onOpenFolder={vi.fn()}
         onOpenFile={vi.fn()}
-        onCreateCity={vi.fn()}
+        actions={ACTIONS}
         onSubmitPath={async () => null}
         checkingCityPath={null}
         initialViewMode="list"
@@ -100,6 +107,13 @@ describe("FolderExplorer", () => {
     const html = render({ folderPath: "/Users/demo/Code/web" })
     expect(html).toMatch(/<h1>web<\/h1>/)
     expect(html).toContain('title="Build a city from /Users/demo/Code/web"')
+  })
+
+  it("has a column for the date and offers to paste what was copied", () => {
+    expect(render()).toContain("Date modified")
+    expect(render()).not.toContain("Paste")
+    const waiting = { ...ACTIONS, clipboard: { mode: "copy" as const, paths: ["/x/a", "/x/b"] } }
+    expect(render({ actions: waiting })).toMatch(/Paste.*2 items.*here/)
   })
 
   it("says why a folder cannot be opened", () => {

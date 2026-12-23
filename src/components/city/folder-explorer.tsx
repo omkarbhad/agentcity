@@ -1,15 +1,10 @@
 "use client"
 
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { DropdownMenu } from "radix-ui"
 import { Button } from "@/components/base/buttons/button"
-import {
-  ContextMenu,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/base/context-menu/context-menu"
-import { MENU_DIVIDER, MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
+import { ContextMenuTrigger } from "@/components/base/context-menu/context-menu"
+import { MENU_DIVIDER, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl,
@@ -25,20 +20,40 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  FolderPlusIcon,
   LayoutGridIcon,
   ListIcon,
 } from "@/components/ui/icons"
+import {
+  fileKindLabel,
+  GROUP_LABEL,
+  groupEntries,
+  KIND_CATEGORIES,
+  kindCategory,
+  orderBy,
+  SORT_LABEL,
+  sortEntries,
+  startsAscending,
+  type EntryGroup,
+  type GroupBy,
+  type KindCategory,
+  type SortKey,
+} from "@/lib/file-order"
+import { useFileSelection } from "@/lib/file-selection"
+import { fileCommand, shortcutLabel } from "@/lib/file-shortcuts"
+import { isTypingTarget } from "@/lib/keyboard"
+import { useSettings } from "@/lib/settings"
 import type { BrowseEntry } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
 import { CopyPathButton } from "./file-frame"
 import { FileIcon } from "./file-icons"
+import { LocalFileMenu, RenameField, runFileCommand, type FileActions } from "./local-files"
 import { PathBar } from "./path-bar"
-import { ROW_TOOL } from "./tree-row"
+import { JOINED, ROW_TOOL } from "./tree-row"
+import { useMarquee } from "./use-marquee"
 
 type ViewMode = "list" | "grid"
-type SortKey = "name" | "kind" | "size"
-type GroupBy = "none" | "kind" | "size" | "name"
 
 export const BROWSE_VIEW_MODE_KEY = "codecity:browse-view-mode"
 
@@ -63,107 +78,28 @@ export function writeStoredViewMode(mode: ViewMode, storage?: StorageLike): void
   }
 }
 
-/** Finder-style kinds, in the order the groups and the menu show them. */
-const KIND_CATEGORIES = [
-  "Folders",
-  "Code",
-  "Documents",
-  "Images",
-  "Audio & Video",
-  "Data",
-  "Archives",
-  "3D & Models",
-  "Fonts",
-  "Other",
-] as const
-type KindCategory = (typeof KIND_CATEGORIES)[number]
-
-const EXT_CATEGORY: Record<string, KindCategory> = {}
-const register = (category: KindCategory, exts: string) => {
-  for (const ext of exts.split(" ")) EXT_CATEGORY[ext] = category
-}
-register(
-  "Code",
-  "ts tsx js jsx mjs cjs py rs go java kt swift c h cc cpp hpp cs rb php lua sh bash zsh fish sql html css scss sass less vue svelte astro dart scala ex exs erl hs ml clj r jl zig nim wasm",
-)
-register("Documents", "md mdx txt rtf pdf doc docx odt pages epub tex rst org key ppt pptx")
-register("Images", "png jpg jpeg gif webp avif bmp ico tif tiff heic svg psd")
-register("Audio & Video", "mp3 wav flac aac ogg m4a mp4 mov mkv webm avi m4v")
-register("Data", "json jsonl ndjson yaml yml toml xml csv tsv xls xlsx parquet db sqlite sqlite3 npy npz har log ipynb ini env lock")
-register("Archives", "zip tar gz tgz bz2 xz 7z rar dmg iso")
-register("3D & Models", "glb gltf obj stl ply fbx usdz safetensors gguf onnx pt pth ckpt bin")
-register("Fonts", "ttf otf woff woff2")
-
-function kindCategory(entry: BrowseEntry): KindCategory {
-  if (entry.isDir) return "Folders"
-  const dot = entry.name.lastIndexOf(".")
-  if (dot <= 0) return "Other"
-  return EXT_CATEGORY[entry.name.slice(dot + 1).toLowerCase()] ?? "Other"
-}
-
-const SIZE_GROUPS = [
-  { label: "Folders", test: (e: BrowseEntry) => e.isDir },
-  { label: "Huge (over 1 GB)", test: (e: BrowseEntry) => e.size >= 1024 ** 3 },
-  { label: "Large (100 MB – 1 GB)", test: (e: BrowseEntry) => e.size >= 100 * 1024 ** 2 },
-  { label: "Medium (1 – 100 MB)", test: (e: BrowseEntry) => e.size >= 1024 ** 2 },
-  { label: "Small (100 KB – 1 MB)", test: (e: BrowseEntry) => e.size >= 100 * 1024 },
-  { label: "Tiny (under 100 KB)", test: (e: BrowseEntry) => e.size > 0 },
-  { label: "Empty", test: () => true },
-]
-
-const GROUP_BY_LABEL: Record<GroupBy, string> = { none: "No groups", kind: "By kind", size: "By size", name: "By name" }
-
-interface EntryGroup {
-  key: string
-  label: string
-  entries: BrowseEntry[]
-}
-
-function groupEntries(entries: BrowseEntry[], groupBy: GroupBy): EntryGroup[] {
-  if (groupBy === "none") return [{ key: "all", label: "", entries }]
-  const buckets = new Map<string, BrowseEntry[]>()
-  const keyOf = (e: BrowseEntry): string => {
-    if (groupBy === "kind") return kindCategory(e)
-    if (groupBy === "size") return SIZE_GROUPS.find((g) => g.test(e))!.label
-    const first = e.name.replace(/^\./, "").charAt(0).toUpperCase()
-    return /[A-Z]/.test(first) ? first : "#"
-  }
-  for (const e of entries) {
-    const key = keyOf(e)
-    const list = buckets.get(key)
-    if (list) list.push(e)
-    else buckets.set(key, [e])
-  }
-  const order: string[] =
-    groupBy === "kind"
-      ? [...KIND_CATEGORIES]
-      : groupBy === "size"
-        ? SIZE_GROUPS.map((g) => g.label)
-        : [...buckets.keys()].sort((a, b) => (a === "#" ? 1 : b === "#" ? -1 : a.localeCompare(b)))
-  return order.filter((k) => buckets.has(k)).map((k) => ({ key: k, label: k, entries: buckets.get(k)! }))
-}
-
-/** The columns of the list and its header. */
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_120px_72px] items-center gap-3 px-3"
+/** The columns of the list and its header; a narrow window keeps the name and the size. */
+const COLUMNS =
+  "grid grid-cols-[minmax(0,1fr)_72px] items-center gap-4 px-3 @[640px]:grid-cols-[minmax(0,1fr)_136px_72px_112px]"
+const WIDE_ONLY = "hidden @[640px]:block"
+const COLUMN_KEYS: SortKey[] = ["name", "modified", "size", "kind"]
 
 /** A group under a heading that folds it; without grouping, just its items. */
 function GroupSection({
   group,
-  grouped,
   collapsed,
   belowColumns,
   onToggle,
   children,
 }: {
   group: EntryGroup
-  grouped: boolean
   collapsed: boolean
   /** The names of the columns stay on top, so the heading stops under them. */
   belowColumns: boolean
   onToggle: () => void
   children: ReactNode
 }) {
-  if (!grouped) return <>{children}</>
+  if (!group.label) return <>{children}</>
   return (
     <section className="pb-1">
       <button
@@ -191,13 +127,7 @@ export interface FolderExplorerProps {
   onToggleHidden: () => void
   onOpenFolder: (dirPath: string) => void
   onOpenFile: (filePath: string) => void
-  onCreateCity: (dirPath: string) => void
-  onRequestRename?: (path: string) => void
-  onRequestTrash?: (paths: string[]) => void
-  /** Drag and drop: move items into a folder. */
-  onMovePaths?: (paths: string[], destDir: string) => void
-  onTogglePinFolder?: (dirPath: string) => void
-  pinnedFolders?: string[]
+  actions: FileActions
   onSubmitPath: (typed: string) => Promise<string | null>
   checkingCityPath: string | null
   initialViewMode?: ViewMode
@@ -211,78 +141,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
-function fileKindLabel(entry: BrowseEntry): string {
-  if (entry.isDir) return "Folder"
-  if (entry.name === ".env" || entry.name.startsWith(".env.")) return "Environment"
-  const dot = entry.name.lastIndexOf(".")
-  if (dot <= 0 || dot === entry.name.length - 1) return "File"
-  const ext = entry.name.slice(dot + 1).toLowerCase()
-  const map: Record<string, string> = {
-    ts: "TypeScript",
-    tsx: "TSX",
-    js: "JavaScript",
-    jsx: "JSX",
-    py: "Python",
-    rs: "Rust",
-    go: "Go",
-    md: "Markdown",
-    mdx: "MDX",
-    json: "JSON",
-    jsonl: "JSONL",
-    yaml: "YAML",
-    yml: "YAML",
-    toml: "TOML",
-    pdf: "PDF",
-    epub: "EPUB Book",
-    safetensors: "Safetensors",
-    gguf: "GGUF Model",
-    parquet: "Parquet",
-    npy: "NumPy Array",
-    npz: "NumPy Archive",
-    glb: "3D Model",
-    gltf: "3D Model",
-    stl: "3D Mesh",
-    obj: "3D Model",
-    ply: "3D Mesh",
-    ttf: "Font",
-    otf: "Font",
-    woff: "Web Font",
-    woff2: "Web Font",
-    diff: "Diff",
-    patch: "Patch",
-    log: "Log",
-    har: "HAR Trace",
-    wasm: "WebAssembly",
-    ipynb: "Notebook",
-    docx: "Document",
-    doc: "Document",
-    xlsx: "Spreadsheet",
-    csv: "CSV",
-    tsv: "TSV",
-    zip: "Archive",
-    tar: "Archive",
-    gz: "Archive",
-    tgz: "Archive",
-    db: "SQLite",
-    sqlite: "SQLite",
-    sqlite3: "SQLite",
-    html: "HTML",
-    css: "CSS",
-    svg: "SVG",
-    png: "Image",
-    jpg: "Image",
-    jpeg: "Image",
-    webp: "Image",
-    gif: "Image",
-    mp4: "Video",
-    mov: "Video",
-    mp3: "Audio",
-    wav: "Audio",
-    sh: "Shell",
-    sql: "SQL",
-    txt: "Text",
-  }
-  return map[ext] ?? ext.toUpperCase()
+const time = (date: Date) => date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+
+function formatDate(ms: number): string {
+  if (ms <= 0) return ""
+  const date = new Date(ms)
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000)
+  if (days === 0) return `Today, ${time(date)}`
+  if (days === 1) return `Yesterday, ${time(date)}`
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
 }
 
 function parentOf(p: string): string | null {
@@ -293,6 +160,23 @@ function parentOf(p: string): string | null {
   return clean.slice(0, idx)
 }
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
+
+/** The nearest item above or below in a grid or a list, by where they are on the page. */
+function verticalNeighbour(items: HTMLElement[], from: HTMLElement, down: boolean): HTMLElement | null {
+  const start = from.getBoundingClientRect()
+  let best: { el: HTMLElement; rows: number; aside: number } | null = null
+  for (const el of items) {
+    const r = el.getBoundingClientRect()
+    const rows = down ? r.top - start.top : start.top - r.top
+    if (rows < 4) continue
+    const aside = Math.abs(r.left - start.left)
+    if (!best || rows < best.rows - 4 || (rows < best.rows + 4 && aside < best.aside)) best = { el, rows, aside }
+  }
+  return best?.el ?? null
+}
+
+/** The files of one folder, to work with as in the file manager of the system. */
 export function FolderExplorer({
   folderPath,
   homePath,
@@ -303,18 +187,25 @@ export function FolderExplorer({
   onToggleHidden,
   onOpenFolder,
   onOpenFile,
-  onCreateCity,
-  onRequestRename,
-  onRequestTrash,
-  onMovePaths,
-  onTogglePinFolder,
-  pinnedFolders,
+  actions,
   onSubmitPath,
   checkingCityPath,
   initialViewMode,
 }: FolderExplorerProps) {
-  const drag = useDragMove(onMovePaths)
+  const drag = useDragMove(actions.transfer)
+  const order = useSettings((s) => s.fileOrder)
+  const setOrder = useSettings((s) => s.setFileOrder)
+  const groupBy = useSettings((s) => s.fileGroups)
+  const setGroupBy = useSettings((s) => s.setFileGroups)
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode ?? "list")
+  const [query, setQuery] = useState("")
+  const [kindFilter, setKindFilter] = useState<KindCategory | "all">("all")
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  /** Where the arrow keys go on from. */
+  const cursor = useRef<string | null>(null)
+  const typed = useRef({ text: "", at: 0 })
 
   useEffect(() => {
     if (initialViewMode) return
@@ -325,18 +216,11 @@ export function FolderExplorer({
     setViewMode(mode)
     writeStoredViewMode(mode)
   }
-  const [sortKey, setSortKey] = useState<SortKey>("name")
-  const [sortAsc, setSortAsc] = useState(true)
-  const [query, setQuery] = useState("")
-  const [kindFilter, setKindFilter] = useState<KindCategory | "all">("all")
-  const [groupBy, setGroupBy] = useState<GroupBy>("none")
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
 
   const toggleGroup = (key: string) =>
     setCollapsedGroups((prev) => {
       const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      if (!next.delete(key)) next.add(key)
       return next
     })
 
@@ -352,47 +236,44 @@ export function FolderExplorer({
 
   const visibleEntries = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const filtered = shownEntries.filter(
-      (e) =>
-        (activeKind === "all" || kindCategory(e) === activeKind) &&
-        (!needle || e.name.toLowerCase().includes(needle)),
+    return sortEntries(
+      shownEntries.filter(
+        (e) => (activeKind === "all" || kindCategory(e) === activeKind) && (!needle || e.name.toLowerCase().includes(needle)),
+      ),
+      order,
     )
-    const mult = sortAsc ? 1 : -1
-    return [...filtered].sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-      if (sortKey === "size" && a.size !== b.size) return (a.size - b.size) * mult
-      if (sortKey === "kind") {
-        const cmp = fileKindLabel(a).localeCompare(fileKindLabel(b))
-        if (cmp !== 0) return cmp * mult
-      }
-      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) * mult
-    })
-  }, [shownEntries, query, activeKind, sortKey, sortAsc])
-
+  }, [shownEntries, query, activeKind, order])
   const groups = useMemo(() => groupEntries(visibleEntries, groupBy), [visibleEntries, groupBy])
 
-  const stats = useMemo(() => {
-    let folders = 0
-    let files = 0
-    let totalBytes = 0
-    for (const e of visibleEntries) {
-      if (e.isDir) {
-        folders += 1
-      } else {
-        files += 1
-        totalBytes += e.size
-      }
-    }
-    return { folders, files, totalBytes }
-  }, [visibleEntries])
+  // What is on the page from top to bottom; a folded group has nothing to select.
+  const listed = useMemo(() => groups.flatMap((g) => (collapsedGroups.has(g.key) ? [] : g.entries)), [groups, collapsedGroups])
+  const paths = useMemo(() => listed.map((e) => e.path), [listed])
+  const selection = useFileSelection(paths)
+  const selected = useMemo(() => listed.filter((e) => selection.paths.has(e.path)), [listed, selection.paths])
+  const selectedPaths = useMemo(() => selected.map((e) => e.path), [selected])
+  const { clear, set } = selection
 
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) setSortAsc((v) => !v)
-    else {
-      setSortKey(key)
-      setSortAsc(key !== "size")
-    }
-  }
+  useEffect(() => {
+    clear()
+    setRenaming(null)
+    setQuery("")
+    cursor.current = null
+    listRef.current?.scrollTo({ top: 0 })
+  }, [folderPath, clear])
+
+  const summary = useMemo(() => {
+    const of = selected.length > 0 ? selected : visibleEntries
+    const folders = of.filter((e) => e.isDir).length
+    const bytes = formatBytes(of.reduce((sum, e) => sum + e.size, 0))
+    const parts =
+      selected.length > 0
+        ? [`${selected.length.toLocaleString()} of ${visibleEntries.length.toLocaleString()} selected`]
+        : [
+            ...(folders > 0 ? [plural(folders, "folder")] : []),
+            ...(of.length > folders ? [plural(of.length - folders, "file")] : []),
+          ]
+    return bytes ? [...parts, bytes] : parts
+  }, [selected, visibleEntries])
 
   // The trail starts at the home folder, or at the disk for a path outside it.
   const home = homePath.replace(/\/+$/, "")
@@ -400,66 +281,142 @@ export function FolderExplorer({
   const trailRoot = inHome ? home : ""
   const trail = folderPath.slice(trailRoot.length).split("/").filter(Boolean)
   const trailRootLabel = inHome ? "Home" : "/"
-
   const upDir = parentOf(folderPath)
 
   const handleBreadcrumbClick = (index: number) =>
     onOpenFolder([trailRoot, ...trail.slice(0, index + 1)].join("/") || "/")
 
-  const open = (entry: BrowseEntry) => (entry.isDir ? onOpenFolder(entry.path) : onOpenFile(entry.path))
+  /** One folder is entered. Of several items only the files open, a dozen at most. */
+  const open = (items: BrowseEntry[]) => {
+    if (items.length === 1 && items[0].isDir) onOpenFolder(items[0].path)
+    else for (const item of items.filter((i) => !i.isDir).slice(0, 12)) onOpenFile(item.path)
+  }
 
-  /** What a row and a tile have in common: open, drag, drop and the menu under the pointer. */
-  const renderEntry = (entry: BrowseEntry, className: string, children: ReactNode) => (
-    <ContextMenuTrigger key={entry.path}>
+  const goTo = (path: string, range = false) => {
+    cursor.current = path
+    selection.click(path, { range })
+    listRef.current?.querySelector(`[data-entry="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest" })
+  }
+
+  const newFolder = async (dir: string) => {
+    const path = await actions.newFolder(dir)
+    if (!path || dir !== folderPath) return
+    set([path], path)
+    cursor.current = path
+    setRenaming(path)
+    requestAnimationFrame(() => listRef.current?.querySelector(`[data-entry="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "nearest" }))
+  }
+
+  const marquee = useMarquee(
+    listRef,
+    (touched, add) => set(add ? [...selection.paths, ...touched] : touched, touched[0] ?? null),
+    clear,
+  )
+
+  // Keys work wherever the focus is on this page, as long as nothing else has a use for them.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || loading) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest("input, textarea, [contenteditable=true], [role=tree], [role=menu]")) return
+    if (document.querySelector("[role=dialog], [role=menu]")) return
+
+    const command = fileCommand(e)
+    if (command) {
+      if (command === "copy" && window.getSelection()?.toString()) return
+      if (command === "selectAll") selection.all()
+      else if (command === "clear") clear()
+      else if (command === "newFolder") void newFolder(folderPath)
+      else if (command === "rename") selected.length === 1 && setRenaming(selected[0].path)
+      else if (command === "open") open(selected)
+      else if (command === "up") upDir && onOpenFolder(upDir)
+      else if (!runFileCommand(command, actions, selectedPaths, folderPath)) return
+      e.preventDefault()
+      return
+    }
+    if (isTypingTarget(e) || target?.closest("button, a, [role=radio]")) return
+
+    if (e.key === "Enter" || e.key === " ") {
+      if (selected.length === 0) return
+      e.preventDefault()
+      // As in the Finder: Return names the file, the space bar shows it.
+      if (e.key === "Enter" && selected.length === 1 && /mac/i.test(navigator.platform)) setRenaming(selected[0].path)
+      else open(selected)
+      return
+    }
+    if (/^(Arrow|Home$|End$)/.test(e.key)) {
+      if (paths.length === 0) return
+      e.preventDefault()
+      const at = cursor.current ? paths.indexOf(cursor.current) : -1
+      const back = e.key === "ArrowUp" || e.key === "ArrowLeft"
+      let next: string | undefined
+      if (e.key === "Home") next = paths[0]
+      else if (e.key === "End") next = paths[paths.length - 1]
+      else if (at < 0) next = back ? paths[paths.length - 1] : paths[0]
+      else if (viewMode === "list" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return
+      else if (viewMode === "list" || e.key === "ArrowLeft" || e.key === "ArrowRight") next = paths[at + (back ? -1 : 1)]
+      else {
+        const items = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-entry]") ?? [])]
+        const from = items.find((el) => el.dataset.entry === cursor.current)
+        next = from && verticalNeighbour(items, from, !back)?.dataset.entry
+      }
+      if (next) goTo(next, e.shiftKey)
+      return
+    }
+    // Typing the start of a name goes to it.
+    if (/^[\p{L}\p{N}._-]$/u.test(e.key)) {
+      const now = Date.now()
+      typed.current = { text: (now - typed.current.at < 800 ? typed.current.text : "") + e.key.toLowerCase(), at: now }
+      const match = listed.find((entry) => entry.name.toLowerCase().startsWith(typed.current.text))
+      if (match) goTo(match.path)
+    }
+  }
+  const latestOnKey = useRef(onKey)
+  latestOnKey.current = onKey
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => latestOnKey.current(e)
+    window.addEventListener("keydown", listener)
+    return () => window.removeEventListener("keydown", listener)
+  }, [])
+
+  /** What a row and a tile have in common: select, open, drag, drop and the name. */
+  const renderEntry = (entry: BrowseEntry, className: string, children: ReactNode) => {
+    const isSelected = selection.paths.has(entry.path)
+    const isCut = actions.clipboard?.mode === "cut" && actions.clipboard.paths.includes(entry.path)
+    return (
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => open(entry)}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
-          e.preventDefault()
-          open(entry)
-        }}
+        key={entry.path}
+        role="option"
+        aria-selected={isSelected}
+        data-entry={entry.path}
         title={entry.path}
-        {...drag.source(() => [entry.path])}
+        onClick={(e) => {
+          cursor.current = entry.path
+          selection.click(entry.path, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey })
+        }}
+        onDoubleClick={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey) open([entry])
+        }}
+        {...(renaming === entry.path ? {} : drag.source(() => (isSelected ? selectedPaths : [entry.path])))}
         {...(entry.isDir ? drag.target(entry.path) : {})}
         className={cx(
-          "group cursor-pointer transition-colors duration-100 hover:bg-(--hover)",
+          "group scroll-mt-16 cursor-default select-none",
+          isSelected ? "bg-(--selected)" : "hover:bg-(--hover)",
           className,
-          drag.isDragging(entry.path) && "opacity-45",
+          (isCut || drag.isDragging(entry.path)) && "opacity-45",
           drag.over === entry.path && DROP_HIGHLIGHT,
         )}
       >
         {children}
       </div>
+    )
+  }
 
-      <ContextMenu
-        aria-label={`${entry.name} actions`}
-        onAction={(key) => {
-          if (key === "open") open(entry)
-          else if (key === "pin") onTogglePinFolder?.(entry.path)
-          else if (key === "city") onCreateCity(entry.path)
-          else if (key === "rename") onRequestRename?.(entry.path)
-          else if (key === "copy") void navigator.clipboard.writeText(entry.path)
-          else if (key === "trash") onRequestTrash?.([entry.path])
-        }}
-      >
-        <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
-        {entry.isDir && <ContextMenuItem id="city">Build a city from it</ContextMenuItem>}
-        {entry.isDir && onTogglePinFolder && (
-          <ContextMenuItem id="pin">{pinnedFolders?.includes(entry.path) ? "Unpin" : "Pin"}</ContextMenuItem>
-        )}
-        <ContextMenuSeparator />
-        {onRequestRename && <ContextMenuItem id="rename">Rename…</ContextMenuItem>}
-        <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-        {onRequestTrash && (
-          <ContextMenuItem id="trash" variant="danger">
-            Move to Trash
-          </ContextMenuItem>
-        )}
-      </ContextMenu>
-    </ContextMenuTrigger>
-  )
+  const nameOf = (entry: BrowseEntry, className: string) =>
+    renaming === entry.path ? (
+      <RenameField name={entry.name} onRename={(name) => actions.rename(entry.path, name)} onClose={() => setRenaming(null)} />
+    ) : (
+      <span className={cx("truncate text-(--cream)", className)}>{entry.name}</span>
+    )
 
   const cityButton = (entry: BrowseEntry, className?: string) =>
     entry.isDir && (
@@ -471,8 +428,9 @@ export function FolderExplorer({
         disabled={checkingCityPath !== null}
         onClick={(e) => {
           e.stopPropagation()
-          onCreateCity(entry.path)
+          actions.createCity(entry.path)
         }}
+        onDoubleClick={(e) => e.stopPropagation()}
         title={`Build a city from ${entry.name}`}
         aria-label={`Build a city from ${entry.name}`}
         className={cx("size-6", ROW_TOOL, className)}
@@ -482,19 +440,20 @@ export function FolderExplorer({
   const renderRow = (entry: BrowseEntry) =>
     renderEntry(
       entry,
-      cx(COLUMNS, "h-9 rounded-[10px] text-[13px]"),
+      cx(COLUMNS, "h-9 rounded-[10px] text-[13px]", selection.paths.has(entry.path) && JOINED),
       <>
         <span className="flex min-w-0 items-center gap-2.5">
           <FileIcon name={entry.name} folder={entry.isDir} className="!size-[18px] shrink-0" />
-          <span className="truncate text-(--cream)">{entry.name}</span>
+          {nameOf(entry, "")}
           {entry.isRepo && <span className="shrink-0 text-[12px] text-(--dim)">Git</span>}
-          <span className="ml-auto flex shrink-0 items-center">
+          <span className="ml-auto flex shrink-0 items-center" onDoubleClick={(e) => e.stopPropagation()}>
             {cityButton(entry)}
             <CopyPathButton path={entry.path} className={cx("size-6", ROW_TOOL)} />
           </span>
         </span>
-        <span className="truncate text-(--muted)">{fileKindLabel(entry)}</span>
+        <span className={cx("truncate tabular-nums text-(--muted)", WIDE_ONLY)}>{formatDate(entry.modified)}</span>
         <span className="text-right tabular-nums text-(--muted)">{entry.isDir ? "" : formatBytes(entry.size)}</span>
+        <span className={cx("truncate text-(--muted)", WIDE_ONLY)}>{fileKindLabel(entry)}</span>
       </>,
     )
 
@@ -505,7 +464,7 @@ export function FolderExplorer({
       <>
         <FileIcon name={entry.name} folder={entry.isDir} className="!size-14 shrink-0" />
         <span className="w-full min-w-0">
-          <span className="block truncate text-[13px] text-(--cream)">{entry.name}</span>
+          <span className="flex justify-center text-[13px]">{nameOf(entry, "block")}</span>
           <span className="mt-0.5 flex h-4 justify-center gap-2 text-[12px] tabular-nums text-(--dim)">
             {entry.isRepo && <span>Git</span>}
             {!entry.isDir && <span className="truncate">{fileKindLabel(entry)}</span>}
@@ -516,11 +475,10 @@ export function FolderExplorer({
       </>,
     )
 
-  const listed = groups.map((group) => (
+  const sections = groups.map((group) => (
     <GroupSection
       key={group.key}
       group={group}
-      grouped={groupBy !== "none"}
       collapsed={collapsedGroups.has(group.key)}
       belowColumns={viewMode === "list"}
       onToggle={() => toggleGroup(group.key)}
@@ -532,6 +490,8 @@ export function FolderExplorer({
       )}
     </GroupSection>
   ))
+
+  const waiting = actions.clipboard?.paths.length ?? 0
 
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
@@ -559,11 +519,6 @@ export function FolderExplorer({
             onFolderClick={handleBreadcrumbClick}
             onSubmitPath={onSubmitPath}
           />
-          <p className="hidden shrink-0 gap-4 pt-1 pl-3 text-[13px] tabular-nums text-(--dim) @[1000px]:flex">
-            {stats.folders > 0 && <span>{stats.folders.toLocaleString()} {stats.folders === 1 ? "folder" : "folders"}</span>}
-            {stats.files > 0 && <span>{stats.files.toLocaleString()} {stats.files === 1 ? "file" : "files"}</span>}
-            {stats.totalBytes > 0 && <span>{formatBytes(stats.totalBytes)}</span>}
-          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -576,6 +531,16 @@ export function FolderExplorer({
             className="w-36 shrink-0"
           />
 
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={FolderPlusIcon}
+            onClick={() => void newFolder(folderPath)}
+            title={`New folder (${shortcutLabel("newFolder")})`}
+            aria-label="New folder"
+          />
+
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button variant="quiet" size="small" title="What is listed, and how" className="data-[state=open]:bg-(--selected)">
@@ -585,34 +550,48 @@ export function FolderExplorer({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="end" sideOffset={6} className={MENU_PANEL}>
-                <DropdownMenu.RadioGroup aria-label="Group items" value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
-                  {(Object.keys(GROUP_BY_LABEL) as GroupBy[]).map((g) => (
-                    <MenuRadio key={g} value={g} label={GROUP_BY_LABEL[g]} />
-                  ))}
-                </DropdownMenu.RadioGroup>
+                <SubMenu label="Sort by" value={SORT_LABEL[order.sort]}>
+                  <DropdownMenu.RadioGroup
+                    value={order.sort}
+                    onValueChange={(key) => setOrder({ ...order, sort: key as SortKey, ascending: startsAscending(key as SortKey) })}
+                  >
+                    {COLUMN_KEYS.map((key) => <MenuRadio key={key} value={key} label={SORT_LABEL[key]} />)}
+                  </DropdownMenu.RadioGroup>
+                  <DropdownMenu.Separator className={MENU_DIVIDER} />
+                  <DropdownMenu.RadioGroup
+                    value={String(order.ascending)}
+                    onValueChange={(up) => setOrder({ ...order, ascending: up === "true" })}
+                  >
+                    <MenuRadio value="true" label="Ascending" />
+                    <MenuRadio value="false" label="Descending" />
+                  </DropdownMenu.RadioGroup>
+                </SubMenu>
+                <SubMenu label="Group by" value={GROUP_LABEL[groupBy]}>
+                  <DropdownMenu.RadioGroup value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+                    {(Object.keys(GROUP_LABEL) as GroupBy[]).map((g) => <MenuRadio key={g} value={g} label={GROUP_LABEL[g]} />)}
+                  </DropdownMenu.RadioGroup>
+                </SubMenu>
                 {kindCounts.length > 1 && (
-                  <>
-                    <DropdownMenu.Separator className={MENU_DIVIDER} />
-                    <DropdownMenu.Label className={MENU_LABEL}>Show only</DropdownMenu.Label>
-                    <DropdownMenu.RadioGroup
-                      aria-label="Filter by kind"
-                      value={activeKind}
-                      onValueChange={(v) => setKindFilter(v as KindCategory | "all")}
-                    >
+                  <SubMenu label="Show only" value={activeKind === "all" ? "Everything" : activeKind}>
+                    <DropdownMenu.RadioGroup value={activeKind} onValueChange={(v) => setKindFilter(v as KindCategory | "all")}>
                       <MenuRadio value="all" label="Everything" count={shownEntries.length} />
-                      {kindCounts.map(({ kind, count }) => (
-                        <MenuRadio key={kind} value={kind} label={kind} count={count} />
-                      ))}
+                      {kindCounts.map(({ kind, count }) => <MenuRadio key={kind} value={kind} label={kind} count={count} />)}
                     </DropdownMenu.RadioGroup>
-                  </>
+                  </SubMenu>
                 )}
                 <DropdownMenu.Separator className={MENU_DIVIDER} />
-                <DropdownMenu.Item onSelect={onToggleHidden} className={MENU_ROW}>
-                  {showHidden ? "Hide hidden files" : "Show hidden files"}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item onSelect={() => void navigator.clipboard.writeText(folderPath)} className={MENU_ROW}>
-                  Copy path of this folder
-                </DropdownMenu.Item>
+                <DropdownMenu.CheckboxItem
+                  checked={order.foldersFirst}
+                  onCheckedChange={(on) => setOrder({ ...order, foldersFirst: on === true })}
+                  className={MENU_ROW}
+                >
+                  <span className="flex-1">Folders on top</span>
+                  <MenuCheck />
+                </DropdownMenu.CheckboxItem>
+                <DropdownMenu.CheckboxItem checked={showHidden} onCheckedChange={onToggleHidden} className={MENU_ROW}>
+                  <span className="flex-1">Hidden files</span>
+                  <MenuCheck />
+                </DropdownMenu.CheckboxItem>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -634,89 +613,164 @@ export function FolderExplorer({
             </SegmentedControlItem>
           </SegmentedControl>
 
-          <Button size="small" disabled={checkingCityPath !== null} onClick={() => onCreateCity(folderPath)} title={`Build a city from ${folderPath}`}>
+          <Button size="small" disabled={checkingCityPath !== null} onClick={() => actions.createCity(folderPath)} title={`Build a city from ${folderPath}`}>
             {checkingCityPath ? "Starting" : "Build city"}
           </Button>
         </div>
       </header>
 
-      <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {loading ? (
-          <p className="m-auto flex items-center gap-2 text-[13px] text-(--muted)">
-            <SpinnerGlyph size="sm" />
-            Loading folder…
-          </p>
-        ) : error ? (
-          <div className="m-auto">
-            <EmptyState tone="danger" title="This folder cannot be opened" description={error} />
-          </div>
-        ) : visibleEntries.length === 0 ? (
-          <div className="m-auto">
-            <EmptyState
-              title={isFiltering ? "Nothing here matches" : "This folder is empty"}
-              action={
-                isFiltering ? (
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    onClick={() => {
-                      setQuery("")
-                      setKindFilter("all")
-                    }}
-                  >
-                    Show everything
-                  </Button>
-                ) : (
-                  !showHidden &&
-                  entries.length > 0 && (
-                    <Button variant="secondary" size="small" onClick={onToggleHidden}>
-                      Show {entries.length} hidden {entries.length === 1 ? "item" : "items"}
-                    </Button>
-                  )
-                )
-              }
-            />
-          </div>
-        ) : (
-          <div {...drag.target(folderPath)} className={cx("flex-1 px-4 pb-6", drag.over === folderPath && DROP_HIGHLIGHT)}>
-            {viewMode === "list" && (
-              <div className={cx(COLUMNS, "sticky top-0 z-20 h-8 bg-(--bg-deep) text-[12px] text-(--dim)")}>
-                {(["name", "kind", "size"] as const).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => toggleSort(key)}
-                    title={`Sort by ${key}`}
-                    className={cx(
-                      "flex cursor-pointer items-center gap-1 capitalize transition-colors hover:text-(--cream)",
-                      key === "size" && "justify-end",
-                      sortKey === key && "text-(--cream-dark)",
-                    )}
-                  >
-                    {key}
-                    {sortKey === key && <AppIcon icon={sortAsc ? ArrowUpIcon : ArrowDownIcon} className="size-3" />}
-                  </button>
-                ))}
+      <ContextMenuTrigger isDisabled={loading || Boolean(error)}>
+        <div
+          ref={listRef}
+          onPointerDown={marquee.onPointerDown}
+          onContextMenuCapture={(e) => {
+            // A menu opened with the keyboard is about what is selected.
+            if (e.clientX === 0 && e.clientY === 0) return
+            const path = (e.target as Element).closest<HTMLElement>("[data-entry]")?.dataset.entry
+            if (!path) clear()
+            else if (!selection.paths.has(path)) set([path], path)
+          }}
+          className="scroll-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+        >
+          {loading ? (
+            <p className="m-auto flex items-center gap-2 text-[13px] text-(--muted)">
+              <SpinnerGlyph size="sm" />
+              Loading folder…
+            </p>
+          ) : error ? (
+            <div className="m-auto">
+              <EmptyState tone="danger" title="This folder cannot be opened" description={error} />
+            </div>
+          ) : visibleEntries.length === 0 ? (
+            <div {...drag.target(folderPath)} className={cx("flex flex-1", drag.over === folderPath && DROP_HIGHLIGHT)}>
+              <div className="m-auto">
+                <EmptyState
+                  title={isFiltering ? "Nothing here matches" : "This folder is empty"}
+                  action={
+                    isFiltering ? (
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        onClick={() => {
+                          setQuery("")
+                          setKindFilter("all")
+                        }}
+                      >
+                        Show everything
+                      </Button>
+                    ) : (
+                      !showHidden &&
+                      entries.length > 0 && (
+                        <Button variant="secondary" size="small" onClick={onToggleHidden}>
+                          Show {plural(entries.length, "hidden item")}
+                        </Button>
+                      )
+                    )
+                  }
+                />
               </div>
-            )}
-            {listed}
-          </div>
+            </div>
+          ) : (
+            <div
+              {...drag.target(folderPath)}
+              role="listbox"
+              aria-label={trail[trail.length - 1] ?? trailRootLabel}
+              aria-multiselectable="true"
+              tabIndex={0}
+              className={cx("flex-1 px-4 pb-10 outline-none", drag.over === folderPath && DROP_HIGHLIGHT)}
+            >
+              {viewMode === "list" && (
+                <div role="presentation" className={cx(COLUMNS, "sticky top-0 z-20 h-8 bg-(--bg-deep) text-[12px] text-(--dim)")}>
+                  {COLUMN_KEYS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setOrder(orderBy(order, key))}
+                      title={`Sort by ${SORT_LABEL[key].toLowerCase()}`}
+                      className={cx(
+                        "cursor-pointer items-center gap-1 transition-colors hover:text-(--cream)",
+                        key === "modified" || key === "kind" ? "hidden @[640px]:flex" : "flex",
+                        key === "size" && "justify-end",
+                        order.sort === key && "text-(--cream-dark)",
+                      )}
+                    >
+                      {SORT_LABEL[key]}
+                      {order.sort === key && <AppIcon icon={order.ascending ? ArrowUpIcon : ArrowDownIcon} className="size-3" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {sections}
+            </div>
+          )}
+          {marquee.box && (
+            <div aria-hidden className="pointer-events-none absolute z-30 rounded-[4px] bg-(--cream)/10" style={marquee.box} />
+          )}
+        </div>
+        <LocalFileMenu
+          targets={selected}
+          folder={folderPath}
+          actions={actions}
+          onOpen={open}
+          onRename={setRenaming}
+          onNewFolder={(dir) => void newFolder(dir)}
+          onSelectAll={selection.all}
+        />
+      </ContextMenuTrigger>
+
+      <footer className="flex h-10 shrink-0 items-center gap-1 px-4 text-[12px] tabular-nums text-(--dim)">
+        <p aria-live="polite" className="mr-auto flex min-w-0 gap-4 truncate pl-3">
+          {!loading && !error && summary.map((part) => <span key={part}>{part}</span>)}
+        </p>
+        {selected.length > 0 && (
+          <>
+            <Button variant="quiet" size="xs" onClick={() => actions.setClipboard({ mode: "copy", paths: selectedPaths })} title={`Copy (${shortcutLabel("copy")})`}>Copy</Button>
+            <Button variant="quiet" size="xs" onClick={() => actions.setClipboard({ mode: "cut", paths: selectedPaths })} title={`Cut (${shortcutLabel("cut")})`}>Cut</Button>
+            <Button variant="quiet" size="xs" onClick={() => actions.duplicate(selectedPaths)} title={`Duplicate (${shortcutLabel("duplicate")})`}>Duplicate</Button>
+            <Button variant="quiet" size="xs" onClick={() => actions.trash(selectedPaths)} title={`Move to Trash (${shortcutLabel("trash")})`} className="hover:text-(--sev-high)">Move to Trash</Button>
+          </>
         )}
-      </div>
+        {waiting > 0 && (
+          <Button variant="quiet" size="xs" onClick={() => actions.paste(folderPath)} title={`Paste (${shortcutLabel("paste")})`}>
+            {actions.clipboard?.mode === "cut" ? "Move" : "Paste"} {plural(waiting, "item")} here
+          </Button>
+        )}
+      </footer>
     </div>
   )
 }
+
+function SubMenu({ label, value, children }: { label: string; value: string; children: ReactNode }) {
+  return (
+    <DropdownMenu.Sub>
+      <DropdownMenu.SubTrigger className={cx(MENU_ROW, "data-[state=open]:bg-(--hover)")}>
+        <span className="flex-1">{label}</span>
+        <span className="pl-6 text-(--dim)">{value}</span>
+        <AppIcon icon={ChevronRightIcon} className="size-3 text-(--muted)" />
+      </DropdownMenu.SubTrigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.SubContent sideOffset={6} alignOffset={-6} className={MENU_PANEL}>
+          {children}
+        </DropdownMenu.SubContent>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Sub>
+  )
+}
+
+const MenuCheck = () => (
+  <span className="flex size-4 items-center justify-center">
+    <DropdownMenu.ItemIndicator>
+      <AppIcon icon={CheckIcon} className="size-3.5" />
+    </DropdownMenu.ItemIndicator>
+  </span>
+)
 
 function MenuRadio({ value, label, count }: { value: string; label: string; count?: number }) {
   return (
     <DropdownMenu.RadioItem value={value} className={MENU_ROW}>
       <span className="flex-1">{label}</span>
       {count !== undefined && <span className="tabular-nums text-(--dim)">{count.toLocaleString()}</span>}
-      <span className="flex size-4 items-center justify-center">
-        <DropdownMenu.ItemIndicator>
-          <AppIcon icon={CheckIcon} className="size-3.5" />
-        </DropdownMenu.ItemIndicator>
-      </span>
+      <MenuCheck />
     </DropdownMenu.RadioItem>
   )
 }

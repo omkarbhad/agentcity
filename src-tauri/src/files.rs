@@ -652,7 +652,18 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(src)
         .map_err(|error| format!("Could not inspect {}: {error}", src.display()))?;
     if meta.is_symlink() {
-        return Err(format!("Refusing to copy symlink {}", src.display()));
+        // The link is copied, not what it points to, so a copy never pulls in files from elsewhere.
+        let target = std::fs::read_link(src)
+            .map_err(|error| format!("Could not read the link {}: {error}", src.display()))?;
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&target, dst);
+        #[cfg(windows)]
+        let made = if src.is_dir() {
+            std::os::windows::fs::symlink_dir(&target, dst)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dst)
+        };
+        return made.map_err(|error| format!("Could not copy the link {}: {error}", src.display()));
     }
     if meta.is_dir() {
         std::fs::create_dir_all(dst)
@@ -673,6 +684,28 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
             .map(|_| ())
             .map_err(|error| format!("Could not copy {}: {error}", src.display()))
     }
+}
+
+/// Copies `src` to `dst`, which must not exist yet. A copy that fails halfway is removed again.
+fn copy_new(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_recursive(src, dst).inspect_err(|_| {
+        let _ = if dst.is_dir() { std::fs::remove_dir_all(dst) } else { std::fs::remove_file(dst) };
+    })
+}
+
+/// Where a copy of `src` goes in `dest`: under its own name, or the next free one.
+fn free_copy_path(src: &Path, dest: &Path) -> Result<PathBuf, String> {
+    let meta = std::fs::symlink_metadata(src).map_err(|_| format!("File or folder not found: {}", src.display()))?;
+    let name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("Invalid path: {}", src.display()))?;
+    let direct = dest.join(name);
+    Ok(if std::fs::symlink_metadata(&direct).is_err() {
+        direct
+    } else {
+        unique_copy_path(dest, name, meta.is_dir())
+    })
 }
 
 fn rel_from_root(root: &Path, path: &Path) -> String {
@@ -699,7 +732,7 @@ pub fn duplicate(root: &Path, rel_path: &str) -> Result<String, String> {
         .and_then(|n| n.to_str())
         .ok_or_else(|| format!("Invalid path: {rel_path}"))?;
     let dst = unique_copy_path(parent, file_name, meta.is_dir());
-    copy_recursive(&src, &dst)?;
+    copy_new(&src, &dst)?;
     Ok(rel_from_root(root, &dst))
 }
 
@@ -725,17 +758,8 @@ pub fn copy_into(root: &Path, from_paths: &[String], dest_dir: &str) -> Result<V
         if meta.is_dir() && canon_dest.starts_with(&canon_src) {
             return Err(format!("Can't copy {rel} into itself."));
         }
-        let file_name = src
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| format!("Invalid path: {rel}"))?;
-        let direct = dest.join(file_name);
-        let dst = if std::fs::symlink_metadata(&direct).is_err() {
-            direct
-        } else {
-            unique_copy_path(&dest, file_name, meta.is_dir())
-        };
-        copy_recursive(&src, &dst)?;
+        let dst = free_copy_path(&src, &dest)?;
+        copy_new(&src, &dst)?;
         created.push(rel_from_root(root, &dst));
     }
     Ok(created)
@@ -799,10 +823,67 @@ pub fn delete(root: &Path, file_path: &str) -> Result<(), String> {
         .map_err(|error| format!("Could not move {file_path} to the Trash: {error}"))
 }
 
+/// The item at an absolute path. Links above it are followed, but an item that is a link stays that link:
+/// moving or deleting it must not touch what it points to. Refuses `/` and the home folder.
+fn local_item(raw: &str) -> Result<PathBuf, String> {
+    let path = Path::new(raw);
+    if std::fs::symlink_metadata(path).is_err() {
+        return Err(format!("Path not found: {raw}"));
+    }
+    let resolve = |p: &Path| dunce::canonicalize(p).map_err(|error| format!("Path not found: {raw} ({error})"));
+    let item = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => resolve(parent)?.join(name),
+        _ => resolve(path)?,
+    };
+    if item.parent().is_none() {
+        return Err("The top folder of the disk stays where it is.".into());
+    }
+    if dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok()).as_ref() == Some(&item) {
+        return Err("Your home folder stays where it is.".into());
+    }
+    Ok(item)
+}
+
+/// Copies local files and folders into `dest_dir`; a taken name gets "-copy". Returns the new paths.
+pub fn copy_local_paths(paths: &[String], dest_dir: &str) -> Result<Vec<String>, String> {
+    let dest = dunce::canonicalize(dest_dir).map_err(|error| format!("Folder not found: {dest_dir} ({error})"))?;
+    if !dest.is_dir() {
+        return Err(format!("{dest_dir} is not a folder."));
+    }
+    let items = paths.iter().map(|raw| local_item(raw)).collect::<Result<Vec<_>, _>>()?;
+    if let Some(item) = items.iter().find(|item| dest.starts_with(item)) {
+        return Err(format!("Can't copy {} into itself.", item.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    let mut created = Vec::new();
+    for item in items {
+        let dst = free_copy_path(&item, &dest)?;
+        copy_new(&item, &dst)?;
+        created.push(to_posix(&dst));
+    }
+    Ok(created)
+}
+
+/// Makes a new folder in `parent` with the first free name ("untitled folder", "untitled folder 2") and
+/// returns its path.
+pub fn create_local_folder(parent: &str) -> Result<String, String> {
+    let parent = dunce::canonicalize(parent).map_err(|error| format!("Folder not found: {parent} ({error})"))?;
+    for n in 1..1000 {
+        let name = if n == 1 { "untitled folder".to_string() } else { format!("untitled folder {n}") };
+        let path = parent.join(name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => return Ok(to_posix(&path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("Could not create a folder here: {error}")),
+        }
+    }
+    Err("Could not find a free name for the folder.".into())
+}
+
 /// Moves one or more absolute local paths (files or folders) to the OS Trash.
 /// Refuses to trash `/` or the user's home directory as a safety guard.
 pub fn trash_local_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    let home = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok());
+    // Check everything first, so one bad path does not leave the job half done.
+    let items = paths.iter().map(|raw| local_item(raw)).collect::<Result<Vec<_>, _>>()?;
     #[cfg(target_os = "macos")]
     let context = {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
@@ -812,28 +893,12 @@ pub fn trash_local_paths(paths: &[String]) -> Result<Vec<String>, String> {
     };
     #[cfg(not(target_os = "macos"))]
     let context = trash::TrashContext::default();
-
-    let mut trashed = Vec::new();
-    for raw in paths {
-        let p = Path::new(raw);
-        if std::fs::symlink_metadata(p).is_err() {
-            return Err(format!("Path not found: {raw}"));
-        }
-        let canonical = dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        if canonical.parent().is_none() {
-            return Err("Refusing to move filesystem root to Trash".into());
-        }
-        if let Some(ref h) = home {
-            if &canonical == h {
-                return Err("Refusing to move your home directory to Trash".into());
-            }
-        }
+    for (raw, item) in paths.iter().zip(&items) {
         context
-            .delete(&canonical)
+            .delete(item)
             .map_err(|error| format!("Could not move {raw} to the Trash: {error}"))?;
-        trashed.push(raw.clone());
     }
-    Ok(trashed)
+    Ok(paths.to_vec())
 }
 
 pub fn rename(root: &Path, from_path: &str, to_path: &str) -> Result<(), String> {
@@ -870,19 +935,8 @@ pub fn rename_local_path(raw_path: &str, new_name: &str) -> Result<String, Strin
     if trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
         return Err("Name cannot contain slashes.".into());
     }
-    let from = Path::new(raw_path);
-    if std::fs::symlink_metadata(from).is_err() {
-        return Err(format!("Path not found: {raw_path}"));
-    }
-    let canonical = dunce::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
-    let Some(parent) = canonical.parent() else {
-        return Err("Refusing to rename filesystem root.".into());
-    };
-    if let Some(home) = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok()) {
-        if canonical == home {
-            return Err("Refusing to rename your home directory.".into());
-        }
-    }
+    let canonical = local_item(raw_path)?;
+    let parent = canonical.parent().unwrap_or(&canonical);
     let to = parent.join(trimmed);
     if to == canonical {
         return Ok(to_posix(&canonical));
@@ -907,19 +961,11 @@ pub fn move_local_paths(paths: &[String], dest_dir: &str) -> Result<Vec<String>,
     if !dest.is_dir() {
         return Err(format!("{dest_dir} is not a folder."));
     }
-    let home = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok());
-
     // Check everything first so a bad item doesn't leave a half-done move.
     let mut plan = Vec::new();
     for raw in paths {
-        let from = dunce::canonicalize(raw)
-            .map_err(|_| format!("Path not found: {raw}"))?;
-        let Some(name) = from.file_name() else {
-            return Err("Refusing to move the filesystem root.".into());
-        };
-        if Some(&from) == home.as_ref() {
-            return Err("Refusing to move your home directory.".into());
-        }
+        let from = local_item(raw)?;
+        let name = from.file_name().unwrap_or_default();
         if dest.starts_with(&from) {
             return Err(format!("Can't move {} into itself.", name.to_string_lossy()));
         }
@@ -1280,6 +1326,8 @@ pub struct BrowseEntry {
     pub size: u64,
     pub is_repo: bool,
     pub is_hidden: bool,
+    /// When it was last changed, in milliseconds since 1970; 0 when the disk does not say.
+    pub modified: u64,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1403,6 +1451,11 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
             size,
             is_repo,
             is_hidden,
+            modified: meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis() as u64),
         });
     }
 
@@ -3642,6 +3695,44 @@ mod move_tests {
         assert!(root.join("pkg-copy/sub/a.ts").is_file());
         assert!(duplicate(&root, "").is_err());
         assert!(duplicate(&root, "../nope").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn local_files_are_copied_next_to_each_other_and_new_folders_get_a_free_name() {
+        let root = tmp();
+        let s = |p: &Path| to_posix(p);
+        std::fs::create_dir_all(root.join("a/sub")).unwrap();
+        std::fs::write(root.join("a/note.md"), "hi").unwrap();
+        let copies = copy_local_paths(&[s(&root.join("a/note.md")), s(&root.join("a/sub"))], &s(&root.join("a"))).unwrap();
+        assert!(copies[0].ends_with("/a/note-copy.md") && copies[1].ends_with("/a/sub-copy"), "{copies:?}");
+        assert!(copy_local_paths(&[s(&root.join("a"))], &s(&root.join("a/sub"))).unwrap_err().contains("into itself"));
+
+        assert!(create_local_folder(&s(&root)).unwrap().ends_with("/untitled folder"));
+        assert!(create_local_folder(&s(&root)).unwrap().ends_with("/untitled folder 2"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_moved_renamed_and_copied_as_a_link() {
+        let root = tmp();
+        let s = |p: &Path| to_posix(p);
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::create_dir_all(root.join("dest")).unwrap();
+        std::fs::write(root.join("real/keep.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+
+        let copied = copy_local_paths(&[s(&root.join("link"))], &s(&root.join("dest"))).unwrap();
+        assert!(std::fs::symlink_metadata(&copied[0]).unwrap().is_symlink());
+        let renamed = rename_local_path(&s(&root.join("link")), "link2").unwrap();
+        assert!(std::fs::symlink_metadata(&renamed).unwrap().is_symlink());
+        move_local_paths(&[renamed], &s(&root.join("dest"))).unwrap();
+        assert!(std::fs::symlink_metadata(root.join("dest/link2")).unwrap().is_symlink());
+        // What it points to stayed where it was.
+        assert!(root.join("real/keep.txt").is_file());
+        assert!(local_item("/").is_err());
+        assert!(local_item(&s(&dirs::home_dir().unwrap())).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

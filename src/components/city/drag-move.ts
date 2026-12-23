@@ -1,11 +1,12 @@
 "use client"
 
-import { useState, type DragEvent } from "react"
+import { useEffect, useRef, useState, type DragEvent } from "react"
+import { topPaths } from "@/lib/file-selection"
 
 /**
- * Drag files/folders onto a folder to move them, shared by the file manager,
- * the Browse sidebar tree and the project file tree. Paths can be absolute
- * (local files) or project-relative ("" is the project root).
+ * Drag files/folders onto a folder to move them, or to copy them with ⌥ (Ctrl elsewhere) held down.
+ * Shared by the file manager, its sidebar and the project file tree. Paths can be absolute (local files)
+ * or project-relative ("" is the project root).
  */
 
 const MIME = "application/x-agentcity-paths"
@@ -20,14 +21,21 @@ export function parentPath(path: string): string {
   return i === 0 ? "/" : clean.slice(0, i)
 }
 
-/** False for a no-op (already there) or a folder dropped into itself. */
-export function canDropInto(paths: string[], dest: string): boolean {
+/** False for a folder dropped into itself, and for a move to where things already are. */
+export function canDropInto(paths: string[], dest: string, copy = false): boolean {
   return (
     paths.length > 0 &&
     paths.every((p) => p !== dest && !dest.startsWith(`${p}/`)) &&
-    paths.some((p) => parentPath(p) !== dest)
+    (copy || paths.some((p) => parentPath(p) !== dest))
   )
 }
+
+export type MoveFiles = (paths: string[], destDir: string, copy: boolean) => void
+
+const wantsCopy = (e: DragEvent) => (/mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey)
+
+/** How long a closed folder waits under the pointer before it opens. */
+const SPRING_MS = 650
 
 function mountDragGhost(e: DragEvent, paths: string[]) {
   if (typeof document === "undefined" || typeof e.dataTransfer.setDragImage !== "function") return
@@ -67,11 +75,19 @@ function mountDragGhost(e: DragEvent, paths: string[]) {
   }
 }
 
-export function useDragMove(onMove?: (paths: string[], destDir: string) => void) {
+export function useDragMove(onMove?: MoveFiles) {
   const [over, setOver] = useState<string | null>(null)
   const [activePaths, setActivePaths] = useState<string[]>([])
+  const spring = useRef<{ dest: string; timer: number } | null>(null)
+
+  const unwind = () => {
+    if (spring.current) window.clearTimeout(spring.current.timer)
+    spring.current = null
+  }
+  useEffect(() => unwind, [])
 
   const clearDrag = () => {
+    unwind()
     dragging = null
     setOver(null)
     setActivePaths([])
@@ -86,7 +102,7 @@ export function useDragMove(onMove?: (paths: string[], destDir: string) => void)
         const list = paths()
         dragging = list
         setActivePaths(list)
-        e.dataTransfer.effectAllowed = "move"
+        e.dataTransfer.effectAllowed = "copyMove"
         e.dataTransfer.setData(MIME, JSON.stringify(list))
         e.dataTransfer.setData("text/plain", list.join("\n"))
         mountDragGhost(e, list)
@@ -95,28 +111,35 @@ export function useDragMove(onMove?: (paths: string[], destDir: string) => void)
     }
   }
 
-  /** Props for a folder (or area) that accepts drops into `dest`. */
-  function target(dest: string) {
+  /** Props for a folder (or area) that accepts drops into `dest`. `onRest` opens a closed one. */
+  function target(dest: string, onRest?: () => void) {
     if (!onMove) return {}
     return {
       onDragOver: (e: DragEvent) => {
-        if (!dragging || !canDropInto(dragging, dest)) return
+        const copy = wantsCopy(e)
+        if (onRest && dragging && !dragging.includes(dest) && spring.current?.dest !== dest) {
+          unwind()
+          spring.current = { dest, timer: window.setTimeout(onRest, SPRING_MS) }
+        }
+        if (!dragging || !canDropInto(dragging, dest, copy)) return
         e.preventDefault()
         e.stopPropagation()
-        e.dataTransfer.dropEffect = "move"
+        e.dataTransfer.dropEffect = copy ? "copy" : "move"
         setOver((cur) => (cur === dest ? cur : dest))
       },
       onDragLeave: (e: DragEvent) => {
         if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+        if (spring.current?.dest === dest) unwind()
         setOver((cur) => (cur === dest ? null : cur))
       },
       onDrop: (e: DragEvent) => {
         const paths = dragging
+        const copy = wantsCopy(e)
         clearDrag()
-        if (!paths || !canDropInto(paths, dest)) return
+        if (!paths || !canDropInto(paths, dest, copy)) return
         e.preventDefault()
         e.stopPropagation()
-        onMove(paths, dest)
+        onMove(topPaths(paths), dest, copy)
       },
     }
   }

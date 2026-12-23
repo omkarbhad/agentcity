@@ -19,16 +19,19 @@ import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { MENU_DIVIDER, MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { FileIcon } from "./file-icons"
-import { compareTreeEntries, getExpandCollapseState, getRootHeaderModel, getRootToggleAction, type FileTreeSortMode, type RootHeaderModel, type RootToggleAction } from "./file-tree-helpers"
+import type { FileTreeSortMode } from "@/lib/file-order"
+import { topPaths, useFileSelection, type ClickKeys } from "@/lib/file-selection"
+import { fileCommand } from "@/lib/file-shortcuts"
+import { compareTreeEntries, getExpandCollapseState, getRootHeaderModel, getRootToggleAction, type RootHeaderModel, type RootToggleAction } from "./file-tree-helpers"
 import { useFileCapabilities } from "@/lib/use-file-capabilities"
-import { FileContextMenu, FileRowActionsMenu, NewFileButton, NewFolderButton } from "./editor-pane"
+import { FileContextMenu, FileRowActionsMenu, NewFileButton, NewFolderButton, type TreeItem } from "./editor-pane"
 import { useEditorStore, type FileGroup } from "./use-editor-store"
 import { getFileColor } from "@/lib/district-colors"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
 import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden as isStorePathHidden, useCityStore } from "./use-city-store"
-import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
+import { DROP_HIGHLIGHT, parentPath, useDragMove, type MoveFiles } from "./drag-move"
 import { ROW_TOOL, RowCheckbox, SelectionBar, SIDEBAR_LABEL, treeRow } from "./tree-row"
 import { cx } from "@/utils/cx"
 
@@ -53,6 +56,8 @@ interface TreeNode {
   children: TreeNode[]
   color?: string
   fileCount: number
+  /** Lines of code, of a folder those of all its files. */
+  lines: number
 }
 
 function buildTree(
@@ -63,11 +68,12 @@ function buildTree(
 ): TreeNode {
   const tokens = filterQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const needle = tokens.join(" ")
-  const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0 }
+  const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0, lines: 0 }
 
   const colors = new Map<string, string>()
   const symbolIndex = new Map<string, string>()
   const parsedPaths = new Set(snapshot.files.map((file) => file.path))
+  const linesOf = new Map(snapshot.files.map((file) => [file.path, file.lines]))
   for (const file of snapshot.files) {
     colors.set(file.path, getFileColor(snapshot, file))
     if (tokens.length > 0) {
@@ -124,6 +130,7 @@ function buildTree(
           children: [],
           color: isFile ? colors.get(currentPath) : undefined,
           fileCount: 0,
+          lines: linesOf.get(currentPath) ?? 0,
         }
         current.children.push(child)
         nodesByPath.set(currentPath, child)
@@ -141,11 +148,12 @@ function buildTree(
       node.fileCount = 1
       return 1
     }
-    node.children.sort((a, b) => compareTreeEntries(a, b, sortMode))
     let total = 0
     for (const child of node.children) {
       total += sortAndCount(child)
+      node.lines += child.lines
     }
+    node.children.sort((a, b) => compareTreeEntries(a, b, sortMode))
     node.fileCount = total
     node.parsed = total > 0
     return total
@@ -251,9 +259,10 @@ const TreeNodeItem = memo(function TreeNodeItem({
   selectFile,
   openCodeViewer,
   togglePathVisibility,
-  onMultiSelectClick,
+  onSelectClick,
+  onOpened,
   onMove,
-  getDragPaths,
+  getItems,
 }: {
   node: TreeNode
   depth: number
@@ -272,9 +281,12 @@ const TreeNodeItem = memo(function TreeNodeItem({
   selectFile: (path: string | null, index?: number | null) => void
   openCodeViewer: (path: string) => void
   togglePathVisibility: (path: string) => void
-  onMultiSelectClick: (path: string, shiftKey: boolean) => void
-  onMove?: (paths: string[], destDir: string) => void
-  getDragPaths: (path: string) => string[]
+  onSelectClick: (path: string, keys: ClickKeys) => void
+  /** A plain click: nothing else is selected, and ranges start here. */
+  onOpened: (path: string) => void
+  onMove?: MoveFiles
+  /** The selected items when this row is one of them, else this row. */
+  getItems: (path: string, isFile: boolean) => TreeItem[]
 }) {
   // Indent: 8px base + 14px per depth level.
   const indent = depth * 14 + 8
@@ -284,12 +296,24 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 
   const checkbox = showCheckbox && (
-    <RowCheckbox name={node.name} checked={isMultiChecked} onClick={(e) => onMultiSelectClick(node.path, e.shiftKey)} />
+    <RowCheckbox name={node.name} checked={isMultiChecked} onClick={(e) => onSelectClick(node.path, { toggle: true, range: e.shiftKey })} />
   )
+  const items = () => getItems(node.path, node.isFile)
+  /** Handles a click that selects; false for one that opens. */
+  const selectWith = (e: React.MouseEvent | React.KeyboardEvent) => {
+    const toggle = e.metaKey || e.ctrlKey || (multiSelectMode && !e.shiftKey)
+    if (!toggle && !e.shiftKey) {
+      onOpened(node.path)
+      return false
+    }
+    e.preventDefault()
+    onSelectClick(node.path, { toggle, range: e.shiftKey })
+    return true
+  }
 
   if (node.isFile) {
     return (
-      <FileContextMenu path={node.path} isFile>
+      <FileContextMenu getItems={items}>
       <div
         className={cx(treeRow(isRowActive), "gap-1 pr-1.5", isCut && "opacity-50", isHidden && "text-(--muted)")}
         style={{ paddingLeft: indent }}
@@ -299,14 +323,10 @@ const TreeNodeItem = memo(function TreeNodeItem({
         title={node.path}
         data-file-path={node.path}
         data-selected-file={isRowActive ? "true" : undefined}
-        {...drag.source(() => getDragPaths(node.path))}
+        {...drag.source(() => items().map((item) => item.path))}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true })
-          if (e.metaKey || e.ctrlKey || e.shiftKey || multiSelectMode) {
-            e.preventDefault()
-            onMultiSelectClick(node.path, e.shiftKey)
-            return
-          }
+          if (selectWith(e)) return
           if (isInCity) selectFile(node.path, selectableIndex)
           if (hasOpenTab || !isInCity) openCodeViewer(node.path)
         }}
@@ -317,11 +337,11 @@ const TreeNodeItem = memo(function TreeNodeItem({
           if (e.target !== e.currentTarget) return
           if (e.key === "Enter") {
             e.preventDefault()
-            if (multiSelectMode) onMultiSelectClick(node.path, e.shiftKey)
+            if (multiSelectMode) selectWith(e)
             else openCodeViewer(node.path)
           } else if (e.key === " ") {
             e.preventDefault()
-            if (multiSelectMode) onMultiSelectClick(node.path, e.shiftKey)
+            if (multiSelectMode) selectWith(e)
             else if (isInCity) selectFile(node.path, selectableIndex)
             else openCodeViewer(node.path)
           }
@@ -340,9 +360,8 @@ const TreeNodeItem = memo(function TreeNodeItem({
           <AppIcon icon={PinIcon} className="size-3 shrink-0 text-(--dim)" />
         )}
         <FileRowActionsMenu
-          path={node.path}
+          items={[{ path: node.path, isFile: true }]}
           name={node.name}
-          isFile
           isHidden={isHidden}
           onToggleVisibility={() => togglePathVisibility(node.path)}
         />
@@ -352,7 +371,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
   }
 
   return (
-    <FileContextMenu path={node.path} isFile={false}>
+    <FileContextMenu getItems={items}>
       <div
         className={cx(treeRow(isMultiChecked), "gap-1 pr-1.5", isHidden && "text-(--muted)", drag.over === node.path && DROP_HIGHLIGHT)}
         style={{ paddingLeft: indent }}
@@ -362,16 +381,11 @@ const TreeNodeItem = memo(function TreeNodeItem({
         aria-selected={isMultiChecked}
         title={node.path}
         data-folder-path={node.path}
-        {...drag.source(() => getDragPaths(node.path))}
-        {...drag.target(node.path)}
+        {...drag.source(() => items().map((item) => item.path))}
+        {...drag.target(node.path, isExpanded ? undefined : () => toggleFolder(node.path))}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true })
-          if (e.metaKey || e.ctrlKey || e.shiftKey) {
-            e.preventDefault()
-            onMultiSelectClick(node.path, e.shiftKey)
-            return
-          }
-          toggleFolder(node.path)
+          if (!selectWith(e)) toggleFolder(node.path)
         }}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return
@@ -382,7 +396,15 @@ const TreeNodeItem = memo(function TreeNodeItem({
         }}
       >
         <IndentGuides depth={depth} show={showIndentGuides} />
-        <span className="flex w-3.5 shrink-0 items-center justify-center text-(--muted) group-hover:text-(--cream-dark)">
+        <span
+          onClick={(e) => {
+            // While picking, a click on the row selects it and only the arrow opens it.
+            if (!multiSelectMode) return
+            e.stopPropagation()
+            toggleFolder(node.path)
+          }}
+          className="flex w-3.5 shrink-0 items-center justify-center text-(--muted) group-hover:text-(--cream-dark)"
+        >
           <AppIcon icon={isExpanded ? ChevronDownIcon : ChevronRightIcon} className="size-3" />
         </span>
         {checkbox}
@@ -399,9 +421,8 @@ const TreeNodeItem = memo(function TreeNodeItem({
           </span>
         )}
         <FileRowActionsMenu
-          path={node.path}
+          items={[{ path: node.path, isFile: false }]}
           name={node.name}
-          isFile={false}
           isHidden={isHidden}
           onToggleVisibility={() => togglePathVisibility(node.path)}
         />
@@ -410,7 +431,9 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 })
 
-const SORT_MODES: [FileTreeSortMode, string][] = [["name-asc", "Name, A to Z"], ["name-desc", "Name, Z to A"], ["type", "Type"]]
+const ROOT_ITEM: TreeItem[] = [{ path: "", isFile: false }]
+
+const SORT_MODES: [FileTreeSortMode, string][] = [["name-asc", "Name, A to Z"], ["name-desc", "Name, Z to A"], ["type", "Kind"], ["lines", "Lines, most first"]]
 
 export function FileTreeRootHeader(props: {
   rootName: string; rootExpanded: boolean; hiddenItems: string[]; headerModel: RootHeaderModel; toggleAction: RootToggleAction
@@ -453,7 +476,7 @@ export function FileTreeRootHeader(props: {
         <Button variant="quiet" size="xs" iconOnly leadingIcon={toggleAction.action === "collapse" ? CollapseIcon : ExpandIcon} disabled={toggleAction.disabled} title={toggleAction.title} aria-label={toggleAction.title} onClick={onToggleExpandCollapse} className="size-5" />
         <Button variant="quiet" size="xs" iconOnly leadingIcon={MultiSelectIcon} onClick={onToggleMultiSelect} title={multiSelectMode ? "Exit multi-select (Esc)" : "Multi-select files (or ⌘/Shift+Click)"} aria-label={multiSelectMode ? "Exit multi-select" : "Multi-select files"} aria-pressed={multiSelectMode || multiSelectedCount > 0} className="size-5" />
       </div>
-      <FileRowActionsMenu path="" name={rootName} isFile={false} isHidden={false} onToggleVisibility={onShowAll} extraItems={
+      <FileRowActionsMenu items={ROOT_ITEM} name={rootName} isHidden={false} onToggleVisibility={onShowAll} extraItems={
         <>
           <DropdownMenu.Separator className={MENU_DIVIDER} />
           <DropdownMenu.Item className={MENU_ROW} disabled={toggleAction.disabled && toggleAction.action === "expand"} onSelect={onExpandAll}>Expand all folders</DropdownMenu.Item>
@@ -485,7 +508,8 @@ export function FileTreeRootHeader(props: {
 export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, repoUrl, filterQuery, onFirstMatchChange }: FileTreeProps) {
   const [rootExpanded, setRootExpanded] = useState(true)
   const [hiddenMenuOpen, setHiddenMenuOpen] = useState(false)
-  const [sortMode, setSortMode] = useState<FileTreeSortMode>("name-asc")
+  const sortMode = useSettings((s) => s.treeSort)
+  const setSortMode = useSettings((s) => s.setTreeSort)
   const clipboard = useEditorStore((s) => s.clipboard)
   const setClipboard = useEditorStore((s) => s.setClipboard)
   const selectedFile = useCityStore((s) => s.selectedFile)
@@ -498,6 +522,8 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const togglePin = useEditorStore((s) => s.togglePin)
   const pinPaths = useEditorStore((s) => s.pinPaths)
   const requestDialog = useEditorStore((s) => s.requestDialog)
+  const setFileError = useEditorStore((s) => s.setFileError)
+  const fileError = useEditorStore((s) => s.fileError)
   const removePathFromGroup = useEditorStore((s) => s.removePathFromGroup)
   const deleteGroup = useEditorStore((s) => s.deleteGroup)
   const pinnedPaths = useEditorStore((s) => s.pinnedByRepo[s.repoUrl] ?? EMPTY_PINNED)
@@ -513,21 +539,15 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const [lazyEntries, setLazyEntries] = useState<OpenedTreeEntry[]>([])
   const loadedDirsRef = useRef<Set<string>>(new Set())
   const [multiSelectMode, setMultiSelectMode] = useState(false)
-  const [multiSelected, setMultiSelected] = useState<Set<string>>(() => new Set())
-  const [copiedMulti, setCopiedMulti] = useState(false)
-  const anchorPathRef = useRef<string | null>(null)
 
   const pinnedSet = useMemo(() => new Set(pinnedPaths), [pinnedPaths])
   const hasOpenTab = activeTab !== null
   const activeHighlightPath = activeTab ?? selectedFile
-  const showCheckboxes = multiSelectMode || multiSelected.size > 0
 
   useEffect(() => {
     setLazyEntries([])
     loadedDirsRef.current.clear()
-    setMultiSelected(new Set())
     setMultiSelectMode(false)
-    anchorPathRef.current = null
   }, [snapshot, repoUrl])
 
   const tree = useMemo(
@@ -572,6 +592,11 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     flatTreeRows.forEach((row, idx) => map.set(row.node.path, idx))
     return map
   }, [flatTreeRows])
+  const rowPaths = useMemo(() => flatTreeRows.map((row) => row.node.path), [flatTreeRows])
+  const selection = useFileSelection(rowPaths)
+  const { paths: multiSelected, click: selectClick, set: setSelection, all: selectAll, anchor: selectionAnchor } = selection
+  const showCheckboxes = multiSelectMode || multiSelected.size > 1
+  const markOpened = useCallback((path: string) => setSelection([], path), [setSelection])
   const flatIndexByPathRef = useRef(flatIndexByPath)
   flatIndexByPathRef.current = flatIndexByPath
 
@@ -765,71 +790,37 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [repoUrl, emptyFolderPaths]
   )
 
-  // Drag and drop: move files/folders into a folder ("" is the project root).
-  const [moveError, setMoveError] = useState<string | null>(null)
-  const moveInto = useCallback(async (paths: string[], destDir: string) => {
-    const { rename, filesChanged } = useEditorStore.getState()
-    // A child of a folder that is also moving goes along with it.
-    const tops = paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(`${q}/`)))
-    setMoveError(null)
-    try {
-      for (const from of tops) {
-        const name = from.slice(from.lastIndexOf("/") + 1)
-        const to = destDir ? `${destDir}/${name}` : name
-        if (to !== from) await rename(from, to)
-      }
-    } catch (e) {
-      setMoveError(e instanceof Error ? e.message.replace(/ \(-?\d+\)$/, "") : "Could not move")
-    } finally {
-      filesChanged?.()
-    }
-  }, [])
-  const getDragPaths = useCallback(
-    (path: string) => (multiSelected.has(path) && multiSelected.size > 1 ? [...multiSelected] : [path]),
-    [multiSelected],
-  )
-  const rootDrag = useDragMove(repoUrl ? moveInto : undefined)
+  const moveInto = useCallback<MoveFiles>((paths, destDir, copy) => {
+    setFileError(null)
+    void useEditorStore.getState().transfer(paths, destDir, copy).catch((e) => {
+      setFileError(e instanceof Error ? e.message.replace(/ \(-?\d+\)$/, "") : "Could not move")
+    })
+  }, [setFileError])
+  const rootDrag = useDragMove(editable ? moveInto : undefined)
 
-  const handleMultiSelectClick = useCallback(
-    (path: string, shiftKey: boolean) => {
-      setMultiSelected((prev) => {
-        const next = new Set(prev)
-        if (shiftKey && anchorPathRef.current) {
-          const a = flatIndexByPath.get(anchorPathRef.current) ?? -1
-          const b = flatIndexByPath.get(path) ?? -1
-          if (a >= 0 && b >= 0) {
-            const [lo, hi] = a < b ? [a, b] : [b, a]
-            for (let i = lo; i <= hi; i++) next.add(flatTreeRows[i].node.path)
-            return next
-          }
-        }
-        if (next.has(path)) next.delete(path)
-        else next.add(path)
-        anchorPathRef.current = path
-        return next
-      })
-    },
-    [flatIndexByPath, flatTreeRows]
+  const selectedItems = useMemo<TreeItem[]>(
+    () => [...multiSelected].map((path) => ({ path, isFile: flatTreeRows[flatIndexByPath.get(path)!].node.isFile })),
+    [multiSelected, flatTreeRows, flatIndexByPath],
+  )
+  const getItems = useCallback(
+    (path: string, isFile: boolean) => (multiSelected.has(path) ? selectedItems : [{ path, isFile }]),
+    [multiSelected, selectedItems],
   )
 
   const leaveMultiSelect = useCallback(() => {
-    setMultiSelected(new Set())
+    setSelection([])
     setMultiSelectMode(false)
-  }, [])
+  }, [setSelection])
 
   useEffect(() => {
     if (!multiSelectMode && multiSelected.size === 0) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") leaveMultiSelect()
+      // In a menu, Escape closes the menu
+      if (e.key === "Escape" && !(e.target as Element | null)?.closest?.("[role=menu]")) leaveMultiSelect()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [multiSelectMode, multiSelected.size, leaveMultiSelect])
-
-  const selectedFilePaths = useMemo(() => {
-    const fileSet = new Set(flatTreeRows.filter((r) => r.node.isFile).map((r) => r.node.path))
-    return [...multiSelected].filter((p) => fileSet.has(p))
-  }, [multiSelected, flatTreeRows])
 
   const activateFileFromCursor = useCallback(
     (filePath: string) => {
@@ -847,24 +838,44 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [selectableFiles]
   )
 
+  /** The commands of a file manager, on the selection or else on the row that has the focus. */
+  const runCommand = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>): boolean => {
+      const command = fileCommand(e.nativeEvent)
+      if (!command) return false
+      const row = (e.target as Element).closest<HTMLElement>('[role="treeitem"]')
+      const focused = row?.dataset.filePath ?? row?.dataset.folderPath
+      const paths = multiSelected.size > 0 ? [...multiSelected] : focused ? [focused] : []
+      const folder = row?.dataset.folderPath ?? (focused ? parentPath(focused) : "")
+      const editor = useEditorStore.getState()
+      const attempt = (task: Promise<unknown>) => void task.catch((err) => setFileError(err instanceof Error ? err.message : "That did not work"))
+      if (command === "selectAll") selectAll()
+      else if (command === "clear") leaveMultiSelect()
+      else if (command === "copy" && paths.length > 0) editor.setClipboard({ mode: "copy", paths })
+      else if (command === "open") for (const { path, isFile } of selectedItems.slice(0, 12)) isFile && editor.open(path)
+      else if (!editable) return false
+      else if (command === "cut" && paths.length > 0) editor.setClipboard({ mode: "cut", paths })
+      else if (command === "paste") attempt(editor.pasteInto(folder))
+      else if (command === "duplicate") attempt((async () => { for (const p of topPaths(paths)) await editor.duplicate(p) })())
+      else if (command === "trash" && paths.length > 0) requestDialog({ kind: "delete", paths: topPaths(paths) })
+      else if (command === "rename" && paths.length === 1) requestDialog({ kind: "rename", path: paths[0] })
+      else if (command === "newFolder") requestDialog({ kind: "createDir", path: folder })
+      else return false
+      e.preventDefault()
+      e.stopPropagation()
+      return true
+    },
+    [editable, leaveMultiSelect, multiSelected, requestDialog, selectAll, selectedItems, setFileError],
+  )
+
   const handleTreeKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
       const target = e.target as HTMLElement | null
       if (target && target.closest('input, textarea, select, [contenteditable="true"], [role="menu"]')) return
 
+      if (runCommand(e) || e.metaKey || e.ctrlKey || e.altKey) return
+
       const key = e.key
-      if (key === "F2" && editable) {
-        const container = scrollRef.current
-        const activeEl = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]')
-        const itemPath = activeEl?.dataset.filePath ?? activeEl?.dataset.folderPath
-        if (container && activeEl && container.contains(activeEl) && itemPath) {
-          e.preventDefault()
-          e.stopPropagation()
-          requestDialog({ kind: "rename", path: itemPath })
-        }
-        return
-      }
       if (
         key !== "ArrowDown" &&
         key !== "ArrowUp" &&
@@ -928,12 +939,14 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           requestAnimationFrame(() => focusDomTarget(idx))
         }
         const row = flatTreeRows[idx]
-        if (row?.node.isFile) {
-          if (e.shiftKey && (multiSelectMode || multiSelected.size > 0)) {
-            handleMultiSelectClick(row.node.path, true)
-          } else if (!multiSelectMode) {
-            activateFileFromCursor(row.node.path)
-          }
+        if (!row) return
+        if (e.shiftKey) {
+          const from = flatTreeRows[currentIdx]?.node.path
+          if (selectionAnchor === null && from) setSelection([from], from)
+          selectClick(row.node.path, { range: true })
+        } else if (!multiSelectMode) {
+          markOpened(row.node.path)
+          if (row.node.isFile) activateFileFromCursor(row.node.path)
         }
       }
 
@@ -993,14 +1006,15 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [
       activateFileFromCursor,
       activeHighlightPath,
-      editable,
       flatIndexByPath,
       flatTreeRows,
-      handleMultiSelectClick,
       isFiltering,
+      markOpened,
       multiSelectMode,
-      multiSelected.size,
-      requestDialog,
+      runCommand,
+      selectClick,
+      selectionAnchor,
+      setSelection,
       rootExpanded,
       rootName,
       scrollToFlatIndex,
@@ -1031,7 +1045,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   return (
     <div role="tree" aria-label="Project files" aria-multiselectable="true" onKeyDown={handleTreeKeyDown} {...rootDrag.target("")} className={`flex h-full min-h-0 select-none flex-1 flex-col overflow-hidden ${rootDrag.over === "" ? DROP_HIGHLIGHT : ""}`}>
       {rootName && !isFiltering && (
-        <FileTreeRootHeader rootName={rootName} rootExpanded={rootExpanded} hiddenItems={hiddenItems} headerModel={headerModel} toggleAction={toggleAction} multiSelectMode={multiSelectMode} multiSelectedCount={multiSelected.size} sortMode={sortMode} onSortModeChange={setSortMode} hiddenMenuOpen={hiddenMenuOpen} onHiddenMenuOpenChange={setHiddenMenuOpen} onToggleRoot={() => setRootExpanded((v) => !v)} onToggleExpandCollapse={() => (toggleAction.action === "collapse" ? collapseAll() : expandAll())} onExpandAll={expandAll} onCollapseAll={collapseAll} onToggleMultiSelect={() => setMultiSelectMode((v) => { if (v) setMultiSelected(new Set()); return !v })} onUnhideItem={togglePathVisibility} onShowAll={() => { showAllPaths(); setHiddenMenuOpen(false) }} />
+        <FileTreeRootHeader rootName={rootName} rootExpanded={rootExpanded} hiddenItems={hiddenItems} headerModel={headerModel} toggleAction={toggleAction} multiSelectMode={multiSelectMode} multiSelectedCount={multiSelected.size} sortMode={sortMode} onSortModeChange={setSortMode} hiddenMenuOpen={hiddenMenuOpen} onHiddenMenuOpenChange={setHiddenMenuOpen} onToggleRoot={() => setRootExpanded((v) => !v)} onToggleExpandCollapse={() => (toggleAction.action === "collapse" ? collapseAll() : expandAll())} onExpandAll={expandAll} onCollapseAll={collapseAll} onToggleMultiSelect={() => (multiSelectMode ? leaveMultiSelect() : setMultiSelectMode(true))} onUnhideItem={togglePathVisibility} onShowAll={() => { showAllPaths(); setHiddenMenuOpen(false) }} />
       )}
       {isFiltering && tree.children.length > 0 && (
         <div className="shrink-0 px-3.5 pb-1.5 text-[12px] text-(--muted)">
@@ -1051,14 +1065,14 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         </div>
       )}
       <div ref={scrollRef} className="no-scrollbar relative flex-1 overflow-y-auto overscroll-contain py-1.5">
-        {moveError && (
+        {fileError && (
           <button
             type="button"
-            onClick={() => setMoveError(null)}
+            onClick={() => setFileError(null)}
             className="mb-1.5 block w-full px-3 py-1 text-left text-[12px] text-(--sev-high)"
             title="Dismiss"
           >
-            {moveError}
+            {fileError}
           </button>
         )}
         {isFiltering && tree.children.length === 0 && (
@@ -1226,9 +1240,10 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                     selectFile={selectFile}
                     openCodeViewer={openCodeViewer}
                     togglePathVisibility={togglePathVisibility}
-                    onMultiSelectClick={handleMultiSelectClick}
-                    onMove={repoUrl ? moveInto : undefined}
-                    getDragPaths={getDragPaths}
+                    onSelectClick={selectClick}
+                    onOpened={markOpened}
+                    onMove={editable ? moveInto : undefined}
+                    getItems={getItems}
                   />
                 )
               })}
@@ -1236,87 +1251,38 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           )}
         </div>
       </div>
-      {multiSelected.size > 0 && (
+      {(multiSelectMode || multiSelected.size > 1) && (
         <SelectionBar count={multiSelected.size} onClear={leaveMultiSelect}>
-          <Button
-            variant="quiet"
-            size="xs"
-            onClick={() => {
-              void navigator.clipboard.writeText([...multiSelected].join("\n")).then(() => {
-                setCopiedMulti(true)
-                window.setTimeout(() => setCopiedMulti(false), 1500)
-              })
-            }}
-            title="Copy the selected paths"
-          >
-            {copiedMulti ? "Copied" : "Copy"}
-          </Button>
-          {selectedFilePaths.length > 0 && (
+          <Button variant="quiet" size="xs" onClick={selectAll} title="Select everything that is listed">All</Button>
+          {multiSelected.size > 0 && (
             <>
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => {
-                  pinPaths(selectedFilePaths)
-                  leaveMultiSelect()
+              <FileRowActionsMenu
+                items={selectedItems}
+                name="the selected items"
+                isHidden={selectedItems.every((item) => isStorePathHidden(item.path, hiddenPaths))}
+                onToggleVisibility={() => {
+                  const hide = !selectedItems.every((item) => isStorePathHidden(item.path, hiddenPaths))
+                  for (const { path } of selectedItems) if (isStorePathHidden(path, hiddenPaths) !== hide) togglePathVisibility(path)
                 }}
-                title="Pin the selected files"
-              >
-                Pin
-              </Button>
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => {
-                  requestDialog({ kind: "group", paths: selectedFilePaths })
-                  leaveMultiSelect()
-                }}
-                title="Add the selected files to a group"
-              >
-                Group
-              </Button>
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => {
-                  for (const p of selectedFilePaths.slice(0, 12)) openTab(p)
-                }}
-                title={selectedFilePaths.length > 12 ? "Open the first 12 selected files" : "Open the selected files"}
-              >
-                Open
-              </Button>
+                alwaysShown
+              />
+              {editable && (
+                <Button
+                  variant="quiet"
+                  size="xs"
+                  iconOnly
+                  leadingIcon={Trash2Icon}
+                  onClick={() => requestDialog({ kind: "delete", paths: topPaths([...multiSelected]) })}
+                  className="hover:text-(--sev-high)"
+                  title="Move the selected items to the Trash"
+                  aria-label="Move the selected items to the Trash"
+                />
+              )}
             </>
-          )}
-          <Button
-            variant="quiet"
-            size="xs"
-            iconOnly
-            leadingIcon={EyeOffIcon}
-            onClick={() => {
-              for (const p of multiSelected) togglePathVisibility(p)
-            }}
-            title="Show in or hide from the city"
-            aria-label="Show in or hide from the city"
-          />
-          {selectedFilePaths.length > 0 && editable && (
-            <Button
-              variant="quiet"
-              size="xs"
-              iconOnly
-              leadingIcon={Trash2Icon}
-              onClick={() => {
-                if (selectedFilePaths.length === 1) requestDialog({ kind: "delete", path: selectedFilePaths[0] })
-                else requestDialog({ kind: "deleteMany", paths: selectedFilePaths })
-                leaveMultiSelect()
-              }}
-              className="hover:text-(--sev-high)"
-              title="Move the selected files to the Trash"
-              aria-label="Move the selected files to the Trash"
-            />
           )}
         </SelectionBar>
       )}
-      {clipboard && clipboard.paths.length > 0 && multiSelected.size === 0 && (
+      {clipboard && clipboard.paths.length > 0 && multiSelected.size < 2 && (
         <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-(--border-pixel) pl-3 pr-1.5 text-[12px] text-(--muted)">
           <span className="min-w-0 truncate tabular-nums">
             {clipboard.mode === "cut" ? "Cut" : "Copied"}{" "}

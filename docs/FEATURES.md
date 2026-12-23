@@ -28,7 +28,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 - **Diagrams.** Mermaid blocks and `.mmd` files are drawn in the app's colours: every group of a flowchart has its own, and decisions, stores and ends stand out. Pinch, or hold ⌘ and scroll, to zoom at the pointer.
 - **Translate a Markdown file.** One click writes it in another language with your own model. The language and the model are in Settings, under Cody, and the file itself stays as it is.
 - **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
-- **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
+- **Edit local projects.** Save, create, rename, copy, move and delete files and folders in projects opened from a folder. Select several with ⌘ or Shift, drag them onto a folder (with ⌥ to copy), or press ⌘⌫. Deleted files go to the system Trash.
 - **Search.** `⌘K` or `/` finds files, folders and lines of code in one list, with switches for names only, content only and upper and lower case.
 - **Explorer.** A file tree with search and per-file and per-folder hide switches. Sidebars you close stay closed, also in the next project.
 
@@ -71,7 +71,7 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 
 - **New city.** One field for everything: paste a GitHub link, type a folder such as `~/Code/app`, or type words to search your folders and GitHub. A repository shows its files before you build it.
 - **A dashboard of cities.** Every project is a picture of its own city that you click to open, as tiles or as a list. Put cities in coloured groups. A city that is being built rises in its tile while you wait.
-- **File explorer.** Walk through the folders on your computer, open files in the same viewers and build a city from any folder.
+- **File explorer.** Works like the Finder: select with ⌘, Shift or a box, drag to move, cut, copy, duplicate, rename in place, undo a move, delete many at once. Sort by any column, group by kind, date or size. Open files in the same viewers and build a city from any folder.
 - **Trending and your repositories.** Browse what is popular on GitHub, or sign in with GitHub's device flow to list your own repositories.
 - **Your folder for GitHub copies.** Settings → Appearance → Files chooses where repositories are saved. The app replaces a copy only if nothing in it was changed.
 - **Ignored files in or out.** The project menu switches "Respect .gitignore" for each city.

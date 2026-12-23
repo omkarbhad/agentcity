@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
@@ -19,12 +19,11 @@ import {
   DialogTitle,
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode } from "@/components/city/editor-utils"
+import { cleanErrorMessage, getFileKind, hasPreviewMode } from "@/components/city/editor-utils"
 import { languageFilenameFor } from "@/components/city/file-language"
 import { FileFrame } from "@/components/city/file-frame"
 import { FileView } from "@/components/city/file-view"
 import { isEditableText, loadFile } from "@/components/city/load-file"
-import { RenameDialog } from "@/components/city/rename-dialog"
 import { SearchModal } from "@/components/city/search-modal"
 import { ResizeHandle, SidebarFooter } from "@/components/city/shell-parts"
 import { Button } from "@/components/base/buttons/button"
@@ -32,7 +31,10 @@ import { CloseButton } from "@/components/base/buttons/close-button"
 import { BrowseFileTree } from "@/components/city/browse-file-tree"
 import { BrowsePlacesSidebar } from "@/components/city/browse-places-sidebar"
 import { ChromeTabs } from "@/components/city/chrome-tabs"
+import { parentPath } from "@/components/city/drag-move"
 import { FolderExplorer } from "@/components/city/folder-explorer"
+import type { FileActions } from "@/components/city/local-files"
+import type { FileClipboard } from "@/components/city/use-editor-store"
 import { PathBar } from "@/components/city/path-bar"
 import {
   SegmentedControl,
@@ -41,6 +43,7 @@ import {
 import { fullPath } from "@/components/dashboard/new-city"
 import { FrameNav, SidebarToggle, WindowBar, WindowDragArea } from "@/components/window-frame"
 import { isTypingTarget } from "@/lib/keyboard"
+import { topPaths } from "@/lib/file-selection"
 import { useSettings } from "@/lib/settings"
 import { holdsUnsavedFiles } from "@/lib/unsaved-files"
 import {
@@ -50,11 +53,14 @@ import {
 } from "@/lib/opened-files"
 import {
   browseLocalDir,
+  copyLocalPaths,
+  createLocalFolder,
   enqueueAnalysis,
   estimateFolderSize,
   openLocalFileInViewer,
   moveLocalPaths,
   renameLocalPath,
+  revealLocalPath,
   trashLocalPaths,
   writeLocalFile,
   type BrowseEntry,
@@ -86,6 +92,11 @@ const isUnsaved = (tab: OpenFileTab) => !tab.loading && !tab.error && tab.conten
 /** Unsaved files, so going to another page and back does not lose an edit. */
 let unsavedTabs: OpenFileTab[] = []
 holdsUnsavedFiles(() => unsavedTabs.length > 0)
+
+const reason = (err: unknown, fallback: string) =>
+  err instanceof Error && err.message ? cleanErrorMessage(err.message) : fallback
+
+const items = (n: number) => (n === 1 ? "1 item" : `${n} items`)
 
 function baseName(p: string) {
   return p.split("/").filter(Boolean).pop() ?? p
@@ -444,7 +455,7 @@ export default function BrowseWorkspacePage() {
       }
       const loaded: Record<string, BrowseEntry[]> = {}
       for (const dir of chain) {
-        if (childrenByDir[dir]) continue
+        if (childrenByDir[dir] && dir !== target) continue
         const res = await browseLocalDir(dir).catch(() => null)
         if (res) loaded[dir] = res.entries
       }
@@ -636,7 +647,25 @@ export default function BrowseWorkspacePage() {
     [rootPath, openFile],
   )
 
-  const [pendingRename, setPendingRename] = useState<string | null>(null)
+  const refreshDirs = useCallback(async (dirs: Iterable<string>) => {
+    const fresh: Record<string, BrowseEntry[]> = {}
+    await Promise.all(
+      [...new Set(dirs)].map(async (dir) => {
+        const res = await browseLocalDir(dir).catch(() => null)
+        if (res) fresh[dir] = res.entries
+      }),
+    )
+    setChildrenByDir((prev) => ({ ...prev, ...fresh }))
+  }, [])
+
+  // Files also change in other programs: look again when the window comes back to the front.
+  const shownDirs = useRef<string[]>([])
+  shownDirs.current = [...new Set([activeFolder, ...expandedDirs])].filter((dir) => dir && childrenByDir[dir])
+  useEffect(() => {
+    const onFocus = () => void refreshDirs(shownDirs.current)
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [refreshDirs])
 
   /** After a rename or move: point open tabs, pins, recents and cached listings at the new paths. */
   const applyPathMoves = useCallback(
@@ -684,11 +713,7 @@ export default function BrowseWorkspacePage() {
       setActiveFolder((curr) => (curr ? remapPath(curr) : curr))
 
       // Refresh the folders items left and arrived in, and remap cached child folders
-      const parentDir = (p: string) => {
-        const slash = p.lastIndexOf("/")
-        return slash > 0 ? p.slice(0, slash) : "/"
-      }
-      const dirs = new Set(moves.flatMap(([from, to]) => [parentDir(from), parentDir(to)]))
+      const dirs = new Set(moves.flatMap(([from, to]) => [parentPath(from), parentPath(to)]))
       const refreshed: Record<string, BrowseEntry[]> = {}
       for (const dir of dirs) {
         const res = await browseLocalDir(dir).catch(() => null)
@@ -708,28 +733,119 @@ export default function BrowseWorkspacePage() {
     [],
   )
 
-  const renameItem = useCallback(async (oldPath: string, name: string) => {
-    const newPath = await renameLocalPath(oldPath, name)
-    if (newPath.replace(/\/+$/, "") !== oldPath.replace(/\/+$/, "")) await applyPathMoves([[oldPath, newPath]])
+  const [clipboard, setClipboard] = useState<FileClipboard | null>(null)
+  /** The last move or rename, as from and to, while it can be taken back. */
+  const lastMove = useRef<Array<[string, string]>>([])
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  const renameItem = useCallback(async (path: string, name: string) => {
+    setActionError(null)
+    try {
+      const to = await renameLocalPath(path, name)
+      if (to !== path) {
+        await applyPathMoves([[path, to]])
+        lastMove.current = [[path, to]]
+        setNotice(null)
+      }
+      return true
+    } catch (err) {
+      setActionError(reason(err, "Could not rename it"))
+      return false
+    }
   }, [applyPathMoves])
 
-  /** Drag and drop: move items into a folder. */
-  const handleMovePaths = useCallback(
-    async (paths: string[], destDir: string) => {
+  const copyInto = useCallback(async (paths: string[], destDir: string) => {
+    setActionError(null)
+    try {
+      await copyLocalPaths(paths, destDir)
+      lastMove.current = []
+      setNotice(null)
+    } catch (err) {
+      setActionError(reason(err, "Could not copy"))
+    } finally {
+      await refreshDirs([destDir])
+    }
+  }, [refreshDirs])
+
+  const moveInto = useCallback(async (paths: string[], destDir: string) => {
+    setActionError(null)
+    try {
+      const moved = await moveLocalPaths(paths, destDir)
+      const pairs = moved.flatMap((to): Array<[string, string]> => {
+        const from = paths.find((p) => baseName(p) === baseName(to))
+        return from ? [[from, to]] : []
+      })
+      if (pairs.length === 0) return
+      await applyPathMoves(pairs)
+      lastMove.current = pairs
+      setNotice(`Moved ${pairs.length === 1 ? baseName(pairs[0][1]) : items(pairs.length)} to ${baseName(destDir)}`)
+    } catch (err) {
+      setActionError(reason(err, "Could not move"))
+      await refreshDirs([destDir, ...paths.map(parentPath)])
+    }
+  }, [applyPathMoves, refreshDirs])
+
+  const undoMove = useCallback(async () => {
+    const pairs = lastMove.current
+    lastMove.current = []
+    setNotice(null)
+    try {
+      for (const [from, to] of pairs) {
+        if (parentPath(from) === parentPath(to)) await renameLocalPath(to, baseName(from))
+        else await moveLocalPaths([to], parentPath(from))
+        await applyPathMoves([[to, from]])
+      }
+    } catch (err) {
+      setActionError(reason(err, "Could not undo it"))
+    }
+  }, [applyPathMoves])
+
+  const fileActions = useMemo<FileActions>(() => ({
+    clipboard,
+    setClipboard: (next) => setClipboard({ ...next, paths: topPaths(next.paths) }),
+    paste: (destDir, move) => {
+      if (!clipboard || clipboard.paths.length === 0) return
+      if (clipboard.mode === "copy" && !move) {
+        void copyInto(clipboard.paths, destDir)
+        return
+      }
+      setClipboard(null)
+      void moveInto(clipboard.paths, destDir)
+    },
+    transfer: (paths, destDir, copy) => void (copy ? copyInto : moveInto)(paths, destDir),
+    duplicate: (paths) => {
+      const tops = topPaths(paths)
+      // Each copy goes next to its original.
+      const byFolder = new Map<string, string[]>()
+      for (const p of tops) byFolder.set(parentPath(p), [...(byFolder.get(parentPath(p)) ?? []), p])
+      void (async () => {
+        for (const [dir, list] of byFolder) await copyInto(list, dir)
+      })()
+    },
+    rename: renameItem,
+    newFolder: async (dir) => {
       setActionError(null)
       try {
-        const moved = await moveLocalPaths(paths, destDir)
-        const pairs = moved.flatMap((to): Array<[string, string]> => {
-          const from = paths.find((p) => baseName(p) === baseName(to))
-          return from ? [[from, to]] : []
-        })
-        if (pairs.length) await applyPathMoves(pairs)
+        const path = await createLocalFolder(dir)
+        await refreshDirs([dir])
+        return path
       } catch (err) {
-        setActionError(err instanceof Error ? err.message.replace(/ \(-?\d+\)$/, "") : "Could not move")
+        setActionError(reason(err, "Could not make a folder"))
+        return null
       }
     },
-    [applyPathMoves],
-  )
+    trash: (paths) => setPendingTrash(topPaths(paths)),
+    undo: () => void undoMove(),
+    reveal: (path) => void revealLocalPath(path).catch((err) => setActionError(reason(err, "Could not show it"))),
+    createCity: (dir) => void handleCreateCity(dir),
+    togglePin: togglePinFolder,
+    pinnedFolders,
+  }), [clipboard, copyInto, moveInto, renameItem, refreshDirs, undoMove, handleCreateCity, togglePinFolder, pinnedFolders])
 
   const handleConfirmTrash = useCallback(async () => {
     if (!pendingTrash || pendingTrash.length === 0 || trashing) return
@@ -741,6 +857,11 @@ export default function BrowseWorkspacePage() {
       const trashedSet = new Set(trashed)
       const isTrashed = (p: string) =>
         trashedSet.has(p) || trashed.some((t) => p.startsWith(`${t.replace(/\/+$/, "")}/`))
+      lastMove.current = []
+      setNotice(null)
+      setClipboard((prev) => (prev?.paths.some(isTrashed) ? null : prev))
+      setRecentFolders((prev) => prev.filter((p) => !isTrashed(p)))
+      for (const p of pinnedFolders.filter(isTrashed)) togglePinFolder(p)
 
       // Close any open tabs that were trashed or lived inside a trashed folder
       setTabs((prev) => {
@@ -752,49 +873,24 @@ export default function BrowseWorkspacePage() {
         return next
       })
 
-      // Refresh affected parent directories in childrenByDir
-      const parents = new Set<string>()
-      for (const p of trashed) {
-        const clean = p.replace(/\/+$/, "")
-        const idx = clean.lastIndexOf("/")
-        if (idx > 0) parents.add(clean.slice(0, idx))
-      }
-      const updates: Record<string, BrowseEntry[]> = {}
-      for (const parent of parents) {
-        const res = await browseLocalDir(parent).catch(() => null)
-        if (res) updates[parent] = res.entries
-      }
-      setChildrenByDir((prev) => {
-        const next: Record<string, BrowseEntry[]> = {}
-        for (const [dir, list] of Object.entries(prev)) {
-          if (isTrashed(dir)) continue
-          next[dir] = updates[dir] ?? list.filter((e) => !isTrashed(e.path))
-        }
-        return { ...next, ...updates }
-      })
+      setChildrenByDir((prev) => Object.fromEntries(Object.entries(prev).filter(([dir]) => !isTrashed(dir))))
+      setExpandedDirs((prev) => new Set([...prev].filter((dir) => !isTrashed(dir))))
       if (activeFolder && isTrashed(activeFolder)) {
         setActiveFolder(rootPath)
       }
       setPendingTrash(null)
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not move to Trash")
+      setActionError(reason(err, "Could not move to Trash"))
       setPendingTrash(null)
     } finally {
+      // Also after an error: some of them may be gone.
+      await refreshDirs(targets.map(parentPath))
       setTrashing(false)
     }
-  }, [pendingTrash, trashing, activeFolder, rootPath])
+  }, [pendingTrash, trashing, activeFolder, rootPath, pinnedFolders, togglePinFolder, refreshDirs])
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
-      {pendingRename && (
-        <RenameDialog
-          key={pendingRename}
-          name={baseName(pendingRename)}
-          onRename={(name) => renameItem(pendingRename, name)}
-          onClose={() => setPendingRename(null)}
-        />
-      )}
-
       <Dialog open={pendingTrash !== null} onOpenChange={(open) => !open && !trashing && setPendingTrash(null)}>
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
@@ -942,6 +1038,7 @@ export default function BrowseWorkspacePage() {
                   }}
                   onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
                   onTogglePinFolder={togglePinFolder}
+                  onDropFiles={fileActions.transfer}
                 />
               ) : (
                 <BrowseFileTree
@@ -959,10 +1056,7 @@ export default function BrowseWorkspacePage() {
                   onOpenFile={(filePath) => void openFile(filePath)}
                   onSwitchFile={(filePath) => void switchFile(filePath)}
                   onOpenRoot={(dirPath) => void loadRoot(dirPath)}
-                  onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
-                  onRequestRename={setPendingRename}
-                  onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
-                  onRequestTrash={(paths) => setPendingTrash(paths)}
+                  actions={fileActions}
                 />
               )}
               <SidebarFooter />
@@ -1065,15 +1159,16 @@ export default function BrowseWorkspacePage() {
                 void revealFolder(dirPath)
               }}
               onOpenFile={(filePath) => void openFile(filePath)}
-              onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
-              onRequestRename={setPendingRename}
-              onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
-              onRequestTrash={(paths) => setPendingTrash(paths)}
-              onTogglePinFolder={togglePinFolder}
-              pinnedFolders={pinnedFolders}
+              actions={fileActions}
               onSubmitPath={goToTypedPath}
               checkingCityPath={checkingPath ?? (enqueueing ? cityTargetFolder : null)}
             />
+          )}
+          {notice && (
+            <div role="status" className="glass-float absolute bottom-12 left-1/2 z-40 flex max-w-[80%] -translate-x-1/2 items-center gap-2 rounded-full py-1 pr-1 pl-4 text-[13px] text-(--cream)">
+              <span className="truncate">{notice}</span>
+              <Button variant="quiet" size="xs" onClick={() => void undoMove()}>Undo</Button>
+            </div>
           )}
         </main>
       </div>

@@ -6,6 +6,7 @@ const entry = (name: string, extra: Partial<BrowseEntry> = {}): BrowseEntry => (
   name,
   path: `/Users/dev/${name}`,
   isDir: true,
+  modified: 0,
   size: 0,
   isRepo: false,
   isHidden: name.startsWith("."),

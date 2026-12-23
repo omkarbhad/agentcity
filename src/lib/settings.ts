@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
+import { DEFAULT_ORDER, type FileOrder, type FileTreeSortMode, type GroupBy } from "@/lib/file-order"
 import { CHARACTERS, MASCOT_COLORS } from "@/lib/visualization/mascot-characters"
 
 /** Primary UI font. */
@@ -132,6 +133,14 @@ interface SettingsState {
   /** How the home page shows the cities. */
   cityView: "grid" | "list"
   setCityView: (view: "grid" | "list") => void
+  /** How the file manager and its tree sort files, and the headings the file manager puts them under. */
+  fileOrder: FileOrder
+  setFileOrder: (order: FileOrder) => void
+  fileGroups: GroupBy
+  setFileGroups: (groups: GroupBy) => void
+  /** How the files of a project are sorted beside its city. */
+  treeSort: FileTreeSortMode
+  setTreeSort: (mode: FileTreeSortMode) => void
   indentGuides: boolean
   /** Light highlighting for plain-text code blocks in Markdown. */
   textHighlight: boolean
@@ -173,6 +182,12 @@ export const useSettings = create<SettingsState>()(
       setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
       cityView: "grid",
       setCityView: (cityView) => set({ cityView }),
+      fileOrder: DEFAULT_ORDER,
+      setFileOrder: (fileOrder) => set({ fileOrder }),
+      fileGroups: "none",
+      setFileGroups: (fileGroups) => set({ fileGroups }),
+      treeSort: "name-asc",
+      setTreeSort: (treeSort) => set({ treeSort }),
       indentGuides: true,
       textHighlight: true,
       setTextHighlight: (textHighlight) => set({ textHighlight }),

@@ -21,6 +21,8 @@ import {
   PinIcon,
 } from "@/components/ui/icons"
 import type { BrowseShortcut } from "@/lib/tauri"
+import { cx } from "@/utils/cx"
+import { DROP_HIGHLIGHT, useDragMove, type MoveFiles } from "./drag-move"
 import { ROW_TOOL, SIDEBAR_LABEL, treeRow } from "./tree-row"
 
 export interface BrowsePlacesSidebarProps {
@@ -31,6 +33,8 @@ export interface BrowsePlacesSidebarProps {
   onOpenFolder: (path: string) => void
   onCreateCity: (path: string) => void
   onTogglePinFolder: (path: string) => void
+  /** Files dropped on a place go into that folder. */
+  onDropFiles?: MoveFiles
 }
 
 function normalizePath(p: string) {
@@ -60,7 +64,9 @@ export function BrowsePlacesSidebar({
   onOpenFolder,
   onCreateCity,
   onTogglePinFolder,
+  onDropFiles,
 }: BrowsePlacesSidebarProps) {
+  const drag = useDragMove(onDropFiles)
   const current = normalizePath(currentPath)
   const shortcutSet = new Set(shortcuts.map((s) => normalizePath(s.path)))
   const pinnedSet = new Set(pinnedFolders.map(normalizePath))
@@ -81,7 +87,8 @@ export function BrowsePlacesSidebar({
           onOpenFolder(path)
         }}
         title={path}
-        className={treeRow(current === normalizePath(path))}
+        {...drag.target(path)}
+        className={cx(treeRow(current === normalizePath(path)), drag.over === path && DROP_HIGHLIGHT)}
       >
         {icon}
         <span className="min-w-0 flex-1 truncate">{label}</span>

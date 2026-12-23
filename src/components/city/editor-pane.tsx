@@ -23,6 +23,8 @@ import { isEditableText } from "./load-file"
 import { PathBar } from "./path-bar"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab, type GitDiff } from "./use-editor-store"
+import { topPaths } from "@/lib/file-selection"
+import { shortcutLabel } from "@/lib/file-shortcuts"
 import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
 
 export { editorSyntax } from "./editor-syntax"
@@ -222,7 +224,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
                     <DropdownMenu.Item className={MENU_ROW} onSelect={() => requestDialog({ kind: "rename", path: tab.path })}>
                       Rename…
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item className={MENU_ROW_DANGER} onSelect={() => requestDialog({ kind: "delete", path: tab.path })}>
+                    <DropdownMenu.Item className={MENU_ROW_DANGER} onSelect={() => requestDialog({ kind: "delete", paths: [tab.path] })}>
                       Move to Trash…
                     </DropdownMenu.Item>
                   </>
@@ -293,6 +295,8 @@ export function FileDialogs() {
     } catch (e) {
       setError(errorText(e))
       setBusy(false)
+      // Some of several may have changed before it failed.
+      if (changesTree) filesChanged?.()
     }
   }
   const cleanPath = value.trim().replace(/^\/+/, "")
@@ -348,17 +352,17 @@ export function FileDialogs() {
   }
 
   const asksPath = dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename"
+  const one = dialog.kind === "delete" && dialog.paths.length === 1
   const copy =
-    dialog.kind === "deleteMany"
+    dialog.kind === "delete"
       ? {
-          title: `Move ${dialog.paths.length} ${dialog.paths.length === 1 ? "file" : "files"} to the Trash?`,
-          description: "You can restore them from the Trash.",
+          title: `Move ${one ? baseName(dialog.paths[0]) : `${dialog.paths.length} items`} to the Trash?`,
+          description: `You can restore ${one ? "it" : "them"} from the Trash.`,
         }
       : {
           create: { title: "New file", description: "Path inside the project, e.g. src/utils/format.ts. Missing folders are created." },
           createDir: { title: "New folder", description: "Folder path inside the project, e.g. src/utils/helpers." },
           rename: { title: "Rename or move", description: "New path inside the project." },
-          delete: { title: `Move ${baseName(dialog.path)} to the Trash?`, description: "You can restore it from the Trash." },
           unsaved: { title: `Save changes to ${baseName(dialog.path)}?`, description: "Your changes will be lost if you don't save them." },
         }[dialog.kind]
 
@@ -375,12 +379,7 @@ export function FileDialogs() {
             if (dialog.kind === "create" && cleanPath && !cleanPath.endsWith("/")) void run(() => create(cleanPath), true)
             if (dialog.kind === "createDir" && cleanPath) void run(() => createDir(cleanPath.replace(/\/+$/, "")), false)
             if (dialog.kind === "rename" && cleanPath && cleanPath !== dialog.path) void run(() => rename(dialog.path, cleanPath), true)
-            if (dialog.kind === "delete") void run(() => remove(dialog.path), true)
-            if (dialog.kind === "deleteMany") {
-              void run(async () => {
-                for (const p of dialog.paths) await remove(p)
-              }, true)
-            }
+            if (dialog.kind === "delete") void run(() => remove(dialog.paths), true)
             if (dialog.kind === "unsaved") void run(async () => { await save(dialog.path); close(dialog.path) }, false)
           }}
           className="space-y-4"
@@ -397,6 +396,11 @@ export function FileDialogs() {
               placeholder={dialog.kind === "createDir" ? "src/new-folder" : "src/new-file.ts"}
             />
           )}
+          {dialog.kind === "delete" && !one && (
+            <ul className="scroll-thin max-h-40 overflow-y-auto text-[13px] leading-6 text-(--cream-dark)">
+              {dialog.paths.map((p) => <li key={p} className="truncate" title={p}>{p}</li>)}
+            </ul>
+          )}
           {error && !asksPath && <p role="alert" className="text-[13px] text-(--sev-high)">{error}</p>}
           <DialogFooter>
             {dialog.kind === "unsaved" ? (
@@ -408,7 +412,7 @@ export function FileDialogs() {
             ) : (
               <>
                 <Button type="button" variant="secondary" size="small" onClick={dismiss}>Cancel</Button>
-                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} size="small" disabled={busy || (asksPath && !cleanPath)}>
+                <Button type="submit" variant={dialog.kind === "delete" ? "danger" : "primary"} size="small" disabled={busy || (asksPath && !cleanPath)}>
                   {dialog.kind === "create" || dialog.kind === "createDir" ? "Create" : dialog.kind === "rename" ? "Rename" : "Move to Trash"}
                 </Button>
               </>
@@ -426,18 +430,24 @@ const MENU_ROW_DANGER = cn(MENU_ROW, "data-[highlighted]:text-(--sev-high)")
 
 interface FileAction {
   label: string
+  shortcut?: string
   run: () => void
   danger?: boolean
 }
 
-/**
- * The rows of a file's or folder's menu, the same for the right-click menu and the row's own button.
- * Mounted only while a menu is open, so tree rows don't each hold store and query subscriptions.
- */
-export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
-  menu: typeof ContextMenu | typeof DropdownMenu
+export interface TreeItem {
   path: string
   isFile: boolean
+}
+
+/**
+ * The rows of a file's or folder's menu, the same for the right-click menu and the row's own button.
+ * With several items selected it works on all of them.
+ * Mounted only while a menu is open, so tree rows don't each hold store and query subscriptions.
+ */
+export function FileMenuItems({ menu: Menu, items, visibility }: {
+  menu: typeof ContextMenu | typeof DropdownMenu
+  items: TreeItem[]
   /** Whether the item is hidden from the city, for a menu that can change that. */
   visibility?: { hidden: boolean; onToggle: () => void }
 }) {
@@ -445,50 +455,74 @@ export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
   const togglePin = useEditorStore((s) => s.togglePin)
+  const pinPaths = useEditorStore((s) => s.pinPaths)
   const repoUrl = useEditorStore((s) => s.repoUrl)
   const clipboard = useEditorStore((s) => s.clipboard)
   const setClipboard = useEditorStore((s) => s.setClipboard)
+  const setFileError = useEditorStore((s) => s.setFileError)
   const duplicate = useEditorStore((s) => s.duplicate)
   const pasteInto = useEditorStore((s) => s.pasteInto)
-  const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
+  const pinned = useEditorStore((s) => s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS)
+  const isLocalRepo = useIsLocalProject(repoUrl)
+
+  const [{ path, isFile }] = items
+  const paths = items.map((item) => item.path)
+  const files = items.filter((item) => item.isFile).map((item) => item.path)
+  const single = items.length === 1
+  const count = single ? "" : ` ${items.length} items`
   const inProject = shouldShowPathActions(path)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
-  const isLocalRepo = useIsLocalProject(repoUrl)
-  const copyText = (text: string) => void navigator.clipboard.writeText(text)
-  const orLog = (what: string, task: Promise<unknown>) => void task.catch((err) => console.error(`${what} failed:`, err))
+  const root = repoUrl.replace(/[\\/]+$/, "")
+  const copyText = (lines: string[]) => void navigator.clipboard.writeText(lines.join("\n"))
+  const attempt = (task: Promise<unknown>) => void task.catch((err) => setFileError(errorText(err)))
 
   const when = (shown: boolean, ...actions: FileAction[]) => (shown ? actions : [])
   const groups = [
     when(
-      isFile,
-      { label: "Open", run: () => open(path) },
-      { label: isPinned ? "Unpin tab" : "Pin file and tab", run: () => togglePin(path) },
-      { label: "Add to a group…", run: () => requestDialog({ kind: "group", paths: [path] }) },
+      files.length > 0,
+      { label: files.length > 1 ? `Open ${Math.min(files.length, 12)} files` : "Open", run: () => files.slice(0, 12).forEach((p) => open(p)) },
+      single
+        ? { label: pinned.includes(path) ? "Unpin tab" : "Pin file and tab", run: () => togglePin(path) }
+        : { label: "Pin files and tabs", run: () => pinPaths(files) },
+      { label: "Add to a group…", run: () => requestDialog({ kind: "group", paths: files }) },
     ),
     when(
-      editable,
+      editable && single,
       { label: "New file…", run: () => requestDialog({ kind: "create", path: folder }) },
       { label: "New folder…", run: () => requestDialog({ kind: "createDir", path: folder }) },
     ),
     [
+      ...when(inProject && editable && single, { label: "Rename…", shortcut: "F2", run: () => requestDialog({ kind: "rename", path }) }),
       ...when(
         inProject && editable,
-        { label: "Rename…", run: () => requestDialog({ kind: "rename", path }) },
-        { label: "Duplicate", run: () => orLog("Duplicate", duplicate(path)) },
-        { label: "Cut", run: () => setClipboard({ mode: "cut", paths: [path] }) },
+        {
+          label: `Duplicate${count}`,
+          shortcut: shortcutLabel("duplicate"),
+          run: () => attempt((async () => { for (const p of topPaths(paths)) await duplicate(p) })()),
+        },
+        { label: "Cut", shortcut: shortcutLabel("cut"), run: () => setClipboard({ mode: "cut", paths }) },
       ),
-      ...when(inProject, { label: "Copy", run: () => setClipboard({ mode: "copy", paths: [path] }) }),
-      ...when(editable && Boolean(clipboard?.paths.length), { label: "Paste", run: () => orLog("Paste", pasteInto(folder)) }),
+      ...when(inProject, { label: "Copy", shortcut: shortcutLabel("copy"), run: () => setClipboard({ mode: "copy", paths }) }),
+      ...when(editable && single && Boolean(clipboard?.paths.length), {
+        label: "Paste",
+        shortcut: shortcutLabel("paste"),
+        run: () => attempt(pasteInto(folder)),
+      }),
     ],
     [
-      ...when(inProject, { label: "Copy path", run: () => copyText(path) }),
-      ...when(inProject && isLocalRepo, { label: "Copy absolute path", run: () => copyText(`${repoUrl.replace(/[\\/]+$/, "")}/${path}`) }),
-      ...when(isLocalRepo, { label: getRevealLabel(), run: () => orLog("Reveal", revealInOS(repoUrl, path)) }),
+      ...when(inProject, { label: single ? "Copy path" : "Copy paths", run: () => copyText(paths) }),
+      ...when(inProject && isLocalRepo, { label: single ? "Copy absolute path" : "Copy absolute paths", run: () => copyText(paths.map((p) => `${root}/${p}`)) }),
+      ...when(isLocalRepo && single, { label: getRevealLabel(), run: () => attempt(revealInOS(repoUrl, path)) }),
       ...(inProject && visibility
         ? [{ label: visibility.hidden ? "Show in the city" : "Hide from the city", run: visibility.onToggle }]
         : []),
     ],
-    when(isFile && editable, { label: "Move to Trash…", run: () => requestDialog({ kind: "delete", path }), danger: true }),
+    when(inProject && editable, {
+      label: `Move${count} to Trash…`,
+      shortcut: shortcutLabel("trash"),
+      run: () => requestDialog({ kind: "delete", paths: topPaths(paths) }),
+      danger: true,
+    }),
   ].filter((group) => group.length > 0)
 
   return groups.map((group, i) => (
@@ -496,21 +530,22 @@ export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
       {i > 0 && <Menu.Separator className={MENU_DIVIDER} />}
       {group.map((action) => (
         <Menu.Item key={action.label} className={action.danger ? MENU_ROW_DANGER : MENU_ROW} onSelect={action.run}>
-          {action.label}
+          <span className="flex-1">{action.label}</span>
+          {action.shortcut && <kbd className="pl-4 font-sans text-[11px] text-(--dim)">{action.shortcut}</kbd>}
         </Menu.Item>
       ))}
     </Fragment>
   ))
 }
 
-/** The right-click menu of a row in the file tree. */
-export function FileContextMenu({ path, isFile, children }: { path: string; isFile: boolean; children: React.ReactNode }) {
+/** The right-click menu of a row in the file tree. `getItems` says what it is about once it opens. */
+export function FileContextMenu({ getItems, children }: { getItems: () => TreeItem[]; children: React.ReactNode }) {
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className={MENU_PANEL}>
-          <FileMenuItems menu={ContextMenu} path={path} isFile={isFile} />
+          <FileMenuItems menu={ContextMenu} items={getItems()} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
     </ContextMenu.Root>
@@ -555,8 +590,10 @@ export function NewFolderButton({ className }: { className?: string } = {}) {
 }
 
 /** Three-dots row menu for files and folders in the sidebar tree. */
-export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisibility, extraItems }: {
-  path: string; name: string; isFile: boolean; isHidden: boolean; onToggleVisibility: () => void; extraItems?: React.ReactNode
+export function FileRowActionsMenu({ items, name, isHidden, onToggleVisibility, extraItems, alwaysShown = false }: {
+  items: TreeItem[]; name: string; isHidden: boolean; onToggleVisibility: () => void; extraItems?: React.ReactNode
+  /** For a menu that does not sit in a row. */
+  alwaysShown?: boolean
 }) {
   const [open, setOpen] = useState(false)
   return (
@@ -573,7 +610,7 @@ export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisib
           aria-label={`Actions for ${name}`}
           className={cn(
             "ml-1 size-5 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100",
-            open || isHidden ? "opacity-100" : "opacity-0"
+            open || isHidden || alwaysShown ? "opacity-100" : "opacity-0"
           )}
         />
       </DropdownMenu.Trigger>
@@ -585,7 +622,7 @@ export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisib
           className={MENU_PANEL}
         >
           {open && (
-            <FileMenuItems menu={DropdownMenu} path={path} isFile={isFile} visibility={{ hidden: isHidden, onToggle: onToggleVisibility }} />
+            <FileMenuItems menu={DropdownMenu} items={items} visibility={{ hidden: isHidden, onToggle: onToggleVisibility }} />
           )}
           {open && extraItems}
         </DropdownMenu.Content>

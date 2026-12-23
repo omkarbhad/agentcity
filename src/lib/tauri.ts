@@ -544,6 +544,21 @@ export async function renameLocalPath(path: string, newName: string): Promise<st
   return rpc<string>("files.renameLocal", { path, newName })
 }
 
+/** Copy local files/folders into `destDir`; a taken name gets "-copy". Returns the new paths. */
+export async function copyLocalPaths(paths: string[], destDir: string): Promise<string[]> {
+  return rpc<string[]>("files.copyLocal", { paths, destDir })
+}
+
+/** Make an "untitled folder" in `path` and return where it is. */
+export async function createLocalFolder(path: string): Promise<string> {
+  return rpc<string>("files.createLocalDir", { path })
+}
+
+/** Show a local file or folder in the file manager of the system. */
+export async function revealLocalPath(path: string): Promise<void> {
+  await rpc<null>("files.revealLocal", { path })
+}
+
 /** Create a new local file; fails if the path already exists. */
 export async function createLocalFile(path: string, content: string): Promise<void> {
   await rpc<null>("files.createLocal", { path, content })
@@ -1025,6 +1040,8 @@ export interface BrowseEntry {
   size: number
   isRepo: boolean
   isHidden: boolean
+  /** Last change, in milliseconds since 1970; 0 when unknown. */
+  modified: number
 }
 
 export interface BrowseShortcut {

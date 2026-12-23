@@ -1,3 +1,5 @@
+import { compareNames, type FileTreeSortMode } from "@/lib/file-order"
+
 export const EXPAND_ALL_LIMIT = 1500
 
 export interface ExpandCollapseState {
@@ -51,21 +53,18 @@ export function getRootHeaderModel(input: { hiddenCount: number; multiSelectMode
   return { showHiddenBadge: input.hiddenCount > 0, toolbarSticky: input.multiSelectMode || input.multiSelectedCount > 0 || input.hiddenMenuOpen }
 }
 
-export type FileTreeSortMode = "name-asc" | "name-desc" | "type"
+interface SortedNode { name: string; isFile: boolean; lines?: number }
 
-export function compareTreeEntries(
-  a: { name: string; isFile: boolean },
-  b: { name: string; isFile: boolean },
-  mode: FileTreeSortMode
-): number {
+export function compareTreeEntries(a: SortedNode, b: SortedNode, mode: FileTreeSortMode): number {
   if (a.isFile !== b.isFile) return a.isFile ? 1 : -1
-  if (mode === "name-desc") return b.name.localeCompare(a.name)
+  if (mode === "name-desc") return compareNames(b.name, a.name)
+  if (mode === "lines" && a.lines !== b.lines) return (b.lines ?? 0) - (a.lines ?? 0)
   if (mode === "type" && a.isFile) {
-    const extA = a.name.includes(".") ? a.name.split(".").pop()!.toLowerCase() : ""
-    const extB = b.name.includes(".") ? b.name.split(".").pop()!.toLowerCase() : ""
-    if (extA !== extB) return extA.localeCompare(extB)
+    const ending = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "")
+    const byEnding = compareNames(ending(a.name), ending(b.name))
+    if (byEnding !== 0) return byEnding
   }
-  return a.name.localeCompare(b.name)
+  return compareNames(a.name, b.name)
 }
 
 export function getRevealLabel(platform?: string): string {

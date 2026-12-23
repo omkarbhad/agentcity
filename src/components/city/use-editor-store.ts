@@ -14,6 +14,7 @@ import {
   type GitPatchSource,
 } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
+import { topPaths } from "@/lib/file-selection"
 import { holdsUnsavedFiles } from "@/lib/unsaved-files"
 import { getFileKind } from "./editor-utils"
 import { isEditableText, loadFile } from "./load-file"
@@ -87,8 +88,7 @@ export type FileDialog =
   | { kind: "create"; path: string }
   | { kind: "createDir"; path: string }
   | { kind: "rename"; path: string }
-  | { kind: "delete"; path: string }
-  | { kind: "deleteMany"; paths: string[] }
+  | { kind: "delete"; paths: string[] }
   | { kind: "unsaved"; path: string }
   | { kind: "group"; paths: string[] }
 
@@ -109,6 +109,9 @@ interface EditorState {
   pinnedByRepo: Record<string, string[]>
   /** User-created file groups per repo (persisted in localStorage). */
   groupsByRepo: Record<string, FileGroup[]>
+  /** Why the last change to files did not work. */
+  fileError: string | null
+  setFileError: (error: string | null) => void
   setClipboard: (clipboard: FileClipboard | null) => void
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
@@ -133,8 +136,11 @@ interface EditorState {
   createDir: (path: string) => Promise<void>
   duplicate: (path: string) => Promise<string>
   pasteInto: (destDir: string) => Promise<void>
+  /** Drag and drop: moves files and folders into a folder ("" is the project), or copies them. */
+  transfer: (paths: string[], destDir: string, copy: boolean) => Promise<void>
   reloadCleanOpenTabs: () => Promise<void>
-  remove: (path: string) => Promise<void>
+  /** Moves files and folders to the Trash and closes their tabs. */
+  remove: (paths: string[]) => Promise<void>
   rename: (from: string, to: string) => Promise<void>
   togglePin: (path: string) => void
   pinPaths: (paths: string[]) => void
@@ -185,7 +191,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     clipboard: null,
     pinnedByRepo: loadStorage<Record<string, string[]>>(PINNED_STORAGE_KEY, {}),
     groupsByRepo: loadStorage<Record<string, FileGroup[]>>(GROUPS_STORAGE_KEY, {}),
-    setClipboard: (clipboard) => set({ clipboard }),
+    fileError: null,
+    setFileError: (fileError) => set({ fileError }),
+    setClipboard: (clipboard) => set({ clipboard: clipboard && { ...clipboard, paths: topPaths(clipboard.paths) } }),
     // Switching projects can't be stopped here, and window.confirm does nothing in
     // the macOS webview, so unsaved tabs are put aside and come back with their project.
     setRepoUrl: (repoUrl) => {
@@ -332,9 +340,29 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         }
       })
     },
-    remove: async (path) => {
-      await deleteFile(get().repoUrl, path)
-      get().close(path)
+    remove: async (paths) => {
+      for (const path of topPaths(paths)) {
+        await deleteFile(get().repoUrl, path)
+        for (const tab of get().tabs) {
+          if (tab.path === path || tab.path.startsWith(`${path}/`)) get().close(tab.path)
+        }
+      }
+    },
+    transfer: async (paths, destDir, copy) => {
+      const { repoUrl, rename } = get()
+      if (!repoUrl) return
+      try {
+        if (copy) await copyPaths(repoUrl, topPaths(paths), destDir)
+        else {
+          for (const from of topPaths(paths)) {
+            const name = from.slice(from.lastIndexOf("/") + 1)
+            const to = destDir ? `${destDir}/${name}` : name
+            if (to !== from) await rename(from, to)
+          }
+        }
+      } finally {
+        if (get().repoUrl === repoUrl) get().filesChanged?.()
+      }
     },
     rename: async (from, to) => {
       if (from === to) return

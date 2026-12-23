@@ -53,6 +53,8 @@ vi.mock("./use-editor-store", () => ({
       requestDialog: vi.fn(),
       open: vi.fn(),
       togglePin: vi.fn(),
+      pinPaths: vi.fn(),
+      setFileError: vi.fn(),
       setClipboard: vi.fn(),
       duplicate: vi.fn(),
       pasteInto: vi.fn(),
@@ -77,11 +79,11 @@ vi.mock("@/lib/tauri", () => ({
 import { DropdownMenu } from "radix-ui"
 import * as EditorPane from "./editor-pane"
 
-const rows = (props: { path: string; isFile: boolean }) =>
+const rows = (...items: { path: string; isFile: boolean }[]) =>
   [
     ...renderToStaticMarkup(
-      <EditorPane.FileMenuItems menu={DropdownMenu} visibility={{ hidden: false, onToggle: vi.fn() }} {...props} />,
-    ).matchAll(/<div role="menuitem">([^<]*)<\/div>/g),
+      <EditorPane.FileMenuItems menu={DropdownMenu} visibility={{ hidden: false, onToggle: vi.fn() }} items={items} />,
+    ).matchAll(/<div role="menuitem"><span[^>]*>([^<]*)<\/span>/g),
   ].map((row) => row[1])
 
 describe("FileMenuItems", () => {
@@ -107,6 +109,16 @@ describe("FileMenuItems", () => {
     ])
   })
 
+  it("deletes folders too, and works on everything that is selected", () => {
+    expect(rows({ path: "src/dir", isFile: false })).toContain("Move to Trash…")
+    expect(rows({ path: "src/a.ts", isFile: true }, { path: "src/b.ts", isFile: true }, { path: "lib", isFile: false })).toEqual([
+      "Open 2 files", "Pin files and tabs", "Add to a group…",
+      "Duplicate 3 items", "Cut", "Copy",
+      "Copy paths", "Copy absolute paths", "Hide from the city",
+      "Move 3 items to Trash…",
+    ])
+  })
+
   it("leaves out what needs a folder of your own for a GitHub project", () => {
     mockState.editable = false
     expect(rows({ path: "src/a.ts", isFile: true })).toEqual([
@@ -121,7 +133,7 @@ describe("FileMenuItems", () => {
     mockState.clipboard = { mode: "copy", paths: ["src/other.ts"] }
     expect(rows({ path: "src/dir", isFile: false })).toContain("Paste")
     const context = renderToStaticMarkup(
-      <EditorPane.FileContextMenu path="src/dir" isFile={false}>
+      <EditorPane.FileContextMenu getItems={() => [{ path: "src/dir", isFile: false }]}>
         <span>row</span>
       </EditorPane.FileContextMenu>,
     )
