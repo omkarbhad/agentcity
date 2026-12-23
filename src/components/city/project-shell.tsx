@@ -18,6 +18,7 @@ import {
   ChevronDownIcon,
   BoxIcon,
   FolderIcon,
+  FolderOpenIcon,
   LayoutGridIcon,
   WaypointsIcon,
   SearchIcon,
@@ -184,6 +185,7 @@ interface ProjectShellProps {
   repoUrl?: string
   sidebarActions?: ReactNode
   onFilesChanged?: () => void
+  onChangeFolder?: () => void
   children: ReactNode
 }
 
@@ -330,6 +332,7 @@ export function ProjectShell({
   repoUrl,
   sidebarActions,
   onFilesChanged,
+  onChangeFolder,
   children,
 }: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
@@ -551,6 +554,12 @@ export function ProjectShell({
                 )
               })}
               <DropdownMenu.Separator className={MENU_DIVIDER} />
+              {onChangeFolder && (
+                <DropdownMenu.Item onSelect={onChangeFolder} className={MENU_ROW}>
+                  <AppIcon icon={FolderOpenIcon} className="size-4" />
+                  Change folder
+                </DropdownMenu.Item>
+              )}
               <DropdownMenu.Item asChild>
                 <Link href="/dashboard" className={MENU_ROW}>
                   <AppIcon icon={LayoutGridIcon} className="size-4" />

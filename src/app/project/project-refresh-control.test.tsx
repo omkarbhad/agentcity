@@ -68,49 +68,32 @@ const baseProps: ControlProps = {
 }
 
 describe("ProjectRefreshControl", () => {
-  const auto = (props: Partial<ControlProps>) =>
-    renderToStaticMarkup(<ProjectRefreshControl {...baseProps} {...props} />).match(/<button[^>]*>(?=<span[^>]*>Auto)/)?.[0] ?? ""
+  const render = (props: Partial<ControlProps>) => renderToStaticMarkup(<ProjectRefreshControl {...baseProps} {...props} />)
+  const row = (props: Partial<ControlProps>) => render(props).match(/<button[^>]*>.*?<\/button>/)?.[0] ?? ""
 
-  it("shows Auto pressed only while the folder is watched", () => {
-    expect(auto({ autoRefresh: true })).toContain('aria-pressed="true"')
-    expect(auto({ autoRefresh: false })).toContain('aria-pressed="false"')
-    const remote = auto({ autoRefresh: true, autoRefreshDisabled: true })
-    expect(remote).toContain('aria-pressed="false"')
-    expect(remote).toContain("disabled")
+  it("offers Auto as a switch, only for a folder that can be watched", () => {
+    expect(render({ autoRefresh: true })).toMatch(/<input[^>]*role="switch"[^>]*checked/)
+    expect(render({ autoRefresh: false })).not.toMatch(/<input[^>]*checked/)
+    expect(render({ autoRefresh: true, autoRefreshDisabled: true })).not.toContain("Auto")
   })
 
   it("says what a running refresh is doing and how far it is", () => {
-    const html = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} state={{ status: "running", progress: 42.6, message: "Parsing" }} />
-    )
+    const html = render({ state: { status: "running", progress: 42.6, message: "Parsing" } })
     expect(html).toContain("Parsing")
     expect(html).toContain("43%")
     expect(html).toContain('aria-label="Refreshing city"')
   })
 
-  it("always says something when a refresh failed", () => {
-    const html = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} state={{ status: "failed", progress: 0, message: "" }} />
-    )
-    expect(html).toContain("Refresh failed")
+  it("is one row that says how the city is and does what helps", () => {
+    expect(row({})).toContain("Up to date")
+    expect(row({ repoStatus: { ...okRepoStatus, stale: true, reason: "3 files changed" } })).toMatch(/3 files changed.*Refresh city/)
+    expect(row({ repoStatus: { ...okRepoStatus, exists: false } })).toContain("Folder not found, find it")
+    expect(row({ state: { status: "failed", progress: 0, message: "" } })).toContain("Refresh failed, try again")
   })
 
-  it("says on a line of its own when the folder is gone or the city is out of date", () => {
-    const missingHtml = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} repoStatus={{ ...okRepoStatus, exists: false }} />
-    )
-    expect(missingHtml).toMatch(/<button[^>]*order-first col-span-full[^>]*>.*Folder not found.*Find it/)
-
-    const staleHtml = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} repoStatus={{ ...okRepoStatus, stale: true, reason: "Changed" }} />
-    )
-    expect(staleHtml).toMatch(/<button[^>]*order-first col-span-full[^>]*>.*City is out of date.*Refresh/)
-  })
-
-  it("keeps to a refresh button, disabled when there is nothing to refresh from", () => {
-    const html = renderToStaticMarkup(<ProjectRefreshControl {...baseProps} repoStatus={null} disabled />)
-    expect(html).not.toContain("order-first")
-    expect(html).not.toContain('aria-label="Change folder"')
-    expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="City is up to date\. Click to refresh"/)
+  it("cannot refresh a city without a source, and does not call it up to date before it knows", () => {
+    const html = row({ repoStatus: null, disabled: true })
+    expect(html).toMatch(/<button[^>]*disabled/)
+    expect(html).toContain("Refresh city")
   })
 })

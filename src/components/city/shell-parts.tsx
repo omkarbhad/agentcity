@@ -9,28 +9,15 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
-import { Button } from "@/components/base/buttons/button"
-import { SettingsIcon } from "@/components/ui/icons"
-import { ThemeToggle } from "@/components/window-frame"
-import { openSettings } from "@/lib/open-settings"
+import { SettingsRow } from "@/components/window-frame"
 import { cx } from "@/utils/cx"
 
-/** The row under the file tree: Settings, what `actions` adds (refreshing the city) and the theme. */
+/** The rows under the file tree: what `actions` adds (refreshing the city), then Settings and the theme. */
 export function SidebarFooter({ actions }: { actions?: ReactNode }) {
   return (
-    <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center border-t border-(--border-pixel) px-1 pt-1.5">
-      <Button
-        variant="quiet"
-        size="small"
-        leadingIcon={SettingsIcon}
-        onClick={() => openSettings()}
-        title="Settings (⌘,)"
-        className="min-w-0 justify-start text-[13px]"
-      >
-        <span className="truncate">Settings</span>
-      </Button>
+    <div className="shrink-0 border-t border-(--border-pixel) pt-1.5">
       {actions}
-      <ThemeToggle size="xs" className="col-start-3" />
+      <SettingsRow />
     </div>
   )
 }

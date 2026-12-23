@@ -10,7 +10,8 @@ import {
 } from "@/components/city/auto-refresh"
 import { useEditorStore } from "@/components/city/use-editor-store"
 import { FolderOpenIcon, RefreshCwIcon } from "@/components/ui/icons"
-import { FrameNav, WindowBar, WindowDragArea } from "@/components/window-frame"
+import { AppIcon } from "@/components/ui/app-icon"
+import { FrameNav, SIDEBAR_ROW, WindowBar, WindowDragArea } from "@/components/window-frame"
 import { EmptyState } from "@/components/ui/empty-state"
 import { CityLoadingSkeleton } from "@/components/ui/loader"
 import type { CitySnapshot } from "@/lib/types/city"
@@ -39,6 +40,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@codecity/ui/components/dialog"
+import { cx } from "@/utils/cx"
 
 const RESPECT_GITIGNORE_STORAGE_KEY = "codecity:respect-gitignore"
 
@@ -476,6 +478,7 @@ function ProjectContent() {
         projectRoot={repoUrl}
         repoUrl={repoUrl}
         onFilesChanged={repoUrl ? handleReanalyze : undefined}
+        onChangeFolder={repoStatus?.isLocal ? openPathDialog : undefined}
         sidebarActions={
           <ProjectRefreshControl
             state={refreshState}
@@ -502,14 +505,12 @@ function RefreshProgress({ state }: { state: RefreshState }) {
         <span className="min-w-0 flex-1 truncate text-left">{state.message || "Refreshing city"}</span>
         <span className="tabular-nums">{Math.round(state.progress)}%</span>
       </span>
-      <ProgressTrack percentage={Math.max(4, state.progress)} size="sm" className="mt-1.5" />
+      <ProgressTrack percentage={Math.max(4, state.progress)} size="sm" className="mt-1" />
     </>
   )
 }
 
-/** A line above Settings that says something about the city and does what helps. */
-const FOOTER_LINE = "order-first col-span-full mb-1 min-w-0 text-[12.5px]"
-
+/** How the city is, on one row that does what helps, and whether it refreshes by itself. */
 export function ProjectRefreshControl({
   state,
   repoStatus,
@@ -529,103 +530,49 @@ export function ProjectRefreshControl({
   onRefresh: () => void
   onRelocate: () => void
 }) {
-  const isRunning = state.status === "running"
-  const isFailed = state.status === "failed"
-  const isMissing = Boolean(repoStatus && !repoStatus.exists)
-  const isStale = Boolean(repoStatus && repoStatus.exists && repoStatus.stale)
-  const autoActive = autoRefresh && !autoRefreshDisabled
+  const failed = state.status === "failed"
+  const missing = repoStatus?.exists === false
+  const stale = Boolean(repoStatus?.stale)
 
-  const refreshTitle = isFailed
-    ? state.message || "Refresh failed"
-    : isMissing
-      ? "The folder of this city is gone. Click to choose where it is now"
-      : isStale
-        ? `${repoStatus?.reason || "City is out of date"}. Click to refresh`
-        : "City is up to date. Click to refresh"
-
-  // Laid out by the sidebar footer: buttons beside Settings, and what needs saying on a line above them
   return (
-    <>
-      {isRunning && (
-        <div className={`${FOOTER_LINE} px-3 pb-1.5 pt-1 text-(--cream-dark)`}>
+    <div className="flex items-center gap-2">
+      {state.status === "running" ? (
+        <div role="status" aria-label="Refreshing city" className="h-8 min-w-0 flex-1 px-3 pt-1 text-[12px] text-(--cream-dark)">
           <RefreshProgress state={state} />
         </div>
-      )}
-      {isFailed && (
-        <p title={state.message} className={`${FOOTER_LINE} truncate px-3 py-1 text-(--sev-high)`}>
-          {state.message || "Refresh failed"}
-        </p>
-      )}
-      {!isRunning && isMissing && (
-        <FooterAction label="Folder not found" action="Find it" onClick={onRelocate} title={refreshTitle} />
-      )}
-      {!isRunning && !isMissing && isStale && (
-        <FooterAction label="City is out of date" action="Refresh" onClick={onRefresh} disabled={disabled} title={refreshTitle} />
-      )}
-      <div className="flex items-center gap-0.5">
-        <Button
-          variant="quiet"
-          size="xs"
-          disabled={autoRefreshDisabled}
-          aria-pressed={autoActive}
-          onClick={onToggleAutoRefresh}
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={missing ? onRelocate : onRefresh}
           title={
-            autoRefreshDisabled
-              ? "Only a folder on this computer can be watched"
-              : autoRefresh
-                ? "Watching the folder for changes. Click to stop"
-                : "Watch the folder for changes"
+            failed
+              ? state.message
+              : missing
+                ? "The folder of this city is gone. Click to choose where it is now"
+                : stale
+                  ? `${repoStatus?.reason || "The code has changed since"}. Click to refresh`
+                  : "Click to refresh"
           }
+          className={cx(SIDEBAR_ROW, "min-w-0 flex-1", failed ? "text-(--sev-high)" : (missing || stale) && "text-(--cream)")}
         >
-          Auto
-        </Button>
-        {!isRunning && repoStatus?.isLocal && !isMissing && (
-          <Button
-            variant="quiet"
-            size="xs"
-            iconOnly
-            leadingIcon={FolderOpenIcon}
-            onClick={onRelocate}
-            title={`${repoStatus.resolvedPath ?? "Folder"}. Click to change`}
-            aria-label="Change folder"
-          />
-        )}
-        {isRunning ? (
-          <span role="status" aria-label="Refreshing city" className="flex size-6 shrink-0 items-center justify-center">
-            <SpinnerGlyph size="xs" />
+          <AppIcon icon={missing ? FolderOpenIcon : RefreshCwIcon} className="size-4 shrink-0" />
+          <span className="truncate">
+            {missing
+              ? "Folder not found, find it"
+              : failed
+                ? "Refresh failed, try again"
+                : stale || !repoStatus
+                  ? "Refresh city"
+                  : "Up to date"}
           </span>
-        ) : (
-          <Button
-            variant="quiet"
-            size="xs"
-            iconOnly
-            leadingIcon={RefreshCwIcon}
-            onClick={onRefresh}
-            disabled={disabled}
-            title={refreshTitle}
-            aria-label={refreshTitle}
-          />
-        )}
-      </div>
-    </>
-  )
-}
-
-function FooterAction({ label, action, ...props }: {
-  label: string
-  action: string
-  title: string
-  disabled?: boolean
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      className={`${FOOTER_LINE} flex h-8 cursor-pointer items-center gap-2 rounded-full px-3 text-left text-(--cream-dark) transition-colors duration-150 hover:bg-(--hover) disabled:pointer-events-none disabled:opacity-50`}
-      {...props}
-    >
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <span className="font-medium text-(--cream)">{action}</span>
-    </button>
+        </button>
+      )}
+      {!autoRefreshDisabled && !missing && (
+        <Switch isSelected={autoRefresh} onChange={onToggleAutoRefresh} className="shrink-0 pr-2 text-[13px] text-(--muted)">
+          Auto
+        </Switch>
+      )}
+    </div>
   )
 }

@@ -2,11 +2,14 @@
 
 import { useEffect, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
-import { HomeIcon, MoonIcon, PanelLeftIcon, SunIcon } from "@/components/ui/icons"
+import { AppIcon } from "@/components/ui/app-icon"
+import { HomeIcon, MoonIcon, PanelLeftIcon, SettingsIcon, SunIcon } from "@/components/ui/icons"
 import { SidebarInset, SidebarProvider } from "@codecity/ui/components/sidebar"
 import { Button, ButtonLink } from "@/components/base/buttons/button"
+import { openSettings } from "@/lib/open-settings"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { cx } from "@/utils/cx"
 
 /**
  * The window has no title bar of its own (titleBarStyle "Overlay"), so macOS draws its three buttons
@@ -18,6 +21,14 @@ export const BELOW_WINDOW_BUTTONS = 44
 
 export const shellIconButton =
   "flex size-7 shrink-0 items-center justify-center rounded-full text-(--muted) transition-colors duration-150 hover:bg-(--hover) hover:text-(--cream) aria-pressed:bg-(--selected) aria-pressed:text-(--cream) disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4"
+
+/** One line of a sidebar, for a link or a button. The page you are on keeps its pane. */
+export const SIDEBAR_ROW =
+  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-[13px] text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream) disabled:cursor-default disabled:opacity-60"
+
+/** The same line as a round icon, in the closed sidebar. */
+export const SIDEBAR_RAIL_ITEM =
+  "flex size-9 items-center justify-center rounded-full text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream)"
 
 /** True in the desktop app on macOS, where the window buttons overlay the window's top-left corner. */
 export function useReserveTrafficLights() {
@@ -132,18 +143,30 @@ export function SidebarPage({ title, facts, tools, children }: {
   )
 }
 
-/** Light/dark switch for the top bars (Settings also offers "System"). */
-export function ThemeToggle({ className, size = "small" }: { className?: string; size?: "small" | "xs" } = {}) {
+/** The last row of every sidebar: Settings, and the theme beside it. */
+export function SettingsRow() {
+  return (
+    <div className="flex items-center gap-0.5">
+      <button type="button" title="Settings (⌘,)" onClick={() => openSettings()} className={cx(SIDEBAR_ROW, "min-w-0 flex-1")}>
+        <AppIcon icon={SettingsIcon} className="size-4 shrink-0" />
+        Settings
+      </button>
+      <ThemeToggle />
+    </div>
+  )
+}
+
+/** Light/dark switch (Settings also offers "System"). */
+export function ThemeToggle() {
   const theme = useResolvedTheme()
   const setAppearance = useSettings((s) => s.setAppearance)
   const next = theme === "dark" ? "light" : "dark"
   return (
     <Button
       variant="quiet"
-      size={size}
+      size="small"
       iconOnly
       leadingIcon={theme === "dark" ? SunIcon : MoonIcon}
-      className={className}
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
       onClick={() => setAppearance(next)}

@@ -30,20 +30,21 @@ import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
-import { BELOW_WINDOW_BUTTONS, BESIDE_WINDOW_BUTTONS, shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+import {
+  BELOW_WINDOW_BUTTONS,
+  BESIDE_WINDOW_BUTTONS,
+  SettingsRow,
+  shellIconButton,
+  SIDEBAR_RAIL_ITEM,
+  SIDEBAR_ROW,
+  ThemeToggle,
+  useReserveTrafficLights,
+} from "@/components/window-frame"
 import { cx } from "@/utils/cx"
 
 function normalizeUrl(url: string | undefined): string {
   return (url ?? "").trim().toLowerCase().replace(/\.git$/, "").replace(/\/+$/, "")
 }
-
-/** One line of the sidebar, for a link or a button. The page you are on keeps its pane. */
-const row =
-  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-[13px] text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream) disabled:cursor-default disabled:opacity-60"
-
-/** The same line as a round icon, in the closed sidebar. */
-const railItem =
-  "flex size-9 items-center justify-center rounded-full text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream)"
 
 const PAGES = [
   { href: "/dashboard", label: "My cities", icon: Building2Icon },
@@ -192,14 +193,14 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
                 title={label}
                 aria-label={label}
                 aria-current={isCurrent(href) ? "page" : undefined}
-                className={railItem}
+                className={SIDEBAR_RAIL_ITEM}
               >
                 <AppIcon icon={icon} className="size-[17px]" />
               </Link>
             ))}
           </nav>
           <div data-tauri-drag-region className="flex-1" />
-          <button type="button" title="Settings (⌘,)" aria-label="Settings" onClick={() => openSettings()} className={cx(railItem, "cursor-pointer")}>
+          <button type="button" title="Settings (⌘,)" aria-label="Settings" onClick={() => openSettings()} className={cx(SIDEBAR_RAIL_ITEM, "cursor-pointer")}>
             <AppIcon icon={SettingsIcon} className="size-[17px]" />
           </button>
           <ThemeToggle />
@@ -208,7 +209,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
             title={githubUser?.name ? `${githubUser.name} on GitHub` : "Sign in to GitHub"}
             aria-label={githubUser?.name ? `${githubUser.name} on GitHub` : "Sign in to GitHub"}
             aria-current={isRepos ? "page" : undefined}
-            className={railItem}
+            className={SIDEBAR_RAIL_ITEM}
           >
             {accountIcon}
           </Link>
@@ -234,7 +235,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
       <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-4 pt-1">
         <nav aria-label="Pages" className="flex flex-col gap-0.5">
           {PAGES.map(({ href, label, icon }) => (
-            <Link key={href} href={href} aria-current={isCurrent(href) ? "page" : undefined} className={row}>
+            <Link key={href} href={href} aria-current={isCurrent(href) ? "page" : undefined} className={SIDEBAR_ROW}>
               <AppIcon icon={icon} className="size-4 shrink-0" />
               <span className="min-w-0 flex-1 truncate">{label}</span>
               {href === "/dashboard" && activeCount > 0 && (
@@ -254,7 +255,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
                 key={g.id}
                 href={`/dashboard?group=${encodeURIComponent(g.id)}`}
                 aria-current={activeGroupId === g.id ? "page" : undefined}
-                className={row}
+                className={SIDEBAR_ROW}
               >
                 <span className="mx-1 size-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
                 <span className="min-w-0 flex-1 truncate">{g.name}</span>
@@ -267,7 +268,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
         {completedProjects.length > 0 && (
           <SidebarSection label="Recent">
             {completedProjects.map((project) => (
-              <Link key={project.id} href={`/project?id=${encodeURIComponent(project.id)}`} className={row}>
+              <Link key={project.id} href={`/project?id=${encodeURIComponent(project.id)}`} className={SIDEBAR_ROW}>
                 <ProjectIcon
                   name={project.name.split("/").at(-1) ?? project.name}
                   repoUrl={project.repoUrl}
@@ -293,7 +294,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
                   disabled={isQueueing}
                   aria-busy={isQueueing}
                   title={`Build a city from ${repo.full_name}`}
-                  className={row}
+                  className={SIDEBAR_ROW}
                 >
                   {isQueueing ? (
                     <SpinnerGlyph size="xs" />
@@ -316,15 +317,13 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
       <div className="shrink-0 p-2">
         {sidebarError && <p className="px-3 pb-2 text-[12px] leading-snug text-(--sev-high)">{sidebarError}</p>}
         <div className="flex items-center gap-0.5">
-          <button type="button" title="Settings (⌘,)" onClick={() => openSettings()} className={cx(row, "min-w-0 flex-1")}>
-            <AppIcon icon={SettingsIcon} className="size-4 shrink-0" />
-            Settings
-          </button>
+          <div className="min-w-0 flex-1">
+            <SettingsRow />
+          </div>
           <UpdateButton />
-          <ThemeToggle />
         </div>
         <div className="group/gh flex items-center gap-0.5">
-          <Link href="/repos" aria-current={isRepos ? "page" : undefined} className={cx(row, "min-w-0 flex-1")}>
+          <Link href="/repos" aria-current={isRepos ? "page" : undefined} className={cx(SIDEBAR_ROW, "min-w-0 flex-1")}>
             {accountIcon}
             <span className="min-w-0 truncate">{githubUser?.name ?? "Sign in to GitHub"}</span>
           </Link>

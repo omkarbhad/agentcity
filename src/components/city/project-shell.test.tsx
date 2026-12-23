@@ -55,9 +55,9 @@ describe("TitleBarTools", () => {
 })
 
 describe("SidebarFooter", () => {
-  it("holds Settings, the actions of the page and the theme, in that order", () => {
+  it("holds the actions of the page above Settings and the theme", () => {
     const html = renderToStaticMarkup(<SidebarFooter actions={<button type="button">Refresh</button>} />)
-    const at = ["Settings</span>", "Refresh", "Switch to"].map((text) => html.indexOf(text))
+    const at = ["Refresh", "Settings", "Switch to"].map((text) => html.indexOf(text))
     expect(at).not.toContain(-1)
     expect(at).toEqual([...at].sort((a, b) => a - b))
   })
