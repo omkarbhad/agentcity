@@ -14,7 +14,7 @@ jobs:
     name: Frontend and homepage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -33,7 +33,7 @@ jobs:
     name: Rust engine, CLI and MCP
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # The desktop crate (codecity) needs WebKitGTK on Linux; it is tested in the job below.
@@ -43,9 +43,20 @@ jobs:
     name: Desktop app crate
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # tauri::generate_context! embeds the static export, so the folder must exist.
       - run: mkdir -p out
       - run: cargo test -p codecity
+
+  # Windows users get this app too, and nothing else compiles it there before a release.
+  windows:
+    name: Desktop app on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: mkdir out
+      - run: cargo check --workspace --all-targets

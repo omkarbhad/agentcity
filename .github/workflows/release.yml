@@ -19,7 +19,7 @@ jobs:
       release-id: ${{ steps.create.outputs.release-id }}
       tag: ${{ steps.create.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,7 +65,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -129,7 +129,7 @@ jobs:
 
       - name: Build and publish Tauri release
         id: tauri
-        uses: tauri-apps/tauri-action@v0.6.2
+        uses: tauri-apps/tauri-action@v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -138,7 +138,6 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release-id }}
           prerelease: false
           args: ${{ matrix.args }}
-          releaseAssetNamePattern: Agentcity-[version]-[platform]-[arch][setup].[ext]
 
       # One signed statement per installer and updater file, recorded in GitHub's
       # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity
@@ -155,7 +154,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ steps.artifacts.outputs.paths }}
 
