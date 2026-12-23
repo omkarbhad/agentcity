@@ -42,7 +42,7 @@ export const FAQ = [
   },
   {
     q: "Why does my computer warn me the first time?",
-    a: "The app is not notarized by Apple or signed for Windows yet. On macOS, open System Settings, Privacy & Security, and click Open Anyway. On Windows, click More info, then Run anyway. You only do this once.",
+    a: "The app is not notarized by Apple or signed for Windows yet. On macOS, click Done, open System Settings, Privacy & Security, and click Open Anyway. The Terminal command beside the Mac download installs the app without this warning. On Windows, click More info, then Run anyway. You only do this once.",
   },
   {
     q: "How can I check a download is genuine?",

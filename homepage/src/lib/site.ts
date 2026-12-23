@@ -22,6 +22,10 @@ export const DOWNLOADS = {
   deb: `${latest}/Agentcity_amd64.deb`,
 } as const
 
+// macOS warns about an app that a browser downloaded, as long as Apple has not notarized it. Terminal downloads have no such mark.
+// The old copy goes first: files unpacked over it would keep its mark.
+export const MAC_INSTALL = `curl -fLo /tmp/agentcity.tgz ${latest}/Agentcity_universal.app.tar.gz && rm -rf /Applications/Agentcity.app && tar xzf /tmp/agentcity.tgz -C /Applications && open -a Agentcity`
+
 export const NAV_LINKS = [
   { href: "/#agents", id: "agents", label: "Agent replay" },
   { href: "/#views", id: "views", label: "Views" },

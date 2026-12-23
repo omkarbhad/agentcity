@@ -123,7 +123,11 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 Agentcity is in **active beta (`v0.2.0`)**.
 
 - **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-- **Not notarized yet:** On macOS, open **System Settings -> Privacy & Security -> Open Anyway** on first launch. On Windows, click **More info -> Run anyway** if SmartScreen appears.
+- **Not notarized yet:** macOS warns about the app if a browser downloaded it. Click **Done**, then **System Settings -> Privacy & Security -> Open Anyway**. Or install it from Terminal, without the warning:
+  ```sh
+  curl -fLo /tmp/agentcity.tgz https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_universal.app.tar.gz && rm -rf /Applications/Agentcity.app && tar xzf /tmp/agentcity.tgz -C /Applications && open -a Agentcity
+  ```
+- **Windows warning:** Click **More info -> Run anyway** if SmartScreen appears.
 - **Windows:** The button above is for 64-bit Intel and AMD, which is most computers. There is also an installer for [ARM64](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64-setup.exe) (Snapdragon) and for [32-bit Windows](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_x86-setup.exe).
 - **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb). For ARM64: [AppImage](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_aarch64.AppImage), [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64.deb).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.

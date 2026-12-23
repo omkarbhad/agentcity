@@ -62,3 +62,8 @@ it("is linked from the homepage and the README, and leads back to the download",
 it("opens on a phone with the city in front, and keeps the visitor's other choices", () => {
   expect(JSON.parse(stored["codecity-settings"])).toEqual({ version: 7, state: { appearance: "light", sidebarOpen: false } })
 })
+
+it("offers the same Terminal command for the Mac on the homepage and in the README", async () => {
+  const { MAC_INSTALL } = await import("../../homepage/src/lib/site")
+  expect(readFileSync("README.md", "utf8")).toContain(MAC_INSTALL)
+})
