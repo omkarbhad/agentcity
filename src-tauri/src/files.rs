@@ -1315,7 +1315,7 @@ fn canonical_home() -> Result<PathBuf, String> {
 fn resolve_within_home(raw: Option<&str>) -> Result<(PathBuf, PathBuf), String> {
     let home = canonical_home()?;
     let target = match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(p) => PathBuf::from(p),
+        Some(p) => crate::agents::providers::expand_tilde(p),
         None => {
             let ws = home.join("Workspace");
             if ws.is_dir() {
@@ -3434,6 +3434,14 @@ pub fn set_default_markdown_app(bundle_id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_can_be_named_from_the_home_folder() {
+        let (home, folder) = resolve_within_home(Some("~")).unwrap();
+        assert_eq!(folder, home);
+        assert_eq!(resolve_within_home(Some("~/")).unwrap().1, home);
+        assert!(resolve_within_home(Some("~/..")).is_err());
+    }
 
     #[test]
     fn sheet_cells_stay_in_their_columns_when_empty_ones_are_left_out() {
