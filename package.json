@@ -89,5 +89,11 @@
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@9.15.0"
+  "packageManager": "pnpm@9.15.0",
+  "pnpm": {
+    "overrides": {
+      "@ag-ui/core>zod": "^4.6.7",
+      "katex": "^0.19.1"
+    }
+  }
 }

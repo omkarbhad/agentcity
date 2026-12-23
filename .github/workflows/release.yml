@@ -34,7 +34,12 @@ jobs:
 
           Download the .dmg for macOS (one file for Apple silicon and Intel), the setup .exe for Windows (x64 for most computers, arm64 for Snapdragon, x86 for 32-bit), or the .AppImage (any distribution) or .deb (Debian and Ubuntu) for Linux (amd64 for Intel and AMD, aarch64 or arm64 for ARM). The other small files are what the app uses to update itself."
           fi
-          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
+          # GitHub lists a new draft only after a moment
+          for _ in 1 2 3 4 5 6; do
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
+            [ -n "$id" ] && break
+            sleep 5
+          done
           if [ -z "$id" ]; then
             echo "::error::Could not find release id for tag $tag"
             exit 1
