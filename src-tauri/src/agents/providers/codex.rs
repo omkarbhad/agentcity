@@ -18,6 +18,7 @@ use crate::agents::providers::{
     read_incremental_lines, redact_and_cap_summary, relative_to_root, session_stem,
     ProviderPollOutput, SESSION_WINDOW,
 };
+use crate::agents::turn::TurnReader;
 use crate::agents::types::{parse_ts_ms, AgentEventKind};
 use crate::analysis::db::{AgentCursorRecord, NewAgentEvent};
 
@@ -246,11 +247,45 @@ fn extract_read_paths(tokens: &[String], root: &Path, cwd: &Path) -> Vec<String>
     paths
 }
 
+/// Name for shell commands that only look at files.
+const LOOK_TOOL: &str = "look";
+
+/// Exit codes other than 0, as Codex writes them into the result of a command.
+static FAILED_EXIT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(?:exit_code"\s*:\s*|[Ee]xit code: |exited with code )[1-9]"#).expect("valid exit regex")
+});
+
+fn follow_turn(record: &Value, ts_ms: i64, turn: &mut TurnReader) {
+    let payload = &record["payload"];
+    let call_id = payload["call_id"].as_str().or(payload["id"].as_str()).unwrap_or_default();
+    match payload["type"].as_str().unwrap_or_default() {
+        "task_started" | "turn_started" | "user_message" => turn.start(ts_ms),
+        "task_complete" | "turn_complete" | "turn_aborted" => turn.end(ts_ms),
+        "reasoning" => turn.think(ts_ms),
+        "function_call" | "custom_tool_call" | "local_shell_call" => {
+            let looks = extract_shell_command(record)
+                .is_some_and(|cmd| split_shell_tokens(&cmd).first().is_some_and(|bin| is_read_command(bin)));
+            let tool = if looks { LOOK_TOOL } else { payload["name"].as_str().unwrap_or("shell") };
+            turn.call(call_id, tool, ts_ms);
+        }
+        "function_call_output" | "custom_tool_call_output" => {
+            let output = &payload["output"];
+            let text = output.as_str().or(output["content"].as_str()).unwrap_or_default();
+            let head: String = text.chars().take(400).collect();
+            // A search that finds nothing exits with 1 as well.
+            let failed = FAILED_EXIT.is_match(&head) && turn.tool_of(call_id) != Some(LOOK_TOOL);
+            turn.result(call_id, failed, ts_ms);
+        }
+        _ => {}
+    }
+}
+
 fn parse_codex_line(
     line: &str,
     root: &Path,
     cwd: &Path,
     fallback_ts_ms: i64,
+    turn: &mut TurnReader,
     out: &mut Vec<NewAgentEvent>,
 ) {
     let parsed = serde_json::from_str::<Value>(line).ok();
@@ -259,6 +294,9 @@ fn parse_codex_line(
         .and_then(|rec| rec["timestamp"].as_str())
         .and_then(parse_ts_ms)
         .unwrap_or(fallback_ts_ms);
+    if let Some(record) = &parsed {
+        follow_turn(record, ts_ms, turn);
+    }
 
     let mut matched_patch = false;
     if line.contains("*** ") {
@@ -369,7 +407,7 @@ pub fn poll_codex_dir(
         }
         let key = path.to_string_lossy().into_owned();
         let existing = cursors.get(&key);
-        let Some(read) = read_incremental_lines(&path, existing) else {
+        let Some(mut read) = read_incremental_lines(&path, existing) else {
             continue;
         };
         if !read.reset && read.lines.is_empty() && !read.cursor_dirty {
@@ -377,7 +415,7 @@ pub fn poll_codex_dir(
         }
         let mut events = Vec::new();
         for line in &read.lines {
-            parse_codex_line(line, root, &cwd, read.mtime_ms, &mut events);
+            parse_codex_line(line, root, &cwd, read.mtime_ms, &mut read.turn, &mut events);
         }
         push_file_session_poll(
             &mut output,

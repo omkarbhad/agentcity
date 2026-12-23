@@ -370,6 +370,7 @@ pub fn poll_cline_like_tasks_dir(
             file_id,
             mtime_ms,
             cursor_dirty: true,
+            turn: Default::default(),
         };
         push_file_session_poll(
             &mut output,
@@ -638,6 +639,7 @@ pub fn poll_windsurf_storage_dir(
                         file_size,
                         file_id,
                         mtime_ms,
+                        turn: None,
                     }),
                 });
             }

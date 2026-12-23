@@ -270,6 +270,7 @@ pub fn poll_dropfolder_dir(
                                 file_size: read.file_size,
                                 file_id: read.file_id.clone(),
                                 mtime_ms: read.mtime_ms,
+                                turn: None,
                             }),
                         });
                     }

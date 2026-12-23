@@ -160,6 +160,7 @@ pub fn poll_amp_dir(
             file_id,
             mtime_ms,
             cursor_dirty: true,
+            turn: Default::default(),
         };
         push_file_session_poll(
             &mut output,

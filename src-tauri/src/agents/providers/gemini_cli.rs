@@ -299,6 +299,7 @@ fn poll_json_session_file(path: &Path, ctx: &PollSessionCtx<'_>, output: &mut Pr
         file_id,
         mtime_ms,
         cursor_dirty: true,
+        turn: Default::default(),
     };
 
     if events.is_empty() && !read.reset {

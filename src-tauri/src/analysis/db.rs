@@ -221,11 +221,14 @@ pub struct AgentCursorRecord {
     pub file_size: u64,
     pub file_id: Option<String>,
     pub mtime_ms: i64,
+    /// What the session was doing at this place in the file, as JSON.
+    pub turn: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSessionWithEvents {
     pub session: AgentSessionRecord,
+    pub turn: Option<String>,
     pub events: Vec<AgentEventRecord>,
 }
 
@@ -519,6 +522,8 @@ impl Database {
             "files_parsed",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+        Self::add_column_if_missing(&conn, "snapshots", "network_compressed", "BLOB")?;
+        Self::add_column_if_missing(&conn, "agent_cursors", "turn", "TEXT")?;
         // Rows left behind by deletes made before foreign keys were enforced.
         conn.execute_batch(
             "DELETE FROM security_findings WHERE scan_id NOT IN (SELECT id FROM security_scans)
@@ -1731,15 +1736,16 @@ impl Database {
     ) -> Result<(), String> {
         tx.execute(
             "INSERT INTO agent_cursors
-                (project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                (project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms, turn)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(project_id, source_path) DO UPDATE SET
                 agent_id = excluded.agent_id,
                 byte_offset = excluded.byte_offset,
                 last_rowid = excluded.last_rowid,
                 file_size = excluded.file_size,
                 file_id = excluded.file_id,
-                mtime_ms = excluded.mtime_ms",
+                mtime_ms = excluded.mtime_ms,
+                turn = excluded.turn",
             params![
                 cursor.project_id,
                 cursor.source_path,
@@ -1749,6 +1755,7 @@ impl Database {
                 cursor.file_size as i64,
                 cursor.file_id,
                 cursor.mtime_ms,
+                cursor.turn,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1798,7 +1805,7 @@ impl Database {
     ) -> Result<Option<AgentCursorRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms
+            "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms, turn
                FROM agent_cursors
               WHERE project_id = ?1 AND source_path = ?2",
             params![project_id, source_path],
@@ -1812,6 +1819,7 @@ impl Database {
                     file_size: r.get::<_, i64>(5)?.max(0) as u64,
                     file_id: r.get(6)?,
                     mtime_ms: r.get(7)?,
+                    turn: r.get(8)?,
                 })
             },
         )
@@ -1826,7 +1834,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms
+                "SELECT project_id, source_path, agent_id, byte_offset, last_rowid, file_size, file_id, mtime_ms, turn
                    FROM agent_cursors
                   WHERE project_id = ?1",
             )
@@ -1842,6 +1850,7 @@ impl Database {
                     file_size: r.get::<_, i64>(5)?.max(0) as u64,
                     file_id: r.get(6)?,
                     mtime_ms: r.get(7)?,
+                    turn: r.get(8)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -1970,8 +1979,17 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
 
+        let mut turn_stmt = conn
+            .prepare("SELECT turn FROM agent_cursors WHERE project_id = ?1 AND source_path = ?2")
+            .map_err(|e| e.to_string())?;
+
         let mut out = Vec::with_capacity(sessions.len());
         for session in sessions {
+            let turn = turn_stmt
+                .query_row(params![session.project_id, session.source_path], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?
+                .flatten();
             let events = event_stmt
                 .query_map(params![&session.id], |r| {
                     Ok(AgentEventRecord {
@@ -1988,7 +2006,7 @@ impl Database {
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
-            out.push(AgentSessionWithEvents { session, events });
+            out.push(AgentSessionWithEvents { session, turn, events });
         }
         Ok(out)
     }
@@ -2376,6 +2394,7 @@ mod agents_db_tests {
             file_size: 3,
             file_id: None,
             mtime_ms: fresh_ms,
+            turn: None,
         })
         .unwrap();
         db.save_agent_cursor(&AgentCursorRecord {
@@ -2387,6 +2406,7 @@ mod agents_db_tests {
             file_size: 99,
             file_id: None,
             mtime_ms: old_ms,
+            turn: None,
         })
         .unwrap();
 
@@ -2463,6 +2483,7 @@ mod agents_db_tests {
             file_size: 128,
             file_id: Some("1:2".into()),
             mtime_ms: 2000,
+            turn: None,
         })
         .unwrap();
 

@@ -338,6 +338,7 @@ pub fn poll_goose_db(
                 file_size,
                 file_id,
                 mtime_ms,
+                turn: None,
             }),
         });
     } else {

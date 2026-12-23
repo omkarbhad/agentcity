@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+use crate::agents::turn::TurnReader;
 use crate::agents::types::{
     build_session_from_events, format_ts_ms, make_session_id, AgentEvent, AgentEventKind,
     AgentSession, ACTIVE_WINDOW_SECS,
@@ -504,6 +505,8 @@ pub struct IncrementalRead {
     pub mtime_ms: i64,
     /// True when either `reset` occurred or `new_offset` advanced or metadata changed from cursor.
     pub cursor_dirty: bool,
+    /// Where the session's turn stood at the cursor; readers that know turns move it on.
+    pub turn: TurnReader,
 }
 
 /// Incrementally reads newly appended complete lines from `path`.
@@ -531,6 +534,10 @@ pub fn read_incremental_lines(
         }
     };
 
+    let turn = TurnReader::from_json(
+        existing.filter(|_| !reset).and_then(|cursor| cursor.turn.as_deref()),
+    );
+
     let mut start_offset = if reset {
         0
     } else {
@@ -546,6 +553,7 @@ pub fn read_incremental_lines(
             file_id,
             mtime_ms,
             cursor_dirty: existing.is_none(),
+            turn,
         });
     }
 
@@ -576,6 +584,7 @@ pub fn read_incremental_lines(
                     file_id,
                     mtime_ms,
                     cursor_dirty: reset,
+                    turn,
                 });
             }
         }
@@ -592,6 +601,7 @@ pub fn read_incremental_lines(
             file_id,
             mtime_ms,
             cursor_dirty: reset,
+            turn,
         });
     };
 
@@ -612,6 +622,7 @@ pub fn read_incremental_lines(
         file_id,
         mtime_ms,
         cursor_dirty: true,
+        turn,
     })
 }
 
@@ -740,6 +751,7 @@ pub fn push_file_session_poll(
             file_size: read.file_size,
             file_id: read.file_id.clone(),
             mtime_ms: read.mtime_ms,
+            turn: read.turn.to_json(),
         };
 
         let mut reset_session_ids = Vec::new();
@@ -811,13 +823,14 @@ pub fn push_file_session_poll(
                 lines_removed: e.lines_removed,
             })
             .collect();
-        out.ephemeral_sessions.push(build_session_from_events(
+        let session = build_session_from_events(
             agent_id.to_string(),
             session_id,
             parent_session_id,
             last_event_at_ms,
             now_ms,
             mapped,
-        ));
+        );
+        out.ephemeral_sessions.push(session.with_turn(read.turn.0.clone(), now_ms));
     }
 }

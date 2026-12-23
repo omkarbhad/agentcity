@@ -4,6 +4,7 @@
 pub mod ingest;
 pub mod providers;
 pub mod registry;
+pub mod turn;
 pub mod types;
 pub mod watcher;
 
@@ -380,6 +381,7 @@ mod tests {
         aider, amp, antigravity, claude, codex, copilot, cursor, custom, dropfolder, gemini_cli,
         goose, opencode, redact_and_cap_summary, relative_to_root, vscode_ext, zed,
     };
+    use crate::agents::turn::TurnState;
     use crate::agents::types::{
         build_session_from_events, builtin_profiles, format_ts_ms, make_session_id, AgentEvent,
         AgentEventKind, AgentProfile, AgentSourceKind,
@@ -559,6 +561,101 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&claude_root);
+    }
+
+    #[test]
+    fn claude_session_says_what_it_is_doing_from_one_poll_to_the_next() {
+        let db = Database::new_in_memory().unwrap();
+        let root = temp_dir("turn-proj");
+        let proj = db
+            .create_project("turn", &root.to_string_lossy(), "PRIVATE", "COMPLETED", "local")
+            .unwrap();
+        let claude_root = temp_dir("turn-claude");
+        let folder = claude_root.join(claude::claude_folder_name(&root));
+        fs::create_dir_all(&folder).unwrap();
+        let transcript = folder.join("sess-turn.jsonl");
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let at = |seconds_ago: i64| format_ts_ms(now_ms - seconds_ago * 1000);
+
+        // Appends records, polls, and returns the session as the interface gets it.
+        let poll_after = |records: &[serde_json::Value]| -> AgentSession {
+            let mut body = fs::read_to_string(&transcript).unwrap_or_default();
+            body.extend(records.iter().map(|record| format!("{record}\n")));
+            fs::write(&transcript, body).unwrap();
+            let cursors = db.load_agent_cursors_for_project(&proj.id).unwrap();
+            let out = claude::poll_claude_dir(&claude_root, Some(&proj.id), &root, &cursors, now_ms, false);
+            db.commit_agent_poll_batch(&out.writes).unwrap();
+            sessions_history(&db, &proj.id, None).unwrap().remove(0)
+        };
+        let turn = |session: &AgentSession| {
+            let turn = session.turn.clone().expect("a turn");
+            (turn.state, turn.tool, session.active)
+        };
+
+        let session = poll_after(&[
+            serde_json::json!({"type": "user", "timestamp": at(400), "message": {"content": "Run the tests"}}),
+            serde_json::json!({"type": "assistant", "timestamp": at(390), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pnpm test"}}
+            ]}}),
+        ]);
+        assert_eq!(turn(&session), (TurnState::Running, Some("Bash".into()), true));
+        assert_eq!(session.turn.unwrap().since_ms, now_ms - 390_000);
+
+        let session = poll_after(&[
+            serde_json::json!({"type": "user", "timestamp": at(30), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "Exit code 1"}
+            ]}}),
+        ]);
+        assert_eq!(turn(&session), (TurnState::Failed, None, true));
+
+        let session = poll_after(&[
+            serde_json::json!({"type": "assistant", "timestamp": at(5), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "One test fails."}
+            ]}}),
+        ]);
+        assert_eq!(turn(&session), (TurnState::Done, None, false));
+        assert_eq!(session.idle_seconds, 5, "counted from the end of the turn, not from the file's last change");
+        assert_eq!(session.events.len(), 1, "a turn's state is not a step of the trail");
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&claude_root);
+    }
+
+    #[test]
+    fn codex_turns_start_fail_and_end() {
+        let root = temp_dir("codex-turn-proj");
+        let codex_dir = temp_dir("codex-turn-sessions");
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let state_after = |records: &[(&str, serde_json::Value)]| {
+            let meta = serde_json::json!({"type": "session_meta", "payload": {"cwd": root.to_string_lossy()}});
+            let mut body = format!("{meta}\n");
+            for (kind, payload) in records {
+                let record = serde_json::json!({"timestamp": format_ts_ms(now_ms), "type": kind, "payload": payload});
+                body.push_str(&format!("{record}\n"));
+            }
+            fs::write(codex_dir.join("rollout-1.jsonl"), body).unwrap();
+            let out = codex::poll_codex_dir(&codex_dir, None, &root, &HashMap::new(), now_ms, false);
+            out.ephemeral_sessions[0].turn.clone().unwrap().state
+        };
+        let start = ("event_msg", serde_json::json!({"type": "task_started"}));
+        let call = |id: &str, cmd: &str| {
+            let arguments = serde_json::json!({"command": ["bash", "-lc", cmd]}).to_string();
+            ("response_item", serde_json::json!({"type": "function_call", "name": "shell", "call_id": id, "arguments": arguments}))
+        };
+        let failure = |id: &str| {
+            let output = serde_json::json!({"output": "", "metadata": {"exit_code": 1}}).to_string();
+            ("response_item", serde_json::json!({"type": "function_call_output", "call_id": id, "output": output}))
+        };
+        let end = ("event_msg", serde_json::json!({"type": "task_complete"}));
+
+        let test = call("a", "cargo test");
+        assert_eq!(state_after(&[start.clone(), test.clone()]), TurnState::Running);
+        assert_eq!(state_after(&[start.clone(), test.clone(), failure("a")]), TurnState::Failed);
+        assert_eq!(state_after(&[start.clone(), call("b", "rg missing src"), failure("b")]), TurnState::Thinking);
+        assert_eq!(state_after(&[start, test, failure("a"), end]), TurnState::Done);
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&codex_dir);
     }
 
     #[test]
@@ -1275,6 +1372,7 @@ mod tests {
                     lines_added: Some(3),
                     lines_removed: Some(1),
                 }],
+                turn: None,
             }],
             uncommitted: vec!["src/main.rs".into()],
             profiles: builtin_profiles(),

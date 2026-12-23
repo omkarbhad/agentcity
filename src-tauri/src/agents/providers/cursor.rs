@@ -513,6 +513,7 @@ pub fn poll_cursor_state_db(
             file_size,
             file_id,
             mtime_ms,
+            turn: None,
         };
         output.writes.push(AgentPollWrite {
             reset_session_ids,

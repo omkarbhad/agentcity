@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::agents::turn::{Turn, TurnReader, TurnState};
 use crate::analysis::db::{AgentEventRecord, AgentProfileRecord, AgentSessionWithEvents};
 
 /// A session whose latest event is within this window counts as active now.
@@ -100,6 +101,24 @@ pub struct AgentSession {
     pub current_file: Option<String>,
     pub files: Vec<AgentFile>,
     pub events: Vec<AgentEvent>,
+    /// What the log says the agent is doing; `None` for agents whose log does not.
+    #[serde(default)]
+    pub turn: Option<Turn>,
+}
+
+impl AgentSession {
+    /// Replaces the guess from the clock with what the log itself says.
+    pub fn with_turn(mut self, turn: Option<Turn>, now_ms: i64) -> Self {
+        if let Some(turn) = &turn {
+            self.active = turn.is_active(now_ms);
+            // Agents go on writing small notes into a log after the turn is over.
+            if turn.state == TurnState::Done {
+                self.idle_seconds = ((now_ms - turn.since_ms).max(0) / 1000) as u64;
+            }
+        }
+        self.turn = turn;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,7 +272,7 @@ pub struct AgentActivity {
 pub fn builtin_profiles() -> Vec<AgentProfile> {
     let entries: &[(&str, &str, &str)] = &[
         ("claude", "Claude Code", "#d97757"),
-        ("codex", "Codex", "#10a37f"),
+        ("codex", "Codex", "#5b7cfa"),
         ("cursor", "Cursor", "#22d3ee"),
         ("opencode", "OpenCode", "#6366f1"),
         ("antigravity", "Antigravity", "#3b82f6"),
@@ -437,11 +456,13 @@ pub fn build_session_from_events(
         current_file,
         files,
         events,
+        turn: None,
     }
 }
 
 pub fn session_from_db_record(row: AgentSessionWithEvents, now_ms: i64) -> AgentSession {
     let events: Vec<AgentEvent> = row.events.into_iter().map(event_from_record).collect();
+    let turn = TurnReader::from_json(row.turn.as_deref()).0;
     build_session_from_events(
         row.session.agent_id,
         row.session.id,
@@ -450,4 +471,5 @@ pub fn session_from_db_record(row: AgentSessionWithEvents, now_ms: i64) -> Agent
         now_ms,
         events,
     )
+    .with_turn(turn, now_ms)
 }
