@@ -80,6 +80,9 @@ interface OpenFileTab {
 
 const isUnsaved = (tab: OpenFileTab) => !tab.loading && !tab.error && tab.content !== tab.savedContent
 
+/** Unsaved files, so going to another page and back does not lose an edit. */
+let unsavedTabs: OpenFileTab[] = []
+
 function baseName(p: string) {
   return p.split("/").filter(Boolean).pop() ?? p
 }
@@ -137,10 +140,14 @@ export default function BrowseWorkspacePage() {
   const [rootError, setRootError] = useState<string | null>(null)
 
   // Open file tabs in the center universal viewer
-  const [tabs, setTabs] = useState<OpenFileTab[]>([])
+  const [tabs, setTabs] = useState<OpenFileTab[]>(unsavedTabs)
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null)
   const [pinnedPaths, setPinnedPaths] = useState<string[]>([])
   const [previewByPath, setPreviewByPath] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    unsavedTabs = tabs.filter(isUnsaved)
+  }, [tabs])
 
   useEffect(() => {
     try {
