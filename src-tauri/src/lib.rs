@@ -18,6 +18,7 @@ mod openui;
 mod openui_trace;
 mod project_watcher;
 mod records;
+mod router;
 mod search;
 mod sqlite_view;
 mod translate;
@@ -320,6 +321,8 @@ struct OpenUiKeyParams {
 struct OpenUiConfigParams {
     provider: String,
     #[serde(default)]
+    router: Option<String>,
+    #[serde(default)]
     base_url: Option<String>,
     #[serde(default)]
     model: Option<String>,
@@ -327,10 +330,18 @@ struct OpenUiConfigParams {
     api_key: Option<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct OpenUiClearKeyParams {
+    #[serde(default)]
+    router: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenUiDiscoverParams {
     base_url: String,
+    #[serde(default)]
+    router: Option<String>,
     #[serde(default)]
     api_key: Option<String>,
 }
@@ -1554,6 +1565,9 @@ async fn dispatch_rpc(
                 .flatten()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| openui::DEFAULT_DIRECT_MODEL.to_string());
+            let router = state.db.get_setting(router::SETTING_ROUTER).ok().flatten();
+            let has_router_key = provider == "router"
+                && router.as_deref().is_some_and(|id| state.db.router_api_key(id).is_some());
             let has_gateway_key = state.db.thesys_api_key().is_some();
             let has_direct_key = state.db.direct_api_key(&base_url).is_some();
             let direct_saved = state
@@ -1564,6 +1578,8 @@ async fn dispatch_rpc(
                 .is_some();
             let configured = if provider == "demo" {
                 true
+            } else if provider == "router" {
+                has_router_key
             } else if provider == "gateway" {
                 has_gateway_key
             } else {
@@ -1583,6 +1599,9 @@ async fn dispatch_rpc(
                 } else {
                     direct_model
                 },
+                "router": router,
+                "hasRouterKey": has_router_key,
+                "routers": router::providers(),
                 "hasGatewayKey": has_gateway_key,
                 "hasDirectKey": has_direct_key,
                 "keySource": state.db.thesys_key_source(),
@@ -1595,8 +1614,17 @@ async fn dispatch_rpc(
             let provider = match params.provider.as_str() {
                 "gateway" => "gateway",
                 "demo" => "demo",
+                "router" => "router",
                 _ => "direct",
             };
+            if provider == "router" {
+                let router = params.router.as_deref().unwrap_or_default();
+                router::kind(router).map_err(invalid_params)?;
+                state.db.set_setting(router::SETTING_ROUTER, router).map_err(internal_error)?;
+                if let Some(key) = params.api_key.as_deref().filter(|key| !key.trim().is_empty()) {
+                    state.db.set_router_api_key(router, key).map_err(internal_error)?;
+                }
+            }
             state
                 .db
                 .set_setting(openui::SETTING_PROVIDER, provider)
@@ -1618,7 +1646,7 @@ async fn dispatch_rpc(
                     if !key.trim().is_empty() {
                         state.db.set_thesys_api_key(key).map_err(internal_error)?;
                     }
-                } else if !key.trim().is_empty() {
+                } else if provider == "direct" && !key.trim().is_empty() {
                     state.db.set_direct_api_key(key).map_err(internal_error)?;
                 }
             }
@@ -1626,6 +1654,14 @@ async fn dispatch_rpc(
         }
         "openui.discoverModels" => {
             let params: OpenUiDiscoverParams = parse_params(params)?;
+            if let Some(id) = params.router.as_deref() {
+                let key = params
+                    .api_key
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| state.db.router_api_key(id));
+                let models = router::models(id, key.as_deref()).await.map_err(internal_error)?;
+                return Ok(json!({ "models": models }));
+            }
             let key = params
                 .api_key
                 .filter(|s| !s.trim().is_empty())
@@ -1649,6 +1685,12 @@ async fn dispatch_rpc(
             Ok(json!({ "configured": true, "keySource": "keychain" }))
         }
         "openui.clearKey" => {
+            let params: OpenUiClearKeyParams = parse_params(params)?;
+            if let Some(router) = params.router.as_deref() {
+                router::kind(router).map_err(invalid_params)?;
+                state.db.clear_router_api_key(router).map_err(internal_error)?;
+                return Ok(json!({ "configured": false, "keySource": state.db.thesys_key_source() }));
+            }
             state.db.clear_thesys_api_key().map_err(internal_error)?;
             state.db.clear_direct_api_key().map_err(internal_error)?;
             Ok(json!({

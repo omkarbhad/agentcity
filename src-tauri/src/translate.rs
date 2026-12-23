@@ -7,17 +7,18 @@ use serde_json::{json, Value};
 
 use crate::analysis::Database;
 use crate::openui;
+use crate::router::Route;
 
 /// Largest prose chunk sent in one request (characters).
 const CHUNK_CHARS: usize = 6_000;
 /// Refuse documents past this size rather than run dozens of requests.
 const MAX_DOC_CHARS: usize = 200_000;
 
-/// Endpoint, model and key for the configured direct (OpenAI-compatible) provider.
-pub struct ModelConfig {
-    url: String,
-    model: String,
-    api_key: Option<String>,
+/// The model chosen in the settings.
+pub enum ModelConfig {
+    /// A server that speaks the OpenAI API.
+    Endpoint { url: String, model: String, api_key: Option<String> },
+    Router(Route),
 }
 
 pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
@@ -26,9 +27,12 @@ pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
         .ok()
         .flatten()
         .unwrap_or_else(|| "demo".to_string());
+    if provider == "router" {
+        return Route::from_settings(db, None).map(ModelConfig::Router);
+    }
     if provider != "direct" {
         return Err(
-            "Translation needs an AI model. Open Assistant settings and choose Qwen, Gemini or a local model."
+            "Translation needs an AI model. Open Assistant settings and choose a provider or a local model."
                 .to_string(),
         );
     }
@@ -52,7 +56,7 @@ pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
     if api_key.is_none() && !openui::is_localhost_url(&base_url) {
         return Err("Add an API key for your AI model in Assistant settings to translate.".to_string());
     }
-    Ok(ModelConfig { url: openui::chat_completions_url(&base_url), model, api_key })
+    Ok(ModelConfig::Endpoint { url: openui::chat_completions_url(&base_url), model, api_key })
 }
 
 /// A run of the document: prose to translate, or text to keep as written.
@@ -166,8 +170,12 @@ pub(crate) async fn complete(
     system: &str,
     user: &str,
 ) -> Result<String, String> {
-    let mut request = client.post(&config.url).json(&json!({
-        "model": config.model,
+    let (url, model, api_key) = match config {
+        ModelConfig::Router(route) => return route.complete(system, user).await,
+        ModelConfig::Endpoint { url, model, api_key } => (url, model, api_key),
+    };
+    let mut request = client.post(url).json(&json!({
+        "model": model,
         "stream": false,
         "temperature": 0.2,
         "messages": [
@@ -175,7 +183,7 @@ pub(crate) async fn complete(
             { "role": "user", "content": user },
         ],
     }));
-    if let Some(key) = &config.api_key {
+    if let Some(key) = api_key {
         request = request.bearer_auth(key);
     }
     let response = request.send().await.map_err(|e| openui::format_reqwest_error(&e))?;

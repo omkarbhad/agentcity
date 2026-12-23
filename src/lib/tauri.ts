@@ -1431,9 +1431,14 @@ export interface OpenUiModelOption {
 
 export interface OpenUiStatus {
   configured: boolean
-  provider: "demo" | "direct" | "gateway"
+  provider: "demo" | "direct" | "gateway" | "router"
   baseUrl: string
   model: string
+  /** The provider behind "router", when one was chosen. */
+  router: string | null
+  hasRouterKey: boolean
+  /** Every provider "router" can reach. */
+  routers: { id: string; label: string; group: string }[]
   hasGatewayKey: boolean
   hasDirectKey: boolean
   keySource: "keychain" | "env" | "none"
@@ -1456,6 +1461,9 @@ export async function getOpenUiStatus(): Promise<OpenUiStatus> {
       provider: "direct",
       baseUrl: "http://127.0.0.1:8080/v1",
       model: "qwen2.5-coder",
+      router: null,
+      hasRouterKey: false,
+      routers: [],
       hasGatewayKey: false,
       hasDirectKey: false,
       keySource: "none",
@@ -1469,7 +1477,8 @@ export async function getOpenUiStatus(): Promise<OpenUiStatus> {
 }
 
 export async function setOpenUiConfig(params: {
-  provider: "demo" | "direct" | "gateway"
+  provider: "demo" | "direct" | "gateway" | "router"
+  router?: string
   baseUrl?: string
   model?: string
   apiKey?: string
@@ -1477,15 +1486,16 @@ export async function setOpenUiConfig(params: {
   return rpc<{ ok: boolean }>("openui.setConfig", params)
 }
 
+/** The models at an address, or those of a provider behind "router". */
 export async function discoverOpenUiModels(
-  baseUrl: string,
+  from: { baseUrl: string } | { router: string },
   apiKey?: string
 ): Promise<{ models: string[] }> {
-  return rpc<{ models: string[] }>("openui.discoverModels", { baseUrl, apiKey })
+  return rpc<{ models: string[] }>("openui.discoverModels", { ...from, apiKey })
 }
 
-export async function clearOpenUiApiKey(): Promise<{ configured: boolean; keySource: string }> {
-  return rpc<{ configured: boolean; keySource: string }>("openui.clearKey")
+export async function clearOpenUiApiKey(router?: string): Promise<{ configured: boolean; keySource: string }> {
+  return rpc<{ configured: boolean; keySource: string }>("openui.clearKey", { router })
 }
 
 export async function listOpenUiThreads(projectId: string): Promise<OpenUiThreadRecord[]> {

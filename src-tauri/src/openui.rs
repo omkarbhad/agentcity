@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 
 use crate::analysis::Database;
+use crate::router;
 use crate::files;
 
 const GATEWAY_CHAT_URL: &str = "https://api.thesys.dev/v1/chat/completions";
@@ -1371,11 +1372,70 @@ fn run_tool(
     result.to_string()
 }
 
-#[derive(Default)]
-struct PendingToolCall {
-    id: String,
-    name: String,
-    arguments: String,
+#[derive(Debug, Default)]
+pub(crate) struct PendingToolCall {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) arguments: String,
+    /// What the server attached to the call. Gemini puts a signature here and refuses the
+    /// next request without it.
+    pub(crate) extra_content: Option<Value>,
+}
+
+/// What a model answered in one round.
+#[derive(Debug, Default)]
+pub(crate) struct Round {
+    pub(crate) content: String,
+    pub(crate) tool_calls: Vec<PendingToolCall>,
+    pub(crate) reasoning_chars: usize,
+    pub(crate) first_token_ms: Option<u64>,
+    pub(crate) usage: Option<Value>,
+    /// The answer in the provider's own form, see `router::NATIVE`.
+    pub(crate) native: Option<Value>,
+}
+
+impl Round {
+    pub(crate) fn saw_token(&mut self, started: std::time::Instant) {
+        self.first_token_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum RoundError {
+    /// The server does not take tools; asking again without them may work.
+    ToolsRefused,
+    Failed { kind: String, message: String, status: Option<u16> },
+}
+
+impl RoundError {
+    fn new(kind: &str, message: impl Into<String>) -> Self {
+        Self::Failed { kind: kind.to_string(), message: message.into(), status: None }
+    }
+}
+
+/// Adds a piece of a streamed tool call. Some servers, Gemini among them, number every call of
+/// a round 0, so a new id also starts a new call.
+fn add_tool_delta(calls: &mut Vec<(u64, PendingToolCall)>, delta: &Value) {
+    let index = delta.get("index").and_then(Value::as_u64).unwrap_or(0);
+    let id = delta.get("id").and_then(Value::as_str).unwrap_or_default();
+    let known = calls
+        .iter()
+        .rposition(|(i, call)| *i == index && (id.is_empty() || call.id.is_empty() || call.id == id));
+    let at = known.unwrap_or_else(|| {
+        calls.push((index, PendingToolCall::default()));
+        calls.len() - 1
+    });
+    let call = &mut calls[at].1;
+    if call.id.is_empty() {
+        call.id = id.to_string();
+    }
+    if let Some(function) = delta.get("function") {
+        call.name.push_str(function.get("name").and_then(Value::as_str).unwrap_or_default());
+        call.arguments.push_str(function.get("arguments").and_then(Value::as_str).unwrap_or_default());
+    }
+    if let Some(extra) = delta.get("extra_content").filter(|extra| !extra.is_null()) {
+        call.extra_content = Some(extra.clone());
+    }
 }
 
 pub fn is_localhost_url(raw: &str) -> bool {
@@ -1716,6 +1776,135 @@ pub async fn discover_models(base_url: &str, api_key: Option<&str>) -> Result<Ve
     Ok(ids)
 }
 
+/// Where an answer comes from.
+enum Backend {
+    Endpoint(Endpoint),
+    Router(router::Route),
+}
+
+/// A server that speaks the OpenAI API.
+struct Endpoint {
+    client: reqwest::Client,
+    url: String,
+    model: String,
+    api_key: Option<String>,
+    /// Not the OpenUI Gateway.
+    is_direct: bool,
+}
+
+impl Endpoint {
+    /// One round of the conversation: the text as it arrives, and the tools the model asks for.
+    async fn round(
+        &self,
+        conversation: &[Value],
+        tools: Option<&Value>,
+        may_call: bool,
+        mut on_text: impl FnMut(&str),
+    ) -> Result<Round, RoundError> {
+        let mut body = json!({
+            "model": self.model,
+            "messages": conversation,
+            "stream": true,
+        });
+        if self.is_direct {
+            body["stream_options"] = json!({ "include_usage": true });
+            // Qwen's hidden "thinking" adds many seconds per round and is never shown; the
+            // agent loop is faster and just as accurate without it.
+            if self.url.contains("qwencloudapi.com") || self.url.contains("dashscope") {
+                body["enable_thinking"] = json!(false);
+            }
+        }
+        if let Some(tools) = tools {
+            body["tools"] = tools.clone();
+            // Final round: keep the declarations (the history references them) but forbid
+            // calls. Qwen still emits tool calls when `tools` is simply omitted.
+            if !may_call {
+                body["tool_choice"] = json!("none");
+            }
+        }
+        let mut request = self.client.post(&self.url).json(&body);
+        if let Some(key) = &self.api_key {
+            request = request.bearer_auth(key);
+        }
+
+        let started = std::time::Instant::now();
+        let mut response = request.send().await.map_err(|e| {
+            RoundError::new(
+                "network_error",
+                format!("Could not reach {}: {}", redact_url_for_error(&self.url), format_reqwest_error(&e)),
+            )
+        })?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let raw = response.text().await.unwrap_or_default();
+            if self.is_direct && tools.is_some() && status == 400 && raw.to_lowercase().contains("tool") {
+                return Err(RoundError::ToolsRefused);
+            }
+            let (kind, message) = parse_gateway_error(&raw, status);
+            return Err(RoundError::Failed { kind, message, status: Some(status) });
+        }
+
+        const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+        let mut round = Round::default();
+        let mut calls: Vec<(u64, PendingToolCall)> = Vec::new();
+        let mut buffer: Vec<u8> = Vec::new();
+        loop {
+            let chunk = tokio::time::timeout(std::time::Duration::from_secs(60), response.chunk())
+                .await
+                .map_err(|_| RoundError::new("timeout", "Model stream timed out after 60s without data."))?
+                .map_err(|e| {
+                    RoundError::new("stream_error", format!("Stream interrupted: {}", format_reqwest_error(&e)))
+                })?;
+            let ended = chunk.is_none();
+            if let Some(bytes) = chunk {
+                if buffer.len().saturating_add(bytes.len()) > MAX_SSE_BUFFER_BYTES {
+                    return Err(RoundError::new("stream_error", "Upstream SSE line exceeded 4 MiB safety limit."));
+                }
+                buffer.extend_from_slice(&bytes);
+            }
+            loop {
+                let line: Vec<u8> = match buffer.iter().position(|&b| b == b'\n') {
+                    Some(end) => buffer.drain(..=end).collect(),
+                    None if ended && !buffer.is_empty() => std::mem::take(&mut buffer),
+                    None => break,
+                };
+                let line = String::from_utf8_lossy(&line);
+                let Some(data) = line.trim().strip_prefix("data:") else { continue };
+                // Also skips the closing `[DONE]`.
+                let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { continue };
+                if event.get("error").is_some() {
+                    let (kind, message) = parse_gateway_error(&event.to_string(), 0);
+                    return Err(RoundError::Failed { kind, message, status: None });
+                }
+                if let Some(usage) = event.get("usage").filter(|usage| !usage.is_null()) {
+                    round.usage = Some(usage.clone());
+                }
+                let Some(delta) = event.pointer("/choices/0/delta") else { continue };
+                let text = delta.get("content").and_then(Value::as_str).unwrap_or_default();
+                let reasoning = delta.get("reasoning_content").and_then(Value::as_str).unwrap_or_default();
+                let pieces = delta.get("tool_calls").and_then(Value::as_array);
+                if !text.is_empty() || !reasoning.is_empty() || pieces.is_some() {
+                    round.saw_token(started);
+                }
+                round.reasoning_chars += reasoning.len();
+                if !text.is_empty() {
+                    round.content.push_str(text);
+                    on_text(text);
+                }
+                for piece in pieces.into_iter().flatten() {
+                    add_tool_delta(&mut calls, piece);
+                }
+            }
+            if ended {
+                break;
+            }
+        }
+        calls.sort_by_key(|(index, _)| *index);
+        round.tool_calls = calls.into_iter().map(|(_, call)| call).collect();
+        Ok(round)
+    }
+}
+
 pub fn spawn_chat_stream(
     app_handle: AppHandle,
     db: &Database,
@@ -1821,16 +2010,23 @@ pub fn spawn_chat_stream(
         return Ok(());
     }
 
-    let (endpoint_url, model_id, api_key_opt, base_prompt) = if provider == "gateway" {
+    let asked_model = params.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let (backend, base_prompt) = if provider == "router" {
+        (Backend::Router(router::Route::from_settings(db, asked_model)?), OPENUI_DIRECT_SYSTEM_PROMPT)
+    } else if provider == "gateway" {
         let model = validate_model(params.model.as_deref())?;
         let api_key = db.thesys_api_key().map(|k| sanitize_api_key(&k)).ok_or_else(|| {
             "OpenUI Gateway needs a key. Add one in Settings, Cody, or choose another provider."
                 .to_string()
         })?;
         (
-            GATEWAY_CHAT_URL.to_string(),
-            model.to_string(),
-            Some(api_key),
+            Backend::Endpoint(Endpoint {
+                client: build_http_client(None)?,
+                url: GATEWAY_CHAT_URL.to_string(),
+                model: model.to_string(),
+                api_key: Some(api_key),
+                is_direct: false,
+            }),
             OPENUI_SYSTEM_PROMPT,
         )
     } else {
@@ -1847,13 +2043,7 @@ pub fn spawn_chat_stream(
             .flatten()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_DIRECT_MODEL.to_string());
-        let model = params
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(saved_model.as_str())
-            .to_string();
+        let model = asked_model.unwrap_or(&saved_model).to_string();
         // The container's key in ~/.hermes/.env is authoritative for the local gateway;
         // a stale saved key must not shadow it.
         let api_key = hermes_env_key(&base_url)
@@ -1867,9 +2057,13 @@ pub fn spawn_chat_stream(
             );
         }
         (
-            chat_completions_url(&base_url),
-            model,
-            api_key,
+            Backend::Endpoint(Endpoint {
+                client: build_http_client(None)?,
+                url: chat_completions_url(&base_url),
+                model,
+                api_key,
+                is_direct: true,
+            }),
             OPENUI_DIRECT_SYSTEM_PROMPT,
         )
     };
@@ -1896,22 +2090,12 @@ pub fn spawn_chat_stream(
     );
     let snapshot_arc = Arc::new(snapshot);
     let repo_root_arc = Arc::new(repo_root);
-    let is_direct = provider != "gateway";
+    let (backend_name, model_id) = match &backend {
+        Backend::Router(route) => (route.provider().to_string(), route.name().to_string()),
+        Backend::Endpoint(endpoint) => (redact_url_for_error(&endpoint.url), endpoint.model.clone()),
+    };
 
     tauri::async_runtime::spawn(async move {
-        let client = match build_http_client(None) {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = app_handle.emit(&event_name, json!({
-                    "kind": "error",
-                    "errorType": "client_error",
-                    "message": e,
-                }));
-                streams.remove(&request_id);
-                let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
-                return;
-            }
-        };
         let tools = tool_declarations();
         let mut send_tools = true;
 
@@ -1928,7 +2112,7 @@ pub fn spawn_chat_stream(
             &model_id,
             None,
             json!({
-                "endpoint": redact_url_for_error(&endpoint_url),
+                "endpoint": backend_name,
                 "systemChars": system_prompt.len(),
                 "historyMessages": history_len,
                 "historyChars": history_chars,
@@ -1950,281 +2134,64 @@ pub fn spawn_chat_stream(
                     "content": "Tool budget used up. Answer the original question now using the tool results above. Do not call more tools.",
                 }));
             }
-            let mut body = json!({
-                "model": model_id,
-                "messages": conversation,
-                "stream": true,
-            });
-            if is_direct {
-                body["stream_options"] = json!({ "include_usage": true });
-                // Qwen's hidden "thinking" adds many seconds per round and is never shown; the
-                // agent loop is faster and just as accurate without it.
-                if endpoint_url.contains("qwencloudapi.com") || endpoint_url.contains("dashscope") {
-                    body["enable_thinking"] = json!(false);
-                }
-            }
-            if send_tools {
-                body["tools"] = tools.clone();
-                // Final round: keep the declarations (the history references them) but forbid
-                // calls. Qwen still emits tool calls when `tools` is simply omitted.
-                if final_round {
-                    body["tool_choice"] = json!("none");
-                }
-            }
-
-            let mut req = client
-                .post(&endpoint_url)
-                .header("Content-Type", "application/json")
-                .json(&body);
-            if let Some(ref key) = api_key_opt {
-                req = req.bearer_auth(key);
-            }
+            let tools = send_tools.then_some(&tools);
+            let request_chars: usize = conversation.iter().map(|m| m.to_string().len()).sum();
             let round_started = std::time::Instant::now();
-            let request_chars = body.to_string().len();
-            let send_fut = req.send();
-
-            let resp = tokio::select! {
+            let on_text = |text: &str| {
+                let chunk = json!({ "choices": [{ "index": 0, "delta": { "content": text } }] });
+                let _ = app_handle.emit(&event_name, json!({ "kind": "chunk", "data": chunk }));
+            };
+            // Dropping the round closes its connection.
+            let answer = tokio::select! {
                 _ = &mut cancel_rx => {
-                    eprintln!("[openui] cancelled by client before response");
+                    eprintln!("[openui] cancelled by client");
                     break 'rounds;
                 }
-                res = send_fut => match res {
-                    Ok(r) => r,
-                    Err(e) => {
-                        let _ = app_handle.emit(&event_name, json!({
-                            "kind": "error",
-                            "errorType": "network_error",
-                            "message": format!("Could not reach {}: {}", redact_url_for_error(&endpoint_url), format_reqwest_error(&e)),
-                        }));
-                        break 'rounds;
+                answer = async {
+                    match &backend {
+                        Backend::Router(route) => route.round(&conversation, tools, !final_round, on_text).await,
+                        Backend::Endpoint(endpoint) => endpoint.round(&conversation, tools, !final_round, on_text).await,
                     }
-                }
+                } => answer,
             };
-
-            if !resp.status().is_success() {
-                let status = resp.status().as_u16();
-                let raw = resp.text().await.unwrap_or_default();
-                // Some local Qwen/llama-server builds reject `tools` with 400; retry cleanly without tools.
-                if is_direct && send_tools && status == 400 && raw.to_lowercase().contains("tool") {
+            let round_ms = round_started.elapsed().as_millis() as u64;
+            let answer = match answer {
+                Ok(answer) => answer,
+                // Some local Qwen/llama-server builds reject `tools`; retry cleanly without tools.
+                Err(RoundError::ToolsRefused) if send_tools => {
                     send_tools = false;
                     continue 'rounds;
                 }
-                trace::record(
-                    &app_handle,
-                    &request_id,
-                    "error",
-                    &format!("HTTP {status}"),
-                    Some(round_started.elapsed().as_millis() as u64),
-                    json!({ "body": raw.chars().take(500).collect::<String>() }),
-                );
-                let (err_type, err_msg) = parse_gateway_error(&raw, status);
-                let _ = app_handle.emit(
-                    &event_name,
-                    json!({
-                        "kind": "error",
-                        "errorType": err_type,
-                        "message": err_msg,
-                    }),
-                );
-                break 'rounds;
-            }
-
-            let ttfb_ms = round_started.elapsed().as_millis() as u64;
-            let mut first_token_ms: Option<u64> = None;
-            let mut reasoning_chars = 0usize;
-            let mut usage: Option<Value> = None;
-            let mut resp = resp;
-            let mut raw_buf: Vec<u8> = Vec::new();
-            const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
-            let mut assistant_content = String::new();
-            let mut tool_calls_map: HashMap<usize, PendingToolCall> = HashMap::new();
-            let mut cancelled = false;
-
-            loop {
-                let next_chunk = tokio::select! {
-                    _ = &mut cancel_rx => {
-                        eprintln!("[openui] cancelled by client mid-stream");
-                        cancelled = true;
-                        break;
-                    }
-                    c = tokio::time::timeout(std::time::Duration::from_secs(60), resp.chunk()) => match c {
-                        Ok(res) => res,
-                        Err(_) => {
-                            let _ = app_handle.emit(
-                                &event_name,
-                                json!({
-                                    "kind": "error",
-                                    "errorType": "timeout",
-                                    "message": "Model stream timed out after 60s without data.",
-                                }),
-                            );
-                            cancelled = true;
-                            break;
-                        }
-                    },
-                };
-
-                let eof = match next_chunk {
-                    Ok(Some(bytes)) => {
-                        if raw_buf.len().saturating_add(bytes.len()) > MAX_SSE_BUFFER_BYTES {
-                            let _ = app_handle.emit(
-                                &event_name,
-                                json!({
-                                    "kind": "error",
-                                    "errorType": "stream_error",
-                                    "message": "Upstream SSE line exceeded 4 MiB safety limit.",
-                                }),
-                            );
-                            cancelled = true;
-                            break;
-                        }
-                        raw_buf.extend_from_slice(&bytes);
-                        false
-                    }
-                    Ok(None) => true,
-                    Err(e) => {
-                        let _ = app_handle.emit(
-                            &event_name,
-                            json!({
-                                "kind": "error",
-                                "errorType": "stream_error",
-                                "message": format!("Stream interrupted: {}", format_reqwest_error(&e)),
-                            }),
-                        );
-                        cancelled = true;
-                        break;
-                    }
-                };
-
-                loop {
-                    let line_bytes = if let Some(pos) = raw_buf.iter().position(|&b| b == b'\n') {
-                        let out: Vec<u8> = raw_buf.drain(..=pos).collect();
-                        out
-                    } else if eof && !raw_buf.is_empty() {
-                        std::mem::take(&mut raw_buf)
-                    } else {
-                        break;
-                    };
-
-                    let line = String::from_utf8_lossy(&line_bytes).trim().to_string();
-                    if line.is_empty() || line.starts_with(':') {
-                        continue;
-                    }
-                    let Some(data) = line.strip_prefix("data:").map(str::trim) else {
-                        continue;
-                    };
-                    if data == "[DONE]" {
-                        continue;
-                    }
-
-                    let Ok(parsed) = serde_json::from_str::<Value>(data) else {
-                        continue;
-                    };
-
-                    // Surface mid-stream Gateway error frames verbatim.
-                    if let Some(err) = parsed.get("error") {
-                        let err_type = err
-                            .get("type")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("gateway_error");
-                        let err_msg = err
-                            .get("message")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Model returned an error.");
-                        let _ = app_handle.emit(
-                            &event_name,
-                            json!({
-                                "kind": "error",
-                                "errorType": err_type,
-                                "message": err_msg,
-                            }),
-                        );
-                        cancelled = true;
-                        break;
-                    }
-
-                    if let Some(u) = parsed.get("usage").filter(|u| !u.is_null()) {
-                        usage = Some(u.clone());
-                    }
-
-                    if let Some(choice) = parsed.get("choices").and_then(|c| c.get(0)) {
-                        let finish_reason = choice
-                            .get("finish_reason")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        if let Some(delta) = choice.get("delta") {
-                            if let Some(t) = delta.get("reasoning_content").and_then(|v| v.as_str()) {
-                                reasoning_chars += t.len();
-                            }
-                            let has_payload = delta.get("content").and_then(|v| v.as_str()).map(|t| !t.is_empty()).unwrap_or(false)
-                                || delta.get("reasoning_content").and_then(|v| v.as_str()).map(|t| !t.is_empty()).unwrap_or(false)
-                                || delta.get("tool_calls").is_some();
-                            if has_payload && first_token_ms.is_none() {
-                                first_token_ms = Some(round_started.elapsed().as_millis() as u64);
-                            }
-                            if let Some(text) = delta.get("content").and_then(|v| v.as_str()) {
-                                assistant_content.push_str(text);
-                                let _ = app_handle.emit(
-                                    &event_name,
-                                    json!({ "kind": "chunk", "data": parsed }),
-                                );
-                            } else if finish_reason == "stop" {
-                                let _ = app_handle.emit(
-                                    &event_name,
-                                    json!({ "kind": "chunk", "data": parsed }),
-                                );
-                            }
-
-                            if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
-                                for tc in tcs {
-                                    let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0)
-                                        as usize;
-                                    let entry = tool_calls_map.entry(idx).or_default();
-                                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                                        entry.id.push_str(id);
-                                    }
-                                    if let Some(f) = tc.get("function") {
-                                        if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
-                                            entry.name.push_str(name);
-                                        }
-                                        if let Some(args) = f.get("arguments").and_then(|v| v.as_str())
-                                        {
-                                            entry.arguments.push_str(args);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Err(RoundError::ToolsRefused) => break 'rounds,
+                Err(RoundError::Failed { kind, message, status }) => {
+                    let label = status.map_or_else(|| kind.clone(), |status| format!("HTTP {status}"));
+                    trace::record(&app_handle, &request_id, "error", &label, Some(round_ms), json!({ "body": message }));
+                    let _ = app_handle.emit(
+                        &event_name,
+                        json!({ "kind": "error", "errorType": kind, "message": message }),
+                    );
+                    break 'rounds;
                 }
-
-                if eof || cancelled {
-                    break;
-                }
-            }
+            };
 
             trace::record(
                 &app_handle,
                 &request_id,
                 "round",
                 &format!("round {}", round + 1),
-                Some(round_started.elapsed().as_millis() as u64),
+                Some(round_ms),
                 json!({
                     "requestChars": request_chars,
-                    "ttfbMs": ttfb_ms,
-                    "firstTokenMs": first_token_ms,
-                    "contentChars": assistant_content.len(),
-                    "reasoningChars": reasoning_chars,
-                    "toolCalls": tool_calls_map.len(),
+                    "firstTokenMs": answer.first_token_ms,
+                    "contentChars": answer.content.len(),
+                    "reasoningChars": answer.reasoning_chars,
+                    "toolCalls": answer.tool_calls.len(),
                     "toolsSent": send_tools,
-                    "cancelled": cancelled,
-                    "usage": usage,
+                    "usage": answer.usage,
                 }),
             );
-            if cancelled {
-                break 'rounds;
-            }
 
+            let Round { content: assistant_content, tool_calls, native, .. } = answer;
             if final_round && assistant_content.trim().is_empty() {
                 let _ = app_handle.emit(
                     &event_name,
@@ -2235,7 +2202,7 @@ pub fn spawn_chat_stream(
                 );
                 break 'rounds;
             }
-            if tool_calls_map.is_empty() || final_round {
+            if tool_calls.is_empty() || final_round {
                 let final_msg = json!({
                     "role": "assistant",
                     "content": assistant_content,
@@ -2245,21 +2212,22 @@ pub fn spawn_chat_stream(
                 break 'rounds;
             }
 
-            // Execute tool calls in index order, append assistant + tool results, and continue loop.
-            let mut ordered: Vec<(usize, PendingToolCall)> = tool_calls_map.into_iter().collect();
-            ordered.sort_by_key(|(idx, _)| *idx);
-
-            let tool_calls_json: Vec<Value> = ordered
+            // Execute tool calls in order, append assistant + tool results, and continue loop.
+            let tool_calls_json: Vec<Value> = tool_calls
                 .iter()
-                .map(|(_, tc)| {
-                    json!({
+                .map(|tc| {
+                    let mut call = json!({
                         "id": tc.id,
                         "type": "function",
                         "function": {
                             "name": tc.name,
                             "arguments": tc.arguments,
                         }
-                    })
+                    });
+                    if let Some(extra) = &tc.extra_content {
+                        call["extra_content"] = extra.clone();
+                    }
+                    call
                 })
                 .collect();
 
@@ -2268,12 +2236,16 @@ pub fn spawn_chat_stream(
                 "content": if assistant_content.is_empty() { Value::Null } else { Value::String(assistant_content) },
                 "tool_calls": tool_calls_json,
             });
-            conversation.push(assistant_tc_msg.clone());
-            turn_messages.push(assistant_tc_msg);
+            turn_messages.push(assistant_tc_msg.clone());
+            let mut assistant_tc_msg = assistant_tc_msg;
+            if let Some(native) = native {
+                assistant_tc_msg[router::NATIVE] = native;
+            }
+            conversation.push(assistant_tc_msg);
 
             // Emit tool_start for all calls in this round and run them concurrently on Tokio's blocking pool.
-            let mut spawned = Vec::with_capacity(ordered.len());
-            for (_, tc) in ordered {
+            let mut spawned = Vec::with_capacity(tool_calls.len());
+            for tc in tool_calls {
                 let _ = app_handle.emit(
                     &event_name,
                     json!({
@@ -2352,33 +2324,71 @@ pub fn spawn_chat_stream(
     Ok(())
 }
 
-/// Extract Gateway `error.type` and exact `error.message` verbatim (never
-/// overriding billing/rate refusal messages with generic HTTP status text).
-fn parse_gateway_error(body: &str, status: u16) -> (String, String) {
-    if let Ok(val) = serde_json::from_str::<Value>(body) {
-        if let Some(err) = val.get("error") {
-            let err_type = err
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("gateway_error")
-                .to_string();
-            if let Some(msg) = err.get("message").and_then(|v| v.as_str()) {
-                return (err_type, msg.to_string());
-            }
-        }
-    }
-    let fallback = if body.trim().is_empty() {
-        format!("OpenUI Gateway returned HTTP {status}.")
-    } else {
-        body.trim().chars().take(400).collect()
-    };
-    ("gateway_error".to_string(), fallback)
+/// The kind of a failure and what the server says about it, in its own words. An answer without
+/// words, or in a shape of its own, becomes a sentence: raw JSON is never shown. `status` is 0
+/// for an error in the middle of a stream.
+pub(crate) fn parse_gateway_error(body: &str, status: u16) -> (String, String) {
+    let parsed: Option<Value> = serde_json::from_str(body).ok();
+    // Gemini wraps the error in a list.
+    let answer = parsed.as_ref().map(|value| value.get(0).unwrap_or(value));
+    let error = answer.map(|answer| answer.get("error").unwrap_or(answer));
+    let text = |key: &str| error?.get(key)?.as_str().map(str::trim).filter(|text| !text.is_empty());
+
+    let kind = text("type").or_else(|| text("status")).unwrap_or("gateway_error").to_string();
+    let message = text("message")
+        .or_else(|| text("detail"))
+        .or_else(|| error?.as_str())
+        .map(str::to_string)
+        // A proxy may answer with plain text; a page or data is no use to the reader.
+        .or_else(|| {
+            let plain = body.trim();
+            (parsed.is_none() && !plain.is_empty() && !plain.starts_with(['<', '{', '[']))
+                .then(|| plain.chars().take(400).collect())
+        })
+        .unwrap_or_else(|| match status {
+            0 => "The model's server stopped with an error.".to_string(),
+            _ => format!("The model's server answered with an error (HTTP {status})."),
+        });
+    (kind, message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn errors_are_read_in_every_shape_and_never_shown_raw() {
+        let gemini = r#"[{ "error": { "code": 400, "message": "Request contains an invalid argument.", "status": "INVALID_ARGUMENT" } }]"#;
+        assert_eq!(
+            parse_gateway_error(gemini, 400),
+            ("INVALID_ARGUMENT".to_string(), "Request contains an invalid argument.".to_string())
+        );
+        let message = |body: &str| parse_gateway_error(body, 502).1;
+        assert_eq!(message(r#"{"error":{"type":"billing","message":"No credit left."}}"#), "No credit left.");
+        assert_eq!(message(r#"{"error":"model not found"}"#), "model not found");
+        assert_eq!(message(r#"{"detail":"Not allowed"}"#), "Not allowed");
+        assert_eq!(message("upstream is down"), "upstream is down");
+        for raw in ["", "<html>Bad gateway</html>", "{\"code\":7}", "[]"] {
+            assert_eq!(message(raw), "The model's server answered with an error (HTTP 502).", "{raw}");
+        }
+    }
+
+    #[test]
+    fn calls_that_share_an_index_stay_apart_and_keep_their_signature() {
+        let mut calls = Vec::new();
+        for delta in [
+            json!({ "index": 0, "id": "a", "function": { "name": "search", "arguments": "{\"query\":" }, "extra_content": { "google": { "thought_signature": "s1" } } }),
+            json!({ "index": 0, "function": { "arguments": "\"x\"}" } }),
+            json!({ "index": 0, "id": "b", "function": { "name": "hubs", "arguments": "{}" } }),
+            json!({ "index": 1, "id": "c", "function": { "name": "overview", "arguments": "{}" } }),
+        ] {
+            add_tool_delta(&mut calls, &delta);
+        }
+        let seen: Vec<_> = calls.iter().map(|(_, c)| (c.id.as_str(), c.name.as_str(), c.arguments.as_str())).collect();
+        assert_eq!(seen, [("a", "search", "{\"query\":\"x\"}"), ("b", "hubs", "{}"), ("c", "overview", "{}")]);
+        assert_eq!(calls[0].1.extra_content, Some(json!({ "google": { "thought_signature": "s1" } })));
+    }
 
     fn make_temp_repo() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("codecity_openui_test_{}", uuid::Uuid::new_v4()));

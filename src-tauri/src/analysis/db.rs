@@ -279,6 +279,12 @@ fn github_keychain_entry() -> Option<keyring::Entry> {
     keyring::Entry::new("com.codecity.desktop", "github").ok()
 }
 
+/// Each provider behind the router has an entry of its own, so its key is only ever sent there.
+fn router_keychain_entry(router: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new("com.codecity.desktop", &format!("router_{router}_api_key"))
+        .map_err(|e| format!("Keychain is unavailable: {e}"))
+}
+
 fn thesys_keychain_entry() -> Option<keyring::Entry> {
     keyring::Entry::new("com.codecity.desktop", "thesys_api_key").ok()
 }
@@ -1043,6 +1049,25 @@ impl Database {
             .ok_or_else(|| "Keychain is unavailable".to_string())?
             .set_password(trimmed)
             .map_err(|e| format!("Could not save API key to the keychain: {e}"))
+    }
+
+    /// The key of one provider behind the router. Never returned to WebView.
+    pub fn router_api_key(&self, router: &str) -> Option<String> {
+        let key = router_keychain_entry(router).ok()?.get_password().ok()?;
+        Some(key.trim().to_string()).filter(|key| !key.is_empty())
+    }
+
+    pub fn set_router_api_key(&self, router: &str, key: &str) -> Result<(), String> {
+        router_keychain_entry(router)?
+            .set_password(key.trim())
+            .map_err(|e| format!("Could not save API key to the keychain: {e}"))
+    }
+
+    pub fn clear_router_api_key(&self, router: &str) -> Result<(), String> {
+        match router_keychain_entry(router)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("Could not remove the API key: {e}")),
+        }
     }
 
     pub fn clear_direct_api_key(&self) -> Result<(), String> {

@@ -5,7 +5,7 @@ export interface AiProvider {
   id: string
   label: string
   description: string
-  provider: "demo" | "direct" | "gateway"
+  provider: OpenUiStatus["provider"]
   baseUrl?: string
   model?: string
   /** Shown under the fields. */
@@ -51,6 +51,12 @@ export const PROVIDERS: AiProvider[] = [
     provider: "direct",
     baseUrl: "http://127.0.0.1:8642/v1",
     model: "hermes-agent",
+  },
+  {
+    id: "router",
+    label: "Another provider",
+    description: "OpenAI, Anthropic, Mistral, Groq, OpenRouter, Amazon Bedrock and many more, with your own key",
+    provider: "router",
   },
   {
     id: "demo",

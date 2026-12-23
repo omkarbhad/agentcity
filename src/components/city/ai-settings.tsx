@@ -73,9 +73,12 @@ function ModelSettings() {
   const [provider, setProvider] = useState(PROVIDERS[0])
   const [baseUrl, setBaseUrl] = useState(PROVIDERS[0].baseUrl ?? "")
   const [model, setModel] = useState(PROVIDERS[0].model ?? "")
+  const [router, setRouter] = useState("")
   const [apiKey, setApiKey] = useState("")
   const [models, setModels] = useState<string[]>([])
   const [busy, setBusy] = useState<"models" | "save" | null>(null)
+  const routed = provider.provider === "router"
+  const takesModel = routed || provider.provider === "direct"
   const [saved, setSaved] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -84,6 +87,7 @@ function ModelSettings() {
     setProvider(providerInUse(s))
     if (s.baseUrl) setBaseUrl(s.baseUrl)
     if (s.model) setModel(s.model)
+    if (s.router) setRouter(s.router)
   }, [])
 
   useEffect(() => {
@@ -100,7 +104,16 @@ function ModelSettings() {
     setModels([])
     setApiKey("")
     if (next.baseUrl) setBaseUrl(next.baseUrl)
-    if (next.model) setModel(next.model)
+    if (next.provider === "router") setModel(status?.provider === "router" ? status.model : "")
+    else if (next.model) setModel(next.model)
+  }
+
+  const chooseRouter = (next: string) => {
+    setRouter(next)
+    setProblem(null)
+    setModels([])
+    setApiKey("")
+    setModel(status?.provider === "router" && next === status.router ? status.model : "")
   }
 
   const run = async (what: "models" | "save", work: () => Promise<void>) => {
@@ -117,10 +130,11 @@ function ModelSettings() {
 
   const findModels = () =>
     run("models", async () => {
-      const found = (await discoverOpenUiModels(baseUrl.trim(), apiKey.trim() || undefined)).models
+      const found = (await discoverOpenUiModels(routed ? { router } : { baseUrl: baseUrl.trim() }, apiKey.trim() || undefined)).models
       setModels(found)
       if (found.length === 0) setProblem("The server answered but named no models. Type the name yourself.")
-      else if (!found.includes(model.trim())) setModel(found[0])
+      // A provider lists hundreds, in no useful order: the choice is the user's.
+      else if (!routed && !found.includes(model.trim())) setModel(found[0])
     })
 
   const reload = async () => {
@@ -132,6 +146,10 @@ function ModelSettings() {
 
   const save = () =>
     run("save", async () => {
+      if (routed && !(router && model.trim())) {
+        setProblem("Choose a provider and a model.")
+        return
+      }
       if (provider.provider === "direct" && !(baseUrl.trim() && model.trim())) {
         setProblem("Enter the address of the server and the name of a model.")
         return
@@ -139,7 +157,8 @@ function ModelSettings() {
       await setOpenUiConfig({
         provider: provider.provider,
         baseUrl: provider.provider === "direct" ? baseUrl.trim() : undefined,
-        model: provider.provider === "direct" ? model.trim() : undefined,
+        model: takesModel ? model.trim() : undefined,
+        router: routed ? router : undefined,
         apiKey: apiKey.trim() || undefined,
       })
       setApiKey("")
@@ -155,8 +174,17 @@ function ModelSettings() {
     !!status?.configured &&
     !apiKey.trim() &&
     provider.id === providerInUse(status).id &&
-    (provider.provider !== "direct" || (baseUrl.trim() === status.baseUrl && model.trim() === status.model))
-  const hasKey = provider.provider === "gateway" ? status?.hasGatewayKey : status?.hasDirectKey
+    (!takesModel || model.trim() === status.model) &&
+    (provider.provider !== "direct" || baseUrl.trim() === status.baseUrl) &&
+    (!routed || router === status.router)
+  const hasKey = routed
+    ? status?.hasRouterKey && router === status.router
+    : provider.provider === "gateway"
+      ? status?.hasGatewayKey
+      : status?.hasDirectKey
+  const routers = status?.routers ?? []
+  const routerLabel = routers.find((r) => r.id === router)?.label
+  const note = routerLabel ? `Your messages and the code ${name} reads to answer go to ${routerLabel}.` : undefined
 
   return (
     <div className="space-y-7">
@@ -175,7 +203,24 @@ function ModelSettings() {
       </SettingGroup>
 
       {provider.provider !== "demo" && (
-        <SettingGroup title="Connection" note={provider.note}>
+        <SettingGroup title="Connection" note={routed ? note : provider.note}>
+          {routed && (
+            <Field label="Provider">
+              <ChoiceMenu
+                label="Provider"
+                value={router}
+                groups={[...new Set(routers.map((r) => r.group))].map((group) => ({
+                  label: group,
+                  items: routers.filter((r) => r.group === group).map((r) => ({ key: r.id, label: r.label })),
+                }))}
+                onChange={chooseRouter}
+              >
+                <Button variant="secondary" size="small" trailingIcon={ChevronDownIcon}>
+                  {routerLabel ?? "Choose"}
+                </Button>
+              </ChoiceMenu>
+            </Field>
+          )}
           {provider.provider === "direct" && (
             <Field label="Address">
               <InputBase
@@ -188,14 +233,14 @@ function ModelSettings() {
               />
             </Field>
           )}
-          {provider.provider === "direct" && (
+          {takesModel && (
             <Field label="Model">
               <InputBase
                 size="small"
                 aria-label="Model"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder={provider.model}
+                placeholder={routed ? "Find models, or type a name" : provider.model}
                 spellCheck={false}
               />
               {models.length > 0 ? (
@@ -211,7 +256,7 @@ function ModelSettings() {
                   </Button>
                 </ChoiceMenu>
               ) : (
-                <Button variant="secondary" size="small" disabled={busy !== null || !baseUrl.trim()} onClick={() => void findModels()}>
+                <Button variant="secondary" size="small" disabled={busy !== null || !(routed ? router : baseUrl.trim())} onClick={() => void findModels()}>
                   {busy === "models" && <SpinnerGlyph size="xs" />}
                   Find models
                 </Button>
@@ -229,7 +274,7 @@ function ModelSettings() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") void save()
               }}
-              placeholder={hasKey ? "Saved in your keychain. Paste to replace it" : "Only if the server asks for one"}
+              placeholder={hasKey ? "Saved in your keychain. Paste to replace it" : routed ? "Paste a key, or leave empty to use one you saved before" : "Only if the server asks for one"}
             />
             {provider.provider === "gateway" && (
               <>
@@ -248,7 +293,7 @@ function ModelSettings() {
                 disabled={busy !== null}
                 onClick={() =>
                   void run("save", async () => {
-                    await clearOpenUiApiKey()
+                    await clearOpenUiApiKey(routed ? router : undefined)
                     await reload()
                   })
                 }
