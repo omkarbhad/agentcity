@@ -892,8 +892,7 @@ async fn dispatch_rpc(
                 readable_project_root(&state.db, repo_url)?
             } else if let Some(path) = params.path.as_deref() {
                 let opened = app_handle.state::<files::OpenedFiles>();
-                let canonical = Path::new(path)
-                    .canonicalize()
+                let canonical = dunce::canonicalize(path)
                     .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
                 if !opened.is_allowed(&canonical) {
                     return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
@@ -917,8 +916,7 @@ async fn dispatch_rpc(
                 readable_project_root(&state.db, repo_url)?
             } else if let Some(root_path) = params.root_path.as_deref() {
                 let expanded = PathBuf::from(expand_local_path(root_path));
-                let canonical = expanded
-                    .canonicalize()
+                let canonical = dunce::canonicalize(&expanded)
                     .map_err(|e| invalid_params(format!("Failed to resolve {root_path}: {e}")))?;
                 if !canonical.is_dir() {
                     return Err(invalid_params(format!("Not a directory: {root_path}")));
@@ -955,8 +953,7 @@ async fn dispatch_rpc(
                 files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)?
             } else if let Some(path) = params.path.as_deref() {
                 let opened = app_handle.state::<files::OpenedFiles>();
-                let canonical = Path::new(path)
-                    .canonicalize()
+                let canonical = dunce::canonicalize(path)
                     .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
                 if !opened.is_allowed(&canonical) {
                     return Err(invalid_params(format!("Path not opened with Agentcity: {path}")));
@@ -990,7 +987,7 @@ async fn dispatch_rpc(
                 .map_err(|error| internal_error(error.to_string()))?;
             let path = picked
                 .and_then(|file| file.into_path().ok())
-                .map(|p| p.to_string_lossy().to_string());
+                .map(|p| files::to_posix(&p));
             to_value(path)
         }
         "files.markdownDefaultStatus" => {
@@ -1045,17 +1042,16 @@ async fn dispatch_rpc(
         "files.openLocalFile" => {
             let params: OpenedFileParams = parse_params(params)?;
             let home = dirs::home_dir()
-                .and_then(|h| h.canonicalize().ok())
+                .and_then(|h| dunce::canonicalize(&h).ok())
                 .ok_or_else(|| internal_error("Could not resolve home directory".into()))?;
-            let canonical = Path::new(&params.path)
-                .canonicalize()
+            let canonical = dunce::canonicalize(&params.path)
                 .map_err(|e| invalid_params(format!("Could not open {}: {e}", params.path)))?;
             if !canonical.starts_with(&home) || !canonical.is_file() {
                 return Err(invalid_params("File must be a regular file inside your home folder".into()));
             }
             let opened = app_handle.state::<files::OpenedFiles>();
             opened.add(&canonical);
-            to_value(canonical.to_string_lossy().to_string())
+            to_value(files::to_posix(&canonical))
         }
         "files.sqliteTables" => {
             let params: StatFileParams = parse_params(params)?;
@@ -1345,11 +1341,7 @@ async fn dispatch_rpc(
                         expanded.display()
                     )));
                 }
-                expanded
-                    .canonicalize()
-                    .unwrap_or(expanded)
-                    .to_string_lossy()
-                    .to_string()
+                files::to_posix(&dunce::canonicalize(&expanded).unwrap_or(expanded))
             };
             let updated = state
                 .db
@@ -1924,7 +1916,7 @@ fn check_project_status_impl(
     let dir_opt: Option<PathBuf> = if !is_remote {
         let p = PathBuf::from(expand_local_path(repo_url));
         if p.is_dir() {
-            Some(p.canonicalize().unwrap_or(p))
+            Some(dunce::canonicalize(&p).unwrap_or(p))
         } else {
             None
         }
@@ -1965,7 +1957,7 @@ fn check_project_status_impl(
         };
     };
 
-    let resolved_path = Some(dir.to_string_lossy().to_string());
+    let resolved_path = Some(files::to_posix(&dir));
 
     // Tier 1: cached verdict. Keyed by the saved fingerprint's start time; a
     // completed refresh changes the key, so the entry invalidates itself.
@@ -2135,7 +2127,7 @@ pub(crate) fn readable_project_root_path(
     if PathBuf::from(expand_local_path(repo_url)).is_dir() {
         return files::local_project_root(db, repo_url);
     }
-    if let Some(cached) = cached_repo_dir(repo_url).and_then(|dir| dir.canonicalize().ok()) {
+    if let Some(cached) = cached_repo_dir(repo_url).and_then(|dir| dunce::canonicalize(&dir).ok()) {
         return Ok(cached);
     }
     Err(format!("Project files are not available locally: {repo_url}"))
@@ -2190,8 +2182,7 @@ fn resolve_inspect_target(
         let root = readable_project_root(db, repo_url)?;
         files::resolve_readable_in_root(&root, file_path).map_err(invalid_params)
     } else if let Some(path) = params.path.as_deref() {
-        let canonical = Path::new(path)
-            .canonicalize()
+        let canonical = dunce::canonicalize(path)
             .map_err(|e| invalid_params(format!("Failed to resolve {path}: {e}")))?;
         let opened_ok = app_handle
             .state::<files::OpenedFiles>()
@@ -2210,12 +2201,12 @@ fn resolve_inspect_target(
 fn is_path_in_known_project(db: &analysis::Database, canonical: &Path) -> bool {
     for project in db.get_projects_by_user("local").unwrap_or_default() {
         let local = PathBuf::from(expand_local_path(&project.repo_url));
-        if let Ok(root) = local.canonicalize() {
+        if let Ok(root) = dunce::canonicalize(&local) {
             if canonical.starts_with(&root) {
                 return true;
             }
         }
-        if let Some(cached) = cached_repo_dir(&project.repo_url).and_then(|d| d.canonicalize().ok()) {
+        if let Some(cached) = cached_repo_dir(&project.repo_url).and_then(|d| dunce::canonicalize(&d).ok()) {
             if canonical.starts_with(&cached) {
                 return true;
             }
@@ -2290,7 +2281,7 @@ fn handle_media_request(
     #[cfg(windows)]
     let raw_path = raw_path.strip_prefix('/').unwrap_or(&raw_path).to_string();
 
-    let Ok(canonical) = Path::new(&raw_path).canonicalize() else {
+    let Ok(canonical) = dunce::canonicalize(&raw_path) else {
         return bad(404, "File not found");
     };
     if !canonical.is_file() {
@@ -2403,7 +2394,7 @@ async fn get_source_file_impl(
     let (owner, repo) =
         analysis::parse_github_url(repo_url).map_err(|error| invalid_params(error.to_string()))?;
 
-    if let Some(cached_repo) = cached_repo_dir(repo_url).and_then(|dir| dir.canonicalize().ok()) {
+    if let Some(cached_repo) = cached_repo_dir(repo_url).and_then(|dir| dunce::canonicalize(&dir).ok()) {
         let cached_file = files::resolve_in_root(&cached_repo, file_path).map_err(invalid_params)?;
         if cached_file.is_file() {
             return files::read_text(&cached_file).map_err(internal_error);

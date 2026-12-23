@@ -40,6 +40,8 @@ chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
 zstd = "0.13"
 dirs = "6"
+# std::fs::canonicalize gives `\\?\C:\...` on Windows, which git, Explorer and web views refuse.
+dunce = "1"
 once_cell.workspace = true
 rayon.workspace = true
 regex.workspace = true

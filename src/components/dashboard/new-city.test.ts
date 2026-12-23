@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { BrowseEntry } from "@/lib/tauri"
-import { detectInput, matchFolders, shortPath, splitPath, startFolders } from "./new-city"
+import { detectInput, fullPath, matchFolders, shortPath, splitPath, startFolders } from "./new-city"
 
 const entry = (name: string, extra: Partial<BrowseEntry> = {}): BrowseEntry => ({
   name,
@@ -30,6 +30,20 @@ describe("detectInput", () => {
     ["zustand", "search"],
   ])("reads %j as %s", (text, kind) => {
     expect(detectInput(text)).toBe(kind)
+  })
+})
+
+describe("fullPath", () => {
+  it.each([
+    ["Code/app/", "/Users/dev", "/Users/dev/Code/app"],
+    ["~/Code", "/Users/dev/Code", "/Users/dev/Code"],
+    ["/opt/app", "/Users/dev", "/opt/app"],
+    ["/", "/Users/dev", "/"],
+    ["C:\\Code\\app\\", "C:/Users/dev", "C:/Code/app"],
+    ["C:/Code/app", "C:/Users/dev", "C:/Code/app"],
+    ["Code", "C:/Users/dev", "C:/Users/dev/Code"],
+  ])("reads %j typed in %j", (typed, root, path) => {
+    expect(fullPath(typed, root, "/Users/dev")).toBe(path)
   })
 })
 

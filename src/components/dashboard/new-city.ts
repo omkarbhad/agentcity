@@ -16,6 +16,15 @@ export function splitPath(path: string): { dir: string; name: string } {
   return cut ? { dir: path.slice(0, cut), name: path.slice(cut) } : { dir: `${path}/`, name: "" }
 }
 
+/** A typed path from the top of the disk, with `/` between the names. What is typed without one starts in `root`. */
+export function fullPath(typed: string, root: string, home: string): string {
+  let path = typed.trim()
+  if (/^[A-Za-z]:\\/.test(path)) path = path.replace(/\\/g, "/")
+  if (path.startsWith("~") && home) path = home + path.slice(1)
+  if (!/^([A-Za-z]:)?\//.test(path) && root) path = `${root.replace(/\/$/, "")}/${path}`
+  return path.replace(/\/+$/, "") || "/"
+}
+
 /** Folders whose name holds the typed text: names that start with it first, and repositories before others. */
 export function matchFolders(entries: readonly BrowseEntry[], typed: string): BrowseEntry[] {
   const text = typed.trim().toLowerCase()

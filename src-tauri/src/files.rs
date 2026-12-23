@@ -61,6 +61,17 @@ struct Opened {
     pending: Vec<String>,
 }
 
+/// A path as the frontend gets it: with `/` on Windows too, so it splits the same everywhere.
+/// Windows takes both kinds of slash when the path comes back.
+pub(crate) fn to_posix(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
+}
+
 /// Find the natural workspace root for an opened file: the nearest enclosing
 /// `.git` directory (stopping before the user's home or filesystem root), or
 /// the file's own parent folder when it isn't in a git repo; NEVER `$HOME`,
@@ -68,7 +79,7 @@ struct Opened {
 fn opened_file_root(canonical_file: &Path) -> Option<PathBuf> {
     let parent = canonical_file.parent()?;
     parent.parent()?;
-    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+    let home = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok());
     if home.as_deref() == Some(parent) {
         return None;
     }
@@ -247,7 +258,7 @@ pub fn stat_file(canonical: &Path) -> Result<FileStat, String> {
         mime,
         is_binary,
         too_large: meta.len() > MAX_READ_BYTES,
-        absolute_path: canonical.to_string_lossy().into_owned(),
+        absolute_path: to_posix(canonical),
     })
 }
 
@@ -274,8 +285,7 @@ pub fn resolve_readable_in_root(root: &Path, relative: &str) -> Result<PathBuf, 
             }
         }
     }
-    let canonical = joined
-        .canonicalize()
+    let canonical = dunce::canonicalize(&joined)
         .map_err(|error| format!("Cannot resolve {relative}: {error}"))?;
     if !canonical.starts_with(root) {
         return Err(format!("Path leaves the project folder: {relative}"));
@@ -331,13 +341,13 @@ fn path_is_inside_allowed_root(canonical: &Path, roots: &HashSet<PathBuf>) -> bo
 impl OpenedFiles {
     /// Record a file the OS handed us. Returns false for anything that isn't a file.
     pub fn add(&self, path: &Path) -> bool {
-        let Ok(path) = path.canonicalize() else { return false };
+        let Ok(path) = dunce::canonicalize(path) else { return false };
         if !path.is_file() {
             return false;
         }
         let root = opened_file_root(&path);
         let Ok(mut opened) = self.0.lock() else { return false };
-        opened.pending.push(path.to_string_lossy().into_owned());
+        opened.pending.push(to_posix(&path));
         opened.allowed.insert(path);
         if let Some(root) = root {
             opened.allowed_roots.insert(root);
@@ -375,8 +385,7 @@ impl OpenedFiles {
     }
 
     pub fn read(&self, path: &str) -> Result<String, String> {
-        let canonical = Path::new(path)
-            .canonicalize()
+        let canonical = dunce::canonicalize(path)
             .map_err(|error| format!("Failed to open {path}: {error}"))?;
         if !self.is_allowed(&canonical) {
             return Err(format!("This file was not opened with Agentcity: {path}"));
@@ -388,8 +397,7 @@ impl OpenedFiles {
     /// Zero files are skipped: gitignored files are included, and heavy build/vendor
     /// directories are emitted as `lazy: true` so they can be expanded on click.
     pub fn tree(&self, path: &str) -> Result<OpenedFileTree, String> {
-        let canonical = Path::new(path)
-            .canonicalize()
+        let canonical = dunce::canonicalize(path)
             .map_err(|error| format!("Failed to open {path}: {error}"))?;
         if !self.is_allowed(&canonical) {
             return Err(format!("This file was not opened with Agentcity: {path}"));
@@ -460,7 +468,7 @@ impl OpenedFiles {
         walk_dir(&root, &root, &mut entries, &mut truncated);
 
         Ok(OpenedFileTree {
-            root: root.to_string_lossy().into_owned(),
+            root: to_posix(&root),
             root_name,
             active_relative,
             entries,
@@ -492,8 +500,7 @@ pub fn local_project_root(db: &analysis::Database, repo_url: &str) -> Result<Pat
             "Project folder not found: {repo_url}. It may have been moved or deleted."
         ));
     }
-    folder
-        .canonicalize()
+    dunce::canonicalize(&folder)
         .map_err(|error| format!("Cannot open project folder {repo_url}: {error}"))
 }
 
@@ -545,8 +552,7 @@ pub fn resolve_in_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
     for name in parents {
         dir.push(name);
         if exists && std::fs::symlink_metadata(&dir).is_ok() {
-            dir = dir
-                .canonicalize()
+            dir = dunce::canonicalize(&dir)
                 .map_err(|error| format!("Cannot resolve {relative}: {error}"))?;
         } else {
             exists = false;
@@ -557,8 +563,7 @@ pub fn resolve_in_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let full = dir.join(last);
     inside(&full)?;
     if exists && std::fs::symlink_metadata(&full).is_ok() {
-        let target = full
-            .canonicalize()
+        let target = dunce::canonicalize(&full)
             .map_err(|error| format!("Cannot resolve {relative}: {error}"))?;
         inside(&target)?;
     }
@@ -671,7 +676,7 @@ fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 fn rel_from_root(root: &Path, path: &Path) -> String {
-    let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let canon_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     path.strip_prefix(&canon_root)
         .or_else(|_| path.strip_prefix(root))
         .unwrap_or(path)
@@ -700,14 +705,14 @@ pub fn duplicate(root: &Path, rel_path: &str) -> Result<String, String> {
 
 pub fn copy_into(root: &Path, from_paths: &[String], dest_dir: &str) -> Result<Vec<String>, String> {
     let dest = if dest_dir.trim().is_empty() {
-        root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+        dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
     } else {
         resolve_in_root(root, dest_dir)?
     };
     if !dest.is_dir() {
         return Err(format!("Destination folder not found: {dest_dir}"));
     }
-    let canon_dest = dest.canonicalize().unwrap_or_else(|_| dest.clone());
+    let canon_dest = dunce::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
     let mut created = Vec::new();
     for rel in from_paths {
         if rel.trim().is_empty() {
@@ -716,7 +721,7 @@ pub fn copy_into(root: &Path, from_paths: &[String], dest_dir: &str) -> Result<V
         let src = resolve_in_root(root, rel)?;
         let meta = std::fs::symlink_metadata(&src)
             .map_err(|_| format!("File or folder not found: {rel}"))?;
-        let canon_src = src.canonicalize().unwrap_or_else(|_| src.clone());
+        let canon_src = dunce::canonicalize(&src).unwrap_or_else(|_| src.clone());
         if meta.is_dir() && canon_dest.starts_with(&canon_src) {
             return Err(format!("Can't copy {rel} into itself."));
         }
@@ -738,7 +743,7 @@ pub fn copy_into(root: &Path, from_paths: &[String], dest_dir: &str) -> Result<V
 
 pub fn reveal_in_os(root: &Path, rel_path: &str) -> Result<(), String> {
     let target = if rel_path.trim().is_empty() {
-        root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+        dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
     } else {
         resolve_in_root(root, rel_path)?
     };
@@ -754,7 +759,8 @@ pub fn reveal_in_os(root: &Path, rel_path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let mut c = std::process::Command::new("explorer");
-        c.arg(format!("/select,{}", target.display()));
+        // Explorer wants the quotes around the path only, not around the whole argument.
+        std::os::windows::process::CommandExt::raw_arg(&mut c, format!("/select,\"{}\"", target.display()));
         c
     };
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -796,7 +802,7 @@ pub fn delete(root: &Path, file_path: &str) -> Result<(), String> {
 /// Moves one or more absolute local paths (files or folders) to the OS Trash.
 /// Refuses to trash `/` or the user's home directory as a safety guard.
 pub fn trash_local_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+    let home = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok());
     #[cfg(target_os = "macos")]
     let context = {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
@@ -813,7 +819,7 @@ pub fn trash_local_paths(paths: &[String]) -> Result<Vec<String>, String> {
         if std::fs::symlink_metadata(p).is_err() {
             return Err(format!("Path not found: {raw}"));
         }
-        let canonical = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let canonical = dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         if canonical.parent().is_none() {
             return Err("Refusing to move filesystem root to Trash".into());
         }
@@ -841,7 +847,7 @@ pub fn rename(root: &Path, from_path: &str, to_path: &str) -> Result<(), String>
     }
     if std::fs::symlink_metadata(&to).is_ok() {
         // A case-only rename on a case-insensitive disk sees the file itself.
-        let same = from.canonicalize().ok() == to.canonicalize().ok();
+        let same = dunce::canonicalize(&from).ok() == dunce::canonicalize(&to).ok();
         if !same || from == to {
             return Err(format!("A file or folder named {to_path} already exists."));
         }
@@ -868,47 +874,45 @@ pub fn rename_local_path(raw_path: &str, new_name: &str) -> Result<String, Strin
     if std::fs::symlink_metadata(from).is_err() {
         return Err(format!("Path not found: {raw_path}"));
     }
-    let canonical = from.canonicalize().unwrap_or_else(|_| from.to_path_buf());
+    let canonical = dunce::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
     let Some(parent) = canonical.parent() else {
         return Err("Refusing to rename filesystem root.".into());
     };
-    if let Some(home) = dirs::home_dir().and_then(|h| h.canonicalize().ok()) {
+    if let Some(home) = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok()) {
         if canonical == home {
             return Err("Refusing to rename your home directory.".into());
         }
     }
     let to = parent.join(trimmed);
     if to == canonical {
-        return Ok(canonical.to_string_lossy().to_string());
+        return Ok(to_posix(&canonical));
     }
     if std::fs::symlink_metadata(&to).is_ok() {
-        let same = canonical.canonicalize().ok() == to.canonicalize().ok();
+        let same = dunce::canonicalize(&canonical).ok() == dunce::canonicalize(&to).ok();
         if !same {
             return Err(format!("An item named \"{trimmed}\" already exists here."));
         }
     }
     std::fs::rename(&canonical, &to)
         .map_err(|error| format!("Could not rename to {trimmed}: {error}"))?;
-    Ok(to.to_string_lossy().to_string())
+    Ok(to_posix(&to))
 }
 
 /// Moves local files and folders into `dest_dir` (drag and drop in the file manager).
 /// Nothing is overwritten: an item whose name is already taken in `dest_dir` stops the move
 /// before anything changes. Returns the new absolute paths.
 pub fn move_local_paths(paths: &[String], dest_dir: &str) -> Result<Vec<String>, String> {
-    let dest = Path::new(dest_dir)
-        .canonicalize()
+    let dest = dunce::canonicalize(dest_dir)
         .map_err(|error| format!("Folder not found: {dest_dir} ({error})"))?;
     if !dest.is_dir() {
         return Err(format!("{dest_dir} is not a folder."));
     }
-    let home = dirs::home_dir().and_then(|h| h.canonicalize().ok());
+    let home = dirs::home_dir().and_then(|h| dunce::canonicalize(&h).ok());
 
     // Check everything first so a bad item doesn't leave a half-done move.
     let mut plan = Vec::new();
     for raw in paths {
-        let from = Path::new(raw)
-            .canonicalize()
+        let from = dunce::canonicalize(raw)
             .map_err(|_| format!("Path not found: {raw}"))?;
         let Some(name) = from.file_name() else {
             return Err("Refusing to move the filesystem root.".into());
@@ -946,7 +950,7 @@ pub fn move_local_paths(paths: &[String], dest_dir: &str) -> Result<Vec<String>,
                 format!("Could not move {name}: {error}")
             }
         })?;
-        moved.push(to.to_string_lossy().to_string());
+        moved.push(to_posix(&to));
     }
     Ok(moved)
 }
@@ -959,7 +963,7 @@ pub fn write_local_file(raw_path: &str, content: &str) -> Result<(), String> {
     if !meta.is_file() {
         return Err(format!("Refusing to overwrite non-file path: {raw_path}"));
     }
-    let canonical = target.canonicalize().unwrap_or_else(|_| target.to_path_buf());
+    let canonical = dunce::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     std::fs::write(&canonical, content.as_bytes())
         .map_err(|error| format!("Could not save {raw_path}: {error}"))
 }
@@ -1308,7 +1312,7 @@ pub struct FolderEstimate {
 
 fn canonical_home() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or_else(|| "Could not locate home directory".to_string())?;
-    home.canonicalize()
+    dunce::canonicalize(&home)
         .map_err(|e| format!("Could not resolve home directory: {e}"))
 }
 
@@ -1325,8 +1329,7 @@ fn resolve_within_home(raw: Option<&str>) -> Result<(PathBuf, PathBuf), String> 
             }
         }
     };
-    let canonical = target
-        .canonicalize()
+    let canonical = dunce::canonicalize(&target)
         .map_err(|e| format!("Could not open {}: {e}", target.display()))?;
     if !canonical.starts_with(&home) {
         return Err("Browsing outside your home directory is not allowed.".into());
@@ -1356,7 +1359,7 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
 
     let mut shortcuts = vec![BrowseShortcut {
         label: "Home".into(),
-        path: home.to_string_lossy().to_string(),
+        path: to_posix(&home),
     }];
     for (label, sub) in [
         ("Workspace", "Workspace"),
@@ -1368,7 +1371,7 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
         if candidate.is_dir() {
             shortcuts.push(BrowseShortcut {
                 label: label.into(),
-                path: candidate.to_string_lossy().to_string(),
+                path: to_posix(&candidate),
             });
         }
     }
@@ -1377,7 +1380,7 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
         target
             .parent()
             .filter(|p| p.starts_with(&home))
-            .map(|p| p.to_string_lossy().to_string())
+            .map(to_posix)
     } else {
         None
     };
@@ -1395,7 +1398,7 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
         let is_repo = is_dir && !is_hidden && looks_like_repo(&path);
         entries.push(BrowseEntry {
             name,
-            path: path.to_string_lossy().to_string(),
+            path: to_posix(&path),
             is_dir,
             size,
             is_repo,
@@ -1410,8 +1413,8 @@ pub fn browse_local_dir(dir: Option<&str>) -> Result<BrowseDirResult, String> {
     });
 
     Ok(BrowseDirResult {
-        path: target.to_string_lossy().to_string(),
-        home: home.to_string_lossy().to_string(),
+        path: to_posix(&target),
+        home: to_posix(&home),
         parent,
         shortcuts,
         entries,
@@ -1503,7 +1506,7 @@ pub fn estimate_folder_size(dir: &str) -> Result<FolderEstimate, String> {
     };
 
     Ok(FolderEstimate {
-        path: target.to_string_lossy().to_string(),
+        path: to_posix(&target),
         file_count,
         total_bytes,
         capped,
@@ -1740,7 +1743,7 @@ pub fn read_binary_base64(canonical: &Path) -> Result<String, String> {
 pub fn archive_cache_dir() -> PathBuf {
     let dir = std::env::temp_dir().join("codecity-archive-cache");
     let _ = std::fs::create_dir_all(&dir);
-    dir.canonicalize().unwrap_or(dir)
+    dunce::canonicalize(&dir).unwrap_or(dir)
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1945,7 +1948,7 @@ pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveE
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create cache dir: {e}"))?;
     let out_path = dir.join(&leaf);
     std::fs::write(&out_path, &bytes).map_err(|e| format!("Failed to write cached entry: {e}"))?;
-    let out_canon = out_path.canonicalize().unwrap_or(out_path);
+    let out_canon = dunce::canonicalize(&out_path).unwrap_or(out_path);
 
     Ok(ArchiveEntryContent {
         name: entry_name.to_string(),
@@ -1953,7 +1956,7 @@ pub fn read_archive_entry(canonical: &Path, entry_name: &str) -> Result<ArchiveE
         mime,
         is_binary,
         text: None,
-        absolute_path: Some(out_canon.to_string_lossy().into_owned()),
+        absolute_path: Some(to_posix(&out_canon)),
     })
 }
 
@@ -3473,7 +3476,7 @@ mod tests {
         std::fs::create_dir_all(base.join("outside")).unwrap();
         std::fs::write(base.join("project/src/a.ts"), "a").unwrap();
         std::fs::write(base.join("outside/secret"), "s").unwrap();
-        let root = base.join("project").canonicalize().unwrap();
+        let root = dunce::canonicalize(base.join("project")).unwrap();
         (TempDir(base), root)
     }
 
@@ -3559,7 +3562,7 @@ mod move_tests {
     fn tmp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cc-move-{}-{}", std::process::id(), rand_suffix()));
         std::fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
     fn rand_suffix() -> usize {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

@@ -1,4 +1,5 @@
 use ignore::{ParallelVisitor, ParallelVisitorBuilder, WalkBuilder, WalkState};
+use crate::files::to_posix;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -541,15 +542,6 @@ fn path_quality_multiplier(path_lower: &str, name_lower: &str) -> f32 {
         mult *= 0.9;
     }
     mult
-}
-
-fn to_posix(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    if cfg!(windows) {
-        s.replace('\\', "/")
-    } else {
-        s.into_owned()
-    }
 }
 
 fn is_likely_binary_ext(path: &Path) -> bool {

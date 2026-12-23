@@ -235,7 +235,7 @@ fn resolve_repo_file(
             }
         }
         if matched_all {
-            if let Ok(canonical) = cursor.canonicalize() {
+            if let Ok(canonical) = dunce::canonicalize(&cursor) {
                 if canonical.starts_with(root) && canonical.is_file() {
                     let rel = make_rel(&canonical);
                     if !is_sensitive_path(&rel) {
@@ -2390,7 +2390,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join(".env"), "SECRET_KEY=supersecret\n").unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
 
     fn make_test_snapshot() -> CitySnapshot {

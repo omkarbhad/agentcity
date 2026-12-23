@@ -1619,7 +1619,7 @@ impl Database {
             if !expanded.is_dir() {
                 continue;
             }
-            if let Ok(canonical) = expanded.canonicalize() {
+            if let Ok(canonical) = dunce::canonicalize(&expanded) {
                 roots.push((id, strip_verbatim_prefix_local(&canonical)));
             }
         }

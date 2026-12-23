@@ -715,6 +715,7 @@ mod tests {
         let path = database("readonly", &numbers(3));
         let conn = connect(&path).unwrap();
         assert!(conn.execute("DELETE FROM t", []).is_err());
+        drop(conn);
         std::fs::remove_file(path).unwrap();
     }
 }

@@ -90,7 +90,7 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 /// on macOS) match canonicalized project roots even for not-yet-created or deleted files.
 pub fn canonicalize_best_effort(path: &Path) -> PathBuf {
     let clean = strip_verbatim_prefix(path);
-    if let Ok(canon) = clean.canonicalize() {
+    if let Ok(canon) = dunce::canonicalize(&clean) {
         return strip_verbatim_prefix(&canon);
     }
     let normalized = normalize_lexical(&clean);
@@ -100,7 +100,7 @@ pub fn canonicalize_best_effort(path: &Path) -> PathBuf {
         if let Some(name) = cursor.file_name() {
             tail.push(name.to_os_string());
         }
-        if let Ok(canon_parent) = parent.canonicalize() {
+        if let Ok(canon_parent) = dunce::canonicalize(parent) {
             let mut result = strip_verbatim_prefix(&canon_parent);
             for part in tail.into_iter().rev() {
                 result.push(part);
@@ -119,7 +119,8 @@ pub fn relative_to_root(root: &Path, path: &str, cwd: Option<&Path>) -> Option<S
         return None;
     }
     let candidate = Path::new(trimmed);
-    let absolute = if candidate.is_absolute() {
+    // `has_root`, because an agent in a Unix-like shell on Windows logs `/work/app/...`.
+    let absolute = if candidate.has_root() {
         normalize_lexical(&strip_verbatim_prefix(candidate))
     } else {
         normalize_lexical(&strip_verbatim_prefix(cwd?).join(candidate))
@@ -158,17 +159,17 @@ pub fn paths_overlap(a: &Path, b: &Path) -> bool {
     path_matches_root(a, b) || path_matches_root(b, a)
 }
 
-/// OS file identity for rotation/replacement detection (`dev:ino` on Unix).
+/// OS file identity for rotation/replacement detection (`dev:ino` on Unix, the time a file was made on Windows).
 pub fn file_identity(meta: &fs::Metadata) -> Option<String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         Some(format!("{}:{}", meta.dev(), meta.ino()))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = meta;
-        None
+        use std::os::windows::fs::MetadataExt;
+        Some(meta.creation_time().to_string())
     }
 }
 
@@ -263,8 +264,12 @@ pub fn decode_file_uri(uri: &str) -> Option<PathBuf> {
         i += 1;
     }
     let decoded = String::from_utf8_lossy(&out).into_owned();
+    // `/C:/work` names a drive; `/work` stays as it is.
     #[cfg(windows)]
-    let decoded = decoded.strip_prefix('/').unwrap_or(&decoded).to_string();
+    let decoded = match decoded.strip_prefix('/') {
+        Some(path) if path.as_bytes().get(1) == Some(&b':') => path.to_string(),
+        _ => decoded,
+    };
     (!decoded.is_empty()).then(|| PathBuf::from(decoded))
 }
 

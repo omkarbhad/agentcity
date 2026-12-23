@@ -823,7 +823,7 @@ mod tests {
                 std::process::id()
             ));
             fs::create_dir_all(&dir).unwrap();
-            Self(dir.canonicalize().unwrap())
+            Self(dunce::canonicalize(&dir).unwrap())
         }
 
         /// A repository with one commit of `a.txt`.
@@ -1097,7 +1097,9 @@ mod tests {
         dir.write("a.txt", "one\nstaged\n");
         dir.git(&["add", "a.txt"]);
         dir.write("a.txt", "one\nlater\n");
-        dir.write("n:ew.txt", "fresh\n");
+        // A colon means something to Git, but Windows allows none in a name.
+        let odd = if cfg!(windows) { "[n]ew.txt" } else { "n:ew.txt" };
+        dir.write(odd, "fresh\n");
         let a = paths(&["a.txt"]);
         assert!(patch(&dir.0, &PatchSource::Staged, &a)
             .await
@@ -1109,7 +1111,7 @@ mod tests {
             .unwrap()
             .text
             .contains("+later"));
-        let fresh = patch(&dir.0, &PatchSource::Unstaged, &paths(&["n:ew.txt"]))
+        let fresh = patch(&dir.0, &PatchSource::Unstaged, &paths(&[odd]))
             .await
             .unwrap();
         assert!(
@@ -1201,7 +1203,7 @@ mod tests {
         dir.git(&["commit", "-qam", "Third"]);
         dir.git(&["config", "uploadpack.allowFilter", "true"]);
         let clone = TempDir::new("partial-clone");
-        let url = format!("file://{}", dir.0.display());
+        let url = format!("file:///{}", crate::files::to_posix(&dir.0).trim_start_matches('/'));
         run_git(&clone.0, &["clone", "-q", "--filter=blob:none", &url, "."]);
 
         let sha = dir.git(&["rev-parse", "HEAD~1"]);
@@ -1227,24 +1229,25 @@ mod tests {
     async fn staging_touches_only_the_named_files() {
         let dir = TempDir::repo("stage");
         dir.write("a.txt", "one\n");
-        dir.write("*.txt", "a file with a star in its name\n");
-        stage(&dir.0, Some(&paths(&["*.txt"]))).await.unwrap();
+        // To Git an unescaped `[a].txt` means `a.txt`.
+        dir.write("[a].txt", "a file with brackets in its name\n");
+        stage(&dir.0, Some(&paths(&["[a].txt"]))).await.unwrap();
         assert_eq!(
             summary(&overview(&dir.0).await.unwrap().changes),
-            [('A', true, "*.txt"), ('M', false, "a.txt")]
+            [('A', true, "[a].txt"), ('M', false, "a.txt")]
         );
 
         fs::remove_file(dir.0.join("a.txt")).unwrap();
         stage(&dir.0, None).await.unwrap();
         assert_eq!(
             summary(&overview(&dir.0).await.unwrap().changes),
-            [('A', true, "*.txt"), ('D', true, "a.txt")]
+            [('A', true, "[a].txt"), ('D', true, "a.txt")]
         );
 
         unstage(&dir.0, None).await.unwrap();
         assert_eq!(
             summary(&overview(&dir.0).await.unwrap().changes),
-            [('D', false, "a.txt"), ('?', false, "*.txt")]
+            [('D', false, "a.txt"), ('?', false, "[a].txt")]
         );
         stage(&dir.0, Some(&[])).await.unwrap();
         assert_eq!(

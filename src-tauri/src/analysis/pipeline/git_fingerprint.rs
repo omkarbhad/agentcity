@@ -34,7 +34,7 @@ pub fn status_hash(bytes: &[u8]) -> String {
 /// `git` with repository settings that could run programs switched off,
 /// matching the existing `git_command` in `lib.rs`.
 fn git_std(dir: &Path) -> std::process::Command {
-    let mut command = std::process::Command::new("git");
+    let mut command = super::process::std_command("git");
     command
         .arg("-C")
         .arg(dir)

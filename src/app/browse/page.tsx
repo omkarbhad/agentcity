@@ -37,6 +37,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
+import { fullPath } from "@/components/dashboard/new-city"
 import { FrameNav, SidebarToggle, WindowBar, WindowDragArea } from "@/components/window-frame"
 import { isTypingTarget } from "@/lib/keyboard"
 import { useSettings } from "@/lib/settings"
@@ -465,10 +466,7 @@ export default function BrowseWorkspacePage() {
   /** Path typed into the path bar: a folder is revealed (or opened as the root), a file is opened. */
   const goToTypedPath = useCallback(
     async (typed: string): Promise<string | null> => {
-      let value = typed.trim()
-      if (value.startsWith("~") && homePath) value = homePath + value.slice(1)
-      if (!value.startsWith("/") && rootPath) value = `${rootPath.replace(/\/$/, "")}/${value}`
-      value = value.replace(/\/+$/, "") || "/"
+      const value = fullPath(typed, rootPath, homePath)
       const asDir = await browseLocalDir(value).catch(() => null)
       if (asDir) {
         await revealFolder(asDir.path)
