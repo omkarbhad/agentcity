@@ -736,6 +736,21 @@ impl Database {
         Ok(())
     }
 
+    /// Delete a project in favour of its newer version, which keeps the chats.
+    /// The rest is made again: agents' steps are read from their own logs.
+    pub fn replace_project(&self, old_id: &str, new_id: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE openui_threads SET project_id = ?2 WHERE project_id = ?1",
+            params![old_id, new_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM projects WHERE id = ?1", params![old_id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
     pub fn get_projects_by_user(&self, user_id: &str) -> Result<Vec<ProjectRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
@@ -1400,16 +1415,6 @@ impl Database {
         Ok(rows)
     }
 
-    /// Findings go with their scans through `ON DELETE CASCADE`.
-    pub fn delete_security_scans_for_project(&self, project_id: &str) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM security_scans WHERE project_id = ?1",
-            params![project_id],
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(())
-    }
 
     // ---- agent profiles & ingest settings (Phase B) ----
 
@@ -2169,7 +2174,7 @@ mod security_db_tests {
     }
 
     #[test]
-    fn delete_for_project_clears_scans_and_findings() {
+    fn delete_project_clears_scans_and_findings() {
         let db = Database::new_in_memory().unwrap();
         let proj = seed_project(&db);
         db.insert_security_scan("scan1", &proj.id, "auto").unwrap();
@@ -2186,7 +2191,7 @@ mod security_db_tests {
             snippet: None,
         }])
         .unwrap();
-        db.delete_security_scans_for_project(&proj.id).unwrap();
+        db.delete_project(&proj.id).unwrap();
         assert!(db.get_latest_security_scan(&proj.id).unwrap().is_none());
         assert!(db
             .get_security_findings_for_scan("scan1")
@@ -2206,6 +2211,26 @@ mod security_db_tests {
         assert!(db.get_latest_security_scan(&proj.id).unwrap().is_none());
         // Foreign keys are enforced: nothing can be stored for a missing project.
         assert!(db.save_snapshot("missing", empty_snapshot()).is_err());
+    }
+
+    #[test]
+    fn replacing_a_project_keeps_its_chats() {
+        let db = Database::new_in_memory().unwrap();
+        let old = seed_project(&db);
+        let new = seed_project(&db);
+        let thread = db.create_openui_thread(&old.id, "How does it start?").unwrap();
+        db.append_openui_messages(&thread.id, &[serde_json::json!({ "role": "user" })])
+            .unwrap();
+        db.insert_security_scan("scan1", &old.id, "auto").unwrap();
+
+        db.replace_project(&old.id, &new.id).unwrap();
+
+        assert!(db.get_project(&old.id).unwrap().is_none());
+        assert!(db.get_latest_security_scan(&new.id).unwrap().is_none());
+        let threads = db.list_openui_threads(&new.id).unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].id, thread.id);
+        assert_eq!(db.get_openui_messages(&thread.id).unwrap().len(), 1);
     }
 
     #[test]

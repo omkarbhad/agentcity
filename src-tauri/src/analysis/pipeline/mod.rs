@@ -803,7 +803,7 @@ pub fn enqueue_analyze_with_options(
         };
     };
 
-    if let Ok(Some(dup)) = db.find_duplicate(input, "local") {
+    while let Ok(Some(dup)) = db.find_duplicate(input, "local") {
         match dup.status.as_str() {
             "PENDING" | "PROCESSING" => {
                 return AnalyzeResult {
@@ -813,8 +813,19 @@ pub fn enqueue_analyze_with_options(
                     error: None,
                 };
             }
+            // Its city and chats stay until the new one is saved.
+            "COMPLETED" => {
+                return enqueue_refresh_with_options(
+                    db,
+                    &dup.id,
+                    github_token,
+                    Some(respect_gitignore),
+                );
+            }
             _ => {
-                let _ = db.delete_project(&dup.id);
+                if db.delete_project(&dup.id).is_err() {
+                    break;
+                }
             }
         }
     }
@@ -998,8 +1009,8 @@ fn expand_input_path(input: &str) -> String {
 }
 
 /// Run a queued job. `_tracked` keeps it cancellable until this returns.
-/// `supersedes` is the project a refresh replaces; it is deleted once the
-/// refreshed snapshot is saved.
+/// `supersedes` is the project a refresh replaces, once the refreshed snapshot
+/// is saved.
 async fn run_queued_analysis(
     db: &Database,
     project: super::db::ProjectRecord,
@@ -1036,9 +1047,8 @@ async fn run_queued_analysis(
     };
 
     if let (true, Some(old_id)) = (result.success, supersedes) {
-        let _ = db.delete_security_scans_for_project(&old_id);
-        if let Err(error) = db.delete_project(&old_id) {
-            log::warn!("Failed to delete superseded project {}: {}", old_id, error);
+        if let Err(error) = db.replace_project(&old_id, &project.id) {
+            log::warn!("Failed to replace project {}: {}", old_id, error);
         }
     }
 }
@@ -1072,6 +1082,7 @@ async fn analyze_github(
     let name = format!("{}/{}", owner, repo);
 
     // Check for cached result
+    let mut superseded = None;
     if let Ok(Some(dup)) = db.find_duplicate(repo_url, "local") {
         if dup.status == "COMPLETED" {
             if let Ok(Some(snapshot)) = db.get_snapshot(&dup.id) {
@@ -1083,7 +1094,7 @@ async fn analyze_github(
                 };
             }
         }
-        let _ = db.delete_project(&dup.id);
+        superseded = Some(dup.id);
     }
 
     // Create project record
@@ -1098,6 +1109,9 @@ async fn analyze_github(
             }
         }
     };
+    if let Some(old_id) = superseded {
+        let _ = db.replace_project(&old_id, &project.id);
+    }
 
     let _tracked = track(&project.id);
     run_github_analysis(db, &project, repo_url, github_token).await
@@ -1176,6 +1190,7 @@ async fn analyze_from_dir(
         .to_string();
 
     // Check for cached result
+    let mut superseded = None;
     if let Ok(Some(dup)) = db.find_duplicate(dir_str, "local") {
         if dup.status == "COMPLETED" {
             if let Ok(Some(snapshot)) = db.get_snapshot(&dup.id) {
@@ -1187,7 +1202,7 @@ async fn analyze_from_dir(
                 };
             }
         }
-        let _ = db.delete_project(&dup.id);
+        superseded = Some(dup.id);
     }
 
     // Create project record
@@ -1202,6 +1217,9 @@ async fn analyze_from_dir(
             }
         }
     };
+    if let Some(old_id) = superseded {
+        let _ = db.replace_project(&old_id, &project.id);
+    }
 
     let _tracked = track(&project.id);
     report_progress(db, &project.id, 12.0, "scan", "Scanning local folder", 0, 0);
@@ -1576,6 +1594,33 @@ mod tests {
         let redacted = redact_token(stderr, Some("ghp_secret"));
         assert!(!redacted.contains("ghp_secret"));
         assert_eq!(redact_token("plain", None), "plain");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_replaces_the_city_but_keeps_its_chats() {
+        let dir = temp_dir("codecity-refresh");
+        std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
+        let url = dir.to_string_lossy().into_owned();
+        let db = Database::new_in_memory().unwrap();
+        let old = db.create_project("app", &url, "PRIVATE", "COMPLETED", "local").unwrap();
+        let chat = db.create_openui_thread(&old.id, "How does it start?").unwrap();
+
+        let refreshed = db.create_project("app", &url, "PRIVATE", "PENDING", "local").unwrap();
+        let id = refreshed.id.clone();
+        run_queued_analysis(
+            &db,
+            refreshed,
+            QueuedSource::Local(url.clone()),
+            None,
+            track(&id),
+            Some(old.id.clone()),
+        )
+        .await;
+
+        assert!(db.get_project(&old.id).unwrap().is_none());
+        assert!(db.get_snapshot(&id).unwrap().is_some());
+        assert_eq!(db.list_openui_threads(&id).unwrap()[0].id, chat.id);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
