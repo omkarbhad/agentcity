@@ -6,13 +6,11 @@ import * as THREE from "three"
  */
 
 const VERTEX = /* glsl */ `
-attribute float glow;
 varying vec3 vPlace;    // from the middle of the ground floor, in city units
 varying vec3 vSize;
 varying vec3 vFacing;
 varying vec3 vView;
 varying float vSeed;
-varying float vGlow;
 
 void main() {
   vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
@@ -21,7 +19,6 @@ void main() {
   vec4 at = modelMatrix * instanceMatrix * vec4(position, 1.0);
   vView = cameraPosition - at.xyz;
   vSeed = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.61;
-  vGlow = glow;
   gl_Position = projectionMatrix * viewMatrix * at;
 }
 `
@@ -33,7 +30,6 @@ varying vec3 vSize;
 varying vec3 vFacing;
 varying vec3 vView;
 varying float vSeed;
-varying float vGlow;
 
 vec3 rainbow(float at) {
   return 0.5 + 0.5 * cos(6.2832 * (at + vec3(0.0, 0.33, 0.67)));
@@ -56,7 +52,7 @@ void main() {
   vec3 color = rainbow(vPlace.y * 0.08 + (vPlace.x + vPlace.z) * 0.09 + shine * 0.35 + vSeed - uTime * 0.13);
   color = mix(color, vec3(1.0), 0.05 + 0.5 * edge);
   float breath = 0.85 + 0.15 * sin(uTime * 2.4 + vSeed * 6.0);
-  float light = (0.12 + 0.25 * shine + 0.45 * exp(-near / 0.3) + 0.9 * edge + 0.4 * scan) * breath * vGlow;
+  float light = (0.12 + 0.25 * shine + 0.45 * exp(-near / 0.3) + 0.9 * edge + 0.4 * scan) * breath;
   // More light than cover, so the building shows through the glass.
   gl_FragColor = vec4(color * light, min(1.0, light) * 0.35);
   #include <colorspace_fragment>

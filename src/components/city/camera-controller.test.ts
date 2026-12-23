@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import * as THREE from "three"
-import { getOverview } from "./camera-controller"
+import { farthestView, getOverview } from "./camera-controller"
 
 it("shows the whole city and aims at the ground, however large the city is", () => {
   for (const half of [40, 900]) {
@@ -20,4 +20,13 @@ it("shows the whole city and aims at the ground, however large the city is", () 
       }
     }
   }
+})
+
+it("lets the camera back off far enough to see a small city with a very tall tower", () => {
+  const box = { minX: -15, maxX: 15, minZ: -15, maxZ: 15, height: 40 }
+  const { position, target } = getOverview(box, new THREE.PerspectiveCamera(50, 1500 / 1020, 1, 1e5), { width: 1500, height: 1020 })
+  const whole = position.distanceTo(target)
+  expect(farthestView(30, whole)).toBeGreaterThan(whole * 1.2)
+  // A wide, flat city keeps the room it had
+  expect(farthestView(900, 100)).toBe(900 * 1.65)
 })

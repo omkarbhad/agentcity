@@ -4,6 +4,7 @@ import {
   buildAgentHops,
   buildAgentTrailKey,
   DEFAULT_MAX_AGENT_HOPS,
+  filesInWork,
 } from "@/lib/visualization/agent-hops"
 
 function makeEvent(
@@ -51,7 +52,7 @@ describe("buildAgentHops", () => {
       makeEvent(6, "src/a.ts", "edit", 6000),
     ])
 
-    const result = buildAgentHops([session])
+    const result = buildAgentHops([session], { selectedSessionId: "s1" })
 
     expect(result.hops).toHaveLength(2)
     expect(result.hops[0]).toMatchObject({
@@ -94,7 +95,7 @@ describe("buildAgentHops", () => {
     const session = makeSession("s-long", events)
 
     expect(DEFAULT_MAX_AGENT_HOPS).toBe(150)
-    const result = buildAgentHops([session])
+    const result = buildAgentHops([session], { selectedSessionId: "s-long" })
 
     expect(result.hops).toHaveLength(150)
     expect(result.hops[0].fromPath).toBe("src/file-50.ts")
@@ -147,11 +148,11 @@ describe("buildAgentHops", () => {
       makeEvent(5, "src/e.ts", "delete", 5000),
     ])
 
-    const withReads = buildAgentHops([session], { includeReads: true })
+    const withReads = buildAgentHops([session], { includeReads: true, selectedSessionId: "s1" })
     expect(withReads.hops.map((h) => h.isEdit)).toEqual([true, false, true, true])
     expect(withReads.hops.map((h) => h.kind)).toEqual(["edit", "search", "create", "delete"])
 
-    const editsOnly = buildAgentHops([session], { includeReads: false })
+    const editsOnly = buildAgentHops([session], { includeReads: false, selectedSessionId: "s1" })
     expect(editsOnly.hops).toHaveLength(2)
     expect(editsOnly.hops[0]).toMatchObject({ fromPath: "src/b.ts", toPath: "src/d.ts", isEdit: true, kind: "create" })
     expect(editsOnly.hops[1]).toMatchObject({ fromPath: "src/d.ts", toPath: "src/e.ts", isEdit: true, kind: "delete" })
@@ -172,7 +173,7 @@ describe("buildAgentHops", () => {
       { parentSessionId: "proj:claude:parent" },
     )
 
-    const result = buildAgentHops([parent, child])
+    const result = buildAgentHops([parent, child], { selectedSessionId: "proj:claude:parent" })
 
     const spawnHop = result.hops.find((h) => h.isSubagentSpawn)
     expect(spawnHop).toBeDefined()
@@ -250,6 +251,35 @@ describe("buildAgentHops", () => {
     const result = buildAgentHops([session])
     expect(result.hops).toHaveLength(1)
     expect(result.hops[0]).toMatchObject({ fromPath: "src/a.ts", toPath: "src/b.ts" })
+  })
+})
+
+describe("live agents", () => {
+  const steps = [makeEvent(1, "src/a.ts", "edit"), makeEvent(2, "src/b.ts", "edit"), makeEvent(3, "src/c.ts", "read"), makeEvent(4, "src/c.ts", "edit")]
+  const working = makeSession("s-working", steps)
+  const finished = makeSession("s-finished", [makeEvent(1, "src/x.ts", "edit"), makeEvent(2, "src/y.ts", "edit")], { active: false })
+
+  it("draws only the way to the file each working agent is on", () => {
+    const { hops, waypoints } = buildAgentHops([working, finished])
+    expect(hops.map((h) => [h.fromPath, h.toPath, h.alpha])).toEqual([["src/b.ts", "src/c.ts", 1]])
+    expect(waypoints.map((w) => w.path)).toEqual(["src/c.ts"])
+  })
+
+  it("lights only the file each working agent is on", () => {
+    expect([...filesInWork([working, finished])]).toEqual(["src/c.ts"])
+    expect([...filesInWork([finished])]).toEqual([])
+    expect([...filesInWork([working], { hiddenAgentIds: new Set(["claude"]) })]).toEqual([])
+    // Its log can name the file before the step is there
+    expect([...filesInWork([makeSession("s", steps, { currentFile: "src/d.ts" })])]).toEqual(["src/d.ts"])
+  })
+
+  it("lights the file of the step a replay stands on", () => {
+    expect([...filesInWork([working], { cursor: 2 })]).toEqual(["src/b.ts"])
+    expect([...filesInWork([working], { cursor: 0 })]).toEqual([])
+  })
+
+  it("draws again when an agent stops working", () => {
+    expect(buildAgentTrailKey([{ ...working, active: false }])).not.toBe(buildAgentTrailKey([working]))
   })
 })
 

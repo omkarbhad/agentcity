@@ -82,7 +82,7 @@ describe("build2DTrailEdges", () => {
     ])
     const visible = new Set(["src/a.ts", "src/b.ts", "src/c.ts"])
 
-    const { hops } = buildAgentHops([session])
+    const { hops } = buildAgentHops([session], { selectedSessionId: session.id })
     const edges = build2DTrailEdges(hops, visible, colorForAgent)
 
     expect(edges).toHaveLength(2)

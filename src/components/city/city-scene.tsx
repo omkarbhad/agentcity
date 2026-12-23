@@ -387,7 +387,6 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
                 <AgentWorkers
                   snapshot={snapshot}
                   sessions={agents.sessions}
-                  uncommitted={agents.uncommitted}
                   profiles={agents.profiles}
                 />
                 <AgentTrails

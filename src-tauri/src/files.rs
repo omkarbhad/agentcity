@@ -3520,7 +3520,7 @@ mod tests {
         assert!(!truncated);
 
         let wide = r#"<row r="1"><c r="XFD1"><v>1</v></c></row>"#.repeat(1_000);
-        let (rows, truncated) = parse_sheet_rows(&wide, &[], &mut 1_000_000);
+        let (rows, truncated) = parse_sheet_rows(&wide, &[], &mut (40_000 * std::mem::size_of::<String>()));
         assert_eq!((rows.len(), truncated), (2, true));
     }
 

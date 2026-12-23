@@ -14,6 +14,7 @@ import {
   ISLAND_PLAZA_Y,
   SELECTED_SCALE,
 } from "@/lib/visualization/building-dimensions"
+import { filesInWork } from "@/lib/visualization/agent-hops"
 import { TRAIL_RIBBON, trailMaterial } from "@/lib/visualization/flight-trail"
 import { glassMaterial } from "@/lib/visualization/glass-tower"
 import {
@@ -28,7 +29,6 @@ import { mascotMaterial, paintPose } from "@/lib/visualization/mascot-material"
 import { mascotGeometry } from "@/lib/visualization/mascot-shape"
 import { mascotFor } from "@/lib/visualization/mascots"
 import { useSettings } from "@/lib/settings"
-import { THEME } from "@/lib/theme"
 import { resolveAgentMeta } from "./use-agent-activity"
 import { useAgentCrew, useReducedMotion } from "./use-agent-crew"
 import { useCityStore } from "./use-city-store"
@@ -36,7 +36,6 @@ import { useCityStore } from "./use-city-store"
 interface AgentWorkersProps {
   snapshot: CitySnapshot
   sessions: AgentSession[]
-  uncommitted: Set<string>
   profiles?: AgentProfile[]
 }
 
@@ -49,9 +48,8 @@ interface WorkerSite {
   height: number
 }
 
-const SCAFFOLD_GAP = 0.14
-/** How bright the glass around a committed edit is. */
-const DONE_GLOW = 0.4
+/** The room between a building and the glass around it. */
+const GLASS_GAP = 0.14
 
 /** Size of one face unit in the city, and the least it may measure on screen. */
 const MASCOT_UNIT = 0.1
@@ -80,57 +78,20 @@ function flightSeconds(from: WorkerSite, to: WorkerSite): number {
   return THREE.MathUtils.clamp(0.6 + Math.hypot(to.x - from.x, to.z - from.z) / 60, 0.75, 1.9)
 }
 
-/** The twelve edges of a box around a building, as line-segment vertices. */
-function pushScaffold(out: number[], site: WorkerSite) {
-  const h = site.width / 2 + SCAFFOLD_GAP
-  const x0 = site.x - h, x1 = site.x + h, z0 = site.z - h, z1 = site.z + h
-  const y0 = site.baseY + 0.02, y1 = site.height + SCAFFOLD_GAP
-  const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
-  for (let i = 0; i < 4; i++) {
-    const [ax, az] = corners[i]
-    const [bx, bz] = corners[(i + 1) % 4]
-    out.push(ax, y0, az, bx, y0, bz, ax, y1, az, bx, y1, bz, ax, y0, az, ax, y1, az)
-    for (let y = site.baseY + 2.5; y < y1 - 1; y += 2.5) out.push(ax, y, az, bx, y, bz)
-  }
-}
-
-/** A quiet frame around files that changed without an agent. */
-function Outlines({ sites, color }: { sites: WorkerSite[]; color: string }) {
-  const geometry = useMemo(() => {
-    const points: number[] = []
-    sites.forEach((site) => pushScaffold(points, site))
-    const g = new THREE.BufferGeometry()
-    g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
-    return g
-  }, [sites])
-  useEffect(() => () => geometry.dispose(), [geometry])
-
-  if (sites.length === 0) return null
-  return (
-    <lineSegments geometry={geometry} frustumCulled={false}>
-      <lineBasicMaterial color={color} transparent opacity={0.3} depthWrite={false} toneMapped={false} />
-    </lineSegments>
-  )
-}
-
-/** The buildings agents edited, each in a case of rainbow glass. `open` ones are not committed yet and shine brightest. */
-function GlassTowers({ open, done }: { open: WorkerSite[]; done: WorkerSite[] }) {
+/** The buildings agents are working on, each in a case of rainbow glass. */
+function GlassTowers({ sites }: { sites: WorkerSite[] }) {
   const still = useReducedMotion()
   const material = useMemo(glassMaterial, [])
   useEffect(() => () => material.dispose(), [material])
   const mesh = useMemo(() => {
-    const sites = [...open, ...done]
-    const geometry = new THREE.BoxGeometry().translate(0, 0.5, 0)
-    const glow = Float32Array.from(sites, (_, i) => (i < open.length ? 1 : DONE_GLOW))
-    geometry.setAttribute("glow", new THREE.InstancedBufferAttribute(glow, 1))
-    const mesh = new THREE.InstancedMesh(geometry, material, sites.length)
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry().translate(0, 0.5, 0), material, sites.length)
     sites.forEach(({ x, z, width, baseY, height }, i) => {
-      const wide = width + SCAFFOLD_GAP * 2
-      mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(wide, height + SCAFFOLD_GAP - baseY, wide).setPosition(x, baseY, z))
+      const wide = width + GLASS_GAP * 2
+      mesh.setMatrixAt(i, new THREE.Matrix4().makeScale(wide, height + GLASS_GAP - baseY, wide).setPosition(x, baseY, z))
     })
     mesh.frustumCulled = false
     return mesh
-  }, [open, done, material])
+  }, [sites, material])
   useEffect(
     () => () => {
       mesh.geometry.dispose()
@@ -338,13 +299,14 @@ function AgentMascot({ member, live, color, icon, name, sites, showBadge, taken,
 }
 
 /**
- * Agent mode in the city: rainbow glass around every building an agent edited,
- * an outline on other uncommitted files, and the mascot of every working agent,
- * which flies from file to file.
+ * Agent mode in the city: rainbow glass around the building each agent works on
+ * right now, and the mascot of every working agent, which flies from file to file.
  */
-export function AgentWorkers({ snapshot, sessions, uncommitted, profiles = [] }: AgentWorkersProps) {
+export function AgentWorkers({ snapshot, sessions, profiles = [] }: AgentWorkersProps) {
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const hiddenAgentIds = useCityStore((s) => s.hiddenAgentIds)
+  const selectedSessionId = useCityStore((s) => s.selectedAgentSessionId)
+  const cursor = useCityStore((s) => s.agentTrailCursor)
   const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
   const baseY = terrainStyle === "plain" ? 0 : ISLAND_PLAZA_Y
 
@@ -363,24 +325,9 @@ export function AgentWorkers({ snapshot, sessions, uncommitted, profiles = [] }:
     return map
   }, [snapshot.files, baseY, terrainStyle])
 
-  const visibleSessions = useMemo(
-    () => sessions.filter((s) => !hiddenAgentIds.has(s.agent)),
-    [sessions, hiddenAgentIds],
-  )
-
-  const { open, done, other } = useMemo(() => {
-    const open: WorkerSite[] = []
-    const done: WorkerSite[] = []
-    const edited = new Set<string>()
-    for (const { path, edited: byAgent } of visibleSessions.flatMap((session) => session.files)) {
-      const site = sites.get(path)
-      if (!byAgent || !site || edited.has(path)) continue
-      edited.add(path)
-      ;(uncommitted.has(path) ? open : done).push(site)
-    }
-    const other = [...uncommitted].filter((path) => !edited.has(path)).flatMap((path) => sites.get(path) ?? [])
-    return { open, done, other }
-  }, [visibleSessions, sites, uncommitted])
+  // As text, so the glass stays while a poll brings the same answer again
+  const inWork = [...filesInWork(sessions, { hiddenAgentIds, selectedSessionId, cursor })].join("\n")
+  const lit = useMemo(() => inWork.split("\n").flatMap((path) => sites.get(path) ?? []), [inWork, sites])
 
   const { crew, live } = useAgentCrew(sessions, sites)
   const [taken] = useState(() => new Map<number, { x: number; y: number }>())
@@ -388,8 +335,7 @@ export function AgentWorkers({ snapshot, sessions, uncommitted, profiles = [] }:
 
   return (
     <group>
-      <GlassTowers open={open} done={done} />
-      <Outlines sites={other} color={THEME.sevMed} />
+      <GlassTowers sites={lit} />
 
       {crew.map((member) => (
         <AgentMascot

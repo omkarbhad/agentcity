@@ -61,8 +61,8 @@ export interface BuildAgentHopsOptions {
 }
 
 /**
- * Step numbers help to read a replay or the trail of one session. On live
- * trails of every agent they only cover the map.
+ * A replay and a chosen session show their whole trail, with step numbers.
+ * Otherwise the map only shows where each agent works now.
  */
 export function showsStepNumbers({
   cursor,
@@ -162,7 +162,7 @@ export function buildAgentTrailKey(
   const sessionPart = relevant
     .map((s) => {
       const lastSeq = s.events.length > 0 ? s.events[s.events.length - 1].seq : 0
-      return `${s.id}:${s.agent}:${s.parentSessionId ?? ""}:${s.events.length}:${lastSeq}`
+      return `${s.id}:${s.agent}:${s.active ? 1 : 0}:${s.parentSessionId ?? ""}:${s.events.length}:${lastSeq}`
     })
     .join(";")
 
@@ -203,9 +203,25 @@ export function orderedAgentSteps(
 }
 
 /**
+ * The files to light: the one each working agent is on, or the one a replay stands on.
+ */
+export function filesInWork(
+  sessions: readonly AgentSession[],
+  options: BuildAgentHopsOptions = {},
+): Set<string> {
+  const { steps } = orderedAgentSteps(sessions, options)
+  if ((options.cursor ?? null) !== null) return new Set(steps.slice(-1).map((step) => step.filePath))
+  const lastFile = new Map(steps.map((step) => [step.session.id, step.filePath]))
+  return new Set(
+    visibleSessions(sessions, options).flatMap((s) => (s.active ? (s.currentFile ?? lastFile.get(s.id) ?? []) : [])),
+  )
+}
+
+/**
  * Pure hop & waypoint builder (no Three.js).
  * Turns ordered session events into rooftop-to-rooftop hops, subagent spawn arcs,
  * and deduplicated rooftop waypoints with step indices and age-decay alpha.
+ * Live, that is only the last hop of each agent at work and the file it is on.
  */
 export function buildAgentHops(
   sessions: readonly AgentSession[],
@@ -292,6 +308,13 @@ export function buildAgentHops(
         alpha: 1,
       })
     }
+  }
+
+  if (!showsStepNumbers(options)) {
+    const working = new Set(sessions.filter((s) => s.active).map((s) => s.id))
+    const lastHop = new Map(allHops.filter((h) => working.has(h.sessionId)).map((h) => [h.sessionId, h]))
+    const at = new Set([...prevPathBySession].flatMap(([id, path]) => (working.has(id) ? [path] : [])))
+    return { hops: [...lastHop.values()], waypoints: [...waypointMap.values()].filter((w) => at.has(w.path)), totalSteps }
   }
 
   // Cap hops to newest maxHops and compute age-decay alpha [0.25 .. 1.0]

@@ -101,6 +101,14 @@ export function getOverview(
   return { position, target }
 }
 
+/**
+ * How far the camera may back off: comfortably around the city without drifting into the void,
+ * and always past the overview. A small city with a tall tower is higher than it is wide.
+ */
+export function farthestView(spread: number, overview: number): number {
+  return Math.max(45, spread * 1.65, overview * 1.4)
+}
+
 interface CameraControllerProps {
   snapshot: CitySnapshot
   cityBounds?: CityBounds
@@ -335,8 +343,10 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     }
   })
 
-  // Keep zoom-out framed comfortably around the city/archipelago without drifting into empty void
-  const maxDist = Math.max(45, currentBounds.spread * 1.65)
+  const maxDist = useMemo(() => {
+    const { position, target } = getOverview(cityBox, camera, size)
+    return farthestView(currentBounds.spread, position.distanceTo(target))
+  }, [cityBox, camera, size, currentBounds.spread])
 
   return (
     <OrbitControls

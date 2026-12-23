@@ -39,6 +39,14 @@ fn first_step(command: &str) -> &str {
     rest.lines().next().unwrap_or(rest).trim()
 }
 
+/// A word without the drive a Windows path starts with, as in `C:\work`.
+fn without_drive(word: &str) -> &str {
+    match word.as_bytes() {
+        [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic() => &word[2..],
+        _ => word,
+    }
+}
+
 /// The first existing project file a command names.
 fn file_in(command: &str, root: &Path, cwd: Option<&Path>) -> Option<String> {
     let head: String = command.chars().take(SEARCHED_CHARS).collect();
@@ -53,7 +61,7 @@ fn file_in(command: &str, root: &Path, cwd: Option<&Path>) -> Option<String> {
         None => cwd.map(Path::to_path_buf),
     };
     head.split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | ',' | '='))
-        .filter(|word| word.contains(['/', '.']) && !word.starts_with('-') && !word.contains(['$', '*', ':', '{']))
+        .filter(|word| word.contains(['/', '.']) && !word.starts_with('-') && !without_drive(word).contains(['$', '*', ':', '{']))
         .take(MAX_CANDIDATES)
         .find_map(|word| {
             let rel = relative_to_root(root, word, cwd.as_deref())?;
@@ -103,6 +111,14 @@ mod tests {
         assert_eq!(first_step("echo hi"), "echo hi");
         assert_eq!(first_step("git log --format=%h"), "git log --format=%h");
         assert_eq!(first_step("settle now"), "settle now");
+    }
+
+    #[test]
+    fn a_drive_is_no_reason_to_skip_a_path() {
+        assert_eq!(without_drive(r"C:\work\a.ts"), r"\work\a.ts");
+        assert_eq!(without_drive("d:/work/a.ts"), "/work/a.ts");
+        assert_eq!(without_drive("main:src/a.ts"), "main:src/a.ts");
+        assert_eq!(without_drive("https://a.b/c"), "https://a.b/c");
     }
 
     #[test]
