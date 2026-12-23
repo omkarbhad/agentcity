@@ -68,6 +68,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { FrameNav, PANEL_TOGGLE, SidebarToggle, WindowBar } from "@/components/window-frame"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { ResizeHandle, SidebarFooter } from "./shell-parts"
 
 /** A text button of the title bar. Its look when pressed comes from the button itself. */
@@ -89,6 +90,7 @@ export function TitleBarTools({
   onAgentsClick: () => void
   onDetailsClick: () => void
 }) {
+  const keyLabel = useKeyLabel()
   const codyName = useCodyName()
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -98,7 +100,7 @@ export function TitleBarTools({
         leadingIcon={AssistantMascot}
         onClick={onAssistantClick}
         aria-pressed={assistantOpen}
-        title={`Ask ${codyName} about this project (⌘J)`}
+        title={keyLabel(`Ask ${codyName} about this project (⌘J)`)}
         aria-label={codyName}
         className={TITLE_BUTTON}
       >
@@ -301,7 +303,7 @@ function CanvasToolbar() {
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1.5 px-3">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 glass-float rounded-full p-1">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto glass-float rounded-full p-1 [scrollbar-width:none] [&>*]:shrink-0">
         <SegmentedControl
           aria-label="View"
           className="bg-transparent p-0 shadow-none"
@@ -374,6 +376,7 @@ export function ProjectShell({
   onRespectGitignoreChange,
   children,
 }: ProjectShellProps) {
+  const keyLabel = useKeyLabel()
   useEditorBridge(onFilesChanged)
   const router = useRouter()
   // Remembered, so a sidebar you closed stays closed in the next project too
@@ -545,7 +548,7 @@ export function ProjectShell({
             size="small"
             iconOnly
             leadingIcon={SearchIcon}
-            title="Search files and code (⌘K)"
+            title={keyLabel("Search files and code (⌘K)")}
             aria-label="Search files and code"
             aria-pressed={searchOpen}
             onClick={toggleSearch}

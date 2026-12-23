@@ -19,6 +19,9 @@ describe("AgentTurn", () => {
   it("says how it ended", () => {
     expect(show({ status: "done", content: "App.tsx", elapsedMs: 4200 })).toContain("4s")
     expect(show({ status: "error", error: "Out of credit" })).toContain("Out of credit")
+    const cut = show({ status: "error", content: "The first part", error: "The connection ended" })
+    expect(cut).toContain("The first part")
+    expect(cut).toContain("The connection ended")
     expect(show({ status: "stopped", elapsedMs: 2000 })).toContain("Stopped after 2s")
   })
 })

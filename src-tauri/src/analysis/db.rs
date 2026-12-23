@@ -276,22 +276,33 @@ fn strip_verbatim_prefix_local(path: &Path) -> PathBuf {
 /// Older versions stored the token here, in plain text.
 const LEGACY_TOKEN_KEY: &str = "github_token";
 
+#[cfg(not(test))]
+fn keychain_entry(name: &str) -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new("com.codecity.desktop", name)
+}
+
+/// Tests must not see the keys of the person who runs them, nor make macOS ask for them.
+#[cfg(test)]
+fn keychain_entry(_name: &str) -> keyring::Result<keyring::Entry> {
+    Ok(keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default())))
+}
+
 fn github_keychain_entry() -> Option<keyring::Entry> {
-    keyring::Entry::new("com.codecity.desktop", "github").ok()
+    keychain_entry("github").ok()
 }
 
 /// Each provider behind the router has an entry of its own, so its key is only ever sent there.
 fn router_keychain_entry(router: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new("com.codecity.desktop", &format!("router_{router}_api_key"))
+    keychain_entry(&format!("router_{router}_api_key"))
         .map_err(|e| format!("Keychain is unavailable: {e}"))
 }
 
 fn thesys_keychain_entry() -> Option<keyring::Entry> {
-    keyring::Entry::new("com.codecity.desktop", "thesys_api_key").ok()
+    keychain_entry("thesys_api_key").ok()
 }
 
 fn direct_keychain_entry() -> Option<keyring::Entry> {
-    keyring::Entry::new("com.codecity.desktop", "openui_direct_api_key").ok()
+    keychain_entry("openui_direct_api_key").ok()
 }
 
 /// Connection settings that SQLite does not persist in the file.

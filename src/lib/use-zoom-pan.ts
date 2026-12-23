@@ -21,11 +21,15 @@ const GLIDE_MS = 55
 /** Rest after a movement before the content is drawn again in its new size. */
 const SETTLE_MS = 140
 
-/** The whole content in the middle of the stage. */
-export function fitView(stage: Size, content: Size, padding: number, maxZoom: number): View {
+/** The whole content in the middle of the stage. Content that would get smaller than `minZoom` shows its start instead. */
+export function fitView(stage: Size, content: Size, padding: number, maxZoom: number, minZoom = MIN_ZOOM): View {
   const room = Math.min((stage.width - 2 * padding) / content.width, (stage.height - 2 * padding) / content.height)
-  const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, room))
-  return { x: (stage.width - content.width * zoom) / 2, y: (stage.height - content.height * zoom) / 2, zoom }
+  const zoom = Math.max(minZoom, Math.min(maxZoom, room))
+  const place = (space: number, length: number) => {
+    const middle = (space - length * zoom) / 2
+    return room < minZoom ? Math.max(padding, middle) : middle
+  }
+  return { x: place(stage.width, content.width), y: place(stage.height, content.height), zoom }
 }
 
 /** The view `factor` times as large, with the point (x, y) of the stage staying where it is. */
@@ -63,6 +67,7 @@ export function useZoomPan({
   content: drawing,
   padding = 32,
   maxFit = 1,
+  minFit = MIN_ZOOM,
   scrollPans = false,
 }: {
   size: Size | null
@@ -70,6 +75,8 @@ export function useZoomPan({
   content: string | null
   padding?: number
   maxFit?: number
+  /** The smallest the content gets to fit. Beyond it only a part shows, and dragging brings the rest. */
+  minFit?: number
   scrollPans?: boolean
 }) {
   const [stage, stageRef] = useState<HTMLDivElement | null>(null)
@@ -146,9 +153,9 @@ export function useZoomPan({
   const fit = useCallback(
     (how: "glide" | "jump" = "glide") => {
       if (!stage || !width || !stage.clientWidth) return
-      moveTo(fitView({ width: stage.clientWidth, height: stage.clientHeight }, { width, height }, padding, maxFit), how, true)
+      moveTo(fitView({ width: stage.clientWidth, height: stage.clientHeight }, { width, height }, padding, maxFit, minFit), how, true)
     },
-    [stage, width, height, padding, maxFit, moveTo],
+    [stage, width, height, padding, maxFit, minFit, moveTo],
   )
 
   /** Zooms around the middle of the stage. */

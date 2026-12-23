@@ -206,23 +206,23 @@
 .cc-wall { transform: scaleY(0); }
 .cc-roof { transform: translateY(var(--h)); opacity: 0; }
 .cc-wall,
-.cc-roof { transition: transform 800ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms; }
+.cc-roof { transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 90ms; }
 [data-up] .cc-wall,
 [data-up] .cc-roof { transform: none; opacity: 1; }
-[data-next] .cc-wall { animation: cc-wall-next 1.5s ease-in-out infinite alternate; }
-[data-next] .cc-roof { opacity: 1; animation: cc-roof-next 1.5s ease-in-out infinite alternate; }
-[data-wave] .cc-wall { animation: cc-wall-wave 4.4s cubic-bezier(0.3, 0, 0.2, 1) var(--wait) infinite both; }
-[data-wave] .cc-roof { opacity: 1; animation: cc-roof-wave 4.4s cubic-bezier(0.3, 0, 0.2, 1) var(--wait) infinite both; }
+[data-next] .cc-wall { animation: cc-wall-next 0.55s ease-in-out infinite alternate; }
+[data-next] .cc-roof { opacity: 1; animation: cc-roof-next 0.55s ease-in-out infinite alternate; }
+[data-wave] .cc-wall { animation: cc-wall-wave 1.9s cubic-bezier(0.3, 0, 0.2, 1) var(--wait) infinite both; }
+[data-wave] .cc-roof { opacity: 1; animation: cc-roof-wave 1.9s cubic-bezier(0.3, 0, 0.2, 1) var(--wait) infinite both; }
 @keyframes cc-wall-next { from { transform: scaleY(0.1); } to { transform: scaleY(0.6); } }
 @keyframes cc-roof-next { from { transform: translateY(calc(var(--h) * 0.9)); } to { transform: translateY(calc(var(--h) * 0.4)); } }
 @keyframes cc-wall-wave {
   0%, 100% { transform: scaleY(0); }
-  24%, 66% { transform: none; }
+  28%, 52% { transform: none; }
   90% { transform: scaleY(0); }
 }
 @keyframes cc-roof-wave {
   0%, 100% { transform: translateY(var(--h)); }
-  24%, 66% { transform: none; }
+  28%, 52% { transform: none; }
   90% { transform: translateY(var(--h)); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1102,6 +1102,11 @@
   font-size: 12px !important;
   line-height: 1.45 !important;
   color: var(--color-text-tertiary) !important;
+}
+
+/* WebKit does not hand the baseline of a chart label to its lines, which puts them on the bars */
+.cc-openui-artifact text[dominant-baseline="hanging"] > tspan {
+  dominant-baseline: hanging;
 }
 
 .cc-openui-artifact .openui-text-block__primary,

@@ -13,9 +13,10 @@ import {
 import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { withoutPictures } from "@/lib/answer-safety"
 import { library } from "@/lib/openui"
 import { MarkdownPreview } from "./markdown-preview"
-import { MermaidStreamingProvider } from "./mermaid-diagram"
+import { AnswerDiagrams } from "./mermaid-diagram"
 import { runningLabel, ToolStepRow, type AgentToolStep } from "./tool-steps"
 
 export type { AgentToolStep }
@@ -482,10 +483,10 @@ export const AgentTurn = memo(function AgentTurn({
         {/* Answer body: OpenUI interactive Renderer or Markdown */}
         {turn.content.trim().length > 0 ? (
           <div className="cc-agent-answer">
-            <MermaidStreamingProvider streaming={running}>
+            <AnswerDiagrams streaming={running}>
               {openUiCode ? (
                 <>
-                  {markdownBefore ? <MarkdownPreview source={markdownBefore} compact /> : null}
+                  {markdownBefore ? <MarkdownPreview source={withoutPictures(markdownBefore)} compact /> : null}
                   <div className={markdownBefore ? "cc-openui-artifact mt-3" : "cc-openui-artifact"}>
                     <Renderer
                       library={library}
@@ -496,16 +497,19 @@ export const AgentTurn = memo(function AgentTurn({
                   </div>
                   {markdownAfter ? (
                     <div className="mt-3">
-                      <MarkdownPreview source={markdownAfter} compact />
+                      <MarkdownPreview source={withoutPictures(markdownAfter)} compact />
                     </div>
                   ) : null}
                 </>
               ) : (
-                <MarkdownPreview source={turn.content} compact />
+                <MarkdownPreview source={withoutPictures(turn.content)} compact />
               )}
-            </MermaidStreamingProvider>
+            </AnswerDiagrams>
           </div>
-        ) : failed ? (
+        ) : stopped ? (
+          <p className="text-[13px] text-text-tertiary">Stopped before answering.</p>
+        ) : null}
+        {failed && (
           <div role="alert" className="glass-well flex flex-col items-start gap-2.5 rounded-[14px] px-4 py-3 text-[13px] leading-relaxed">
             <p className="max-w-full break-words text-text-primary">{turn.error || "No answer came back."}</p>
             {latest && (
@@ -519,9 +523,7 @@ export const AgentTurn = memo(function AgentTurn({
               </Button>
             )}
           </div>
-        ) : stopped ? (
-          <p className="text-[13px] text-text-tertiary">Stopped before answering.</p>
-        ) : null}
+        )}
 
         {/* Quiet action footer */}
         {!running && canCopy && (

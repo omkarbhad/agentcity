@@ -33,6 +33,7 @@ import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden as isStorePathHidden, useCityStore } from "./use-city-store"
 import { DROP_HIGHLIGHT, parentPath, useDragMove, type MoveFiles } from "./drag-move"
 import { ROW_TOOL, RowCheckbox, SelectionBar, SIDEBAR_LABEL, treeRow } from "./tree-row"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { cx } from "@/utils/cx"
 
 interface FileTreeProps {
@@ -442,6 +443,7 @@ export function FileTreeRootHeader(props: {
   onToggleRoot: () => void; onToggleExpandCollapse: () => void; onExpandAll: () => void; onCollapseAll: () => void
   onToggleMultiSelect: () => void; onUnhideItem: (path: string) => void; onShowAll: () => void
 }) {
+  const keyLabel = useKeyLabel()
   const { rootName, rootExpanded, hiddenItems, headerModel, toggleAction, multiSelectMode, multiSelectedCount, sortMode = "name-asc", onSortModeChange, hiddenMenuOpen, onHiddenMenuOpenChange, onToggleRoot, onToggleExpandCollapse, onExpandAll, onCollapseAll, onToggleMultiSelect, onUnhideItem, onShowAll } = props
   const toolbarVisibility = headerModel.toolbarSticky ? "" : ROW_TOOL
   return (
@@ -474,7 +476,7 @@ export function FileTreeRootHeader(props: {
         <NewFileButton className="size-5" />
         <NewFolderButton className="size-5" />
         <Button variant="quiet" size="xs" iconOnly leadingIcon={toggleAction.action === "collapse" ? CollapseIcon : ExpandIcon} disabled={toggleAction.disabled} title={toggleAction.title} aria-label={toggleAction.title} onClick={onToggleExpandCollapse} className="size-5" />
-        <Button variant="quiet" size="xs" iconOnly leadingIcon={MultiSelectIcon} onClick={onToggleMultiSelect} title={multiSelectMode ? "Exit multi-select (Esc)" : "Multi-select files (or ⌘/Shift+Click)"} aria-label={multiSelectMode ? "Exit multi-select" : "Multi-select files"} aria-pressed={multiSelectMode || multiSelectedCount > 0} className="size-5" />
+        <Button variant="quiet" size="xs" iconOnly leadingIcon={MultiSelectIcon} onClick={onToggleMultiSelect} title={multiSelectMode ? "Exit multi-select (Esc)" : keyLabel("Multi-select files (or ⌘/Shift+Click)")} aria-label={multiSelectMode ? "Exit multi-select" : "Multi-select files"} aria-pressed={multiSelectMode || multiSelectedCount > 0} className="size-5" />
       </div>
       <FileRowActionsMenu items={ROOT_ITEM} name={rootName} isHidden={false} onToggleVisibility={onShowAll} extraItems={
         <>

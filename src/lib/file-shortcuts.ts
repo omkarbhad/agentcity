@@ -3,7 +3,7 @@ export type FileCommand =
   | "copy" | "cut" | "paste" | "moveHere" | "duplicate"
   | "rename" | "trash" | "newFolder" | "open" | "up" | "undo"
 
-const onMac = () => typeof navigator !== "undefined" && /mac/i.test(navigator.platform)
+export const onMac = () => typeof navigator !== "undefined" && /mac/i.test(navigator.platform)
 
 type Keys = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 

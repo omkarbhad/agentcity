@@ -771,7 +771,7 @@ fn inspect_npz(file: File, file_size: u64) -> Result<TensorInspectResult, String
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read NPZ entry {i}: {e}"))?;
-        let raw_name = entry.name().to_string();
+        let raw_name = crate::files::zip_name(&entry);
         if !raw_name.ends_with(".npy") {
             continue;
         }

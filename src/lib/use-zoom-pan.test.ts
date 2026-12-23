@@ -10,6 +10,11 @@ describe("zoom and pan", () => {
     expect(fitView(stage, content, 0, 1)).toEqual({ x: 200, y: 250, zoom: 1 })
   })
 
+  it("shows the start of content that would get too small to read", () => {
+    expect(fitView(stage, { width: 4000, height: 100 }, 24, 1, 0.75)).toEqual({ x: 24, y: 262.5, zoom: 0.75 })
+    expect(fitView(stage, content, 24, 1, 0.75)).toEqual(fitView(stage, content, 24, 1))
+  })
+
   it("keeps the point under the pointer in place", () => {
     const before = { x: 30, y: -40, zoom: 0.8 }
     const after = zoomAt(before, 1.7, 250, 90)

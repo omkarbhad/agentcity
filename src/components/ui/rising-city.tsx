@@ -62,7 +62,7 @@ export function RisingCity({ progress, className }: { progress?: number; classNa
             data-wave={progress === undefined || undefined}
             data-up={(progress !== undefined && rank < built) || undefined}
             data-next={(!!progress && rank === built) || undefined}
-            style={{ "--h": `${block.height}px`, "--wait": `${Math.round(block.out * 210)}ms` } as CSSProperties}
+            style={{ "--h": `${block.height}px`, "--wait": `${Math.round(block.out * 90)}ms` } as CSSProperties}
           >
             <polygon className="cc-plot" points={diamond(HALF)} />
             {/* Each wall is drawn upright and leaned along its street, so growing it keeps its foot in place */}

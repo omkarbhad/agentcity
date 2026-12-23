@@ -17,3 +17,11 @@ export function sceneFps({
   if (liveAgents) return focused && !idle ? 30 : 12
   return ambient && focused && !idle ? 20 : 0
 }
+
+/**
+ * The rate below which drawing counts as slow, for a city that redraws `fps` times a second by
+ * itself. A city at rest is slow on purpose, so it is measured against its own rate.
+ */
+export function slowBelow(fps: number): number {
+  return fps > 0 ? fps * 0.7 : 0
+}

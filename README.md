@@ -122,7 +122,8 @@ Agentcity is in **active beta (`v0.2.0`)**.
 
 - **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Not notarized yet:** On macOS, open **System Settings -> Privacy & Security -> Open Anyway** on first launch. On Windows, click **More info -> Run anyway** if SmartScreen appears.
-- **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb).
+- **Windows:** The button above is for 64-bit Intel and AMD, which is most computers. There is also an installer for [ARM64](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64-setup.exe) (Snapdragon) and for [32-bit Windows](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_x86-setup.exe).
+- **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb). For ARM64: [AppImage](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_aarch64.AppImage), [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64.deb).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.
 - **Legacy CLI name:** Because the repository moved from `omkarbhad/codecity` to `omkarbhad/agentcity`, the CLI binary and npm package still use `codecity-cli` and `codecity` for compatibility.
 

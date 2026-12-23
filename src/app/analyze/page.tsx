@@ -16,7 +16,7 @@ import { normalizeProjectRecord, type Project } from "@/lib/projects"
 import { cancelProject, getProject } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 
-const POLL_MS = 1000
+const POLL_MS = 400
 /** Consecutive backend errors tolerated before the page stops polling and shows an error. */
 const MAX_POLL_FAILURES = 5
 
@@ -70,6 +70,7 @@ export function BuildProgress({
   const current = STAGES.findIndex((stage) => stage.keys.includes(project?.progressStage ?? ""))
   const discovered = project?.filesDiscovered ?? 0
   const repo = repoLabel(project)
+  const isFolder = /^[/~]/.test(project?.repoUrl ?? "")
   const name = project?.name || repo
 
   return (
@@ -100,6 +101,8 @@ export function BuildProgress({
 
       <ol className="mt-6" aria-label="Steps">
         {STAGES.map((stage, i) => {
+          // A folder of this computer is not downloaded
+          if (isFolder && i === 0) return null
           const state = i === current ? "current" : i < current ? "done" : "pending"
           return (
             <li

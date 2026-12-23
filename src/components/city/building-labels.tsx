@@ -12,6 +12,7 @@ import { shortFolderNames } from "@/lib/folder-names"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { FileIcon } from "./file-icons"
+import { CHOOSE_EVERY_MS, Pinned, createChannel, type LabelChannel, type Place } from "./screen-pins"
 
 const UUID_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const DATA_FILE_RE = /\.(json|lock|txt|csv|log|snap|map)$/i
@@ -38,16 +39,14 @@ export interface ProjectedDistrictBadge {
   key: string
   display: string
   color: string
-  sx: number
-  sy: number
+  at: Place
 }
 
 export interface ProjectedFolderLabel {
   key: string
   name: string
   color: string
-  sx: number
-  sy: number
+  at: Place
 }
 
 export interface ProjectedFileLabel {
@@ -57,8 +56,7 @@ export interface ProjectedFileLabel {
   path: string
   selected: boolean
   hovered: boolean
-  sx: number
-  sy: number
+  at: Place
 }
 
 export interface LabelProjectionFrame {
@@ -69,32 +67,18 @@ export interface LabelProjectionFrame {
 
 const EMPTY_FRAME: LabelProjectionFrame = { districts: [], folders: [], files: [] }
 
-export interface LabelProjectionChannel {
-  emit: (frame: LabelProjectionFrame) => void
-  subscribe: (listener: (frame: LabelProjectionFrame) => void) => () => void
-  getLatest: () => LabelProjectionFrame
-}
+export type LabelProjectionChannel = LabelChannel<LabelProjectionFrame>
 
-export function createLabelChannel(): LabelProjectionChannel {
-  let latest = EMPTY_FRAME
-  const listeners = new Set<(frame: LabelProjectionFrame) => void>()
-  return {
-    emit(frame) {
-      latest = frame
-      for (const listener of listeners) {
-        listener(frame)
-      }
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    getLatest() {
-      return latest
-    },
-  }
+export const createLabelChannel = (): LabelProjectionChannel => createChannel(EMPTY_FRAME)
+
+/** The same labels in the same state: moving them needs no new drawing by React. */
+function sameLabels(a: LabelProjectionFrame, b: LabelProjectionFrame): boolean {
+  const same = <T,>(x: T[], y: T[], id: (item: T) => string) => x.length === y.length && x.every((item, i) => id(item) === id(y[i]))
+  return (
+    same(a.districts, b.districts, (d) => d.key) &&
+    same(a.folders, b.folders, (f) => f.key) &&
+    same(a.files, b.files, (f) => `${f.index}${f.selected}${f.hovered}`)
+  )
 }
 
 interface DistrictAnchor {
@@ -165,6 +149,10 @@ export function BuildingLabelsProjector({
     () => snapshot.files.map((f) => getRooftopY(f, terrainStyle)),
     [snapshot.files, terrainStyle],
   )
+  const roofOf = (i: number): Place => {
+    const { x, z } = snapshot.files[i].position
+    return { x, y: heights[i] + 0.4, z }
+  }
   const fileWeights = useMemo(
     () =>
       snapshot.files.map((f, i) => {
@@ -312,6 +300,7 @@ export function BuildingLabelsProjector({
   }, [channel])
 
   useFrame(() => {
+    channel.pins.follow(camera, size.width, size.height)
     const prev = last.current
     const hoveredIndex = useCityStore.getState().hoveredIndex
     if (!showBuildingLabels) {
@@ -366,8 +355,7 @@ export function BuildingLabelsProjector({
             path: f.path,
             selected: hoveredIndex === selectedIndex,
             hovered: true,
-            sx: (scratch.x * 0.5 + 0.5) * size.width,
-            sy: (-scratch.y * 0.5 + 0.5) * size.height,
+            at: roofOf(hoveredIndex),
           })
         }
       }
@@ -377,7 +365,9 @@ export function BuildingLabelsProjector({
     }
 
     const now = performance.now()
-    if (!layoutChanged && now - lastEmitAt.current < 40) {
+    if (!layoutChanged && now - lastEmitAt.current < CHOOSE_EVERY_MS) {
+      // The camera may stop before the next choice: ask for one more frame
+      invalidate()
       return
     }
     lastEmitAt.current = now
@@ -451,8 +441,7 @@ export function BuildingLabelsProjector({
         path: snapshot.files[s.index].path,
         selected: s.index === selectedIndex,
         hovered: s.index === hoveredIndex,
-        sx: s.x,
-        sy: s.y,
+        at: roofOf(s.index),
       })
       return true
     }
@@ -486,8 +475,7 @@ export function BuildingLabelsProjector({
         key: db.key,
         display: db.display,
         color: db.color,
-        sx,
-        sy,
+        at: db,
       })
     }
 
@@ -509,7 +497,7 @@ export function BuildingLabelsProjector({
       if (box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4) continue
       if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
       placed.push(box)
-      outFolders.push({ key: folder.key, name: folder.name, color: folder.color, sx, sy })
+      outFolders.push({ key: folder.key, name: folder.name, color: folder.color, at: folder })
     }
 
     // 4. The landmarks close enough to tell apart: one per district, then the best of the rest
@@ -524,6 +512,9 @@ export function BuildingLabelsProjector({
       if (s.px >= MIN_BUILDING_PX && !claimedIndices.has(s.index)) claim(s, false)
     }
 
+    const show = (frame: LabelProjectionFrame) => {
+      if (layoutChanged || !sameLabels(frame, channel.getLatest())) channel.emit(frame)
+    }
     baseFrameRef.current = { districts: outDistricts, folders: outFolders, files: outFiles }
 
     if (hoveredIndex !== null && !claimedIndices.has(hoveredIndex)) {
@@ -538,16 +529,15 @@ export function BuildingLabelsProjector({
             path: snapshot.files[s.index].path,
             selected: s.index === selectedIndex,
             hovered: true,
-            sx: s.x,
-            sy: s.y,
+            at: roofOf(s.index),
           },
         ]
-        channel.emit({ ...baseFrameRef.current, files: withHovered })
+        show({ ...baseFrameRef.current, files: withHovered })
         return
       }
     }
 
-    channel.emit(baseFrameRef.current)
+    show(baseFrameRef.current)
   })
 
   return null
@@ -573,11 +563,13 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
       {frame.districts.map((db) => (
-        <div
+        <Pinned
           key={`dist:${db.key}`}
+          pins={channel.pins}
+          at={db.at}
+          offset="translate(-50%, -50%)"
           className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none tracking-[-0.01em]"
           style={{
-            transform: `translate3d(${db.sx.toFixed(1)}px, ${db.sy.toFixed(1)}px, 0) translate(-50%, -50%)`,
             backgroundColor: isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(10, 14, 22, 0.84)",
             borderColor: isLight ? "rgba(15, 23, 42, 0.24)" : "rgba(255, 255, 255, 0.15)",
             color: isLight ? "#0f172a" : "#f1f5f9",
@@ -592,23 +584,28 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
             <path d="M1.75 2.5A1.25 1.25 0 0 0 .5 3.75v8.5c0 .69.56 1.25 1.25 1.25h12.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H7.64l-1.2-1.5A1.25 1.25 0 0 0 5.46 2.5H1.75Z" />
           </svg>}
           {db.display}
-        </div>
+        </Pinned>
       ))}
 
       {frame.folders.map((folder) => (
-        <div
+        <Pinned
           key={`folder:${folder.key}`}
+          pins={channel.pins}
+          at={folder.at}
+          offset="translate(-50%, -100%)"
           className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[color-mix(in_srgb,var(--bg-deep)_84%,transparent)] px-1.5 py-1 text-[11.5px] font-medium leading-none text-(--cream) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
-          style={{ transform: `translate3d(${folder.sx.toFixed(1)}px, ${folder.sy.toFixed(1)}px, 0) translate(-50%, -100%)` }}
         >
           <span className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: byGroup ? folder.color : "var(--dim)" }} aria-hidden="true" />
           {folder.name}
-        </div>
+        </Pinned>
       ))}
 
       {frame.files.map((fl) => (
-        <div
+        <Pinned
           key={`file:${fl.index}`}
+          pins={channel.pins}
+          at={fl.at}
+          offset={`translate(-50%, ${below ? "38px" : "calc(-100% - 4px)"})`}
           className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none transition-colors ${
             fl.selected
               ? "cc-label-selected z-20 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
@@ -616,14 +613,11 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
                 ? "z-20 bg-(--cream) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
                 : "bg-[color-mix(in_srgb,var(--bg-deep)_74%,transparent)] text-(--cream-dark) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
           }`}
-          style={{
-            transform: `translate3d(${fl.sx.toFixed(1)}px, ${fl.sy.toFixed(1)}px, 0) translate(-50%, ${below ? "38px" : "calc(-100% - 4px)"})`,
-          }}
           title={fl.path}
         >
           <FileIcon name={fl.fileName} className="!size-3.5" />
           {fl.label}
-        </div>
+        </Pinned>
       ))}
     </div>
   )

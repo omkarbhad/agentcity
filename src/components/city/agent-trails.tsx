@@ -26,6 +26,7 @@ import type {
   AgentWaypointChannel,
   ProjectedAgentWaypoint,
 } from "./agent-waypoints-overlay"
+import { CHOOSE_EVERY_MS } from "./screen-pins"
 
 interface AgentTrailsProps {
   snapshot: CitySnapshot
@@ -67,7 +68,7 @@ function AgentTrailsInner({
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const isLight = useResolvedTheme() === "light"
   const numbered = showAgentTrails && showsStepNumbers({ cursor, selectedSessionId })
-  const { camera, size } = useThree()
+  const { camera, size, invalidate } = useThree()
 
   const beaconRef = useRef<THREE.InstancedMesh>(null)
   const scratch = useMemo(() => new THREE.Vector3(), [])
@@ -257,6 +258,7 @@ function AgentTrailsInner({
 
     if (!numbered || anchors.length === 0) return
 
+    channel.pins.follow(camera, size.width, size.height)
     const prev = projState.current
     const dataChanged =
       prev.anchorsRef !== anchors ||
@@ -269,7 +271,10 @@ function AgentTrailsInner({
     if (!dataChanged && !cameraMoved) return
 
     const now = performance.now()
-    if (!dataChanged && now - prev.lastEmitAt < 40) return
+    if (!dataChanged && now - prev.lastEmitAt < CHOOSE_EVERY_MS) {
+      invalidate()
+      return
+    }
     prev.lastEmitAt = now
     prev.anchorsRef = anchors
     prev.width = size.width
@@ -329,14 +334,14 @@ function AgentTrailsInner({
         color: a.color,
         isEdit: a.isEdit,
         alpha: a.alpha,
-        sx,
-        sy,
+        at: { x: a.x, y: a.roofY, z: a.z },
       })
     }
 
     // Restore chronological order for consistent DOM painting
     out.reverse()
-    channel.emit({ waypoints: out })
+    const shown = channel.getLatest().waypoints
+    if (dataChanged || shown.length !== out.length || out.some((wp, i) => wp.key !== shown[i].key)) channel.emit({ waypoints: out })
   })
 
   if (!showAgentTrails || (arcs.length === 0 && anchors.length === 0)) {

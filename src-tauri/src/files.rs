@@ -41,7 +41,10 @@ fn read_text_within(path: &Path, limit: u64) -> Result<String, String> {
             limit / (1024 * 1024)
         ));
     }
-    std::fs::read_to_string(path).map_err(|error| format!("Failed to read {}: {error}", path.display()))
+    std::fs::read_to_string(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::InvalidData => "This file is not text, or uses an old text encoding, so it can't be shown here.".to_string(),
+        _ => format!("Failed to read {}: {error}", path.display()),
+    })
 }
 
 /// Files the user opened with Agentcity from the OS: Finder "Open With" or a file
@@ -1753,7 +1756,7 @@ pub fn inspect_archive(canonical: &Path) -> Result<ArchiveInspectResult, String>
         total_compressed = total_compressed.saturating_add(entry.compressed_size());
         if entries.len() < MAX_ARCHIVE_ENTRIES {
             entries.push(ArchiveEntryInfo {
-                name: entry.name().to_string(),
+                name: zip_name(&entry),
                 is_dir: entry.is_dir(),
                 size: entry.size(),
                 compressed_size: entry.compressed_size(),
@@ -1857,7 +1860,7 @@ fn read_archive_entry_bytes(canonical: &Path, entry_name: &str) -> Result<Vec<u8
             archive
                 .by_index_raw(i)
                 .map(|e| {
-                    let n = e.name();
+                    let n = zip_name(&e);
                     n == entry_name || n.trim_start_matches("./").trim_start_matches('/') == norm_target
                 })
                 .unwrap_or(false)
@@ -2256,6 +2259,11 @@ fn parse_sheet_rows(xml: &str, shared_strings: &[String], room: &mut usize) -> (
     (rows, false)
 }
 
+/// The name of a file in an archive; empty when it is not readable text.
+pub(crate) fn zip_name<R: std::io::Read>(entry: &zip::read::ZipFile<'_, R>) -> String {
+    entry.name().map(std::borrow::Cow::into_owned).unwrap_or_default()
+}
+
 fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocSheet> {
     use std::io::Read;
     const MAX_XML_BYTES: u64 = 128 * 1024 * 1024;
@@ -2298,6 +2306,7 @@ fn parse_xlsx_sheets(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocShe
     // 3. Worksheets, in number order
     let mut sheet_paths: Vec<(usize, String)> = archive
         .file_names()
+        .filter_map(Result::ok)
         .filter(|name| name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
         .map(|name| {
             let number = name.trim_start_matches("xl/worksheets/sheet").trim_end_matches(".xml");
@@ -2321,7 +2330,7 @@ fn parse_pptx_blocks(archive: &mut zip::ZipArchive<std::fs::File>) -> Vec<DocBlo
     let mut slide_paths: Vec<(usize, String)> = Vec::new();
     for i in 0..archive.len() {
         let Ok(entry) = archive.by_index_raw(i) else { continue };
-        let name = entry.name().to_string();
+        let name = zip_name(&entry);
         if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
             let num = name
                 .trim_start_matches("ppt/slides/slide")
@@ -2683,7 +2692,7 @@ fn read_zip_string_icase(
     let needle = target.to_ascii_lowercase();
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            if entry.name().to_ascii_lowercase() == needle {
+            if zip_name(&entry).to_ascii_lowercase() == needle {
                 let mut buf = String::new();
                 let _ = entry.take(max_bytes).read_to_string(&mut buf);
                 return Some(buf);
@@ -2710,7 +2719,7 @@ fn read_zip_bytes_icase(
     let needle = target.to_ascii_lowercase();
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            if entry.name().to_ascii_lowercase() == needle && entry.size() <= max_bytes {
+            if zip_name(&entry).to_ascii_lowercase() == needle && entry.size() <= max_bytes {
                 let mut buf = Vec::new();
                 if entry.take(max_bytes).read_to_end(&mut buf).is_ok() {
                     return Some(buf);
@@ -2935,8 +2944,8 @@ pub fn inspect_epub(canonical: &Path) -> Result<EpubInspectResult, String> {
     if opf_path.is_none() {
         for i in 0..archive.len() {
             if let Ok(entry) = archive.by_index(i) {
-                if entry.name().to_ascii_lowercase().ends_with(".opf") {
-                    opf_path = Some(entry.name().to_string());
+                if zip_name(&entry).to_ascii_lowercase().ends_with(".opf") {
+                    opf_path = Some(zip_name(&entry));
                     break;
                 }
             }
@@ -3043,7 +3052,7 @@ pub fn inspect_epub(canonical: &Path) -> Result<EpubInspectResult, String> {
     let mut size_by_path: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            let name = entry.name().to_string();
+            let name = zip_name(&entry);
             size_by_path.insert(name.to_ascii_lowercase(), entry.size());
         }
     }
@@ -3082,7 +3091,7 @@ pub fn inspect_epub(canonical: &Path) -> Result<EpubInspectResult, String> {
         let mut fallback: Vec<(String, u64)> = Vec::new();
         for i in 0..archive.len() {
             if let Ok(entry) = archive.by_index(i) {
-                let name = entry.name().to_string();
+                let name = zip_name(&entry);
                 let lower = name.to_ascii_lowercase();
                 if lower.ends_with(".xhtml") || lower.ends_with(".html") || lower.ends_with(".htm") {
                     fallback.push((name, entry.size()));

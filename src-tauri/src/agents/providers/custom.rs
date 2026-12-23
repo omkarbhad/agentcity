@@ -360,7 +360,7 @@ pub fn run_guarded_sqlite_query(
     }
 
     // Guardrail 1: strictly read-only open + short busy timeout
-    let conn = Connection::open_with_flags(
+    let mut conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
@@ -373,14 +373,16 @@ pub fn run_guarded_sqlite_query(
             Authorization::Allow
         }
         _ => Authorization::Deny,
-    }));
+    }))
+    .map_err(|e| format!("Could not make the SQLite database read-only: {e}"))?;
 
     // Guardrail 3: progress_handler aborting runaway queries (e.g. recursive CTEs)
     let started = Instant::now();
     conn.progress_handler(
         PROGRESS_STEP_INSTRUCTIONS,
         Some(move || started.elapsed() >= timeout),
-    );
+    )
+    .map_err(|e| format!("Could not limit the SQLite query: {e}"))?;
 
     let mut stmt = conn
         .prepare(trimmed)
@@ -389,7 +391,6 @@ pub fn run_guarded_sqlite_query(
     // Map column names (case-insensitive) to indices
     let col_names: Vec<String> = stmt
         .column_names()
-        .into_iter()
         .map(|s| s.to_ascii_lowercase())
         .collect();
     let find_col = |candidates: &[&str]| -> Option<usize> {

@@ -46,7 +46,7 @@ function Sweep() {
       <span
         className={cx(
           "absolute inset-y-0 left-0 w-2/5 rounded-full bg-current",
-          "animate-[bui-progress-sweep_1.6s_cubic-bezier(0.65,0,0.35,1)_infinite]",
+          "animate-[bui-progress-sweep_1s_cubic-bezier(0.65,0,0.35,1)_infinite]",
           "rtl:[animation-direction:reverse] motion-reduce:[animation-duration:4s]",
         )}
       />

@@ -31,24 +31,8 @@ pub fn status_hash(bytes: &[u8]) -> String {
     format!("{:016x}", fnv1a64(bytes))
 }
 
-/// `git` with repository settings that could run programs switched off,
-/// matching the existing `git_command` in `lib.rs`.
-fn git_std(dir: &Path) -> std::process::Command {
-    let mut command = super::process::std_command("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .arg("-c")
-        .arg("core.quotepath=off")
-        .arg("-c")
-        .arg("core.fsmonitor=false")
-        .arg("-c")
-        .arg("core.hooksPath=/dev/null");
-    command
-}
-
 fn run_git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = git_std(dir).args(args).output().ok()?;
+    let output = super::process::git(dir).args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }

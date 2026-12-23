@@ -15,6 +15,7 @@ import type { BrowseEntry } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { DROP_HIGHLIGHT, parentPath, useDragMove } from "./drag-move"
 import { LocalFileMenu, RenameField, runFileCommand, type FileActions } from "./local-files"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { ROW_TOOL, RowCheckbox, SelectionBar, treeRow } from "./tree-row"
 
 export interface BrowseFileTreeProps {
@@ -54,6 +55,7 @@ export function BrowseFileTree({
   onOpenRoot,
   actions,
 }: BrowseFileTreeProps) {
+  const keyLabel = useKeyLabel()
   const drag = useDragMove(actions.transfer)
   const order = useSettings((s) => s.fileOrder)
   const [picking, setPicking] = useState(false)
@@ -352,7 +354,7 @@ export function BrowseFileTree({
                   leadingIcon={MultiSelectIcon}
                   aria-label={picking ? "Exit multi-select" : "Select multiple files"}
                   aria-pressed={picking}
-                  title={picking ? "Exit multi-select" : "Select multiple files (or ⌘/Shift-click)"}
+                  title={picking ? "Exit multi-select" : keyLabel("Select multiple files (or ⌘/Shift-click)")}
                   onClick={(e) => {
                     e.stopPropagation()
                     if (picking) clearSelection()

@@ -18,6 +18,7 @@ import { getFileColor } from "@/lib/district-colors"
 import { isTypingTarget } from "@/lib/keyboard"
 import { createClassicBuildingDepthMaterial, createClassicBuildingGeometry, createClassicBuildingMaterial } from "./classic-building-material"
 import { BuildingMotion, startDelays } from "@/lib/visualization/building-motion"
+import { loadingSteps } from "@/lib/visualization/loading-steps"
 import { SHADOWS_FOLLOW_BELOW, type InstancedBuildingsProps } from "./instanced-buildings"
 
 const CLICK_THRESHOLD_PX = 6
@@ -25,9 +26,6 @@ const PODIUM_HEIGHT = 0.3
 const DIMMED_LIGHT = 0.12
 const SELECTED_LIGHT = 1.25
 const PROGRESSIVE_THRESHOLD = 1200
-const LARGE_CITY_THRESHOLD = 15000
-const LARGE_CITY_CHUNK_SIZE = 650
-const SMALL_CITY_CHUNK_SIZE = 800
 const CHUNK_LOAD_DELAY_MS = 45
 const MOVEMENT_IDLE_MS = 220
 const MOVING_CHUNK_DELAY_MS = 650
@@ -38,43 +36,6 @@ const SPIRE_COUNT = 5
 
 function getRoofWidth(dim: { height: number; width: number; depth: number }): number {
   return Math.min(dim.width, dim.depth) * (dim.height >= 6 ? 0.78 : 1)
-}
-
-function getTopFolder(path: string): string {
-  const slashIndex = path.indexOf("/")
-  if (slashIndex === -1) return "_root"
-  return path.slice(0, slashIndex)
-}
-
-function buildFolderChunks(files: CitySnapshot["files"]): number[][] {
-  const folderMap = new Map<string, number[]>()
-
-  files.forEach((file, index) => {
-    const folder = getTopFolder(file.path)
-    const indices = folderMap.get(folder)
-    if (indices) {
-      indices.push(index)
-    } else {
-      folderMap.set(folder, [index])
-    }
-  })
-
-  const maxChunkSize = files.length > LARGE_CITY_THRESHOLD ? LARGE_CITY_CHUNK_SIZE : SMALL_CITY_CHUNK_SIZE
-  const chunks: number[][] = []
-
-  Array.from(folderMap.entries())
-    .sort(([a], [b]) => {
-      if (a === "_root") return -1
-      if (b === "_root") return 1
-      return a.localeCompare(b)
-    })
-    .forEach(([, indices]) => {
-      for (let start = 0; start < indices.length; start += maxChunkSize) {
-        chunks.push(indices.slice(start, start + maxChunkSize))
-      }
-    })
-
-  return chunks
 }
 
 /** The same for a city laid out another way, so its buildings are not loaded in steps again. */
@@ -104,7 +65,7 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, onSettled 
   const count = snapshot.files.length
   const shouldLoadProgressively = count > PROGRESSIVE_THRESHOLD
   const loadKey = useMemo(() => getSnapshotLoadKey(snapshot), [snapshot])
-  const folderChunks = useMemo(() => buildFolderChunks(snapshot.files), [snapshot.files])
+  const folderChunks = useMemo(() => loadingSteps(snapshot.files), [snapshot.files])
   const { orderedFileIndices, chunkEndOffsets } = useMemo(() => {
     if (!shouldLoadProgressively) {
       const all = snapshot.files.map((_, index) => index)

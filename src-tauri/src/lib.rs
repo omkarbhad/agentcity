@@ -10,6 +10,7 @@ use codecity_core::{create_snapshot, parse_files, regroup, AnalysisParser, Layou
 
 pub mod analysis;
 mod agents;
+mod code_search;
 mod errors;
 mod files;
 mod git_view;
@@ -1844,7 +1845,7 @@ fn cached_repo_dir(repo_url: &str) -> Option<PathBuf> {
 }
 
 fn git_command(repo_dir: &Path) -> tokio::process::Command {
-    git_std_command(repo_dir).into()
+    analysis::pipeline::process::git(repo_dir).into()
 }
 
 async fn dispatch_git(method: &str, repo: &Path, params: Value) -> Result<Value, JsonRpcError> {
@@ -1878,29 +1879,8 @@ async fn dispatch_git(method: &str, repo: &Path, params: Value) -> Result<Value,
     }
 }
 
-/// `git` without the repository's hooks and file watcher, without password
-/// prompts, and without fetching what a partial clone left out. Content filters
-/// such as Git LFS still run, as Git cannot compare or stage those files
-/// without them.
-fn git_std_command(repo_dir: &Path) -> std::process::Command {
-    let mut command = analysis::pipeline::process::std_command("git");
-    command.current_dir(repo_dir).args([
-        "-c",
-        "core.quotepath=off",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ]);
-    command
-        .env("PATH", analysis::pipeline::process::tool_path())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1");
-    command
-}
-
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = git_std_command(dir).args(args).output().ok()?;
+    let output = analysis::pipeline::process::git(dir).args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -2085,7 +2065,7 @@ fn check_project_status_impl(
 
     // One `status` call feeds both the fingerprint digest and the displayed
     // dirty count; one `rev-parse HEAD` feeds the tier comparison and display.
-    let status_bytes = git_std_command(&dir)
+    let status_bytes = analysis::pipeline::process::git(&dir)
         .args(["status", "--porcelain=v1", "-z"])
         .output()
         .ok()
@@ -2616,6 +2596,26 @@ fn disable_writing_tools() {
     }
 }
 
+/// Keep the "Ask Siri" row out of the menu that opens on selected text. macOS 27 puts it on top
+/// of every context menu, and AppKit has no public switch for it: `NSMenu` asks itself whether to
+/// make the row, so that answer becomes no. A no-op where the question does not exist.
+#[cfg(target_os = "macos")]
+fn hide_ask_siri() {
+    use objc2::runtime::{AnyClass, Bool, Imp, Sel};
+    use objc2::sel;
+
+    extern "C-unwind" fn no(_this: *mut std::ffi::c_void, _cmd: Sel) -> Bool {
+        Bool::NO
+    }
+    let Some(class) = AnyClass::get(c"NSMenu") else { return };
+    let Some(method) = class.instance_method(sel!(_assistantFieldShouldBeCreated)) else { return };
+    // SAFETY: same signature as the method it replaces (BOOL, self, _cmd).
+    unsafe {
+        let imp: Imp = std::mem::transmute(no as extern "C-unwind" fn(*mut std::ffi::c_void, Sel) -> Bool);
+        method.set_implementation(imp);
+    }
+}
+
 /// macOS stops a window's web process when memory runs out, which leaves the window blank.
 /// Loads the page again, or the first page if this one keeps stopping.
 #[cfg(target_os = "macos")]
@@ -2647,7 +2647,10 @@ fn recover_window(webview: &tauri::Webview) {
 pub fn run() {
     errors::start();
     #[cfg(target_os = "macos")]
-    disable_writing_tools();
+    {
+        disable_writing_tools();
+        hide_ask_siri();
+    }
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -3018,5 +3021,25 @@ mod check_project_status_tests {
             .get_snapshot_thumbnail("missing", clamp_thumbnail_cap(None))
             .unwrap()
             .is_none());
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod menu_tests {
+    use objc2::runtime::{AnyClass, Bool, Sel};
+    use objc2::sel;
+
+    #[test]
+    fn menus_have_no_ask_siri_row() {
+        super::hide_ask_siri();
+        let class = AnyClass::get(c"NSMenu").expect("AppKit is loaded");
+        let selector = sel!(_assistantFieldShouldBeCreated);
+        // macOS before 27 does not have the row
+        let Some(method) = class.instance_method(selector) else { return };
+        // SAFETY: the replacement reads neither of its arguments.
+        let answer = unsafe {
+            std::mem::transmute::<objc2::runtime::Imp, extern "C-unwind" fn(*mut std::ffi::c_void, Sel) -> Bool>(method.implementation())
+        };
+        assert!(!answer(std::ptr::null_mut(), selector).as_bool());
     }
 }

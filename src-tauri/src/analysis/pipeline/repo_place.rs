@@ -169,6 +169,9 @@ mod tests {
         std::fs::remove_file(dir.join("notes.md")).unwrap();
         check_replaceable(&dir).unwrap();
         std::fs::write(dir.join("src/a.ts"), "two").unwrap();
+        // As long as before, so only its time tells, and some clocks stand still between two writes
+        let file = std::fs::File::options().write(true).open(dir.join("src/a.ts")).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1)).unwrap();
         assert!(check_replaceable(&dir).is_err());
 
         std::fs::remove_dir_all(&dir).unwrap();

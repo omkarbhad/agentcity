@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
 
 concurrency:
@@ -30,8 +30,12 @@ jobs:
       - run: pnpm build:homepage
 
   rust:
-    name: Rust crates on Linux
-    runs-on: ubuntu-22.04
+    name: Rust crates on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -53,11 +57,22 @@ jobs:
       - run: cargo test -p codecity
 
   windows:
-    name: Desktop app on Windows
-    runs-on: windows-latest
+    name: Desktop app on Windows ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-latest, target: x86_64-pc-windows-msvc }
+          - { platform: windows-latest, target: i686-pc-windows-msvc }
+          - { platform: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
       - run: mkdir out
-      - run: cargo test --workspace
+      - run: cargo test --workspace --target ${{ matrix.target }}

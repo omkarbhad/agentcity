@@ -1,5 +1,7 @@
 name: Release
 
+# A v* tag builds and publishes a release. Started by hand, it only builds: the installers are
+# then on the page of the run, to try them before anyone else gets them.
 on:
   push:
     tags:
@@ -12,6 +14,7 @@ jobs:
   # the release or publish a latest.json that lacks a platform.
   create-release:
     name: Create draft release
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -29,7 +32,7 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Agentcity $tag" --notes "Agentcity desktop release for macOS, Windows and Linux.
 
-          Download the .dmg for macOS (one file for Apple silicon and Intel), the setup .exe for Windows, or the .AppImage (any distribution) or .deb (Debian and Ubuntu) for Linux. The other small files are what the app uses to update itself."
+          Download the .dmg for macOS (one file for Apple silicon and Intel), the setup .exe for Windows (x64 for most computers, arm64 for Snapdragon, x86 for 32-bit), or the .AppImage (any distribution) or .deb (Debian and Ubuntu) for Linux (amd64 for Intel and AMD, aarch64 or arm64 for ARM). The other small files are what the app uses to update itself."
           fi
           id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
           if [ -z "$id" ]; then
@@ -42,6 +45,8 @@ jobs:
   release:
     name: Build ${{ matrix.label }}
     needs: create-release
+    # Also when that job was skipped, because this is only a build
+    if: ${{ !cancelled() && needs.create-release.result != 'failure' }}
     permissions:
       contents: write
       # Build provenance: lets anyone check a download was built from this repository.
@@ -56,13 +61,26 @@ jobs:
             platform: macos-latest
             args: --target universal-apple-darwin --bundles app,dmg
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-          - label: Windows
+          - label: Windows x64
             platform: windows-latest
             args: --bundles nsis
             rust-targets: ""
-          # The oldest Ubuntu with WebKitGTK 4.1: the app runs on this glibc and every newer one
-          - label: Linux
+          - label: Windows x86 (32-bit)
+            platform: windows-latest
+            args: --target i686-pc-windows-msvc --bundles nsis
+            rust-targets: i686-pc-windows-msvc
+          - label: Windows ARM64
+            platform: windows-11-arm
+            args: --bundles nsis
+            rust-targets: ""
+          # The oldest Ubuntu with WebKitGTK 4.1: the app runs on this glibc and every newer one.
+          # An AppImage can only be built on its own architecture, so ARM has its own runner.
+          - label: Linux x64
             platform: ubuntu-22.04
+            args: --bundles appimage,deb
+            rust-targets: ""
+          - label: Linux ARM64
+            platform: ubuntu-22.04-arm
             args: --bundles appimage,deb
             rust-targets: ""
 
@@ -139,7 +157,8 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
-      - name: Build and publish Tauri release
+      # Without a release id nothing is published
+      - name: Build the installers
         id: tauri
         uses: tauri-apps/tauri-action@v1.0.1
         env:
@@ -153,6 +172,7 @@ jobs:
           # No version in the names: the homepage links to releases/latest/download/<name>
           releaseAssetNamePattern: "[name]_[arch][setup][ext]"
           uploadUpdaterSignatures: false
+          uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}
 
       # One signed statement per installer and updater file, recorded in GitHub's
       # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity
@@ -180,6 +200,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      # A platform that is missing here would never be offered an update again.
+      - name: Check that every platform can update itself
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          for platform in darwin-aarch64 darwin-x86_64 windows-x86_64 windows-i686 windows-aarch64 linux-x86_64 linux-aarch64; do
+            jq -e --arg p "$platform" '.platforms[$p].signature | length > 0' latest.json >/dev/null || { echo "::error::latest.json has no $platform"; exit 1; }
+          done
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "${{ needs.create-release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false

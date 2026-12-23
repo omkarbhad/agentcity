@@ -54,7 +54,7 @@ const BINARY_EXTENSIONS: &[&str] = &[
     "lock", "map",
 ];
 
-const STOP_WORDS: &[&str] = &[
+pub(crate) const STOP_WORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for",
     "from", "how", "i", "in", "is", "it", "me", "my", "of", "on", "or",
     "show", "tell", "that", "the", "this", "to", "what", "where", "which", "who",
@@ -516,7 +516,7 @@ fn extract_terms(query: &str, case_sensitive: bool) -> Vec<String> {
     terms
 }
 
-fn path_quality_multiplier(path_lower: &str, name_lower: &str) -> f32 {
+pub(crate) fn path_quality_multiplier(path_lower: &str, name_lower: &str) -> f32 {
     let mut mult = 1.0f32;
     if name_lower.ends_with(".svg") || name_lower.ends_with(".min.js") || name_lower.ends_with(".min.css") {
         mult *= 0.45;
@@ -544,7 +544,7 @@ fn path_quality_multiplier(path_lower: &str, name_lower: &str) -> f32 {
     mult
 }
 
-fn is_likely_binary_ext(path: &Path) -> bool {
+pub(crate) fn is_likely_binary_ext(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };

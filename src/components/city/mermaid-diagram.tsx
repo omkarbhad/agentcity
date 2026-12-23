@@ -7,22 +7,27 @@ import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { WindowBar, WindowDragArea } from "@/components/window-frame"
+import { loadsFromWeb } from "@/lib/answer-safety"
 import { useResolvedTheme } from "@/lib/settings"
 import { useZoomPan, type Size } from "@/lib/use-zoom-pan"
 import { cx } from "@/utils/cx"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { cleanMermaidError, renderMermaid, safeMermaidSvg } from "./mermaid-render"
 
-const MermaidStreamingContext = createContext(false)
+const AnswerContext = createContext<{ streaming: boolean } | null>(null)
 
-/** Wrap streaming Assistant replies so Mermaid diagrams show a calm generating state instead of parse errors mid-stream. */
-export function MermaidStreamingProvider({ streaming, children }: { streaming: boolean; children: ReactNode }) {
-  return <MermaidStreamingContext.Provider value={streaming}>{children}</MermaidStreamingContext.Provider>
+/** Goes around an answer of the assistant: its diagrams wait quietly while it is written, and never load from the web. */
+export function AnswerDiagrams({ streaming, children }: { streaming: boolean; children: ReactNode }) {
+  const answer = useMemo(() => ({ streaming }), [streaming])
+  return <AnswerContext.Provider value={answer}>{children}</AnswerContext.Provider>
 }
 
 const ZOOM_STEP = 1.3
 /** The tallest a diagram gets inside a text. */
 const INLINE_HEIGHT = 520
 const INLINE_PADDING = 24
+/** Smaller than this, the text of a diagram cannot be read. */
+const READABLE = 0.75
 
 type Zoom = ReturnType<typeof useZoomPan>
 
@@ -128,6 +133,7 @@ interface Drawing {
 
 /** The whole window for one diagram. */
 function FullscreenDiagram({ title, code, drawing, onClose }: { title?: string; code: string; drawing: Drawing; onClose: () => void }) {
+  const keyLabel = useKeyLabel()
   const [showSource, setShowSource] = useState(false)
   const zoom = useZoomPan({ size: drawing.size, content: drawing.html, padding: 48, maxFit: 2, scrollPans: true })
   const { zoomBy, fit } = zoom
@@ -155,7 +161,7 @@ function FullscreenDiagram({ title, code, drawing, onClose }: { title?: string; 
     >
       <WindowBar>
         <span className="min-w-0 truncate text-[13px] font-medium text-(--cream)">{title || "Diagram"}</span>
-        <span className="hidden shrink-0 pl-2 text-[12px] text-(--dim) sm:inline">Scroll to move, pinch or ⌘ and scroll to zoom</span>
+        <span className="hidden shrink-0 pl-2 text-[12px] text-(--dim) sm:inline">{keyLabel("Scroll to move, pinch or ⌘ and scroll to zoom")}</span>
         <WindowDragArea />
         <div className="flex shrink-0 items-center gap-1">
           {!showSource && (
@@ -186,13 +192,19 @@ function FullscreenDiagram({ title, code, drawing, onClose }: { title?: string; 
 /** The drawing of `code` in the current theme. The last one stays while the next is made. */
 function useMermaid(code: string) {
   const scheme = useResolvedTheme()
-  const streaming = useContext(MermaidStreamingContext)
+  const answer = useContext(AnswerContext)
+  const streaming = answer?.streaming ?? false
+  const blocked = answer !== null && loadsFromWeb(code)
   const [drawing, setDrawing] = useState<Drawing | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setError(null)
     if (!code) return setDrawing(null)
+    if (blocked) {
+      setDrawing(null)
+      return setError("It asks for pictures or styles, which an answer may not load. Its source is still here to read.")
+    }
     let cancelled = false
     // Half a diagram often fails, so one that is still being written is tried less often and quietly
     const timer = window.setTimeout(
@@ -212,7 +224,7 @@ function useMermaid(code: string) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [code, scheme, streaming])
+  }, [code, scheme, streaming, blocked])
 
   return { drawing, error }
 }
@@ -239,6 +251,7 @@ export function MermaidDiagram({ code: raw, variant = "inline", title, className
     content: drawing?.html ?? null,
     padding: standalone ? 40 : INLINE_PADDING,
     maxFit: standalone ? 1.5 : 1,
+    minFit: standalone ? undefined : READABLE,
     scrollPans: standalone,
   })
 

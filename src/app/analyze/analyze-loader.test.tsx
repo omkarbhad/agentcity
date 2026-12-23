@@ -61,6 +61,12 @@ describe("BuildProgress", () => {
     expect(html).toContain('aria-current="step"')
   })
 
+  it("downloads nothing for a folder of this computer", () => {
+    const names = steps(render({ project: { ...baseProject, repoUrl: "/Users/me/agentcity" } })).map(([name]) => name)
+    expect(names).toHaveLength(5)
+    expect(names[0]).toBe("Find source files")
+  })
+
   it("marks no step while the stage is not one it knows", () => {
     const html = render({ project: { ...baseProject, progressStage: "unknown-xyz" } })
     expect(steps(html).every(([, state]) => state === "pending")).toBe(true)

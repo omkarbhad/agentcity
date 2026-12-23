@@ -403,6 +403,10 @@ pub async fn patch(repo: &Path, source: &PatchSource, paths: &[String]) -> Resul
 /// Stage files. `None` stages everything except files with conflicts, because
 /// staging one settles it, and repositories inside this one.
 pub async fn stage(repo: &Path, paths: Option<&[String]>) -> Result<(), String> {
+    // Without its filter a file would be staged as it is, not as the project wants it
+    if let Some((key, _)) = process::own_filters(repo).first() {
+        return Err(format!("This project changes files with a program of its own ({key}). Stage them in a terminal if you trust it."));
+    }
     if paths.is_some() {
         return change_index(repo, &["add", "--all"], paths).await;
     }

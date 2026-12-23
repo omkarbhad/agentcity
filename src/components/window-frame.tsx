@@ -9,6 +9,7 @@ import { Button, ButtonLink } from "@/components/base/buttons/button"
 import { openSettings } from "@/lib/open-settings"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { cx } from "@/utils/cx"
 
 /**
@@ -68,6 +69,7 @@ export const PANEL_TOGGLE = "aria-pressed:bg-transparent aria-pressed:hover:bg-(
 
 /** Shows and hides the sidebar. Every page remembers the same choice. */
 export function SidebarToggle({ shortcut }: { shortcut?: string }) {
+  const keyLabel = useKeyLabel()
   const open = useSettings((s) => s.sidebarOpen)
   const setOpen = useSettings((s) => s.setSidebarOpen)
   const label = open ? "Hide sidebar" : "Show sidebar"
@@ -77,7 +79,7 @@ export function SidebarToggle({ shortcut }: { shortcut?: string }) {
       size="small"
       iconOnly
       leadingIcon={PanelLeftIcon}
-      title={shortcut ? `${label} (${shortcut})` : label}
+      title={shortcut ? `${label} (${keyLabel(shortcut)})` : label}
       aria-label={label}
       aria-pressed={open}
       onClick={() => setOpen(!open)}
@@ -145,9 +147,10 @@ export function SidebarPage({ title, facts, tools, children }: {
 
 /** The last row of every sidebar: Settings, and the theme beside it. */
 export function SettingsRow() {
+  const keyLabel = useKeyLabel()
   return (
     <div className="flex items-center gap-0.5">
-      <button type="button" title="Settings (⌘,)" onClick={() => openSettings()} className={cx(SIDEBAR_ROW, "min-w-0 flex-1")}>
+      <button type="button" title={keyLabel("Settings (⌘,)")} onClick={() => openSettings()} className={cx(SIDEBAR_ROW, "min-w-0 flex-1")}>
         <AppIcon icon={SettingsIcon} className="size-4 shrink-0" />
         Settings
       </button>

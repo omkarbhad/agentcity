@@ -246,7 +246,7 @@
 .cc-blocks > i {
   border-radius: 22%;
   background: currentColor;
-  animation: cc-block 1.25s ease-in-out infinite both;
+  animation: cc-block 0.7s ease-in-out infinite both;
 }
 @keyframes cc-block {
   0%, 60%, 100% { opacity: 0.18; }
@@ -256,5 +256,5 @@
 @media (prefers-reduced-motion: reduce) {
   .glass-swell::before,
   .glass-swell::after { animation: none; }
-  .cc-blocks > i { animation-duration: 3s; }
+  .cc-blocks > i { animation-duration: 2s; }
 }

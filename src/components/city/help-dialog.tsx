@@ -1,6 +1,7 @@
 "use client"
 
 import { Dialog, DialogContent, DialogTitle } from "@codecity/ui/components/dialog"
+import { useKeyLabel } from "@/lib/use-key-label"
 
 const SHAPES: [shape: string, meaning: string][] = [
   ["Height", "Lines of code"],
@@ -32,6 +33,7 @@ const KEYS: [action: string, keys: string][] = [
 ]
 
 function Rows({ title, rows }: { title: string; rows: [name: string, value: string][] }) {
+  const keyLabel = useKeyLabel()
   return (
     <section>
       <h3 className="px-4 pb-1 text-[13px] text-(--dim)">{title}</h3>
@@ -39,7 +41,7 @@ function Rows({ title, rows }: { title: string; rows: [name: string, value: stri
         {rows.map(([name, value]) => (
           <div key={name} className="flex min-h-8 items-center justify-between gap-6 px-4 py-1">
             <dt className="text-(--cream)">{name}</dt>
-            <dd className="text-right text-(--muted)">{value}</dd>
+            <dd className="text-right text-(--muted)">{keyLabel(value)}</dd>
           </div>
         ))}
       </dl>

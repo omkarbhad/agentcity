@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useResolvedTheme } from "@/lib/settings"
+import { Pinned, createChannel, type LabelChannel, type Place } from "./screen-pins"
 
 export interface ProjectedAgentWaypoint {
   key: string
@@ -12,45 +13,17 @@ export interface ProjectedAgentWaypoint {
   color: string
   isEdit: boolean
   alpha: number
-  sx: number
-  sy: number
+  at: Place
 }
 
 export interface AgentWaypointFrame {
   waypoints: ProjectedAgentWaypoint[]
 }
 
-export interface AgentWaypointChannel {
-  emit: (frame: AgentWaypointFrame) => void
-  subscribe: (listener: (frame: AgentWaypointFrame) => void) => () => void
-  getLatest: () => AgentWaypointFrame
-}
+export type AgentWaypointChannel = LabelChannel<AgentWaypointFrame>
 
-/**
- * Dedicated screen-space projection channel for agent trail waypoint badges
- * (`#1`, `#2`, …) so `BuildingLabelsProjector` never overwrites them.
- */
-export function createAgentWaypointChannel(): AgentWaypointChannel {
-  let latest: AgentWaypointFrame = { waypoints: [] }
-  const listeners = new Set<(frame: AgentWaypointFrame) => void>()
-  return {
-    emit(frame) {
-      latest = frame
-      for (const listener of listeners) {
-        listener(frame)
-      }
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    getLatest() {
-      return latest
-    },
-  }
-}
+/** Of its own, so the city's labels never replace the numbers of an agent's steps. */
+export const createAgentWaypointChannel = (): AgentWaypointChannel => createChannel<AgentWaypointFrame>({ waypoints: [] })
 
 /**
  * Pure React 2D overlay sitting above the WebGL canvas alongside `CityLabelsOverlay`.
@@ -71,11 +44,13 @@ export function AgentWaypointsOverlay({ channel }: { channel: AgentWaypointChann
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
       {frame.waypoints.map((wp) => (
-        <div
+        <Pinned
           key={wp.key}
+          pins={channel.pins}
+          at={wp.at}
+          offset="translate(-50%, 8px)"
           className="absolute left-0 top-0 flex w-max items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums"
           style={{
-            transform: `translate3d(${wp.sx.toFixed(1)}px, ${wp.sy.toFixed(1)}px, 0) translate(-50%, 8px)`,
             opacity: Math.max(0.45, Math.min(1, wp.alpha)),
             backgroundColor: wp.isEdit
               ? wp.color
@@ -97,7 +72,7 @@ export function AgentWaypointsOverlay({ channel }: { channel: AgentWaypointChann
           {wp.touchCount > 1 && (
             <span className="opacity-75">×{wp.touchCount}</span>
           )}
-        </div>
+        </Pinned>
       ))}
     </div>
   )

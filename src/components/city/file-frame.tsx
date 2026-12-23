@@ -11,6 +11,7 @@ import { useHorizontalWheel } from "@/lib/use-horizontal-wheel"
 import { cx } from "@/utils/cx"
 import { cleanErrorMessage, type FileKind } from "./editor-utils"
 import { SpeakButton } from "./speak-button"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { ViewerBarProvider, ViewerMessage } from "./viewer-bar"
 
 /** The two ways to show a file: as its viewer draws it, and as plain text. */
@@ -60,6 +61,7 @@ export function FileFrame({
   menu?: ReactNode
   children: ReactNode
 }) {
+  const keyLabel = useKeyLabel()
   const [viewerTools, setViewerTools] = useState<HTMLDivElement | null>(null)
   useHorizontalWheel(viewerTools)
   const { save, saving, saveError } = useSave(dirty ? onSave : undefined)
@@ -80,7 +82,7 @@ export function FileFrame({
           <span title={readOnly} className="shrink-0 px-1 text-[12px] text-(--dim)">Read-only</span>
         )}
         {ready && dirty && onSave && (
-          <Button variant="primary" size="xs" disabled={saving} onClick={() => void save()} title="Save (⌘S)">
+          <Button variant="primary" size="xs" disabled={saving} onClick={() => void save()} title={keyLabel("Save (⌘S)")}>
             {saving ? "Saving…" : "Save"}
           </Button>
         )}

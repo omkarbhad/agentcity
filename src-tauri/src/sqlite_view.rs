@@ -123,9 +123,9 @@ pub fn tables(path: &Path) -> Result<Vec<TableInfo>, String> {
 
 /// Rows in a table, or `None` when counting takes too long.
 pub fn count(path: &Path, table: &str) -> Result<Option<u64>, String> {
-    let conn = connect(path)?;
+    let mut conn = connect(path)?;
     let deadline = Instant::now() + COUNT_TIME_LIMIT;
-    conn.progress_handler(10_000, Some(move || Instant::now() >= deadline));
+    conn.progress_handler(10_000, Some(move || Instant::now() >= deadline)).map_err(|e| e.to_string())?;
     let sql = format!("SELECT COUNT(*) FROM {}", quote(table));
     Ok(conn
         .query_row(&sql, [], |row| row.get::<_, i64>(0))
@@ -182,7 +182,6 @@ impl Query {
             .prepare(&format!("SELECT * FROM {from} LIMIT 0"))
             .map_err(|e| format!("Failed to read table {}: {e}", selection.table))?
             .column_names()
-            .into_iter()
             .map(String::from)
             .collect();
         let is_view = conn
@@ -396,8 +395,8 @@ impl Query {
 /// the next `open`. A newer `open` on the same file stops an older one that is still running.
 pub fn open(path: &Path, selection: &Selection) -> Result<Opened, String> {
     let turn = OPENING.take(path);
-    let conn = connect(path)?;
-    conn.progress_handler(100_000, Some(move || turn.is_over()));
+    let mut conn = connect(path)?;
+    conn.progress_handler(100_000, Some(move || turn.is_over())).map_err(|e| e.to_string())?;
     let query = Query::new(&conn, selection)?;
     Ok(view(&conn, &query, path, selection)?.1)
 }

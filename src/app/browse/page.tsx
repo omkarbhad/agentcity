@@ -67,6 +67,7 @@ import {
   type BrowseShortcut,
   type FolderEstimate,
 } from "@/lib/tauri"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { cx } from "@/utils/cx"
 
 const viewerTheme = EditorView.theme({
@@ -129,6 +130,7 @@ function useCodeLanguage(path: string | null) {
 }
 
 export default function BrowseWorkspacePage() {
+  const keyLabel = useKeyLabel()
   const router = useRouter()
   const queryClient = useQueryClient()
 
@@ -978,7 +980,7 @@ export default function BrowseWorkspacePage() {
             size="small"
             iconOnly
             leadingIcon={SearchIcon}
-            title="Search files and code (⌘K)"
+            title={keyLabel("Search files and code (⌘K)")}
             aria-label="Search files and code"
             aria-pressed={searchOpen}
             onClick={() => (searchOpen ? closeSearch() : openSearch())}

@@ -366,7 +366,7 @@ fn extract_into<R: Read + Seek>(
             .by_index(index)
             .map_err(|e| format!("Failed to read archive entry: {}", e))?;
 
-        let Some(relative_path) = safe_archive_path(file.name()) else {
+        let Some(relative_path) = safe_archive_path(&crate::files::zip_name(&file)) else {
             continue;
         };
 
@@ -382,7 +382,7 @@ fn extract_into<R: Read + Seek>(
                 .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
         }
 
-        let name = file.name().to_string();
+        let name = crate::files::zip_name(&file);
         let mut out = std::fs::File::create(&output_path)
             .map_err(|e| format!("Failed to write {}: {}", output_path.display(), e))?;
         // Stream to disk with a hard cap; the header's size is untrusted.
@@ -746,7 +746,7 @@ pub async fn analyze(
     let local_path = PathBuf::from(&expanded);
 
     // If it's an existing local directory, analyze directly
-    if local_path.is_dir() {
+    if local_path.is_dir() && !is_whole_disk(&local_path) {
         return analyze_from_dir(db, &local_path, &expanded, visibility).await;
     }
 
@@ -760,11 +760,31 @@ pub async fn analyze(
         success: false,
         project_id: None,
         snapshot: None,
-        error: Some(format!(
-            "\"{}\" is not a valid local directory or GitHub URL",
-            input
-        )),
+        error: Some(not_a_project(input, &expanded)),
     }
+}
+
+/// Why what the user typed or chose cannot become a city, and what to do instead.
+fn not_a_project(input: &str, expanded: &str) -> String {
+    let path = Path::new(expanded);
+    if input.is_empty() {
+        "Choose a folder, or paste the link of a GitHub repository.".to_string()
+    } else if path.is_dir() {
+        "This is a whole disk. Choose the folder of one project.".to_string()
+    } else if path.is_file() {
+        "This is a file. Choose the folder it is in.".to_string()
+    } else if input.contains("://") || input.starts_with("git@") {
+        "Only links to GitHub work. For other sites, download the project and open its folder.".to_string()
+    } else if input.starts_with(['/', '~', '.']) {
+        "There is no folder here. It may have been moved or deleted.".to_string()
+    } else {
+        "This is not a folder or a GitHub repository. A link looks like github.com/owner/name.".to_string()
+    }
+}
+
+/// The top of a disk, such as `/` or a drive.
+fn is_whole_disk(path: &Path) -> bool {
+    dunce::canonicalize(path).is_ok_and(|path| path.parent().is_none())
 }
 
 pub fn enqueue_analyze(
@@ -783,19 +803,24 @@ pub fn enqueue_analyze_with_options(
     github_token: Option<String>,
     respect_gitignore: bool,
 ) -> AnalyzeResult {
-    let input = input.trim();
+    let mut input = input.trim();
     let visibility = normalize_visibility(visibility);
+    // One address for a project, however it was written, so it gets one city
+    let address: String;
 
     let expanded = expand_input_path(input);
     let local_path = PathBuf::from(&expanded);
 
-    let (name, source) = if local_path.is_dir() {
+    let (name, source) = if local_path.is_absolute() && local_path.is_dir() && !is_whole_disk(&local_path) {
+        // Without the slash at its end
+        address = local_path.components().collect::<PathBuf>().to_string_lossy().into_owned();
+        input = &address;
         let name = local_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("local")
             .to_string();
-        (name, QueuedSource::Local(expanded.clone()))
+        (name, QueuedSource::Local(address.clone()))
     } else if is_github_url(input) {
         let (owner, repo) = match github::parse_github_url(input) {
             Ok(result) => result,
@@ -808,19 +833,15 @@ pub fn enqueue_analyze_with_options(
                 };
             }
         };
-        (
-            format!("{}/{}", owner, repo),
-            QueuedSource::GitHub(input.to_string()),
-        )
+        address = format!("https://github.com/{owner}/{repo}");
+        input = &address;
+        (format!("{owner}/{repo}"), QueuedSource::GitHub(input.to_string()))
     } else {
         return AnalyzeResult {
             success: false,
             project_id: None,
             snapshot: None,
-            error: Some(format!(
-                "\"{}\" is not a valid local directory or GitHub URL",
-                input
-            )),
+            error: Some(not_a_project(input, &expanded)),
         };
     };
 

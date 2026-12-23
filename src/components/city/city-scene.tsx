@@ -25,7 +25,7 @@ import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
 import { regroupSnapshotByFolderDepth } from "@/lib/visualization/island-folder-depth"
-import { sceneFps } from "@/lib/visualization/scene-fps"
+import { sceneFps, slowBelow } from "@/lib/visualization/scene-fps"
 import { useCityStore } from "./use-city-store"
 import { AgentWorkers } from "./agent-workers"
 import { AgentTrails } from "./agent-trails"
@@ -211,6 +211,30 @@ const MemoInstancedBuildings = memo(InstancedBuildings)
 const MemoNightSky = memo(NightSky)
 const MemoStreetLights = memo(StreetLights)
 
+/** A graphics driver that never answers must not keep the city out of sight. */
+const PREPARE_LIMIT_MS = 6000
+
+/**
+ * Lets the graphics driver prepare the city's materials while the loader moves. Drawn without
+ * this, the first frame stops the whole window until they are ready, for seconds.
+ */
+function PrepareMaterials({ onReady }: { onReady: () => void }) {
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    let gone = false
+    const ready = () => {
+      if (!gone) onReady()
+    }
+    const limit = setTimeout(ready, PREPARE_LIMIT_MS)
+    gl.compileAsync(scene, camera).then(ready, ready)
+    return () => {
+      gone = true
+      clearTimeout(limit)
+    }
+  }, [gl, scene, camera, onReady])
+  return null
+}
+
 /** Says when there is something to see, so the loader can go. */
 function FirstFrame({ onDrawn }: { onDrawn?: () => void }) {
   const told = useRef(false)
@@ -254,9 +278,14 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
   const labelChannel = useMemo(() => createLabelChannel(), [])
   const waypointChannel = useMemo(() => createAgentWaypointChannel(), [])
   const [canvasKey, setCanvasKey] = useState(0)
-  // Cap resolution at 1.5x for crisp Retina rendering without 4x fragment shader cost.
-  const [dpr, setDpr] = useState<number | [number, number]>([1, 1.5])
+  // As sharp as the screen, up to 2x. A computer that cannot keep up gets half a step less at a time.
+  const [sharpness, setSharpness] = useState(2)
+  // It may only have been busy with something else, so coming back to the window tries again
+  useEffect(() => setSharpness(2), [attention.focused])
   const [docHidden, setDocHidden] = useState(false)
+  const [prepared, setPrepared] = useState(false)
+  const handlePrepared = useCallback(() => setPrepared(true), [])
+  const still = paused || docHidden || !prepared
   useEffect(() => {
     const onVis = () => setDocHidden(document.visibilityState === "hidden")
     onVis()
@@ -310,9 +339,11 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
         toneMappingExposure: 1.0,
       }}
       // Pause WebGL completely when covered by an editor tab or when window is hidden.
-      frameloop={paused || docHidden ? "never" : "demand"}
-      shadows
-      dpr={dpr}
+      frameloop={still ? "never" : "demand"}
+      // The type three really draws. Plain `shadows` asks for one it replaces in the first frame,
+      // and then every material is prepared twice
+      shadows="percentage"
+      dpr={[1, sharpness]}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
       style={{ width: "100%", height: "100%" }}
       eventSource={containerRef as React.RefObject<HTMLElement>}
@@ -321,7 +352,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
     >
       <ContextLossHandler onLost={handleContextLost} />
       <ReleaseOnClose />
-      <FrameDriver fps={paused || docHidden ? 0 : fps} />
+      <FrameDriver fps={still ? 0 : fps} />
       <ShadowMapManager
         snapshot={snapshot}
         terrainStyle={terrainStyle}
@@ -329,7 +360,12 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
         loadedChunks={buildingLoadProgress?.loadedChunks ?? 0}
       />
       <color attach="background" args={[look.fog]} />
-      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 1.5])} flipflops={3} onFallback={() => setDpr(1)} />
+      {settled && (
+        <PerformanceMonitor
+          bounds={() => [slowBelow(fps), Infinity]}
+          onDecline={() => setSharpness((now) => Math.max(1, now - 0.5))}
+        />
+      )}
       <Suspense fallback={null}>
         <FirstFrame onDrawn={onDrawn} />
         <MemoLighting snapshot={snapshot} cityBounds={cityBounds} />
@@ -370,6 +406,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
         {/* Sky atmosphere; dotted street lamps stay on Infinite plain mode only */}
         <MemoNightSky centerX={cityBounds.centerX} centerZ={cityBounds.centerZ} radius={farPlane * 0.8} />
         {terrainStyle === "plain" && <MemoStreetLights districts={snapshot.districts} />}
+        {/* Last, so everything else is in the scene */}
+        <PrepareMaterials onReady={handlePrepared} />
       </Suspense>
 
       <fogExp2 attach="fog" args={[look.fog, cityMetrics.fogDensity * look.fogScale]} />

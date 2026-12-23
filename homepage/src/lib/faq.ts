@@ -38,7 +38,7 @@ export const FAQ = [
   },
   {
     q: "Which platforms are supported?",
-    a: "macOS 11 or newer on Apple silicon and Intel, 64-bit Windows, and 64-bit Linux from Ubuntu 22.04 on. For Linux there is an AppImage that runs on any distribution, and a .deb for Debian and Ubuntu.",
+    a: "macOS 11 or newer on Apple silicon and Intel; Windows on x64, ARM64 and 32-bit x86; and Linux on x64 and ARM64, from Ubuntu 22.04 on. For Linux there is an AppImage that runs on any distribution, and a .deb for Debian and Ubuntu.",
   },
   {
     q: "Why does my computer warn me the first time?",

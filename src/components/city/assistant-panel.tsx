@@ -38,6 +38,7 @@ import type { ChatCommand } from "./chat-suggestions"
 import { chatTitle, isToolError, messagesToTurns, transcript } from "./cody-chats"
 import { ROW_TOOL, treeRow } from "./tree-row"
 import { useCityStore } from "./use-city-store"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { useEditorStore } from "./use-editor-store"
 
 interface OpenUiChunkEvent {
@@ -61,22 +62,22 @@ const STARTERS: ChatCommand[] = [
   {
     name: "overview",
     hint: "How the project is built",
-    prompt: "Give me an architecture overview of this project with a Mermaid diagram and key entrypoint file cards.",
+    prompt: "Explain the architecture of this project: its main parts, what each one does, and how they work together.",
   },
   {
     name: "hubs",
     hint: "The most complex and most imported files",
-    prompt: "Find the highest-complexity and most-imported hub files in this codebase and explain why they matter.",
+    prompt: "Which files are the most complex, and which are imported the most? Explain why they matter.",
   },
   {
     name: "startup",
     hint: "What runs when it starts",
-    prompt: "Trace the startup flow across the main application entrypoints with a step-by-step diagram.",
+    prompt: "Trace what happens when this application starts, step by step.",
   },
   {
     name: "risks",
     hint: "Files that are hard to maintain",
-    prompt: "Inspect the largest and most coupled modules and summarize potential maintainability or security hotspots.",
+    prompt: "Read the largest and most connected files, and tell me the few problems most worth fixing.",
   },
 ]
 
@@ -192,6 +193,7 @@ export function AssistantPanel({
   onToggleExpand,
   onClose,
 }: AssistantPanelProps) {
+  const keyLabel = useKeyLabel()
   const resolvedTheme = useResolvedTheme()
   const name = useCodyName()
   const desktop = isTauri()
@@ -554,7 +556,7 @@ export function AssistantPanel({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-          <CloseButton size="sm" onClick={onClose} title="Close (⌘J)" aria-label="Close the chat" />
+          <CloseButton size="sm" onClick={onClose} title={keyLabel("Close (⌘J)")} aria-label="Close the chat" />
         </header>
 
         {!desktop ? (

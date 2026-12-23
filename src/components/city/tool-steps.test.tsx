@@ -20,8 +20,9 @@ describe("TOOLS", () => {
     const rust = readFileSync("src-tauri/src/openui.rs", "utf8")
     const declared = rust.slice(rust.indexOf("fn tool_declarations"), rust.indexOf("fn find_file"))
     const names = [...declared.matchAll(/^ {16}"name": "(\w+)"/gm)].map(([, name]) => name)
-    expect(names.length).toBeGreaterThan(10)
-    expect(Object.keys(TOOLS).sort()).toEqual(names.sort())
+    expect(names.length).toBeGreaterThan(5)
+    // Saved chats also show tools that Cody had before
+    expect(Object.keys(TOOLS)).toEqual(expect.arrayContaining(names))
   })
 
   it("survives an answer without what it looks for", () => {

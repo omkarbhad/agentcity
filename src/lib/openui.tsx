@@ -1,12 +1,14 @@
 "use client"
 
+import { useMemo } from "react"
 import { openuiLibrary } from "@openuidev/react-ui"
-import { defineAction, defineComponent, useTriggerAction } from "@openuidev/react-lang"
+import { defineAction, defineComponent, useTriggerAction, type ComponentRenderer } from "@openuidev/react-lang"
 import { z } from "zod"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { FileIcon } from "@/components/city/file-icons"
 import { Button as BuiButton } from "@/components/base/buttons/button"
+import { SHOWS_SOURCE, safeProps } from "@/lib/answer-safety"
 
 const OpenFileAction = defineAction({
   name: "OpenFile",
@@ -185,7 +187,7 @@ const CodeCitySecurityList = defineComponent({
   },
 })
 
-export const library = openuiLibrary.extend({
+const components = openuiLibrary.extend({
   components: {
     add: [
       CodeCityFileCard,
@@ -198,3 +200,21 @@ export const library = openuiLibrary.extend({
     add: [OpenFileAction, FocusBuildingAction],
   },
 })
+
+/** A component that never gets the address of a picture from an answer. */
+function withSafeProps(Component: ComponentRenderer): ComponentRenderer {
+  return function SafeComponent({ props, ...rest }) {
+    const safe = useMemo(() => safeProps(props), [props])
+    return <Component {...rest} props={safe} />
+  }
+}
+
+export const library = {
+  ...components,
+  components: Object.fromEntries(
+    Object.entries(components.components).map(([name, defined]) => [
+      name,
+      SHOWS_SOURCE.has(name) ? defined : { ...defined, component: withSafeProps(defined.component) },
+    ]),
+  ),
+}

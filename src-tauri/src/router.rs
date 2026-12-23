@@ -21,7 +21,7 @@ use crate::openui::{self, PendingToolCall, Round, RoundError};
 
 pub const SETTING_ROUTER: &str = "openui_router";
 /// Models that think first can be silent for minutes.
-const SILENCE_LIMIT: Duration = Duration::from_secs(180);
+pub(crate) const SILENCE_LIMIT: Duration = Duration::from_secs(180);
 /// An assistant message as the provider sent it, with the signatures some require back during
 /// the same turn. Kept beside the OpenAI form while the turn runs, and never saved.
 pub const NATIVE: &str = "native";

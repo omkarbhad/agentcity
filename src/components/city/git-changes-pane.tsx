@@ -8,6 +8,7 @@ import { Button } from "@/components/base/buttons/button"
 import { MinusIcon, PlusIcon } from "@/components/ui/icons"
 import { cleanErrorMessage } from "./editor-utils"
 import { FILE_ROW_HEIGHT, GitFileRow, GitGroupRow } from "./git-files"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { VirtualList } from "./virtual-list"
 
 /** Unfinished commit messages, so closing the sidebar does not lose one. */
@@ -23,6 +24,7 @@ export function GitChangesPane({
   overview: GitOverview
   onOpenFile: (change: GitChange) => void
 }) {
+  const keyLabel = useKeyLabel()
   const queryClient = useQueryClient()
   const draftKey = `${repo.repoUrl}\n${repo.dir}`
   const [message, setMessage] = useState(() => drafts.get(draftKey) ?? "")
@@ -118,7 +120,7 @@ export function GitChangesPane({
             className="scroll-thin max-h-32 min-h-14 w-full resize-none bg-transparent px-2.5 py-2 text-[12.5px] text-text-primary [field-sizing:content] placeholder:text-text-tertiary"
           />
         </div>
-        <Button type="submit" variant="primary" size="small" disabled={!canCommit} title="Commit (⌘Enter)" className="w-full">
+        <Button type="submit" variant="primary" size="small" disabled={!canCommit} title={keyLabel("Commit (⌘Enter)")} className="w-full">
           {busy === "commit"
             ? "Committing…"
             : staged === 0

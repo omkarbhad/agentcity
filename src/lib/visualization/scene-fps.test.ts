@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { sceneFps } from "./scene-fps"
+import { sceneFps, slowBelow } from "./scene-fps"
 
 const at = (o: Partial<Parameters<typeof sceneFps>[0]>) =>
   sceneFps({ liveAgents: false, ambient: false, focused: true, idle: false, ...o })
@@ -15,5 +15,12 @@ describe("sceneFps", () => {
     expect(at({ liveAgents: true })).toBe(30)
     expect(at({ liveAgents: true, focused: false })).toBe(12)
     expect(at({ liveAgents: true, idle: true })).toBe(12)
+  })
+
+  it("does not take a city that rests for a slow computer", () => {
+    for (const fps of [at({ ambient: true }), at({ liveAgents: true }), at({ liveAgents: true, idle: true }), at({})]) {
+      expect(slowBelow(fps)).toBeLessThanOrEqual(fps)
+    }
+    expect(slowBelow(20)).toBeGreaterThan(10)
   })
 })

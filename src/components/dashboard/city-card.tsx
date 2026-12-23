@@ -238,8 +238,8 @@ export function CityCard({ project, queued, view, lead = false, groups, retrying
   if (done) {
     facts = (
       <>
-        <span>{shortNumber(project.fileCount ?? 0)} files</span>
-        <span>{shortNumber(project.lineCount ?? 0)} lines</span>
+        <span>{shortNumber(project.fileCount ?? 0)} {project.fileCount === 1 ? "file" : "files"}</span>
+        <span>{shortNumber(project.lineCount ?? 0)} {project.lineCount === 1 ? "line" : "lines"}</span>
         <span>{age}</span>
       </>
     )

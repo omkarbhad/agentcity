@@ -7,7 +7,7 @@ export function SpinnerGlyph({ size = "md", className }: { size?: keyof typeof S
   return (
     <span aria-hidden="true" className={cx("cc-blocks", className)} style={{ width: SIZES[size], height: SIZES[size] }}>
       {Array.from({ length: 9 }, (_, i) => (
-        <i key={i} style={{ animationDelay: `${((i % 3) + Math.floor(i / 3)) * 120}ms` }} />
+        <i key={i} style={{ animationDelay: `${((i % 3) + Math.floor(i / 3)) * 70}ms` }} />
       ))}
     </span>
   )

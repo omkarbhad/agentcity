@@ -32,7 +32,7 @@ serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
-rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
 uuid = { version = "1", features = ["v4"] }
@@ -46,7 +46,7 @@ once_cell.workspace = true
 rayon.workspace = true
 regex.workspace = true
 memchr = "2"
-zip = "4"
+zip = "9"
 thiserror.workspace = true
 trash = "5"
 # Each OS needs its own keychain backend; without one keyring silently uses an

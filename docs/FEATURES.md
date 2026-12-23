@@ -49,7 +49,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 Cody is the assistant in the panel beside the city:
 
-- **Questions about the open project.** Cody searches the code, reads the files it needs and shows each step. File names in the answer open the file.
+- **Questions about the open project.** Cody starts with a map of the project, searches it in plain words, reads the files it needs and shows each step. Answers are short text, with a diagram or a table only where it helps. File names in the answer open the file.
 - **Quick questions.** `/overview`, `/hubs`, `/startup` and `/risks`, or type `@` to add a file.
 - **Your choice of model.** Your own server (llama-server, LM Studio, Ollama or anything that speaks the OpenAI API), Gemini, OpenUI Gateway, Qwen Cloud, Hermes, or one of more than 35 other providers with your own key, among them OpenAI, Anthropic, Mistral, Groq, OpenRouter and Amazon Bedrock. Without a model, Cody gives ready-made answers from the project's own data and works offline.
 - **Your own assistant.** Settings → Cody changes the name, the face (cat, beetle, drop, bear, sprout or bunny) and the colour, which is also the colour of the light in the panel.

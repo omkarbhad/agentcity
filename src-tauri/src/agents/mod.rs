@@ -273,7 +273,7 @@ fn read_git_prefix(root: &Path) -> String {
 }
 
 fn run_git_status(root: &Path, prefix: &str) -> Vec<String> {
-    let Ok(output) = crate::git_std_command(root)
+    let Ok(output) = crate::analysis::pipeline::process::git(root)
         .args([
             "status",
             "--porcelain",

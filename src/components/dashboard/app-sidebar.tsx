@@ -40,6 +40,7 @@ import {
   ThemeToggle,
   useReserveTrafficLights,
 } from "@/components/window-frame"
+import { useKeyLabel } from "@/lib/use-key-label"
 import { cx } from "@/utils/cx"
 
 function normalizeUrl(url: string | undefined): string {
@@ -85,6 +86,7 @@ function RepoName({ name }: { name: string }) {
 }
 
 export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null }) {
+  const keyLabel = useKeyLabel()
   const pathname = usePathname()
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -201,7 +203,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
           </nav>
           <div data-tauri-drag-region className="flex-1" />
           <UpdateRow rail />
-          <button type="button" title="Settings (⌘,)" aria-label="Settings" onClick={() => openSettings()} className={cx(SIDEBAR_RAIL_ITEM, "cursor-pointer")}>
+          <button type="button" title={keyLabel("Settings (⌘,)")} aria-label="Settings" onClick={() => openSettings()} className={cx(SIDEBAR_RAIL_ITEM, "cursor-pointer")}>
             <AppIcon icon={SettingsIcon} className="size-[17px]" />
           </button>
           <ThemeToggle />
