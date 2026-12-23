@@ -38,7 +38,7 @@ From the repository root you can also run `pnpm dev:homepage` (port 3001).
 ```
 homepage/
 ├── public/
-│   ├── brand/logo.png          the Agentcity mark (also favicon-32.png)
+│   ├── brand/logo.webp         the Agentcity mark (also favicon-32.png)
 │   ├── og.png                  1200x630 share image
 │   └── assets/
 │       └── screens/            screenshots of the app, one light and one dark each

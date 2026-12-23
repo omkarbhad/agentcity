@@ -2,8 +2,8 @@
 import Shot from "../ui/Shot.astro"
 
 const points = [
-  { title: "Every step in order", body: "Each read and edit is numbered. Drag the scrubber to replay a session from the first file to the last." },
-  { title: "Agents found for you", body: "Scan PC finds 14 agents on your computer, from Cursor and OpenCode to Gemini CLI and Zed." },
+  { title: "Every step in order", body: "Each agent is a small face that jumps from file to file, says what it is doing and leaves a glowing trail. Drag the scrubber to replay a session from the first file to the last." },
+  { title: "Agents found for you", body: "Agentcity finds 14 agents on your computer, from Cursor and OpenCode to Gemini CLI and Zed." },
   { title: "Your own agents too", body: "Add a JSONL, regex or SQLite profile, or post events to a local HTTP address." },
 ]
 ---
@@ -18,7 +18,7 @@ const points = [
     </div>
     <Shot
       name="agents"
-      alt="Agent mode: binding.ts is selected as step 8, arcs link it to the files that use it, and a panel lists the files Claude Code and Codex read and edited"
+      alt="Claude Code and Codex side by side on the roof of restore.ts, which stands in rainbow glass, and a panel listing the files each of them read and edited"
     />
     <ul class="points">
       {points.map((p) => (

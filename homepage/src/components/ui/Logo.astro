@@ -1,17 +1,16 @@
 ---
-// Agentcity mark + wordmark. Uses the shared Crimson Geometric brand icon.
+// Agentcity mark + wordmark.
 interface Props {
   size?: number
 }
 const { size = 28 } = Astro.props
 ---
 <span class="logo">
-  <img src="/brand/logo.png" width={size} height={size} alt="" aria-hidden="true" class="logo-mark" />
+  <img src="/brand/logo.webp" width={size} height={size} alt="" aria-hidden="true" />
   <span class="title-3 logo-word">Agentcity</span>
 </span>
 
 <style>
   .logo { display: inline-flex; align-items: center; gap: var(--s-75); }
-  .logo-mark { border-radius: 22%; object-fit: cover; }
   .logo-word { color: var(--text-1); }
 </style>
