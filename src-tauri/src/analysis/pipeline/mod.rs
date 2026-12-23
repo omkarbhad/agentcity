@@ -937,7 +937,7 @@ pub fn enqueue_refresh_with_options(
             project_id: None,
             snapshot: None,
             error: Some(format!(
-                "\"{}\" is not a valid local directory or GitHub URL",
+                "\"{}\" was moved or deleted. Choose where it is now with Change folder.",
                 existing.repo_url
             )),
         };

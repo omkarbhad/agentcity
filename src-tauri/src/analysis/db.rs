@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use codecity_core::layout::{
-    Bounds, CitySnapshot, DistrictData, NetworkAnalysis, Position, SubDistrictData,
+    Bounds, CitySnapshot, DistrictData, FileData, Position, SubDistrictData,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,9 +154,8 @@ pub struct ProjectRecord {
     pub respect_gitignore: bool,
 }
 
-/// The compressed city and network JSON of a project. The network is `None` in
-/// snapshots saved before it had its own column; there it is still inside the city.
-type StoredSnapshot = (Vec<u8>, Option<Vec<u8>>);
+/// The compressed city and network JSON of a project.
+type StoredSnapshot = (Vec<u8>, Vec<u8>);
 
 #[derive(Clone)]
 pub struct Database {
@@ -569,6 +568,13 @@ impl Database {
              DELETE FROM security_scans WHERE project_id NOT IN (SELECT id FROM projects);
              DELETE FROM snapshots WHERE project_id NOT IN (SELECT id FROM projects);",
         )?;
+        // Older versions saved a city and its network as one, up to hundreds of megabytes that every
+        // read went through. Opening such a city builds it again.
+        if conn.execute("DELETE FROM snapshots WHERE network_compressed IS NULL", [])? > 0 {
+            if let Err(error) = conn.execute_batch("VACUUM") {
+                log::warn!("The space of older cities could not be freed: {error}");
+            }
+        }
         Ok(())
     }
 
@@ -873,40 +879,36 @@ impl Database {
             return Ok(None);
         };
         let mut snapshot: CitySnapshot = parse_json(&gunzip(&city)?)?;
-        if let Some(network) = network {
-            snapshot.network = parse_json(&gunzip(&network)?)?;
-        }
+        snapshot.network = parse_json(&gunzip(&network)?)?;
         Ok(Some(snapshot))
+    }
+
+    /// The files of a city, without the network that `get_snapshot` also reads.
+    pub fn get_snapshot_files(&self, project_id: &str) -> Result<Option<Vec<FileData>>, String> {
+        #[derive(Deserialize)]
+        struct City {
+            files: Vec<FileData>,
+        }
+        let Some((city, _)) = self.load_snapshot(project_id)? else {
+            return Ok(None);
+        };
+        parse_json::<City>(&gunzip(&city)?).map(|city| Some(city.files))
     }
 
     /// The city as JSON text, without its network, ready to hand to the window.
     pub fn get_snapshot_slim_json(&self, project_id: &str) -> Result<Option<String>, String> {
-        let Some((city, network)) = self.load_snapshot(project_id)? else {
+        let Some((city, _)) = self.load_snapshot(project_id)? else {
             return Ok(None);
         };
-        let city = gunzip(&city)?;
-        if network.is_some() {
-            return String::from_utf8(city).map(Some).map_err(|e| e.to_string());
-        }
-        let mut snapshot: CitySnapshot = parse_json(&city)?;
-        snapshot.network = NetworkAnalysis::default();
-        for file in &mut snapshot.files {
-            file.calls.clear();
-        }
-        serde_json::to_string(&snapshot).map(Some).map_err(|e| e.to_string())
+        String::from_utf8(gunzip(&city)?).map(Some).map_err(|e| e.to_string())
     }
 
     /// The network view's data as JSON text.
     pub fn get_snapshot_network_json(&self, project_id: &str) -> Result<Option<String>, String> {
-        let Some((city, network)) = self.load_snapshot(project_id)? else {
+        let Some((_, network)) = self.load_snapshot(project_id)? else {
             return Ok(None);
         };
-        if let Some(network) = network {
-            return String::from_utf8(gunzip(&network)?).map(Some).map_err(|e| e.to_string());
-        }
-        let mut snapshot: CitySnapshot = parse_json(&gunzip(&city)?)?;
-        snapshot.network.keep_for_view();
-        serde_json::to_string(&snapshot.network).map(Some).map_err(|e| e.to_string())
+        String::from_utf8(gunzip(&network)?).map(Some).map_err(|e| e.to_string())
     }
 
     pub fn get_snapshot_thumbnail(
@@ -2576,12 +2578,11 @@ mod snapshot_slim_tests {
         Database::new_in_memory().expect("in-memory db")
     }
 
-    /// A row as older versions wrote it: one blob, no network column.
     fn store_blob(db: &Database, project_id: &str, blob: Vec<u8>) {
         db.conn
             .lock()
             .unwrap()
-            .execute("INSERT INTO snapshots (id, project_id, data_compressed) VALUES ('old', ?1, ?2)", params![project_id, blob])
+            .execute("INSERT INTO snapshots (id, project_id, data_compressed, network_compressed) VALUES ('bad', ?1, ?2, ?2)", params![project_id, blob])
             .unwrap();
     }
 
@@ -2658,18 +2659,22 @@ mod snapshot_slim_tests {
     }
 
     #[test]
-    fn snapshots_saved_with_the_network_inside_still_open() {
+    fn a_city_saved_by_an_older_version_is_cleared_at_startup() {
         let db = test_db();
-        let proj = db.create_project("old", "/tmp/old", "PRIVATE", "COMPLETED", "local").unwrap();
-        store_blob(&db, &proj.id, gzip_json(&sample_snapshot(2)).unwrap());
+        let old = db.create_project("old", "/tmp/old", "PRIVATE", "COMPLETED", "local").unwrap();
+        let kept = db.create_project("kept", "/tmp/kept", "PRIVATE", "COMPLETED", "local").unwrap();
+        db.save_snapshot(&kept.id, sample_snapshot(2)).unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO snapshots (id, project_id, data_compressed) VALUES ('old', ?1, x'00')", params![old.id])
+            .unwrap();
 
-        let slim: CitySnapshot = parse_json(db.get_snapshot_slim_json(&proj.id).unwrap().unwrap().as_bytes()).unwrap();
-        assert_eq!(slim.files.len(), 2);
-        assert!(slim.network.nodes.is_empty() && slim.files[0].calls.is_empty());
-        let network: NetworkAnalysis = parse_json(db.get_snapshot_network_json(&proj.id).unwrap().unwrap().as_bytes()).unwrap();
-        assert_eq!(network.nodes.len(), 1);
-        assert_eq!(db.get_snapshot(&proj.id).unwrap().unwrap().network.nodes.len(), 1);
-        assert_eq!(db.get_snapshot_thumbnail(&proj.id, 10).unwrap().unwrap().files.len(), 2);
+        db.migrate().unwrap();
+        assert!(db.get_project(&old.id).unwrap().is_some());
+        assert!(db.get_snapshot_slim_json(&old.id).unwrap().is_none());
+        assert_eq!(db.get_snapshot_files(&kept.id).unwrap().unwrap().len(), 2);
+        assert_eq!(db.get_snapshot(&kept.id).unwrap().unwrap().network.nodes.len(), 1);
     }
 
     #[test]

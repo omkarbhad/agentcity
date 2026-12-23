@@ -153,7 +153,13 @@ function ProjectContent() {
         const data = await getProjectSnapshot(id)
         if (cancelled) return
         if (!data) {
-          setError("Snapshot not found. Try re-analyzing the repository.")
+          // Cleared by a newer version of the app, so it is built again
+          try {
+            const { projectId } = await refreshAnalysis(id)
+            if (!cancelled) router.replace(`/analyze?id=${encodeURIComponent(projectId)}`)
+          } catch (err) {
+            if (!cancelled) setError(err instanceof Error ? err.message : "It has to be built again.")
+          }
           return
         }
         loadedIdRef.current = id

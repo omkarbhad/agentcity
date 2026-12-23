@@ -434,8 +434,8 @@ async fn regroup_project(
 ) -> Result<tauri::ipc::Response, String> {
     let db = state.db.clone();
     stored_json(move || {
-        let Some(snapshot) = db.get_snapshot(&project_id)? else { return Ok(None) };
-        serde_json::to_string(&regroup(&snapshot.files, mode)).map(Some).map_err(|error| error.to_string())
+        let Some(files) = db.get_snapshot_files(&project_id)? else { return Ok(None) };
+        serde_json::to_string(&regroup(&files, mode)).map(Some).map_err(|error| error.to_string())
     })
     .await
 }
