@@ -2506,8 +2506,8 @@ mod snapshot_slim_tests {
         FileData {
             path: path.into(), lines, size_bytes: lines * 20, extension: "rs".into(), language: "Rust".into(),
             functions: (0..fn_count).map(|i| FunctionInfo { name: format!("fn_{i}"), exported: true, lines: 2, start_line: i + 1, end_line: i + 2 }).collect(),
-            types: vec![], classes: vec![], symbols: vec![], imports: vec![], imported_by: vec![], external_imports: vec![], decorators: vec![],
-            complexity: 1, frontend_frameworks: vec![], is_react_component: false, has_unused_exports: false, file_type: FileType::Rust,
+            types: vec![], classes: vec![], imports: vec![], imported_by: vec![], external_imports: vec![], decorators: vec![],
+            complexity: 1, frontend_frameworks: vec![], is_react_component: false, file_type: FileType::Rust,
             position: Position { x: 1.0, z: 2.0 }, width, district: "src".into(), sub_folder: None, in_degree: 0, out_degree: 0,
             community: 0, network_x: None, network_y: None,
             calls: (0..calls).map(|i| CallSite { caller: "main".into(), callee: format!("callee_{i}"), line: i + 1 }).collect(),
@@ -2524,7 +2524,7 @@ mod snapshot_slim_tests {
                 bounds: Bounds { x: 0.0, z: 0.0, width: 10.0, depth: 12.0 },
                 sub_districts: Some(vec![SubDistrictData { name: "core".into(), color: "#38bdf8".into(), bounds: Bounds { x: 1.0, z: 1.0, width: 4.0, depth: 4.0 }, sub_districts: None }]),
             }],
-            stats: CityStats { total_files: file_count, total_functions: file_count * 3, total_classes: 0, total_lines: file_count * 10, total_types: 0, total_imports: 0, external_imports: 0, unused_exports: 0, total_complexity: file_count, average_complexity: 1.0, max_complexity: 1, languages: vec![] },
+            stats: CityStats { total_files: file_count, total_functions: file_count * 3, total_classes: 0, total_lines: file_count * 10, total_types: 0, total_imports: 0, external_imports: 0, total_complexity: file_count, average_complexity: 1.0, max_complexity: 1, languages: vec![] },
             source_tree: vec![], warnings: None,
             network: NetworkAnalysis {
                 communities: vec![CommunitySummary { id: 0, rank: 0, size: 1, members: vec!["src/f0.rs".into()], hubs: vec!["src/f0.rs".into()] }],

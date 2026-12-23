@@ -18,8 +18,6 @@ pub struct ParsedFile {
     pub functions: Vec<FunctionInfo>,
     pub types: Vec<TypeInfo>,
     pub classes: Vec<ClassInfo>,
-    #[serde(default)]
-    pub symbols: Vec<SymbolInfo>,
     pub imports: Vec<String>,
     pub external_imports: Vec<String>,
     pub decorators: Vec<String>,
@@ -27,7 +25,6 @@ pub struct ParsedFile {
     #[serde(default)]
     pub frontend_frameworks: Vec<String>,
     pub is_react_component: bool,
-    pub has_unused_exports: bool,
     pub file_type: FileType,
     /// Call sites discovered while walking function bodies. Each one names a
     /// callee by its bare identifier (e.g. `foo` from `foo()`, or `bar` from
@@ -80,16 +77,6 @@ pub struct ClassInfo {
     #[serde(default)]
     pub start_line: usize,
     #[serde(default)]
-    pub end_line: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SymbolInfo {
-    pub name: String,
-    pub kind: String,
-    pub exported: bool,
-    pub start_line: usize,
     pub end_line: usize,
 }
 
@@ -514,14 +501,12 @@ impl AnalysisParser {
             functions: vec![],
             types: vec![],
             classes: vec![],
-            symbols: vec![],
             imports: vec![],
             external_imports: vec![],
             decorators: vec![],
             complexity: 1,
             frontend_frameworks: self.detect_frontend_frameworks(path, content, &[]),
             is_react_component: false,
-            has_unused_exports: false,
             file_type,
             calls: vec![],
         }
@@ -542,7 +527,6 @@ impl AnalysisParser {
         let mut functions = Vec::new();
         let mut types = Vec::new();
         let mut classes = Vec::new();
-        let mut symbols = Vec::new();
         let mut imports = Vec::new();
         let mut external_imports = Vec::new();
         let mut decorators = Vec::new();
@@ -555,7 +539,6 @@ impl AnalysisParser {
             &mut functions,
             &mut types,
             &mut classes,
-            &mut symbols,
             &mut imports,
             &mut external_imports,
             &mut decorators,
@@ -591,14 +574,12 @@ impl AnalysisParser {
             functions,
             types,
             classes,
-            symbols,
             imports,
             external_imports,
             decorators,
             complexity,
             frontend_frameworks,
             is_react_component,
-            has_unused_exports: false,
             file_type,
             calls,
         }
@@ -612,7 +593,6 @@ impl AnalysisParser {
         functions: &mut Vec<FunctionInfo>,
         types: &mut Vec<TypeInfo>,
         classes: &mut Vec<ClassInfo>,
-        symbols: &mut Vec<SymbolInfo>,
         imports: &mut Vec<String>,
         external_imports: &mut Vec<String>,
         decorators: &mut Vec<String>,
@@ -640,73 +620,74 @@ impl AnalysisParser {
                 };
                 if let Some(name) = name {
                     let exported = self.has_export_keyword(node);
-                    self.push_function(node, name, exported, functions, symbols);
+                    self.push_function(node, name, exported, functions);
                 }
             }
             "function_definition" => {
                 // Python/C/C++/PHP/Bash share this node kind
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                let name = c_declared_name(node, content).or_else(|| self.get_function_name(node, content));
+                if let Some(name) = name {
+                    self.push_function(node, name, !is_c_static(node, content), functions);
                 }
             }
             "function_item" => {
                 // Rust
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, self.has_pub_keyword(node), functions, symbols);
+                    self.push_function(node, name, self.has_pub_keyword(node), functions);
                 }
             }
             "method_declaration" => {
                 // Go/Java/PHP methods
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             "constructor_declaration" => {
                 // Java
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             "method" | "singleton_method" => {
                 // Ruby
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             // Scala
             "def_definition" => {
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             // Perl
             "subroutine_declaration" | "subroutine_definition" => {
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             // Erlang
             "function_clause" => {
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             // OCaml
             "value_definition" | "let_binding" => {
                 if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions, symbols);
+                    self.push_function(node, name, true, functions);
                 }
             }
             // Classes (all languages)
             "class_declaration" | "class_definition" => {
                 if let Some(name) = self.get_class_name(node, content) {
-                    self.push_class(node, name, classes, symbols);
+                    self.push_class(node, name, classes);
                 }
             }
             "class" | "module" => {
                 // Ruby
                 if let Some(name) = self.get_class_name(node, content) {
-                    self.push_class(node, name, classes, symbols);
+                    self.push_class(node, name, classes);
                 }
             }
             // Types: TS/JS/C# (share enum_declaration, interface_declaration)
@@ -722,7 +703,7 @@ impl AnalysisParser {
                         "delegate_declaration" => "delegate",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types: Rust
@@ -734,31 +715,39 @@ impl AnalysisParser {
                         "trait_item" => "trait",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types: Go
             "type_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "type", types, symbols);
+                    self.push_type(node, name, "type", types);
                 }
             }
             // Types: C/C++
-            "struct_specifier" | "enum_specifier" | "class_specifier" => {
-                if let Some(name) = self.get_type_name(node, content) {
+            "struct_specifier" | "union_specifier" | "enum_specifier" | "class_specifier"
+                // Without a body it only mentions a type declared elsewhere: `struct device *dev`.
+                if node.child_by_field_name("body").is_some() =>
+            {
+                let typedef = node.parent().filter(|parent| parent.kind() == "type_definition");
+                let name = self
+                    .get_type_name(node, content)
+                    .or_else(|| c_declared_name(&typedef?, content));
+                if let Some(name) = name {
                     let kind_str = match kind {
                         "struct_specifier" => "struct",
+                        "union_specifier" => "union",
                         "enum_specifier" => "enum",
                         "class_specifier" => "class",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types: PHP
             "trait_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "trait", types, symbols);
+                    self.push_type(node, name, "trait", types);
                 }
             }
             // Types: Swift/Zig (share struct_declaration)
@@ -770,13 +759,13 @@ impl AnalysisParser {
                         "opaque_declaration" => "opaque",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types: Kotlin
             "object_declaration" => {
                 if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "object", types, symbols);
+                    self.push_type(node, name, "object", types);
                 }
             }
             // Types: Haskell
@@ -788,7 +777,7 @@ impl AnalysisParser {
                         "type_signature" => "type",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types, Scala (class_definition also used as class, handled in classes section)
@@ -799,7 +788,7 @@ impl AnalysisParser {
                         "object_definition" => "object",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types: Dart
@@ -810,27 +799,38 @@ impl AnalysisParser {
                         "extension_declaration" => "extension",
                         _ => "type",
                     };
-                    self.push_type(node, name, kind_str, types, symbols);
+                    self.push_type(node, name, kind_str, types);
                 }
             }
             // Types, Elixir (defmodule, module is used by Ruby classes above)
             "defmodule" => {
                 if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "module", types, symbols);
+                    self.push_type(node, name, "module", types);
                 }
             }
             // Types: OCaml
             "type_binding" => {
                 if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "type", types, symbols);
+                    self.push_type(node, name, "type", types);
                 }
             }
             // Imports
             "import_statement" | "import_from_statement" | "import_clause"
             | "import_declaration" | "use_declaration" | "import_spec" | "require_call"
-            | "include_statement" | "load_statement" | "preproc_include"
-            | "using_declaration" | "extern_declaration" => {
+            | "include_statement" | "load_statement" | "using_declaration" | "extern_declaration" => {
                 self.extract_imports(node, content, imports, external_imports);
+            }
+            // C/C++: kept as written, because `"x.h"` and `<x.h>` are looked up differently.
+            "preproc_include" => {
+                if let Some(path) = node.child_by_field_name("path") {
+                    imports.push(self.get_node_text(&path, content));
+                }
+            }
+            // JS/TS: `export { a } from "./a"`, `import("./a")` and `require("./a")`
+            "export_statement" | "call_expression" => {
+                if let Some(module) = self.js_module_source(node, content) {
+                    self.push_module(&module, imports, external_imports);
+                }
             }
             // Zig: imports are `@import("foo.zig")`; a builtin_function call.
             "builtin_function" => {
@@ -883,7 +883,6 @@ impl AnalysisParser {
                 functions,
                 types,
                 classes,
-                symbols,
                 imports,
                 external_imports,
                 decorators,
@@ -1236,11 +1235,31 @@ impl AnalysisParser {
         calls
     }
 
+    /// The module a re-export, `import()` or `require()` names, when it is written out as a string.
+    fn js_module_source(&self, node: &Node, content: &str) -> Option<String> {
+        let source = if node.kind() == "export_statement" {
+            node.child_by_field_name("source")?
+        } else {
+            let callee = node.child_by_field_name("function")?;
+            let named_require = callee.kind() == "identifier" && &content[callee.byte_range()] == "require";
+            if callee.kind() != "import" && !named_require {
+                return None;
+            }
+            node.child_by_field_name("arguments")?.named_child(0)?
+        };
+        let text = self.get_node_text(&source, content);
+        let module = text.trim_matches(|c| c == '"' || c == '\'');
+        (source.kind() == "string" && !module.is_empty()).then(|| module.to_string())
+    }
+
+    /// `export function a() {}`, or `export const a = () => {}` where the function sits a few nodes deeper.
     fn has_export_keyword(&self, node: &Node) -> bool {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if child.kind() == "export" {
-                return true;
+        let mut parent = node.parent();
+        while let Some(at) = parent {
+            match at.kind() {
+                "export_statement" => return true,
+                "variable_declarator" | "lexical_declaration" | "variable_declaration" => parent = at.parent(),
+                _ => return false,
             }
         }
         false
@@ -1272,20 +1291,12 @@ impl AnalysisParser {
         name: String,
         exported: bool,
         functions: &mut Vec<FunctionInfo>,
-        symbols: &mut Vec<SymbolInfo>,
     ) {
         let (start_line, end_line, lines) = self.line_span(node);
         functions.push(FunctionInfo {
-            name: name.clone(),
+            name,
             exported,
             lines,
-            start_line,
-            end_line,
-        });
-        symbols.push(SymbolInfo {
-            name,
-            kind: "function".to_string(),
-            exported,
             start_line,
             end_line,
         });
@@ -1297,19 +1308,11 @@ impl AnalysisParser {
         name: String,
         kind: &str,
         types: &mut Vec<TypeInfo>,
-        symbols: &mut Vec<SymbolInfo>,
     ) {
         let (start_line, end_line, _) = self.line_span(node);
         types.push(TypeInfo {
-            name: name.clone(),
-            kind: kind.to_string(),
-            start_line,
-            end_line,
-        });
-        symbols.push(SymbolInfo {
             name,
             kind: kind.to_string(),
-            exported: self.has_export_keyword(node) || self.has_pub_keyword(node),
             start_line,
             end_line,
         });
@@ -1320,18 +1323,10 @@ impl AnalysisParser {
         node: &Node,
         name: String,
         classes: &mut Vec<ClassInfo>,
-        symbols: &mut Vec<SymbolInfo>,
     ) {
         let (start_line, end_line, _) = self.line_span(node);
         classes.push(ClassInfo {
-            name: name.clone(),
-            start_line,
-            end_line,
-        });
-        symbols.push(SymbolInfo {
             name,
-            kind: "class".to_string(),
-            exported: self.has_export_keyword(node) || self.has_pub_keyword(node),
             start_line,
             end_line,
         });
@@ -1564,6 +1559,91 @@ mod parser_registry_tests {
         assert!(!names.contains(&"x") && !names.contains(&"y"), "parameters are not functions: {names:?}");
     }
 
+    /// Barrel files, lazy routes and CommonJS all depend on the files they name.
+    #[test]
+    fn re_exports_lazy_and_commonjs_imports_count_as_imports() {
+        let mut p = AnalysisParser::new();
+        let parsed = p.parse_file(
+            "index.ts",
+            "import a from \"./a\";\n\
+             export { b } from \"./b\";\n\
+             export * from './c';\n\
+             const D = lazy(() => import(\"./d\"));\n\
+             const e = require(\"./e\");\n\
+             export default \"./not-a-module\";\n\
+             load(\"./neither\"); import(name);\n",
+        );
+        assert_eq!(parsed.imports, ["./a", "./b", "./c", "./d", "./e"]);
+    }
+
+    #[test]
+    fn exported_declarations_are_marked() {
+        let mut p = AnalysisParser::new();
+        let parsed = p.parse_file(
+            "a.ts",
+            "export function greet() { const inner = () => 1 }\n\
+             export const load = async () => {};\n\
+             function hidden() {}\n\
+             const quiet = () => {};\n",
+        );
+        let exported: Vec<&str> = parsed.functions.iter().filter(|f| f.exported).map(|f| f.name.as_str()).collect();
+        assert_eq!(exported, ["greet", "load"]);
+    }
+
+    fn names(functions: &[FunctionInfo]) -> Vec<(&str, bool)> {
+        functions.iter().map(|f| (f.name.as_str(), f.exported)).collect()
+    }
+
+    #[test]
+    fn c_functions_are_named_and_static_ones_are_private() {
+        let src = "static int probe(struct device *dev)\n{\n\treturn 0;\n}\n\
+                   char *name_of(int id) { return 0; }\n\
+                   int (*pick(void))(int) { return 0; }\n";
+        let parsed = AnalysisParser::new().parse_file("drivers/a.c", src);
+        assert_eq!(names(&parsed.functions), [("probe", false), ("name_of", true), ("pick", true)]);
+    }
+
+    #[test]
+    fn cpp_methods_use_their_own_name() {
+        let src = "namespace ui { void Window::draw() {} Window::~Window() {} int area() { return 1; } }\n";
+        let parsed = AnalysisParser::new().parse_file("src/window.cpp", src);
+        assert_eq!(names(&parsed.functions), [("draw", true), ("~Window", true), ("area", true)]);
+    }
+
+    #[test]
+    fn only_defined_c_structs_count_as_types() {
+        let src = "struct device;\nstruct driver { struct device *dev; };\nstruct driver *find(struct device *d);\n\
+                   union word { int i; };\ntypedef struct { int x; } point_t;\ntypedef struct node { int x; } node_t;\n";
+        let parsed = AnalysisParser::new().parse_file("include/driver.h", src);
+        let types: Vec<(&str, &str)> = parsed.types.iter().map(|t| (t.name.as_str(), t.kind.as_str())).collect();
+        assert_eq!(types, [("driver", "struct"), ("word", "union"), ("point_t", "struct"), ("node", "struct")]);
+    }
+
+    #[test]
+    fn c_includes_link_to_the_header_the_compiler_would_pick() {
+        let files = [
+            ("arch/arm/include/asm/io.h", ""),
+            ("arch/x86/include/asm/io.h", ""),
+            ("arch/x86/boot.c", "#include <asm/io.h>\n#include \"local.h\"\n#include \"../../include/linux/fs.h\"\n"),
+            ("arch/x86/local.h", ""),
+            ("drivers/disk.c", "#include <linux/fs.h>\n#include <asm/io.h>\n#include <stdio.h>\n#include \"made_by_the_build.h\"\n"),
+            ("drivers/local.h", ""),
+            ("include/linux/fs.h", ""),
+            ("tools/include/linux/fs.h", ""),
+            ("tools/include/nolibc/stdio.h", ""),
+            ("tools/perf.c", "#include <linux/fs.h>\n"),
+        ]
+        .map(|(path, content)| (path.to_string(), content.to_string()));
+        let parsed = parse_files(&files, None);
+        let of = |path: &str| parsed.iter().find(|f| f.path == path).unwrap();
+
+        assert_eq!(of("arch/x86/boot.c").imports, ["arch/x86/include/asm/io.h", "arch/x86/local.h", "include/linux/fs.h"]);
+        // Every processor has an `asm/io.h`, so for a driver the right one is unknown.
+        assert_eq!(of("drivers/disk.c").imports, ["include/linux/fs.h"]);
+        assert_eq!(of("drivers/disk.c").external_imports, ["asm/io.h", "stdio.h"]);
+        assert_eq!(of("tools/perf.c").imports, ["tools/include/linux/fs.h"]);
+    }
+
     #[test]
     fn deeply_nested_source_does_not_overflow() {
         let mut p = AnalysisParser::new();
@@ -1627,26 +1707,22 @@ mod parser_registry_tests {
         let fn_names: Vec<String> = parsed.functions.iter().map(|f| f.name.clone()).collect();
         let type_names: Vec<String> = parsed.types.iter().map(|t| t.name.clone()).collect();
         let class_names: Vec<String> = parsed.classes.iter().map(|c| c.name.clone()).collect();
-        let symbol_names: Vec<String> = parsed.symbols.iter().map(|s| s.name.clone()).collect();
         assert!(
             fn_names.iter().any(|n| n == "greet"),
-            "expected `greet` in functions; got [{}], symbols=[{}]",
-            names(&fn_names),
-            names(&symbol_names)
+            "expected `greet` in functions; got [{}]",
+            names(&fn_names)
         );
         assert!(
             class_names.iter().any(|n| n == "UserService"),
-            "expected `UserService` in classes; got [{}], types=[{}], symbols=[{}]",
+            "expected `UserService` in classes; got [{}], types=[{}]",
             names(&class_names),
-            names(&type_names),
-            names(&symbol_names)
+            names(&type_names)
         );
         assert!(
             type_names.iter().any(|n| n == "User"),
-            "expected `User` interface in types; got [{}], classes=[{}], symbols=[{}]",
+            "expected `User` interface in types; got [{}], classes=[{}]",
             names(&type_names),
-            names(&class_names),
-            names(&symbol_names)
+            names(&class_names)
         );
         assert!(
             type_names.iter().any(|n| n == "Id"),
@@ -1683,10 +1759,9 @@ mod parser_registry_tests {
             parsed.types.iter().any(|t| t.name == "Foo")
                 || parsed.classes.iter().any(|c| c.name == "Foo"),
             "expected `Foo` as a type or class. \
-             types={:?} classes={:?} symbols={:?}",
+             types={:?} classes={:?}",
             parsed.types.iter().map(|t| &t.name).collect::<Vec<_>>(),
             parsed.classes.iter().map(|c| &c.name).collect::<Vec<_>>(),
-            parsed.symbols.iter().map(|s| &s.name).collect::<Vec<_>>(),
         );
     }
 
@@ -1772,13 +1847,24 @@ pub fn resolve_internal_imports_full(
     zig_deps: &ZigDeps,
 ) {
     let paths: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
+    let c_files = CIncludes::new(files);
 
-    for file in files {
+    files.par_iter_mut().for_each(|file| {
         let mut internal = Vec::new();
         let mut external = file.external_imports.clone();
         let is_zig = file.path.ends_with(".zig");
 
         for import in &file.imports {
+            if is_c_family(&file.file_type) {
+                match c_files.resolve(&file.path, import, &paths) {
+                    Some(resolved) => internal.push(resolved),
+                    // A quoted header that isn't there is usually written by the build.
+                    None if import.starts_with('<') => external.push(import.trim_matches(['<', '>']).to_string()),
+                    None => {}
+                }
+                continue;
+            }
+
             // 1. Relative imports (./foo, ../bar): works for every language
             if import.starts_with('.') {
                 if let Some(resolved) = resolve_relative_import(&file.path, import, &paths) {
@@ -1843,6 +1929,72 @@ pub fn resolve_internal_imports_full(
         external.dedup();
         file.imports = internal;
         file.external_imports = external;
+    });
+}
+
+fn is_c_family(file_type: &FileType) -> bool {
+    matches!(file_type, FileType::C | FileType::Cpp | FileType::Cuda | FileType::Glsl)
+}
+
+/// Finds the file behind a C or C++ `#include` without knowing the compiler's `-I` flags.
+struct CIncludes {
+    /// File name to every C-family path with that name.
+    by_name: HashMap<String, Vec<String>>,
+}
+
+impl CIncludes {
+    fn new(files: &[ParsedFile]) -> Self {
+        let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+        for file in files.iter().filter(|file| is_c_family(&file.file_type)) {
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+            by_name.entry(name.to_string()).or_default().push(file.path.clone());
+        }
+        Self { by_name }
+    }
+
+    /// `import` is as written in the source: `"local.h"` or `<linux/fs.h>`.
+    ///
+    /// A quoted header is looked up beside the including file first. Otherwise any
+    /// path that ends in the header is a candidate, and the one sharing the most
+    /// folders with the including file wins, then the least nested. A tie means the
+    /// build decides (each processor has its own `asm/io.h`), so there is no answer.
+    fn resolve(&self, from: &str, import: &str, paths: &HashSet<String>) -> Option<String> {
+        let system = import.starts_with('<');
+        let header = import.trim_matches(['"', '<', '>']);
+        let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if !system {
+            let beside = normalize_relative(&format!("{folder}/{header}"));
+            if paths.contains(&beside) {
+                return Some(beside);
+            }
+        }
+        if paths.contains(header) {
+            return Some(header.to_string());
+        }
+
+        let mut best: Option<(usize, std::cmp::Reverse<usize>)> = None;
+        let mut winner = None;
+        for path in self.by_name.get(header.rsplit('/').next()?)? {
+            let Some(root) = path.strip_suffix(header).and_then(|root| root.strip_suffix('/')) else {
+                continue;
+            };
+            // `<stdio.h>` is the system's, not some folder's own `stdio.h`.
+            let last = root.rsplit('/').next().unwrap_or(root);
+            if system && !matches!(last.to_ascii_lowercase().as_str(), "include" | "includes" | "inc" | "uapi" | "src") {
+                continue;
+            }
+            let shared = root.split('/').zip(folder.split('/')).take_while(|(a, b)| a == b).count();
+            let rank = (shared, std::cmp::Reverse(root.split('/').count()));
+            match best {
+                Some(top) if rank < top => {}
+                Some(top) if rank == top => winner = None,
+                _ => {
+                    best = Some(rank);
+                    winner = Some(path);
+                }
+            }
+        }
+        winner.cloned()
     }
 }
 
@@ -2761,6 +2913,35 @@ fn walk_calls_at(
             depth + 1,
         );
     }
+}
+
+/// The name a C or C++ definition declares, found inside its declarator:
+/// `char *name_of(int id) {}` → "name_of", `void Window::draw() {}` → "draw".
+fn c_declared_name(node: &Node, content: &str) -> Option<String> {
+    let mut declarator = node.child_by_field_name("declarator")?;
+    loop {
+        let inner = match declarator.kind() {
+            "qualified_identifier" => declarator.child_by_field_name("name"),
+            // `int (*pick(void))(int)`: the brackets have no field name.
+            "parenthesized_declarator" => declarator.named_child(0),
+            _ => declarator.child_by_field_name("declarator"),
+        };
+        match inner {
+            Some(inner) => declarator = inner,
+            None => break,
+        }
+    }
+    let name = node_text(&declarator, content);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// `static` hides a C function from every other file.
+fn is_c_static(node: &Node, content: &str) -> bool {
+    let mut cursor = node.walk();
+    let is_static = node
+        .children(&mut cursor)
+        .any(|child| child.kind() == "storage_class_specifier" && node_text(&child, content) == "static");
+    is_static
 }
 
 fn node_text<'a>(node: &Node, content: &'a str) -> &'a str {

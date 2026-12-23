@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use super::parser::{ClassInfo, FileType, FunctionInfo, ParsedFile, SymbolInfo, TypeInfo};
+use super::parser::{ClassInfo, FileType, FunctionInfo, ParsedFile, TypeInfo};
 
 mod color;
 use color::{district_color, subdistrict_color};
@@ -56,7 +56,6 @@ pub struct FileData {
     pub types: Vec<TypeInfo>,
     pub classes: Vec<ClassInfo>,
     #[serde(default)]
-    pub symbols: Vec<SymbolInfo>,
     pub imports: Vec<String>,
     pub imported_by: Vec<String>,
     pub external_imports: Vec<String>,
@@ -65,7 +64,6 @@ pub struct FileData {
     #[serde(default)]
     pub frontend_frameworks: Vec<String>,
     pub is_react_component: bool,
-    pub has_unused_exports: bool,
     pub file_type: FileType,
     pub position: Position,
     /// Footprint side of the building, as the layout sized its lot. Absent on
@@ -121,7 +119,6 @@ pub struct CityStats {
     pub total_imports: usize,
     #[serde(default)]
     pub external_imports: usize,
-    pub unused_exports: usize,
     #[serde(default)]
     pub total_complexity: usize,
     #[serde(default)]
@@ -1207,7 +1204,6 @@ pub fn layout_city(
                 functions: position.file.functions.clone(),
                 types: position.file.types.clone(),
                 classes: position.file.classes.clone(),
-                symbols: position.file.symbols.clone(),
                 imports,
                 imported_by: imported_by
                     .remove(position.file.path.as_str())
@@ -1217,7 +1213,6 @@ pub fn layout_city(
                 complexity: position.file.complexity,
                 frontend_frameworks: position.file.frontend_frameworks.clone(),
                 is_react_component: position.file.is_react_component,
-                has_unused_exports: position.file.has_unused_exports,
                 file_type: position.file.file_type.clone(),
                 position: Position {
                     x: center_x + position.lx,
@@ -1279,7 +1274,7 @@ pub fn compute_stats(files: &[FileData]) -> CityStats {
             });
         entry.files += 1;
         entry.lines += file.lines;
-        entry.symbols += file.symbols.len();
+        entry.symbols += file.functions.len() + file.types.len() + file.classes.len();
     }
 
     let mut languages: Vec<LanguageStats> = languages_by_name.into_values().collect();
@@ -1297,7 +1292,6 @@ pub fn compute_stats(files: &[FileData]) -> CityStats {
         total_types: files.iter().map(|file| file.types.len()).sum(),
         total_imports: files.iter().map(|file| file.imports.len()).sum(),
         external_imports: files.iter().map(|file| file.external_imports.len()).sum(),
-        unused_exports: files.iter().filter(|file| file.has_unused_exports).count(),
         total_complexity,
         average_complexity,
         max_complexity: files.iter().map(|file| file.complexity).max().unwrap_or(0),
@@ -1389,7 +1383,6 @@ fn file_to_parsed(file: &FileData, visible_paths: &HashSet<String>) -> ParsedFil
         functions: file.functions.clone(),
         types: file.types.clone(),
         classes: file.classes.clone(),
-        symbols: file.symbols.clone(),
         imports: file
             .imports
             .iter()
@@ -1401,7 +1394,6 @@ fn file_to_parsed(file: &FileData, visible_paths: &HashSet<String>) -> ParsedFil
         complexity: file.complexity,
         frontend_frameworks: file.frontend_frameworks.clone(),
         is_react_component: file.is_react_component,
-        has_unused_exports: file.has_unused_exports,
         file_type: file.file_type.clone(),
         // Keep call sites so a layout toggle or hide/show doesn't drop the
         // caller→callee edges (and with them degrees, communities and hubs).
