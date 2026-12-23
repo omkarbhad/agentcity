@@ -1,6 +1,8 @@
 "use client"
 
 import { startTransition, useEffect, useState } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { open as openFileDialog } from "@tauri-apps/plugin-dialog"
 import { Dialog, DialogContent, DialogTitle } from "@codecity/ui/components/dialog"
 import { Button } from "@/components/base/buttons/button"
 import { AssistantMascot } from "@/components/logo"
@@ -10,6 +12,7 @@ import { AgentIcon, ChevronDownIcon, CircleAlertIcon, InfoIcon, PaletteIcon, typ
 import { OPEN_SETTINGS, openSettings, type SettingsTab } from "@/lib/open-settings"
 import {
   APPEARANCES,
+  FOLDER_DEPTHS,
   ISLAND_LAYOUTS,
   MONO_FONTS,
   TERRAIN_STYLES,
@@ -18,12 +21,13 @@ import {
   useSettings,
   type IslandFolderDepth,
 } from "@/lib/settings"
+import { isTauri, repoFolder, setRepoFolder } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 import { AboutSettings } from "./about-settings"
 import { AgentsSettings } from "./agents-settings"
 import { AiSettings } from "./ai-settings"
 import { DiagnosticsSettings } from "./diagnostics-settings"
-import { Segments, SettingGroup, SettingRow, SwitchRow } from "./setting-rows"
+import { ProblemText, Segments, SettingGroup, SettingRow, SwitchRow } from "./setting-rows"
 
 const TABS: readonly { id: SettingsTab; label: string; icon?: AppIconType }[] = [
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
@@ -33,11 +37,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon?: AppIconType }[] = 
   { id: "about", label: "About", icon: InfoIcon },
 ]
 
-const DEPTHS = [
-  { key: "1", label: "1" },
-  { key: "2", label: "2" },
-  { key: "3", label: "3" },
-] as const
+const DEPTHS = FOLDER_DEPTHS.map(({ key }) => ({ key, label: key }))
 
 /** Picks a font; every name is written in its own. */
 function FontMenu<K extends string>({
@@ -63,6 +63,50 @@ function FontMenu<K extends string>({
         {fonts.find((f) => f.key === value)?.label}
       </Button>
     </ChoiceMenu>
+  )
+}
+
+/** Where new copies of GitHub repositories go. */
+function RepoFolderRow() {
+  const queryClient = useQueryClient()
+  const { data: folder } = useQuery({ queryKey: ["repo-folder"], queryFn: repoFolder })
+  const [problem, setProblem] = useState<string | null>(null)
+  const save = async (pick: () => Promise<string | null | undefined>) => {
+    setProblem(null)
+    try {
+      const path = await pick()
+      if (path !== undefined) queryClient.setQueryData(["repo-folder"], await setRepoFolder(path))
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const choose = async () =>
+    (await openFileDialog({ directory: true, title: "Save GitHub repositories in", defaultPath: folder?.path })) ?? undefined
+
+  return (
+    <>
+      <SettingRow
+        title="Save GitHub repositories in"
+        description={
+          <>
+            <span className="block truncate" title={folder?.path}>
+              {folder?.isDefault ? "The app's own folder" : folder?.path}
+            </span>
+            Used for repositories you open from now on
+          </>
+        }
+      >
+        {folder?.isDefault === false && (
+          <Button variant="quiet" size="small" onClick={() => void save(async () => null)}>
+            Reset
+          </Button>
+        )}
+        <Button variant="secondary" size="small" onClick={() => void save(choose)}>
+          Choose folder
+        </Button>
+      </SettingRow>
+      {problem && <ProblemText>{problem}</ProblemText>}
+    </>
   )
 }
 
@@ -112,15 +156,11 @@ function AppearanceSettings() {
         {s.terrainStyle !== "plain" && s.islandLayout === "archipelago" && (
           <SettingRow
             title="Folder depth"
-            description={
-              s.islandFolderDepth === 1
-                ? "Top-level folders become islands"
-                : `Folders up to ${s.islandFolderDepth} levels deep become islands`
-            }
+            description={FOLDER_DEPTHS[s.islandFolderDepth - 1].hint}
           >
             <Segments
               label="Folder depth"
-              value={String(s.islandFolderDepth) as (typeof DEPTHS)[number]["key"]}
+              value={`${s.islandFolderDepth}`}
               options={DEPTHS}
               onChange={(depth) => startTransition(() => s.setIslandFolderDepth(Number(depth) as IslandFolderDepth))}
             />
@@ -129,6 +169,7 @@ function AppearanceSettings() {
       </SettingGroup>
 
       <SettingGroup title="Files">
+        {isTauri() && <RepoFolderRow />}
         <SwitchRow
           title="Lines in the file tree"
           description="Show which folder a file belongs to"

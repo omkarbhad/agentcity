@@ -128,6 +128,7 @@ export interface ProjectRecord {
   error: string | null
   created_at: string
   updated_at: string
+  respect_gitignore: boolean
 }
 
 export interface DeviceCodeResponse {
@@ -1381,6 +1382,26 @@ export async function checkProjectStatus(projectId: string): Promise<ProjectStat
   return rpc<ProjectStatusResult>("projects.checkStatus", { projectId }).catch(
     emptyWhenBackendUnavailable<ProjectStatusResult | null>(null)
   )
+}
+
+/** Where new copies of GitHub repositories are saved. */
+export interface RepoFolder {
+  path: string
+  isDefault: boolean
+}
+
+export async function repoFolder(): Promise<RepoFolder> {
+  return rpc("github.folder", {})
+}
+
+/** Null goes back to the app's own folder. */
+export async function setRepoFolder(path: string | null): Promise<RepoFolder> {
+  return rpc("github.setFolder", { path })
+}
+
+/** The newest commit of a GitHub project, or null when the city already shows it or GitHub does not answer. */
+export async function newerCommit(projectId: string): Promise<string | null> {
+  return rpc<string | null>("projects.newerCommit", { projectId })
 }
 
 export async function setAutoRefreshProject(

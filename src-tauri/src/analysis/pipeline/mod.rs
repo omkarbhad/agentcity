@@ -16,8 +16,10 @@ use codecity_core::parser;
 
 pub mod cancellation;
 pub mod git_fingerprint;
+use git_fingerprint::GitFingerprint;
 use cancellation::{is_cancelled, mark as mark_cancelled, track, Tracked};
 pub(crate) mod process;
+pub mod repo_place;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -37,10 +39,10 @@ pub struct AnalyzeResult {
     pub error: Option<String>,
 }
 
-/// Where a GitHub repo is cached: `repos/<owner>/<repo>`. Nested rather than
+/// Where a GitHub repo is kept: `<folder>/<owner>/<repo>`. Nested rather than
 /// `owner-repo`, which let `a-b/c` and `a/b-c` collide. Names are limited to
 /// GitHub's character set so they can't climb out of the cache (`..`).
-pub fn repo_cache_dir(owner: &str, repo: &str) -> Result<PathBuf, String> {
+pub fn repo_cache_dir(owner: &str, repo: &str, for_download: bool) -> Result<PathBuf, String> {
     let valid = |name: &str| {
         !name.is_empty()
             && name != "."
@@ -50,9 +52,7 @@ pub fn repo_cache_dir(owner: &str, repo: &str) -> Result<PathBuf, String> {
     if !valid(owner) || !valid(repo) {
         return Err(format!("Not a valid GitHub repository: {owner}/{repo}"));
     }
-    let dir = repos_dir()?.join(owner);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(repo))
+    repo_place::find(owner, repo, for_download)
 }
 
 /// One HTTP client policy: connect within 15s, finish within `total`, HTTP/1.1
@@ -270,14 +270,6 @@ fn read_source_text(path: &Path) -> Option<String> {
     )
 }
 
-/// Get the repos cache directory
-fn repos_dir() -> Result<PathBuf, String> {
-    let data_dir = dirs::data_dir().ok_or_else(|| "Could not find data directory".to_string())?;
-    let dir = data_dir.join("codecity").join("repos");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
-
 fn safe_archive_path(name: &str) -> Option<PathBuf> {
     let path = PathBuf::from(name);
     let mut components = path.components();
@@ -319,7 +311,8 @@ fn sibling_temp_path(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<(), String> {
+/// Returns the commit the archive was made from, which GitHub names in the zip comment.
+fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<Option<String>, String> {
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|e| format!("Failed to read downloaded archive: {}", e))?;
 
@@ -327,6 +320,7 @@ fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<
     // half-written repo and a failed extraction leaves the old cache intact.
     let staging = sibling_temp_path(destination, "extract");
     let result = extract_into(&mut archive, &staging).and_then(|()| {
+        repo_place::check_replaceable(destination)?;
         if destination.exists() {
             std::fs::remove_dir_all(destination).map_err(|e| {
                 format!("Failed to clear cached repo {}: {}", destination.display(), e)
@@ -338,7 +332,12 @@ fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
     }
-    result
+    result.map(|()| {
+        std::str::from_utf8(archive.comment())
+            .ok()
+            .filter(|text| text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_string)
+    })
 }
 
 fn extract_into<R: Read + Seek>(
@@ -416,10 +415,10 @@ fn repo_lock(owner: &str, repo: &str) -> Arc<tokio::sync::Mutex<()>> {
 async fn download_repo_archive(
     repo_url: &str,
     github_token: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<GitFingerprint>), String> {
     let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
 
-    let archive_dir = repo_cache_dir(&owner, &repo)?;
+    let archive_dir = repo_cache_dir(&owner, &repo, true)?;
     let archive_url = format!(
         "https://api.github.com/repos/{}/{}/zipball/HEAD",
         owner, repo
@@ -500,8 +499,12 @@ async fn download_repo_archive(
     }
     .await;
     let _ = std::fs::remove_file(&zip_path);
-    result?;
-    Ok(archive_dir)
+    let fingerprint = result?.map(|head| GitFingerprint {
+        head: Some(head),
+        status_hash: String::new(),
+        started_at: chrono::Utc::now().to_rfc3339(),
+    });
+    Ok((archive_dir, fingerprint))
 }
 
 /// Standard base64 (with padding), for the git Basic auth header.
@@ -552,7 +555,7 @@ fn redact_token(text: &str, token: Option<&str>) -> String {
 async fn clone_repo(repo_url: &str, github_token: Option<&str>) -> Result<PathBuf, String> {
     let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
 
-    let clone_dir = repo_cache_dir(&owner, &repo)?;
+    let clone_dir = repo_cache_dir(&owner, &repo, true)?;
 
     // A cached folder without .git is a downloaded archive, not a clone: clone fresh.
     if clone_dir.exists() && !clone_dir.join(".git").exists() {
@@ -658,12 +661,20 @@ fn format_git_clone_error(owner: &str, repo: &str, stderr: &str) -> String {
     )
 }
 
+/// The repo's folder and the commit it is at, when known.
 async fn download_or_clone_repo(
     repo_url: &str,
     github_token: Option<&str>,
-) -> Result<PathBuf, String> {
-    match download_repo_archive(repo_url, github_token).await {
-        Ok(dir) => Ok(dir),
+) -> Result<(PathBuf, Option<GitFingerprint>), String> {
+    let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
+    let target = repo_cache_dir(&owner, &repo, true)?;
+    repo_place::check_replaceable(&target)?;
+    if let Some(folder) = target.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|e| format!("Could not save to {}: {e}", folder.display()))?;
+    }
+    let downloaded = match download_repo_archive(repo_url, github_token).await {
+        Ok(downloaded) => downloaded,
         Err(download_error) => {
             if download_error.starts_with("Repository not found:")
                 || download_error.starts_with("GitHub could not access")
@@ -675,9 +686,29 @@ async fn download_or_clone_repo(
                 "Repo archive download failed, falling back to git clone: {}",
                 download_error
             );
-            clone_repo(repo_url, github_token).await
+            repo_place::check_replaceable(&target)?;
+            let dir = clone_repo(repo_url, github_token).await?;
+            let fingerprint = git_fingerprint::capture(&dir);
+            (dir, fingerprint)
         }
+    };
+    repo_place::note(&downloaded.0)?;
+    repo_place::drop_cached(&owner, &repo);
+    Ok(downloaded)
+}
+
+/// The newest commit of a repo's default branch.
+pub async fn newest_commit(repo_url: &str, github_token: Option<&str>) -> Result<String, String> {
+    let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
+    let mut request = http_client(std::time::Duration::from_secs(20))
+        .get(format!("https://api.github.com/repos/{owner}/{repo}/commits/HEAD"))
+        .header("User-Agent", "codecity")
+        .header("Accept", "application/vnd.github.sha");
+    if let Some(token) = github_token {
+        request = request.bearer_auth(token);
     }
+    let response = request.send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    Ok(response.text().await.map_err(|e| e.to_string())?.trim().to_string())
 }
 
 /// Detect if input is a GitHub URL or a local path
@@ -820,7 +851,10 @@ pub fn enqueue_analyze_with_options(
         }
     }
 
-    let project = match db.create_project(&name, input, visibility, "PENDING", "local") {
+    let project = match db
+        .create_project(&name, input, visibility, "PENDING", "local")
+        .and_then(|project| keep_gitignore_choice(db, project, respect_gitignore))
+    {
         Ok(project) => project,
         Err(error) => {
             return AnalyzeResult {
@@ -835,8 +869,6 @@ pub fn enqueue_analyze_with_options(
     report_progress(db, &project.id, 1.0, "queued", "Queued", 0, 0);
 
     let project_id = project.id.clone();
-    // Set before spawning worker so the background task never races on the default.
-    set_project_respect_gitignore(&project_id, respect_gitignore);
     let tracked = track(&project_id);
     tokio::spawn(async move {
         let worker_db = match Database::new() {
@@ -924,13 +956,18 @@ pub fn enqueue_refresh_with_options(
         }
     }
 
-    let project = match db.create_project(
-        &existing.name,
-        &existing.repo_url,
-        &existing.visibility,
-        "PENDING",
-        &existing.user_id,
-    ) {
+    let project = match db
+        .create_project(
+            &existing.name,
+            &existing.repo_url,
+            &existing.visibility,
+            "PENDING",
+            &existing.user_id,
+        )
+        .and_then(|project| {
+            keep_gitignore_choice(db, project, respect_gitignore.unwrap_or(existing.respect_gitignore))
+        })
+    {
         Ok(project) => project,
         Err(error) => {
             return AnalyzeResult {
@@ -945,10 +982,6 @@ pub fn enqueue_refresh_with_options(
     report_progress(db, &project.id, 1.0, "queued", "Queued refresh", 0, 0);
 
     let project_id = project.id.clone();
-    let project_id_for_task = project_id.clone();
-    let effective_gitignore =
-        respect_gitignore.unwrap_or_else(|| project_respect_gitignore(&existing.id));
-    set_project_respect_gitignore(&project_id, effective_gitignore);
     let tracked = track(&project_id);
     let superseded = existing.id;
     tokio::spawn(async move {
@@ -960,7 +993,6 @@ pub fn enqueue_refresh_with_options(
             }
         };
 
-        let superseded_for_prune = superseded.clone();
         run_queued_analysis(
             &worker_db,
             project,
@@ -970,9 +1002,6 @@ pub fn enqueue_refresh_with_options(
             Some(superseded),
         )
         .await;
-        if superseded_for_prune != project_id_for_task {
-            remove_project_respect_gitignore(&superseded_for_prune);
-        }
     });
 
     AnalyzeResult {
@@ -1136,8 +1165,8 @@ async fn run_github_analysis(
     let _cache_guard = lock.lock().await;
 
     // Download the repo locally first so analysis runs against the filesystem.
-    let repo_dir = match download_or_clone_repo(repo_url, github_token).await {
-        Ok(dir) => dir,
+    let (repo_dir, fingerprint) = match download_or_clone_repo(repo_url, github_token).await {
+        Ok(downloaded) => downloaded,
         Err(e) => {
             return fail_project(db, &project.id, e.to_string(), 0, 0);
         }
@@ -1163,7 +1192,7 @@ async fn run_github_analysis(
         Err(result) => return *result,
     };
     drop(_cache_guard);
-    save_parsed(db, project, inputs, None).await
+    save_parsed(db, project, inputs, fingerprint.as_ref()).await
 }
 
 /// Analyze a local directory directly: no cloning needed
@@ -1232,33 +1261,17 @@ fn cancelled_result(project_id: &str) -> AnalyzeResult {
 /// Base folder, source file paths, and the full tree of a folder.
 type DirInputs = (PathBuf, Vec<PathBuf>, Vec<SourceTreeEntry>);
 
+fn keep_gitignore_choice(
+    db: &Database,
+    mut project: super::db::ProjectRecord,
+    respect: bool,
+) -> Result<super::db::ProjectRecord, String> {
+    db.set_respect_gitignore(&project.id, respect)?;
+    project.respect_gitignore = respect;
+    Ok(project)
+}
+
 /// Walk `dir` once on a blocking thread to collect inventory.
-fn gitignore_prefs() -> &'static std::sync::Mutex<std::collections::HashMap<String, bool>> {
-    static PREFS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
-        std::sync::OnceLock::new();
-    PREFS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
-}
-
-pub fn set_project_respect_gitignore(project_id: &str, respect: bool) {
-    if let Ok(mut map) = gitignore_prefs().lock() {
-        map.insert(project_id.to_string(), respect);
-    }
-}
-
-pub fn project_respect_gitignore(project_id: &str) -> bool {
-    gitignore_prefs()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(project_id).copied())
-        .unwrap_or(true)
-}
-
-pub fn remove_project_respect_gitignore(project_id: &str) {
-    if let Ok(mut map) = gitignore_prefs().lock() {
-        map.remove(project_id);
-    }
-}
-
 async fn read_dir_inputs(
     db: &Database,
     project: &super::db::ProjectRecord,
@@ -1279,7 +1292,7 @@ async fn read_dir_inputs(
     );
 
     let dir_owned = dir.to_path_buf();
-    let respect_gitignore = project_respect_gitignore(&project.id);
+    let respect_gitignore = project.respect_gitignore;
     tokio::task::spawn_blocking(move || {
         let (paths, tree) = collect_dir_inventory_with_options(&dir_owned, respect_gitignore);
         (dir_owned, paths, tree)
@@ -1293,7 +1306,7 @@ async fn parse_and_save(
     db: &Database,
     project: &super::db::ProjectRecord,
     dir: &Path,
-    start_fp: Option<&git_fingerprint::GitFingerprint>,
+    start_fp: Option<&GitFingerprint>,
 ) -> AnalyzeResult {
     match read_dir_inputs(db, project, dir).await {
         Ok(inputs) => save_parsed(db, project, inputs, start_fp).await,
@@ -1305,7 +1318,7 @@ async fn save_parsed(
     db: &Database,
     project: &super::db::ProjectRecord,
     (base_dir, file_paths, source_tree): DirInputs,
-    start_fp: Option<&git_fingerprint::GitFingerprint>,
+    start_fp: Option<&GitFingerprint>,
 ) -> AnalyzeResult {
     let files_discovered = file_paths.len() as i64;
 
@@ -1723,19 +1736,5 @@ mod tests {
         assert!(!entries_off.iter().any(|e| e.path.starts_with("node_modules/")));
 
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn gitignore_pref_set_read_and_prune() {
-        let old_id = "test-gitignore-old-id";
-        let new_id = "test-gitignore-new-id";
-        set_project_respect_gitignore(old_id, false);
-        assert!(!project_respect_gitignore(old_id));
-        let inherited = project_respect_gitignore(old_id);
-        set_project_respect_gitignore(new_id, inherited);
-        remove_project_respect_gitignore(old_id);
-        assert!(project_respect_gitignore(old_id), "pruned ID should revert to default true");
-        assert!(!project_respect_gitignore(new_id), "new ID should inherit false");
-        remove_project_respect_gitignore(new_id);
     }
 }

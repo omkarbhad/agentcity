@@ -18,6 +18,7 @@ import type { CitySnapshot } from "@/lib/types/city"
 import {
   checkProjectStatus,
   listenAutoRefresh,
+  newerCommit,
   setAutoRefreshProject,
   getProject,
   getProjectSnapshot,
@@ -42,7 +43,8 @@ import {
 } from "@codecity/ui/components/dialog"
 import { cx } from "@/utils/cx"
 
-const RESPECT_GITIGNORE_STORAGE_KEY = "codecity:respect-gitignore"
+/** How often Auto asks GitHub for new commits. */
+const GITHUB_CHECK_MS = 5 * 60_000
 
 type RefreshState = {
   status: "idle" | "running" | "failed"
@@ -67,6 +69,7 @@ function ProjectContent() {
   const [snapshot, setSnapshot] = useState<CitySnapshot | null>(null)
   const [projectName, setProjectName] = useState("")
   const [repoUrl, setRepoUrl] = useState("")
+  const [respectGitignore, setRespectGitignore] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshState, setRefreshState] = useState<RefreshState>({
@@ -118,6 +121,7 @@ function ProjectContent() {
     setSnapshot(null)
     setProjectName("")
     setRepoUrl("")
+    setRepoStatus(null)
     setRefreshState({ status: "idle", progress: 0, message: "" })
 
     async function load() {
@@ -134,6 +138,7 @@ function ProjectContent() {
         }
         setProjectName(projectData.name)
         setRepoUrl(projectData.repo_url)
+        setRespectGitignore(projectData.respect_gitignore)
 
         if (projectData.status === "PROCESSING") {
           router.replace(`/analyze?id=${encodeURIComponent(id)}`)
@@ -177,6 +182,7 @@ function ProjectContent() {
     loadedIdRef.current = project.id
     setProjectName(project.name)
     setRepoUrl(project.repo_url)
+    setRespectGitignore(project.respect_gitignore)
     setSnapshot(data as unknown as CitySnapshot)
     queryClient.setQueryData(["project-snapshot", project.id], data)
     void queryClient.invalidateQueries({ queryKey: ["projects"] })
@@ -237,7 +243,8 @@ function ProjectContent() {
     refreshPollRef.current = handle
   }
 
-  async function handleReanalyze() {
+  /** Builds the city again. Without a choice about .gitignore the city keeps the one it has. */
+  async function handleReanalyze(respectGitignore?: boolean) {
     if (!id) return
     // If local folder is missing on disk, prompt user to relocate it instead of failing
     if (repoStatus && !repoStatus.exists) {
@@ -290,7 +297,7 @@ function ProjectContent() {
       setRepoStatus(nextStatus)
       if (andRefresh) {
         setRefreshState({ status: "running", progress: 1, message: "Queued refresh" })
-        const result = await refreshAnalysis(id, { respectGitignore })
+        const result = await refreshAnalysis(id)
         startRefreshPolling(result.projectId)
       }
     } catch (err) {
@@ -299,11 +306,6 @@ function ProjectContent() {
       setPathSaving(false)
     }
   }
-
-  const [respectGitignore, setRespectGitignore] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true
-    return window.localStorage.getItem(RESPECT_GITIGNORE_STORAGE_KEY) !== "0"
-  })
 
   const pathDialog = (
     <Dialog open={pathDialogOpen} onOpenChange={setPathDialogOpen}>
@@ -338,16 +340,6 @@ function ProjectContent() {
               Browse
             </Button>
           </div>
-          <Switch
-            isSelected={respectGitignore}
-            onChange={setRespectGitignore}
-            className="w-full justify-between gap-4 text-[13px] text-text-primary"
-          >
-            <span className="min-w-0">
-              Respect .gitignore
-              <span className="block text-[12px] text-(--dim)">Off also reads the files it ignores. Heavy folders like node_modules stay out.</span>
-            </span>
-          </Switch>
         </div>
         <DialogFooter>
           <Button variant="secondary" size="small" onClick={() => void handleSavePath(false)} disabled={pathSaving}>
@@ -366,21 +358,12 @@ function ProjectContent() {
     if (typeof window === "undefined") return false
     return window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY) === "1"
   })
-  // Remote URLs (github, ssh) have no local folder to watch; the toggle and
-  // the controller stay off for them, matching the backend's local check.
-  const isLocalProject = Boolean(
-    repoUrl &&
-      !repoUrl.startsWith("http://") &&
-      !repoUrl.startsWith("https://") &&
-      !repoUrl.startsWith("git@")
-  )
+  // Only the backend can tell: `owner/repo` is a GitHub address that looks like a path.
+  const isLocalProject = repoStatus?.isLocal
+  const reanalyzeRef = useRef<() => Promise<void>>(async () => {})
+  // The commit Auto last asked for, so a refresh that fails is not repeated for the same one.
+  const requestedCommitRef = useRef<string | null>(null)
   const checkStatusRef = useRef<((projectId: string) => Promise<void>) | null>(null)
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(RESPECT_GITIGNORE_STORAGE_KEY, respectGitignore ? "1" : "0")
-    }
-  }, [respectGitignore])
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -409,8 +392,27 @@ function ProjectContent() {
     }
   }, [autoRefresh, id, isLocalProject])
 
+  // A GitHub project has no folder to watch, so Auto asks GitHub for its newest commit instead.
+  useEffect(() => {
+    if (!id || isLocalProject !== false || !autoRefresh) return
+    let active = true
+    const check = async () => {
+      const commit = await newerCommit(id).catch(() => null)
+      if (!active || !commit || commit === requestedCommitRef.current || refreshPollRef.current) return
+      requestedCommitRef.current = commit
+      await reanalyzeRef.current()
+    }
+    void check()
+    const timer = window.setInterval(() => void check(), GITHUB_CHECK_MS)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [autoRefresh, id, isLocalProject])
+
   useEffect(() => {
     checkStatusRef.current = checkStatus
+    reanalyzeRef.current = () => handleReanalyze()
   })
 
   if (loading) {
@@ -441,7 +443,7 @@ function ProjectContent() {
                 )}
                 <div className="flex items-center gap-2">
                   {repoUrl && (
-                    <Button variant="primary" size="small" onClick={handleReanalyze} disabled={running}>
+                    <Button variant="primary" size="small" onClick={() => void handleReanalyze()} disabled={running}>
                       Build again
                     </Button>
                   )}
@@ -477,17 +479,19 @@ function ProjectContent() {
         projectId={id}
         projectRoot={repoUrl}
         repoUrl={repoUrl}
-        onFilesChanged={repoUrl ? handleReanalyze : undefined}
+        onFilesChanged={repoUrl ? () => void handleReanalyze() : undefined}
         onChangeFolder={repoStatus?.isLocal ? openPathDialog : undefined}
+        respectGitignore={respectGitignore}
+        onRespectGitignoreChange={refreshState.status === "running" ? undefined : (respect) => void handleReanalyze(respect)}
         sidebarActions={
           <ProjectRefreshControl
             state={refreshState}
             repoStatus={repoStatus}
             disabled={!repoUrl}
             autoRefresh={autoRefresh}
-            autoRefreshDisabled={!isLocalProject || !repoUrl}
+            autoRefreshDisabled={!repoStatus || !repoUrl}
             onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-            onRefresh={handleReanalyze}
+            onRefresh={() => void handleReanalyze()}
             onRelocate={openPathDialog}
           />
         }
@@ -569,9 +573,14 @@ export function ProjectRefreshControl({
         </button>
       )}
       {!autoRefreshDisabled && !missing && (
-        <Switch isSelected={autoRefresh} onChange={onToggleAutoRefresh} className="shrink-0 pr-2 text-[13px] text-(--muted)">
-          Auto
-        </Switch>
+        <span
+          title={repoStatus?.isLocal === false ? "Update the city when GitHub has new commits, checked every five minutes" : "Follow changes in the folder as they happen"}
+          className="shrink-0"
+        >
+          <Switch isSelected={autoRefresh} onChange={onToggleAutoRefresh} className="pr-2 text-[13px] text-(--muted)">
+            Auto
+          </Switch>
+        </span>
       )}
     </div>
   )

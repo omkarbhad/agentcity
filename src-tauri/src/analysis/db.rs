@@ -150,6 +150,8 @@ pub struct ProjectRecord {
     pub error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// Whether files that `.gitignore` lists are left out of the city.
+    pub respect_gitignore: bool,
 }
 
 /// The compressed city and network JSON of a project. The network is `None` in
@@ -533,6 +535,7 @@ impl Database {
             ",
         )?;
         Self::add_column_if_missing(&conn, "projects", "progress", "REAL NOT NULL DEFAULT 0")?;
+        Self::add_column_if_missing(&conn, "projects", "respect_gitignore", "INTEGER NOT NULL DEFAULT 1")?;
         Self::add_column_if_missing(
             &conn,
             "projects",
@@ -609,6 +612,7 @@ impl Database {
             error: row.get(13)?,
             created_at: row.get(14)?,
             updated_at: row.get(15)?,
+            respect_gitignore: row.get(16)?,
         })
     }
 
@@ -647,13 +651,24 @@ impl Database {
             error: None,
             created_at: now.clone(),
             updated_at: now,
+            respect_gitignore: true,
         })
+    }
+
+    pub fn set_respect_gitignore(&self, project_id: &str, respect: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE projects SET respect_gitignore = ?2 WHERE id = ?1",
+            params![project_id, respect],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn get_project(&self, id: &str) -> Result<Option<ProjectRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at, respect_gitignore
              FROM projects WHERE id = ?1"
         ).map_err(|e| e.to_string())?;
 
@@ -725,7 +740,7 @@ impl Database {
         }
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+                "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at, respect_gitignore
                  FROM projects WHERE id = ?1",
             )
             .map_err(|e| e.to_string())?;
@@ -760,7 +775,7 @@ impl Database {
     pub fn get_projects_by_user(&self, user_id: &str) -> Result<Vec<ProjectRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at, respect_gitignore
              FROM projects WHERE user_id = ?1 ORDER BY updated_at DESC"
         ).map_err(|e| e.to_string())?;
 
@@ -776,7 +791,7 @@ impl Database {
     pub fn get_all_public_projects(&self) -> Result<Vec<ProjectRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at, respect_gitignore
              FROM projects WHERE status = 'COMPLETED' AND visibility = 'PUBLIC'
              ORDER BY updated_at DESC LIMIT 50"
         ).map_err(|e| e.to_string())?;
@@ -797,7 +812,7 @@ impl Database {
     ) -> Result<Option<ProjectRecord>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at
+            "SELECT id, name, repo_url, visibility, status, file_count, line_count, progress, progress_stage, progress_message, files_discovered, files_parsed, user_id, error, created_at, updated_at, respect_gitignore
              FROM projects WHERE repo_url = ?1 AND user_id = ?2
              ORDER BY updated_at DESC LIMIT 1"
         ).map_err(|e| e.to_string())?;

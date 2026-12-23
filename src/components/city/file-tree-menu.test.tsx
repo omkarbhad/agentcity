@@ -107,12 +107,12 @@ describe("FileMenuItems", () => {
     ])
   })
 
-  it("leaves out what would change files on read-only repositories", () => {
+  it("leaves out what needs a folder of your own for a GitHub project", () => {
     mockState.editable = false
     expect(rows({ path: "src/a.ts", isFile: true })).toEqual([
       "Open", "Pin file and tab", "Add to a group…",
       "Copy",
-      "Copy path", "Copy absolute path", "Reveal in Finder", "Hide from the city",
+      "Copy path", "Hide from the city",
     ])
   })
 

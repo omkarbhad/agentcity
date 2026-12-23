@@ -97,6 +97,13 @@ export const ISLAND_LAYOUTS: { key: IslandLayout; label: string; hint: string }[
 import type { IslandFolderDepth } from "@/lib/visualization/island-folder-depth"
 export type { IslandFolderDepth }
 
+/** How deep folders become islands of their own. */
+export const FOLDER_DEPTHS: { key: `${IslandFolderDepth}`; label: string; hint: string }[] = [
+  { key: "1", label: "1 level", hint: "Top-level folders become islands" },
+  { key: "2", label: "2 levels", hint: "Folders up to 2 levels deep become islands" },
+  { key: "3", label: "3 levels", hint: "Folders up to 3 levels deep become islands" },
+]
+
 /** What the assistant is called and how it looks. The light in its message box has the same colour. */
 export interface CodyLook {
   name: string

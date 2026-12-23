@@ -2,7 +2,6 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
-import { useQuery } from "@tanstack/react-query"
 import { ContextMenu, DropdownMenu } from "radix-ui"
 import { FolderPlusIcon, MoreIcon, PlusIcon } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
@@ -12,7 +11,8 @@ import { Input } from "@/components/base/input/input"
 import { Loader } from "@/components/ui/loader"
 import { LogoMark } from "@/components/logo"
 import { WindowDragArea } from "@/components/window-frame"
-import { fileCapabilities, revealInOS } from "@/lib/tauri"
+import { revealInOS } from "@/lib/tauri"
+import { useFileCapabilities, useIsLocalProject } from "@/lib/use-file-capabilities"
 import { cn } from "@codecity/ui/lib/utils"
 import { ChromeTabs, type ChromeTabItem } from "./chrome-tabs"
 import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode } from "./editor-utils"
@@ -57,18 +57,6 @@ export function useEditorBridge(onFilesChanged?: () => void) {
     open(codeViewer.filePath, codeViewer.functionName)
     closeCodeViewer()
   }, [codeViewer, open, closeCodeViewer])
-}
-
-/** Whether files in this project can be edited (local folders only). */
-export function useFileCapabilities() {
-  const repoUrl = useCityStore((s) => s.repoUrl)
-  const { data } = useQuery({
-    queryKey: ["file-capabilities", repoUrl],
-    enabled: !!repoUrl,
-    queryFn: () => fileCapabilities(repoUrl),
-    staleTime: Infinity,
-  })
-  return data ?? { editable: false, reason: null }
 }
 
 // ── Tab strip ───────────────────────────────────────────────────────────────
@@ -133,7 +121,7 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const save = useEditorStore((s) => s.save)
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const clearReveal = useEditorStore((s) => s.clearReveal)
-  const { editable, reason } = useFileCapabilities()
+  const { editable, reason } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const lang = getLang(tab.path)
   const kind = getFileKind(tab.path)
   const isText = isEditableText(kind, tab.stat)
@@ -453,7 +441,7 @@ export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
   /** Whether the item is hidden from the city, for a menu that can change that. */
   visibility?: { hidden: boolean; onToggle: () => void }
 }) {
-  const { editable } = useFileCapabilities()
+  const { editable } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
   const togglePin = useEditorStore((s) => s.togglePin)
@@ -465,7 +453,7 @@ export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
   const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
   const inProject = shouldShowPathActions(path)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
-  const isLocalRepo = Boolean(repoUrl && !repoUrl.startsWith("http://") && !repoUrl.startsWith("https://") && !repoUrl.startsWith("git@"))
+  const isLocalRepo = useIsLocalProject(repoUrl)
   const copyText = (text: string) => void navigator.clipboard.writeText(text)
   const orLog = (what: string, task: Promise<unknown>) => void task.catch((err) => console.error(`${what} failed:`, err))
 
@@ -531,7 +519,7 @@ export function FileContextMenu({ path, isFile, children }: { path: string; isFi
 
 /** "New file" for the Explorer header; hidden when the project is read-only. */
 export function NewFileButton({ className }: { className?: string } = {}) {
-  const { editable } = useFileCapabilities()
+  const { editable } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const requestDialog = useEditorStore((s) => s.requestDialog)
   if (!editable) return null
   return (
@@ -549,7 +537,7 @@ export function NewFileButton({ className }: { className?: string } = {}) {
 }
 
 export function NewFolderButton({ className }: { className?: string } = {}) {
-  const { editable } = useFileCapabilities()
+  const { editable } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const requestDialog = useEditorStore((s) => s.requestDialog)
   if (!editable) return null
   return (

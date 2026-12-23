@@ -18,7 +18,9 @@ import {
   ChevronDownIcon,
   BoxIcon,
   FolderIcon,
+  EyeOffIcon,
   FolderOpenIcon,
+  FolderTreeIcon,
   LayoutGridIcon,
   WaypointsIcon,
   SearchIcon,
@@ -46,7 +48,7 @@ import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
 import { GitPanel } from "./git-panel"
 import { SearchModal } from "./search-modal"
-import { useCodyName, useSettings } from "@/lib/settings"
+import { FOLDER_DEPTHS, useCodyName, useSettings, type IslandFolderDepth } from "@/lib/settings"
 import { SidePanel } from "./side-panel"
 import { HelpDialog } from "./help-dialog"
 import { CityTooltip } from "./city-tooltip"
@@ -187,6 +189,8 @@ interface ProjectShellProps {
   sidebarActions?: ReactNode
   onFilesChanged?: () => void
   onChangeFolder?: () => void
+  respectGitignore: boolean
+  onRespectGitignoreChange?: (respect: boolean) => void
   children: ReactNode
 }
 
@@ -276,6 +280,9 @@ function CanvasToolbar() {
   const showTrees = useSettings((s) => s.showTrees)
   const setShowTrees = useSettings((s) => s.setShowTrees)
   const hasTrees = useSettings((s) => s.terrainStyle !== "plain") && viewDimension === "3d"
+  const hasFolderIslands = useSettings((s) => s.islandLayout === "archipelago") && hasTrees
+  const folderDepth = useSettings((s) => s.islandFolderDepth)
+  const setFolderDepth = useSettings((s) => s.setIslandFolderDepth)
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1.5 px-3">
@@ -301,6 +308,15 @@ function CanvasToolbar() {
             <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} items={LAYOUTS} onChange={setLayoutMode} />
             <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} items={MODES} onChange={setMode} />
           </>
+        )}
+        {hasFolderIslands && (
+          <ToolbarMenu
+            label="Folder depth"
+            icon={FolderTreeIcon}
+            value={`${folderDepth}`}
+            items={FOLDER_DEPTHS}
+            onChange={(depth) => startTransition(() => setFolderDepth(Number(depth) as IslandFolderDepth))}
+          />
         )}
         {hasTrees && (
           <Button
@@ -334,6 +350,8 @@ export function ProjectShell({
   sidebarActions,
   onFilesChanged,
   onChangeFolder,
+  respectGitignore,
+  onRespectGitignoreChange,
   children,
 }: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
@@ -561,6 +579,17 @@ export function ProjectShell({
                   Change folder
                 </DropdownMenu.Item>
               )}
+              <DropdownMenu.CheckboxItem
+                checked={respectGitignore}
+                disabled={!onRespectGitignoreChange}
+                onCheckedChange={(checked) => onRespectGitignoreChange?.(checked)}
+                title="Leaves out the files .gitignore names. Changing it builds the city again"
+                className={cx(MENU_ROW, "data-[disabled]:opacity-50")}
+              >
+                <AppIcon icon={EyeOffIcon} className="size-4" />
+                <span className="min-w-0 flex-1">Respect .gitignore</span>
+                {respectGitignore && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0" />}
+              </DropdownMenu.CheckboxItem>
               <DropdownMenu.Item asChild>
                 <Link href="/dashboard" className={MENU_ROW}>
                   <AppIcon icon={LayoutGridIcon} className="size-4" />

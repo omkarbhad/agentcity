@@ -20,7 +20,8 @@ import { CloseButton } from "@/components/base/buttons/close-button"
 import { MENU_DIVIDER, MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { FileIcon } from "./file-icons"
 import { compareTreeEntries, getExpandCollapseState, getRootHeaderModel, getRootToggleAction, type FileTreeSortMode, type RootHeaderModel, type RootToggleAction } from "./file-tree-helpers"
-import { FileContextMenu, FileRowActionsMenu, NewFileButton, NewFolderButton, useFileCapabilities } from "./editor-pane"
+import { useFileCapabilities } from "@/lib/use-file-capabilities"
+import { FileContextMenu, FileRowActionsMenu, NewFileButton, NewFolderButton } from "./editor-pane"
 import { useEditorStore, type FileGroup } from "./use-editor-store"
 import { getFileColor } from "@/lib/district-colors"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
@@ -505,7 +506,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const showIndentGuides = useSettings((s) => s.indentGuides)
   const [pinnedOpen, setPinnedOpen] = useState(true)
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
-  const { editable } = useFileCapabilities()
+  const { editable } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const scrollRef = useRef<HTMLDivElement>(null)
   const treeListRef = useRef<HTMLDivElement>(null)
   const [scrollState, setScrollState] = useState({ scrollTop: 0, viewportHeight: 600, treeOffsetTop: 0 })

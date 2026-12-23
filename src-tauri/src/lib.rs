@@ -339,6 +339,7 @@ struct OpenUiClearKeyParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OpenUiDiscoverParams {
+    #[serde(default)]
     base_url: String,
     #[serde(default)]
     router: Option<String>,
@@ -1302,6 +1303,29 @@ async fn dispatch_rpc(
             .map_err(|error| internal_error(error.to_string()))?;
             to_value(status)
         }
+        "github.folder" => to_value(analysis::pipeline::repo_place::current().map_err(internal_error)?),
+        "github.setFolder" => {
+            let params: GithubFolderParams = parse_params(params)?;
+            let folder = params.path.map(PathBuf::from);
+            to_value(analysis::pipeline::repo_place::choose(&state.db, folder).map_err(invalid_params)?)
+        }
+        // For Auto on a GitHub project, asked every few minutes: GitHub not answering means nothing to do.
+        "projects.newerCommit" => {
+            let params: ProjectIdParams = parse_params(params)?;
+            let project = state
+                .db
+                .get_project(&params.project_id)
+                .map_err(internal_error)?
+                .ok_or_else(|| invalid_params(format!("Project not found: {}", params.project_id)))?;
+            let shown = state
+                .db
+                .get_project_git_fingerprint(&project.id)
+                .map_err(internal_error)?
+                .and_then(|fingerprint| fingerprint.head);
+            let token = state.db.github_token();
+            let newest = analysis::pipeline::newest_commit(&project.repo_url, token.as_deref()).await;
+            to_value(newest.ok().filter(|commit| Some(commit) != shown.as_ref()))
+        }
         "project.setAutoRefresh" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -1327,7 +1351,7 @@ async fn dispatch_rpc(
                     "Auto-refresh is only supported for local projects".into(),
                 ));
             }
-            let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
+            let respect_gitignore = project.respect_gitignore;
             state
                 .project_watcher
                 .set_target_with_options(Some((project.id, dir)), respect_gitignore);
@@ -1779,7 +1803,7 @@ fn expand_local_path(input: &str) -> String {
 
 fn cached_repo_dir(repo_url: &str) -> Option<PathBuf> {
     let (owner, repo) = analysis::parse_github_url(repo_url).ok()?;
-    analysis::pipeline::repo_cache_dir(&owner, &repo).ok()
+    analysis::pipeline::repo_cache_dir(&owner, &repo, false).ok()
 }
 
 fn git_command(repo_dir: &Path) -> tokio::process::Command {
@@ -2075,7 +2099,7 @@ fn check_project_status_impl(
                 .map(std::time::SystemTime::from)
                 .or(analyzed_sys)
                 .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
+            let respect_gitignore = project.respect_gitignore;
             if count_files_newer_than_with_options(&dir, since, 1, respect_gitignore) > 0 {
                 (
                     true,
@@ -2116,7 +2140,7 @@ fn check_project_status_impl(
 
     // Fallback tier: no saved fingerprint (pre-upgrade projects) or git could
     // not be read. The pre-fingerprint rule, uncached.
-    let respect_gitignore = analysis::pipeline::project_respect_gitignore(&project.id);
+    let respect_gitignore = project.respect_gitignore;
     let changed_files = analyzed_sys
         .map(|since| count_files_newer_than_with_options(&dir, since, 200, respect_gitignore))
         .unwrap_or(0);
@@ -2158,6 +2182,12 @@ fn check_project_status_impl(
         analyzed_at,
         stale_check: StaleCheck::Fallback,
     }
+}
+
+#[derive(Deserialize)]
+struct GithubFolderParams {
+    /// None goes back to the app's own folder.
+    path: Option<String>,
 }
 
 /// Canonical folder for reading files in either an analysed local project or
@@ -2606,6 +2636,7 @@ pub fn run() {
         .manage(files::OpenedFiles::default())
         .setup(|app| {
             let db = analysis::Database::new()?;
+            analysis::pipeline::repo_place::load(&db);
             match db.reap_interrupted_jobs() {
                 Ok(0) => {}
                 Ok(n) => log::warn!("Marked {n} interrupted analyses as failed"),
@@ -2738,6 +2769,7 @@ mod check_project_status_tests {
             user_id: "local".to_string(),
             error: None,
             created_at: now.clone(),
+            respect_gitignore: true,
             updated_at: now,
         }
     }

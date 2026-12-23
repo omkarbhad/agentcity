@@ -101,6 +101,10 @@ interface Props {
   onFilesChanged?: () => void
   /** For a city of a folder on this computer: choose where that folder is now. */
   onChangeFolder?: () => void
+  /** Whether the city leaves out what .gitignore names. */
+  respectGitignore: boolean
+  /** Builds the city again with or without those files. Missing while it is being built. */
+  onRespectGitignoreChange?: (respect: boolean) => void
 }
 
 function BuildingLoadStrip({ progress, leaving }: { progress: BuildingLoadProgress; leaving: boolean }) {
@@ -109,7 +113,7 @@ function BuildingLoadStrip({ progress, leaving }: { progress: BuildingLoadProgre
   return <LoadStrip label="Loading buildings" percent={percent} detail={detail} leaving={leaving} />
 }
 
-function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, projectId, projectRoot, repoUrl, sidebarActions, onFilesChanged, onChangeFolder }: Props) {
+function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, projectId, projectRoot, repoUrl, sidebarActions, onFilesChanged, onChangeFolder, respectGitignore, onRespectGitignoreChange }: Props) {
   // An open editor tab covers the city, so stop rendering it until the tab closes.
   const editorInFront = useEditorStore((s) => s.active !== null)
   const [currentSnapshot, setCurrentSnapshot] = useState(originalSnapshot)
@@ -293,6 +297,8 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         sidebarActions={sidebarActions}
         onFilesChanged={onFilesChanged}
         onChangeFolder={onChangeFolder}
+        respectGitignore={respectGitignore}
+        onRespectGitignoreChange={onRespectGitignoreChange}
       >
         <div className="absolute inset-0" aria-hidden="true">
           <SceneErrorBoundary key={viewDimension}>
