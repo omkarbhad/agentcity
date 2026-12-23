@@ -37,6 +37,11 @@ export class RowChunks<T> {
     return rows
   }
 
+  /** Whether the end of the list has been read, starting from the top. */
+  get reachedEnd(): boolean {
+    return this.loadedFromStart % CHUNK_ROWS !== 0
+  }
+
   /** Says which rows are on screen; loads what is missing, a couple of chunks at a time. */
   want(first: number, end: number): void {
     this.first = Math.floor(first / CHUNK_ROWS)

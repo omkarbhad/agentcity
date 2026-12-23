@@ -21,6 +21,8 @@ const MAX_ROWS_PER_READ: usize = 1_000;
 const MAX_CELL_BYTES: usize = 1_000;
 /// Searching or sorting keeps one id per row, so stop well before that gets big.
 const MAX_ORDERED_ROWS: usize = 5_000_000;
+/// Up to here the ids of a whole table are sorted in memory, which takes 8 bytes each for a moment.
+const MAX_SORTED_ROWS: u64 = 20_000_000;
 const MAX_CACHED: usize = 4;
 /// Row counts beside the table list are a nicety; give up on slow ones.
 const COUNT_TIME_LIMIT: Duration = Duration::from_secs(2);
@@ -359,6 +361,18 @@ impl Query {
                 ));
             }
         }
+        if total <= MAX_SORTED_ROWS {
+            // Without an order SQLite takes the ids from an index when there is one. In order it
+            // reads the whole table, which for long texts is gigabytes instead of megabytes.
+            let mut ids = conn
+                .prepare(&format!("SELECT {rowid} FROM {}", self.from))?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            ids.sort_unstable();
+            let total = ids.len() as u64;
+            let ids = ids.into_iter().step_by(STRIDE).collect();
+            return Ok((Order::Sparse(ids), Opened { total, truncated: false }));
+        }
         let mut ids = Vec::new();
         let mut total = 0;
         self.each_id(conn, rowid, |id| {
@@ -583,6 +597,21 @@ mod tests {
         assert_eq!(before_open[0][0], json!(1_051));
         assert!(page(&path, &all("t"), 5_000, 2).unwrap().rows.is_empty());
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// `AGENTCITY_DB=file AGENTCITY_TABLE=name cargo test -- --ignored --nocapture opens_a_real`
+    #[test]
+    #[ignore = "needs a database"]
+    fn opens_a_real_table() {
+        let path = PathBuf::from(std::env::var("AGENTCITY_DB").unwrap());
+        let selection = all(&std::env::var("AGENTCITY_TABLE").unwrap());
+        let started = Instant::now();
+        let opened = open(&path, &selection).unwrap();
+        println!("{} rows opened in {:?}", opened.total, started.elapsed());
+        let started = Instant::now();
+        let last = page(&path, &selection, opened.total - 3, 200).unwrap();
+        println!("the last rows in {:?}", started.elapsed());
+        assert_eq!(last.rows.len(), 3);
     }
 
     #[test]

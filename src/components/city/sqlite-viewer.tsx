@@ -95,13 +95,21 @@ export function SqliteViewer({ repoUrl, filePath, path }: FileTarget) {
       {table === null ? (
         <ViewerMessage>This database has no tables.</ViewerMessage>
       ) : (
-        <TableRows key={table} file={file} table={table} sql={tables.find((t) => t.name === table)?.sql ?? null} />
+        <TableRows key={table} file={file} table={table} counted={counts[table]} sql={tables.find((t) => t.name === table)?.sql ?? null} />
       )}
     </div>
   )
 }
 
-function TableRows({ file, table, sql }: { file: FileTarget; table: string; sql: string | null }) {
+interface TableRowsProps {
+  file: FileTarget
+  table: string
+  /** Rows in the whole table, once the list on the left knows. */
+  counted: number | undefined
+  sql: string | null
+}
+
+function TableRows({ file, table, counted, sql }: TableRowsProps) {
   const [query, setQuery] = useState("")
   const [sort, setSort] = useState<GridSort | null>(null)
   const [showSchema, setShowSchema] = useState(false)
@@ -144,11 +152,13 @@ function TableRows({ file, table, sql }: { file: FileTarget; table: string; sql:
 
   const ready = opened?.key === key ? opened : null
   // The first rows of a whole table show at once, before it has been counted.
-  const canRead = ready !== null || (settledQuery === "" && sort === null)
+  const isWhole = settledQuery === "" && sort === null
+  const canRead = ready !== null || isWhole
   useEffect(() => {
     if (canRead) rows.want(0, 1)
   }, [rows, canRead])
-  const count = ready?.total ?? rows.loadedFromStart
+  const total = ready?.total ?? (isWhole ? counted : undefined)
+  const count = total ?? rows.loadedFromStart
   const failure = error ?? rows.error
 
   return (
@@ -163,7 +173,7 @@ function TableRows({ file, table, sql }: { file: FileTarget; table: string; sql:
           className="w-[180px]"
         />
         <Counter className="shrink-0 tabular-nums">
-          {ready ? `${ready.truncated ? "First " : ""}${ready.total.toLocaleString()} rows` : canRead ? "Counting…" : "Searching…"}
+          {total !== undefined ? `${ready?.truncated ? "First " : ""}${total.toLocaleString()} rows` : canRead ? "Counting…" : "Searching…"}
         </Counter>
         <span className="flex-1" />
         <GoToRow count={count} onGo={(row) => grid.current?.showRow(row)} />
@@ -204,7 +214,8 @@ function TableRows({ file, table, sql }: { file: FileTarget; table: string; sql:
             }}
             sort={sort}
             onSort={setSort}
-            onRows={(first, end) => rows.want(first, end)}
+            // Until the length is known the list grows as you scroll.
+            onRows={(first, end) => rows.want(first, total === undefined && end >= count && !rows.reachedEnd ? end + 1 : end)}
           />
           {ready?.total === 0 && (
             <div className="pointer-events-none absolute inset-0 flex">

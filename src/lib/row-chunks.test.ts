@@ -19,6 +19,16 @@ describe("RowChunks", () => {
     expect(load).toHaveBeenCalledTimes(2)
   })
 
+  it("knows the end of a list whose length nobody has counted", async () => {
+    const rows = new RowChunks(async (offset, limit) => numbers(offset, Math.min(limit, 250 - offset)), () => {})
+    rows.want(0, 40)
+    await settle()
+    expect(rows.reachedEnd).toBe(false)
+    rows.want(190, 230)
+    await settle()
+    expect([rows.loadedFromStart, rows.reachedEnd]).toEqual([250, true])
+  })
+
   it("skips chunks that were only passed by while scrolling fast", async () => {
     const load = vi.fn(numbers)
     const rows = new RowChunks(load, () => {})
