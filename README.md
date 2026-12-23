@@ -6,9 +6,11 @@
   <p>Every file is a building. Every agent is a small face that jumps to the roof it is working on and leaves a glowing trail.<br />Track Claude Code, Codex, Cursor and 11 more agents across 41 language grammars, then replay every file they touched before you merge.</p>
 
   <p>
-    <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
+    <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_universal.dmg"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
     &nbsp;
-    <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+    <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+    &nbsp;
+    <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.AppImage"><img src="https://img.shields.io/badge/Download-Linux-F2B705?style=for-the-badge&logo=linux&logoColor=111111" alt="Download for Linux" /></a>
   </p>
   <p><sub>Active beta &middot; v0.1.2 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
 </div>
@@ -36,7 +38,7 @@ Agentcity pairs a local, deterministic codebase map with live agent replay:
 
 ## Quickstart
 
-Download the latest release for macOS or Windows above, or run the desktop app from source (requires Node.js, pnpm, and Rust):
+Download the latest release for macOS, Windows or Linux above, or run the desktop app from source (requires Node.js, pnpm, and Rust):
 
 ```bash
 git clone https://github.com/omkarbhad/agentcity.git
@@ -120,7 +122,7 @@ Agentcity is in **active beta (`v0.1.2`)**.
 
 - **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Not notarized yet:** On macOS, open **System Settings -> Privacy & Security -> Open Anyway** on first launch. On Windows, click **More info -> Run anyway** if SmartScreen appears.
-- **No prebuilt Linux download yet:** Build from source on Linux using [Getting Started](docs/GETTING-STARTED.md).
+- **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.
 - **Legacy CLI name:** Because the repository moved from `omkarbhad/codecity` to `omkarbhad/agentcity`, the CLI binary and npm package still use `codecity-cli` and `codecity` for compatibility.
 

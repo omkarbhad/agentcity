@@ -139,6 +139,7 @@ To wire it into an MCP-aware client (Claude Desktop, etc.), configure the client
 - **`pnpm desktop` shows a blank window.** The Next.js dev server didn't come up in time. Run `pnpm dev` in a separate terminal first to confirm port 3000 is free, then retry `pnpm desktop`.
 - **`cargo run` opens the Tauri app instead of the CLI.** The desktop binary is also called `codecity` and is the workspace's `default-members`. Always pass `-p codecity-cli` or `-p codecity-mcp` to target a specific crate.
 - **Linux build fails on `webkit2gtk`.** Tauri 2 needs `libwebkit2gtk-4.1-dev` (the `4.1` series, not `4.0`). Older distros may not have it packaged, check the Tauri prerequisites page linked above.
+- **The window stays empty or flickers on Linux with an NVIDIA card.** Try the variables on [Tauri's list](https://v2.tauri.app/develop/debug/linux-graphics/) in order, for example `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Agentcity_amd64.AppImage`.
 - **MCP server output is garbled on the wire.** Something is writing to stdout. The `codecity-mcp` binary explicitly routes `env_logger` to stderr; if you're embedding `codecity-core` directly, make sure your logger is configured the same way.
 
 ## Verify a release download

@@ -84,4 +84,4 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 - **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report. If macOS stops the window because memory ran out, it loads again by itself.
 - **Open source.** Free to use, change and share under the MIT License.
 - **Updates you decide on.** The app looks for a newer version on GitHub and offers it in the sidebar. It downloads and installs only when you say so, and never restarts over a file you have not saved. Settings → About checks by hand and switches the search off.
-- **macOS and Windows.** A desktop app with verified updates. A Linux build is coming soon; until then it builds from source.
+- **macOS, Windows and Linux.** A desktop app with verified updates. On Linux it is an AppImage that updates itself, or a .deb.

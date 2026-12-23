@@ -27,9 +27,9 @@ jobs:
           set -euo pipefail
           tag="v$(jq -r .version src-tauri/tauri.conf.json)"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Agentcity $tag" --notes "Agentcity desktop release for macOS and Windows.
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Agentcity $tag" --notes "Agentcity desktop release for macOS, Windows and Linux.
 
-          Download the .dmg for macOS (one file for Apple silicon and Intel) or the setup .exe for Windows. The other small files are what the app uses to update itself."
+          Download the .dmg for macOS (one file for Apple silicon and Intel), the setup .exe for Windows, or the .AppImage (any distribution) or .deb (Debian and Ubuntu) for Linux. The other small files are what the app uses to update itself."
           fi
           id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq "[.[] | select(.tag_name == \"$tag\") | .id] | first // empty")"
           if [ -z "$id" ]; then
@@ -60,12 +60,24 @@ jobs:
             platform: windows-latest
             args: --bundles nsis
             rust-targets: ""
+          # The oldest Ubuntu with WebKitGTK 4.1: the app runs on this glibc and every newer one
+          - label: Linux
+            platform: ubuntu-22.04
+            args: --bundles appimage,deb
+            rust-targets: ""
 
     runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -138,6 +150,9 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release-id }}
           prerelease: false
           args: ${{ matrix.args }}
+          # No version in the names: the homepage links to releases/latest/download/<name>
+          releaseAssetNamePattern: "[name]_[arch][setup][ext]"
+          uploadUpdaterSignatures: false
 
       # One signed statement per installer and updater file, recorded in GitHub's
       # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity
