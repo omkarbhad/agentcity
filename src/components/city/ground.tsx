@@ -20,6 +20,14 @@ function gridCell(spread: number): number {
   return Math.max(1, 2 ** Math.round(Math.log2(spread / 40)))
 }
 
+/** How much of a grid line lies on this point; lines are gone before they get thinner than a pixel. */
+const GRID = /* glsl */ `
+float ccGrid(vec2 p) {
+  vec2 w = max(fwidth(p), vec2(1e-4));
+  vec2 d = abs(fract(p - 0.5) - 0.5) / w;
+  return (1.0 - min(min(d.x, d.y), 1.0)) * (1.0 - smoothstep(0.08, 0.3, max(w.x, w.y)));
+}`
+
 interface GroundProps {
   snapshot?: CitySnapshot
   cityBounds?: CityBounds
@@ -88,18 +96,15 @@ function PlainGround({ snapshot, cityBounds, farPlane }: Omit<GroundProps, "layo
         .replace("#include <common>", "#include <common>\nvarying vec2 vGroundXZ;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;")
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec2 vGroundXZ;\nuniform vec2 uCenter;\nuniform vec2 uFade;\nuniform vec3 uLine;\nuniform float uCell;")
+        .replace("#include <common>", "#include <common>\nvarying vec2 vGroundXZ;\nuniform vec2 uCenter;\nuniform vec2 uFade;\nuniform vec3 uLine;\nuniform float uCell;\n" + GRID)
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-// Around the city the asphalt carries a faint grid, sized to the city, that fades out
-// with distance and before its lines get thinner than a pixel.
-float ccNear = 1.0 - smoothstep(uFade.x * 0.2, uFade.x * 1.15, length(vGroundXZ - uCenter));
-vec2 ccGp = vGroundXZ / uCell;
-vec2 ccGw = max(fwidth(ccGp), vec2(1e-4));
-vec2 ccGd = abs(fract(ccGp - 0.5) - 0.5) / ccGw;
-float ccGrid = (1.0 - min(min(ccGd.x, ccGd.y), 1.0)) * (1.0 - smoothstep(0.08, 0.3, max(ccGw.x, ccGw.y)));
-diffuseColor.rgb = mix(diffuseColor.rgb, uLine, 0.3 * ccGrid * ccNear);`
+// A faint grid sized to the city, and one of wide blocks that carries on towards the horizon
+float ccAway = length(vGroundXZ - uCenter);
+float ccLines = 0.25 * ccGrid(vGroundXZ / uCell) * (1.0 - smoothstep(uFade.x * 0.3, uFade.x * 1.3, ccAway));
+ccLines = max(ccLines, 0.45 * ccGrid(vGroundXZ / (uCell * 8.0)) * (1.0 - smoothstep(uFade.x, uFade.y, ccAway)));
+diffuseColor.rgb = mix(diffuseColor.rgb, uLine, ccLines);`
         )
         .replace(
           "#include <fog_fragment>",
@@ -109,7 +114,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uFade.x, uFade.y, 
 #endif`
         )
     }
-    m.customProgramCacheKey = () => "codecity-ground-fade-v4"
+    m.customProgramCacheKey = () => "codecity-ground-fade-v5"
     return m
   }, [])
   useEffect(() => () => material.dispose(), [material])

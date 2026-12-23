@@ -523,6 +523,7 @@ export function Model3DViewer({
         ) : model ? (
           <Canvas
             dpr={[1, 2]}
+            onDragStart={(e) => e.preventDefault()}
             camera={{ position: DEFAULT_CAMERA_POSITION, fov: 45, near: 0.05, far: 100 }}
             gl={{ antialias: true, powerPreference: "high-performance" }}
           >

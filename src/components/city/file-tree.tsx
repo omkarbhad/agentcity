@@ -416,8 +416,9 @@ const TreeNodeItem = memo(function TreeNodeItem({
           className={`shrink-0 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`min-w-0 flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
-        {node.fileCount > 0 && (
-          <span className="pointer-events-none absolute right-2.5 text-[12px] tabular-nums text-(--dim) transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+        {/* The row's menu button takes the place of the count, also while its menu is open */}
+        {node.fileCount > 0 && !isHidden && (
+          <span className="pointer-events-none absolute right-2.5 text-[12px] tabular-nums text-(--dim) transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-has-[button[data-state=open]]:opacity-0">
             {node.fileCount}
           </span>
         )}

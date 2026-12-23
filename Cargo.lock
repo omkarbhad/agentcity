@@ -756,6 +756,7 @@ dependencies = [
  "tokio",
  "trash",
  "uuid",
+ "winapi-util",
  "zip",
  "zstd 0.13.6",
 ]

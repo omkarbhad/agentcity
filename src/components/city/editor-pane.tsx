@@ -21,8 +21,8 @@ import { FileView } from "./file-view"
 import { GitDiffView } from "./git-diff-view"
 import { isEditableText } from "./load-file"
 import { PathBar } from "./path-bar"
-import { useCityStore } from "./use-city-store"
-import { isDirty, useEditorStore, type EditorTab, type GitDiff } from "./use-editor-store"
+import { isPathHidden, useCityStore } from "./use-city-store"
+import { CITY_TAB, isDirty, useEditorStore, type EditorTab, type GitDiff } from "./use-editor-store"
 import { topPaths } from "@/lib/file-selection"
 import { shortcutLabel } from "@/lib/file-shortcuts"
 import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
@@ -66,7 +66,8 @@ export function useEditorBridge(onFilesChanged?: () => void) {
 /** The open files in the title bar. Without any, the title bar is there to move the window. */
 export function EditorTabStrip() {
   const tabs = useEditorStore((s) => s.tabs)
-  const active = useEditorStore((s) => s.active)
+  const active = useEditorStore((s) => s.active ?? (s.cityFolder === null ? null : CITY_TAB + s.cityFolder))
+  const cityFolders = useEditorStore((s) => s.cityFolders)
   const repoUrl = useEditorStore((s) => s.repoUrl)
   const pinnedList = useEditorStore((s) => s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS)
   const activate = useEditorStore((s) => s.activate)
@@ -77,8 +78,9 @@ export function EditorTabStrip() {
   const pinnedSet = useMemo(() => new Set(pinnedList), [pinnedList])
 
   const items = useMemo<ChromeTabItem[]>(
-    () =>
-      tabs.map((tab) => ({
+    () => [
+      ...cityFolders.map((folder) => ({ id: CITY_TAB + folder, name: baseName(folder), title: `The city of ${folder}`, city: true })),
+      ...tabs.map((tab) => ({
         id: tab.path,
         name: tab.diff ? diffTabName(tab.diff) : baseName(tab.path),
         title: tab.diff ? tab.diff.file?.path ?? tab.diff.subject : tab.path,
@@ -87,10 +89,11 @@ export function EditorTabStrip() {
         dirty: isDirty(tab),
         loading: tab.loading,
       })),
-    [tabs, repoUrl, pinnedSet],
+    ],
+    [tabs, cityFolders, repoUrl, pinnedSet],
   )
 
-  if (tabs.length === 0) return <WindowDragArea />
+  if (items.length === 0) return <WindowDragArea />
 
   return (
     <ChromeTabs
@@ -454,6 +457,7 @@ export function FileMenuItems({ menu: Menu, items, visibility }: {
   const { editable } = useFileCapabilities(useCityStore((s) => s.repoUrl))
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
+  const openCity = useEditorStore((s) => s.openCity)
   const togglePin = useEditorStore((s) => s.togglePin)
   const pinPaths = useEditorStore((s) => s.pinPaths)
   const repoUrl = useEditorStore((s) => s.repoUrl)
@@ -471,6 +475,7 @@ export function FileMenuItems({ menu: Menu, items, visibility }: {
   const single = items.length === 1
   const count = single ? "" : ` ${items.length} items`
   const inProject = shouldShowPathActions(path)
+  const hiddenInCity = useCityStore((s) => isPathHidden(path, s.hiddenPaths))
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
   const root = repoUrl.replace(/[\\/]+$/, "")
   const copyText = (lines: string[]) => void navigator.clipboard.writeText(lines.join("\n"))
@@ -478,6 +483,7 @@ export function FileMenuItems({ menu: Menu, items, visibility }: {
 
   const when = (shown: boolean, ...actions: FileAction[]) => (shown ? actions : [])
   const groups = [
+    when(!isFile && single && inProject && !hiddenInCity, { label: "Show as its own city", run: () => openCity(path) }),
     when(
       files.length > 0,
       { label: files.length > 1 ? `Open ${Math.min(files.length, 12)} files` : "Open", run: () => files.slice(0, 12).forEach((p) => open(p)) },
@@ -544,7 +550,7 @@ export function FileContextMenu({ getItems, children }: { getItems: () => TreeIt
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className={MENU_PANEL}>
+        <ContextMenu.Content className={cn(MENU_PANEL, "max-h-(--radix-context-menu-content-available-height)")}>
           <FileMenuItems menu={ContextMenu} items={getItems()} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
@@ -619,7 +625,7 @@ export function FileRowActionsMenu({ items, name, isHidden, onToggleVisibility, 
           align="end"
           sideOffset={4}
           onClick={(e) => e.stopPropagation()}
-          className={MENU_PANEL}
+          className={cn(MENU_PANEL, "max-h-(--radix-dropdown-menu-content-available-height)")}
         >
           {open && (
             <FileMenuItems menu={DropdownMenu} items={items} visibility={{ hidden: isHidden, onToggle: onToggleVisibility }} />

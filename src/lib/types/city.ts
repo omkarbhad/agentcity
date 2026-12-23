@@ -90,6 +90,8 @@ export interface CitySnapshot {
   schemaVersion: number
   /** What the districts stand for, when they are not the folders. */
   groupedBy?: Exclude<LayoutMode, "folder">
+  /** The folder this city is of, when it does not show the whole project. */
+  folder?: string
   files: FileData[]
   districts: DistrictData[]
   stats: CityStats

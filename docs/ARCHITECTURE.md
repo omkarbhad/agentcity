@@ -116,7 +116,8 @@ discoverable in the source tree.
    `Ground`, `DistrictGround`, `DistrictLabels`, `InstancedBuildings`, `DependencyPipes`,
    `CameraController`, `BuildingLabels`, `SelectionMarker`. Grouping by
    extension or cluster calls `regroup_project`, which returns only the new district and place of
-   each file, without parsing again.
+   each file, without parsing again. The city of one folder is the same call with `folder`: a view of
+   the stored files, not a second analysis.
 
 A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
 

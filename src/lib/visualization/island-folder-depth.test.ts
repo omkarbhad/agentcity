@@ -120,6 +120,12 @@ describe("regroupSnapshotByFolderDepth", () => {
     expect(grouped).toHaveLength(snapshot.files.length)
   })
 
+  it("counts the depth from the folder that a city is of", () => {
+    const files = ["src/ui/a/x.ts", "src/ui/b/y.ts", "src/lib/z.ts"].map((path) => makeFile(path, path.split("/").slice(0, 2).join("/")))
+    const { districts } = regroupSnapshotByFolderDepth({ ...makeSnapshot(), folder: "src", files, districts: [] }, 2)
+    expect(districts.map((d) => d.name)).toEqual(["src/lib", "src/ui/a", "src/ui/b"])
+  })
+
   it("splits deeper at depth 3 and caches repeated calls via WeakMap", () => {
     const snap = makeSnapshot()
     const a = regroupSnapshotByFolderDepth(snap, 3)

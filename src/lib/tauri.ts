@@ -280,17 +280,20 @@ export async function refreshAnalysis(
   }
 }
 
-/** The same city with its files grouped another way. Only what changes comes from Rust. */
-export async function regroupProject(projectId: string, snapshot: CitySnapshot, mode: Exclude<LayoutMode, "folder">): Promise<CitySnapshot> {
+/** The same city with its files grouped another way, or of one folder only. Only what changes comes from Rust. */
+export async function regroupProject(projectId: string, snapshot: CitySnapshot, mode: LayoutMode, folder?: string): Promise<CitySnapshot> {
   type Regrouped = Pick<CitySnapshot, "districts"> & { places: Pick<FileData, "path" | "district" | "subFolder" | "position">[] }
-  const regrouped = await invoke<Regrouped | null>("regroup_project", { projectId, mode })
+  const regrouped = await invoke<Regrouped | null>("regroup_project", { projectId, mode, folder })
   if (!regrouped) throw new Error("This project has no stored city")
   const places = new Map(regrouped.places.map((place) => [place.path, place]))
   return {
     ...snapshot,
-    groupedBy: mode,
+    groupedBy: mode === "folder" ? undefined : mode,
+    folder,
     districts: regrouped.districts,
-    files: snapshot.files.map((file) => ({ ...file, subFolder: undefined, ...places.get(file.path) })),
+    files: snapshot.files
+      .filter((file) => !folder || places.has(file.path))
+      .map((file) => ({ ...file, subFolder: undefined, ...places.get(file.path) })),
   }
 }
 

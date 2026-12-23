@@ -8,7 +8,7 @@ import { regroupProject } from "@/lib/tauri"
 import { isTypingTarget } from "@/lib/keyboard"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { ProjectShell } from "./project-shell"
-import { useEditorStore } from "./use-editor-store"
+import { CITY_TAB, useEditorStore } from "./use-editor-store"
 import { LoadingStatus } from "@/components/ui/loader"
 import type { CitySceneProps } from "./city-scene"
 import type { BuildingLoadProgress } from "./instanced-buildings"
@@ -132,46 +132,36 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const layoutMode = useCityStore((s) => s.layoutMode)
   const setRepoUrl = useCityStore((s) => s.setRepoUrl)
   const resetProjectState = useCityStore((s) => s.resetProjectState)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const prevLayoutRef = useRef<LayoutMode>(layoutMode)
+  /** The folder that is shown as its own city; it is a view of the same project. */
+  const cityFolder = useEditorStore((s) => s.cityFolder)
+  const shownRef = useRef({ layoutMode, cityFolder })
   const transitionStartRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Bumped by every recompute and project change; a result for an older id is dropped.
   const recomputeIdRef = useRef(0)
-  // Groupings of the current snapshot that were asked for before
-  const regroupedRef = useRef(new Map<LayoutMode, CitySnapshot>())
+  // Groupings and folders of the current snapshot that were asked for before
+  const regroupedRef = useRef(new Map<string, CitySnapshot>())
   const [isTransitioning, setIsTransitioning] = useState(false)
   const loadHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Update original ref if prop changes
-  useEffect(() => {
-    resetProjectState()
-    recomputeIdRef.current++
-    setIsTransitioning(false)
-    originalRef.current = originalSnapshot
-    regroupedRef.current.clear()
-    setCurrentSnapshot(originalSnapshot)
-    setBuildingLoadProgress(null)
-    setIsBuildingLoadLeaving(false)
-    setNetworkProgress(null)
-    if (loadHideTimerRef.current) clearTimeout(loadHideTimerRef.current)
-  }, [originalSnapshot, resetProjectState])
-
-  useEffect(() => {
-    if (repoUrl) setRepoUrl(repoUrl)
-  }, [repoUrl, setRepoUrl])
-
-  const recompute = useCallback(async (mode: LayoutMode) => {
+  const recompute = useCallback(async (mode: LayoutMode, folder: string | null) => {
     const id = ++recomputeIdRef.current
     try {
       if (originalRef.current.files.length === 0) return
-      if (mode === "folder" || !projectId) {
+      if ((mode === "folder" && folder === null) || !projectId) {
         setCurrentSnapshot(originalRef.current)
         return
       }
-      const known = regroupedRef.current.get(mode)
-      const newSnapshot = known ?? (await regroupProject(projectId, originalRef.current, mode))
+      const key = `${mode}:${folder ?? ""}`
+      const known = regroupedRef.current.get(key)
+      const newSnapshot = known ?? (await regroupProject(projectId, originalRef.current, mode, folder ?? undefined))
       if (id !== recomputeIdRef.current) return
-      regroupedRef.current.set(mode, newSnapshot)
+      if (folder !== null && newSnapshot.files.length === 0) {
+        const { close, setFileError } = useEditorStore.getState()
+        close(CITY_TAB + folder)
+        setFileError(`${folder} has no files that stand in the city.`)
+        return
+      }
+      regroupedRef.current.set(key, newSnapshot)
       setCurrentSnapshot(newSnapshot)
     } catch (err) {
       // Keep the current layout; the strip still goes away below
@@ -181,25 +171,40 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
     }
   }, [projectId])
 
-  // Immediate re-layout on layout mode change with transition
+  // Update original ref if prop changes
   useEffect(() => {
-    if (prevLayoutRef.current !== layoutMode) {
-      prevLayoutRef.current = layoutMode
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current)
-        debounceRef.current = null
-      }
-      if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
-      setIsTransitioning(true)
+    resetProjectState()
+    recomputeIdRef.current++
+    setIsTransitioning(false)
+    originalRef.current = originalSnapshot
+    regroupedRef.current.clear()
+    // A folder that is open stays in view until its new city is ready
+    if (shownRef.current.cityFolder === null) setCurrentSnapshot(originalSnapshot)
+    else void recompute(shownRef.current.layoutMode, shownRef.current.cityFolder)
+    setBuildingLoadProgress(null)
+    setIsBuildingLoadLeaving(false)
+    setNetworkProgress(null)
+    if (loadHideTimerRef.current) clearTimeout(loadHideTimerRef.current)
+  }, [originalSnapshot, resetProjectState, recompute])
 
-      // After a frame that shows the strip; recompute takes it away when it finishes
-      transitionStartRef.current = setTimeout(() => void recompute(layoutMode), 50)
-    }
+  useEffect(() => {
+    if (repoUrl) setRepoUrl(repoUrl)
+  }, [repoUrl, setRepoUrl])
+
+  // The city of another grouping or folder, after a moment that shows it is coming
+  useEffect(() => {
+    if (shownRef.current.layoutMode === layoutMode && shownRef.current.cityFolder === cityFolder) return
+    shownRef.current = { layoutMode, cityFolder }
+    if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
+    setIsTransitioning(true)
+
+    // After a frame that shows the strip; recompute takes it away when it finishes
+    transitionStartRef.current = setTimeout(() => void recompute(layoutMode, cityFolder), 50)
 
     return () => {
       if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
     }
-  }, [layoutMode, recompute])
+  }, [layoutMode, cityFolder, recompute])
 
   const setMode = useCityStore((s) => s.setMode)
   const toggleBuildingLabels = useCityStore((s) => s.toggleBuildingLabels)
@@ -316,13 +321,15 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         respectGitignore={respectGitignore}
         onRespectGitignoreChange={onRespectGitignoreChange}
       >
-        <div className="absolute inset-0" aria-hidden="true">
+        {/* While text is selected, macOS would drag a picture of the city instead of turning it */}
+        <div className="absolute inset-0" aria-hidden="true" onDragStart={(e) => e.preventDefault()}>
           {cityOpened && (
             <SceneErrorBoundary>
               <CityStage
                 hidden={shownView !== "3d"}
                 snapshot={currentSnapshot}
-                projectId={projectId}
+                // The project's picture on the dashboard shows all of it
+                projectId={currentSnapshot.folder ? undefined : projectId}
                 paused={editorInFront}
                 onBuildingLoadProgress={handleBuildingLoadProgress}
               />

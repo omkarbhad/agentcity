@@ -5,8 +5,9 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 ## See the shape of a codebase
 
-- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. The bar above the city can split islands by deeper folders or put everything on one.
+- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. The bar above the city can split islands by deeper folders or put everything on one. The Infinite style stands the same plots on open ground that runs to the horizon.
 - **2D map.** The same files as a treemap: folders are blocks, and a bigger tile is a longer file.
+- **A folder as its own city.** Right-click a folder and choose "Show as its own city". It opens in a tab beside the city with only that folder's files, in all three views. It is a view of the same project, so nothing is copied or analysed again.
 - **Three ways to group files.** By folder, by file type, or by clusters of files that import each other; files without links stay together.
 - **Five colour modes.** Group (folder, file type or cluster), complexity, unused exports, file size and type count. Keys `1` to `5` switch between them, and a legend shows what the colours mean.
 - **Trees on or off.** A button in the bar above the city hides the trees when you want only the buildings.

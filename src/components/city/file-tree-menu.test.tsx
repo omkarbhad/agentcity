@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockState = vi.hoisted(() => ({
   editable: true,
+  hidden: false,
   pinnedByRepo: {} as Record<string, string[]>,
   repoUrl: "/local/repo",
   clipboard: null as { mode: "cut" | "copy"; paths: string[] } | null,
@@ -52,6 +53,7 @@ vi.mock("./use-editor-store", () => ({
       clipboard: mockState.clipboard,
       requestDialog: vi.fn(),
       open: vi.fn(),
+      openCity: vi.fn(),
       togglePin: vi.fn(),
       pinPaths: vi.fn(),
       setFileError: vi.fn(),
@@ -62,6 +64,7 @@ vi.mock("./use-editor-store", () => ({
 }))
 
 vi.mock("./use-city-store", () => ({
+  isPathHidden: () => mockState.hidden,
   useCityStore: (selector: (s: unknown) => unknown) => selector({}),
 }))
 
@@ -93,6 +96,15 @@ describe("FileMenuItems", () => {
     mockState.editable = true
     mockState.pinnedByRepo = {}
     mockState.clipboard = null
+    mockState.hidden = false
+  })
+
+  it("shows one folder as its own city, unless it is hidden from the city", () => {
+    const label = "Show as its own city"
+    expect(rows({ path: "src/dir", isFile: false })[0]).toBe(label)
+    expect(rows({ path: "src/a", isFile: false }, { path: "src/b", isFile: false })).not.toContain(label)
+    mockState.hidden = true
+    expect(rows({ path: "src/dir", isFile: false })).not.toContain(label)
   })
 
   it("offers for the project itself only what a project can do", () => {

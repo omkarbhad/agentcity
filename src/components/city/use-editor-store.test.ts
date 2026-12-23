@@ -16,7 +16,7 @@ vi.mock("@/lib/opened-files", () => ({
   statProjectFile: vi.fn(async () => null),
 }))
 
-import { DIFF_TAB, useEditorStore } from "./use-editor-store"
+import { CITY_TAB, DIFF_TAB, useEditorStore } from "./use-editor-store"
 
 describe("useEditorStore file manager actions", () => {
   beforeEach(() => {
@@ -152,5 +152,53 @@ describe("useEditorStore Git diff tab", () => {
     useEditorStore.getState().openDiff(diff("a"))
     await useEditorStore.getState().reloadCleanOpenTabs()
     expect(tauriMocks.getSourceFile).not.toHaveBeenCalled()
+  })
+})
+
+describe("tabs with the city of one folder", () => {
+  const store = () => useEditorStore.getState()
+  beforeEach(() => {
+    useEditorStore.setState({ repoUrl: "/repo/demo", tabs: [], active: null, cityFolders: [], cityFolder: null, pinnedByRepo: {} })
+  })
+
+  it("opens one tab per folder and goes back to the whole project", () => {
+    store().openCity("src/ui")
+    store().openCity("src/lib")
+    store().openCity("src/ui")
+    expect(store()).toMatchObject({ cityFolders: ["src/ui", "src/lib"], cityFolder: "src/ui", active: null })
+    store().activate(`${CITY_TAB}src/lib`)
+    expect(store().cityFolder).toBe("src/lib")
+    store().activate(null)
+    expect(store()).toMatchObject({ cityFolders: ["src/ui", "src/lib"], cityFolder: null })
+  })
+
+  it("keeps the folder behind a file that is opened, and shows the project when its tab closes", () => {
+    store().openCity("src/ui")
+    store().open("src/ui/a.ts")
+    expect(store()).toMatchObject({ cityFolder: "src/ui", active: "src/ui/a.ts" })
+    store().requestClose("src/ui/a.ts")
+    expect(store()).toMatchObject({ cityFolder: "src/ui", active: null })
+    store().requestClose(`${CITY_TAB}src/ui`)
+    expect(store()).toMatchObject({ cityFolders: [], cityFolder: null })
+  })
+
+  it("follows a folder that is renamed and closes one that is deleted or belongs to another project", async () => {
+    store().openCity("src/ui")
+    await store().rename("src", "app")
+    expect(store()).toMatchObject({ cityFolders: ["app/ui"], cityFolder: "app/ui" })
+    await store().remove(["app"])
+    expect(store()).toMatchObject({ cityFolders: [], cityFolder: null })
+    store().openCity("src/ui")
+    store().setRepoUrl("/repo/other")
+    expect(store()).toMatchObject({ cityFolders: [], cityFolder: null })
+  })
+
+  it("closes with the other tabs", () => {
+    store().openCity("src/ui")
+    store().openCity("src/lib")
+    store().closeOthers(`${CITY_TAB}src/ui`)
+    expect(store()).toMatchObject({ cityFolders: ["src/ui"], cityFolder: "src/ui", active: null })
+    store().closeAll()
+    expect(store()).toMatchObject({ cityFolders: [], cityFolder: null })
   })
 })

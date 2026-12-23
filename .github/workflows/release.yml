@@ -56,9 +56,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One universal dmg runs on Apple silicon and Intel, so people get one Mac download
+          # One universal dmg runs on Apple silicon and Intel, so people get one Mac download.
+          # It is built on Intel because GitHub often has no Apple silicon machine free.
           - label: macOS
-            platform: macos-latest
+            platform: macos-26-intel
             args: --target universal-apple-darwin --bundles app,dmg
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           - label: Windows x64

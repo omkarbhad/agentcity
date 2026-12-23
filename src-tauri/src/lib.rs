@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use codecity_core::{create_snapshot, parse_files, regroup, AnalysisParser, LayoutMode};
+use codecity_core::{create_snapshot, parse_files, regroup, regroup_folder, AnalysisParser, LayoutMode};
 
 pub mod analysis;
 mod agents;
@@ -432,17 +432,22 @@ async fn get_project_network(
     stored_json(move || db.get_snapshot_network_json(&project_id)).await
 }
 
-/// Where every file of a project goes when the city is grouped by `mode`.
+/// Where every file of a project goes when the city is grouped by `mode`, or those of one `folder`.
 #[tauri::command]
 async fn regroup_project(
     state: State<'_, AppState>,
     project_id: String,
     mode: LayoutMode,
+    folder: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
     let db = state.db.clone();
     stored_json(move || {
         let Some(files) = db.get_snapshot_files(&project_id)? else { return Ok(None) };
-        serde_json::to_string(&regroup(&files, mode)).map(Some).map_err(|error| error.to_string())
+        let regrouped = match folder {
+            Some(folder) => regroup_folder(&files, &folder, mode),
+            None => regroup(&files, mode),
+        };
+        serde_json::to_string(&regrouped).map(Some).map_err(|error| error.to_string())
     })
     .await
 }

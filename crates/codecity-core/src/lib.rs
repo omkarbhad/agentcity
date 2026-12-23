@@ -43,7 +43,7 @@ pub mod parser;
 // owning module (e.g. `codecity_core::layout::Bounds`) but are not promoted
 // to the root surface: keeping the root narrow makes the contract clearer.
 
-pub use layout::{create_snapshot, regroup, CitySnapshot, LayoutMode};
+pub use layout::{create_snapshot, regroup, regroup_folder, CitySnapshot, LayoutMode};
 pub use parser::{
     parse_file_batch, parse_files, resolve_internal_imports_full, AnalysisParser, ParsedFile,
     TsConfigAliases, ZigDeps,

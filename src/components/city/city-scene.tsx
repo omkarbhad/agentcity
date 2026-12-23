@@ -261,8 +261,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
     [rawSnapshot, isIsland, islandLayout, islandFolderDepth]
   )
   const snapshot = useMemo(
-    () => (isIsland ? applyReadableCityLayout(groupedSnapshot, islandLayout) : rawSnapshot),
-    [groupedSnapshot, isIsland, islandLayout, rawSnapshot]
+    () => applyReadableCityLayout(groupedSnapshot, isIsland ? islandLayout : "single"),
+    [groupedSnapshot, isIsland, islandLayout]
   )
   // Read here, outside the canvas: react-query's context does not reach inside it
   const agentMode = useCityStore((s) => s.agentMode)
@@ -300,13 +300,6 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
     () => snapshot.districts.map(({ bounds: b }) => `${Math.round(b.x)},${Math.round(b.z)},${Math.round(b.width)}`).join(),
     [snapshot.districts]
   )
-  // While districts stream in, only outline the ones whose buildings are all placed
-  const groundDistricts = useMemo(() => {
-    if (!buildingLoadProgress || buildingLoadProgress.complete) return snapshot.districts
-    const loaded = new Set(buildingLoadProgress.loadedGroundDistricts)
-    return snapshot.districts.filter((district) => loaded.has(district.name))
-  }, [buildingLoadProgress, snapshot.districts])
-
   const handleBuildingLoadProgress = useCallback(
     (progress: BuildingLoadProgress | null) => {
       setBuildingLoadProgress(progress)
@@ -373,7 +366,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
         <ClickCatcher />
 
         <RisingGroup version={layout}>
-          <MemoDistrictGround snapshot={snapshot} cityBounds={cityBounds} outlined={groundDistricts} />
+          <MemoDistrictGround snapshot={snapshot} cityBounds={cityBounds} />
         </RisingGroup>
         <MemoInstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} onSettled={setSettled} />
         {showSecondaryDetails && (

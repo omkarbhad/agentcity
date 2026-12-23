@@ -57,6 +57,10 @@ export interface FileGroup {
 }
 
 const PINNED_STORAGE_KEY = "codecity:pinned-files"
+/** Starts the id of a tab that shows one folder as its own city; the folder follows. */
+export const CITY_TAB = "city:"
+const cityOf = (id: string) => (id.startsWith(CITY_TAB) ? id.slice(CITY_TAB.length) : null)
+
 const GROUPS_STORAGE_KEY = "codecity:file-groups"
 const GROUP_COLORS = ["var(--sev-high)", "var(--sev-low)", "var(--sev-ok)", "var(--sev-med)", "var(--syn-keyword)", "var(--syn-property)", "var(--syn-tag)"]
 
@@ -99,8 +103,12 @@ interface EditorState {
   /** Called after files are created, renamed or deleted (refreshes the city). */
   filesChanged: (() => void) | null
   tabs: EditorTab[]
-  /** Path of the tab in front, or null for the City tab. */
+  /** Path of the file in front, or null while a city is. */
   active: string | null
+  /** Folders that have a tab with a city of their own: views of this project, not copies. */
+  cityFolders: string[]
+  /** The folder whose city is shown, or null for the whole project. */
+  cityFolder: string | null
   /** Unsaved tabs of other projects, kept until that project is opened again. */
   stashed: Record<string, EditorTab[]>
   /** Clipboard for Cut / Copy / Paste inside the file tree. */
@@ -119,7 +127,10 @@ interface EditorState {
   openDiff: (diff: GitDiff) => void
   /** Switch the active file tab in-place (for keyboard tree navigation) without flooding tabs. */
   switchTo: (path: string) => void
+  /** Brings a tab to the front; null is the city of the whole project. */
   activate: (path: string | null) => void
+  /** Shows a folder as its own city, in its own tab. */
+  openCity: (folder: string) => void
   close: (path: string) => void
   /** Close every tab except `path`, pinned tabs, and unsaved tabs. */
   closeOthers: (path: string) => void
@@ -187,6 +198,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     filesChanged: null,
     tabs: [],
     active: null,
+    cityFolders: [],
+    cityFolder: null,
     stashed: {},
     clipboard: null,
     pinnedByRepo: loadStorage<Record<string, string[]>>(PINNED_STORAGE_KEY, {}),
@@ -210,7 +223,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         .filter((p) => !existingPaths.has(p))
         .map((path) => ({ path, content: "", saved: "", loading: true, error: null, revealFunction: null }))
       const merged = sortTabs([...pinTabs, ...restored], pinned)
-      set({ repoUrl, tabs: merged, active: null, stashed, clipboard: null })
+      set({ repoUrl, tabs: merged, active: null, cityFolders: [], cityFolder: null, stashed, clipboard: null })
       for (const pt of pinTabs) load(pt.path)
     },
     open: (path, revealFunction = null) => {
@@ -278,15 +291,30 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     },
     activate: (path) =>
       set((s) => {
-        if (!path) return { active: null }
+        if (!path) return { active: null, cityFolder: null }
+        const folder = cityOf(path)
+        if (folder !== null) return { active: null, cityFolder: folder }
         const pinned = s.pinnedByRepo[s.repoUrl] ?? []
         return {
           active: path,
           tabs: orderTabs(s.tabs, pinned, path),
         }
       }),
+    openCity: (folder) =>
+      set((s) => ({
+        active: null,
+        cityFolder: folder,
+        cityFolders: s.cityFolders.includes(folder) ? s.cityFolders : [...s.cityFolders, folder],
+      })),
     close: (path) =>
       set((s) => {
+        const folder = cityOf(path)
+        if (folder !== null) {
+          return {
+            cityFolders: s.cityFolders.filter((f) => f !== folder),
+            cityFolder: s.cityFolder === folder ? null : s.cityFolder,
+          }
+        }
         const index = s.tabs.findIndex((t) => t.path === path)
         const tabs = s.tabs.filter((t) => t.path !== path)
         // Closing the front tab shows its neighbour, else the City.
@@ -297,18 +325,19 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       set((s) => {
         const pinSet = new Set(s.pinnedByRepo[s.repoUrl] ?? [])
         const tabs = s.tabs.filter((t) => t.path === path || pinSet.has(t.path) || isDirty(t))
-        return { tabs, active: path }
+        const folder = cityOf(path)
+        return { tabs, active: folder === null ? path : null, cityFolders: folder === null ? [] : [folder], cityFolder: folder }
       }),
     closeAll: () =>
       set((s) => {
         const pinSet = new Set(s.pinnedByRepo[s.repoUrl] ?? [])
-        const hasCleanUnpinned = s.tabs.some((t) => !pinSet.has(t.path) && !isDirty(t))
+        const hasCleanUnpinned = s.cityFolders.length > 0 || s.tabs.some((t) => !pinSet.has(t.path) && !isDirty(t))
         const tabs = hasCleanUnpinned
           ? s.tabs.filter((t) => pinSet.has(t.path) || isDirty(t))
           : s.tabs.filter((t) => isDirty(t))
         const activeStillOpen = s.active && tabs.some((t) => t.path === s.active)
         const active = activeStillOpen ? s.active : tabs[0]?.path ?? null
-        return { tabs, active }
+        return { tabs, active, cityFolders: [], cityFolder: null }
       }),
     requestClose: (path) => {
       const tab = get().tabs.find((t) => t.path === path)
@@ -345,6 +374,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         await deleteFile(get().repoUrl, path)
         for (const tab of get().tabs) {
           if (tab.path === path || tab.path.startsWith(`${path}/`)) get().close(tab.path)
+        }
+        for (const folder of get().cityFolders) {
+          if (folder === path || folder.startsWith(`${path}/`)) get().close(CITY_TAB + folder)
         }
       }
     },
@@ -396,6 +428,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         if (groups) saveStorage(GROUPS_STORAGE_KEY, nextGroupsByRepo)
         return {
           active: s.active ? remap(s.active) : null,
+          cityFolders: s.cityFolders.map(remap),
+          cityFolder: s.cityFolder === null ? null : remap(s.cityFolder),
           tabs,
           pinnedByRepo: nextPinnedByRepo,
           groupsByRepo: nextGroupsByRepo,

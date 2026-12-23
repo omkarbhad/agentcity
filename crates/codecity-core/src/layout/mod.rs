@@ -1439,6 +1439,36 @@ pub fn regroup(files: &[FileData], mode: LayoutMode) -> Regrouped {
     Regrouped { districts, places }
 }
 
+/// The city of one folder: its files alone, with the folders inside it as the districts.
+pub fn regroup_folder(files: &[FileData], folder: &str, mode: LayoutMode) -> Regrouped {
+    let prefix = format!("{folder}/");
+    let inside = |path: &String| path.strip_prefix(&prefix).map(str::to_string);
+    let files: Vec<FileData> = files
+        .iter()
+        .filter_map(|file| {
+            Some(FileData { path: inside(&file.path)?, imports: file.imports.iter().filter_map(inside).collect(), ..file.clone() })
+        })
+        .collect();
+    let full_name = |name: &str| match mode {
+        LayoutMode::Folder if name == ROOT_DISTRICT => folder.to_string(),
+        LayoutMode::Folder => format!("{prefix}{name}"),
+        _ => name.to_string(),
+    };
+
+    let mut city = regroup(&files, mode);
+    for district in &mut city.districts {
+        district.name = full_name(&district.name);
+        for path in &mut district.files {
+            path.insert_str(0, &prefix);
+        }
+    }
+    for place in &mut city.places {
+        place.district = full_name(&place.district);
+        place.path.insert_str(0, &prefix);
+    }
+    city
+}
+
 #[cfg(test)]
 mod regroup_tests {
     use super::*;
@@ -1455,6 +1485,20 @@ mod regroup_tests {
         assert_eq!(district_of("src/a.rs"), district_of("web/c.rs"));
         assert_ne!(district_of("src/a.rs"), district_of("web/b.ts"));
         assert!(places.iter().all(|place| districts.iter().any(|d| d.name == place.district && d.files.contains(&place.path))));
+    }
+
+    #[test]
+    fn a_folder_alone_is_a_city_of_the_folders_inside_it() {
+        let files = [("src/ui/a.ts", ""), ("src/lib/b.ts", ""), ("src/main.ts", ""), ("src-old/c.ts", ""), ("d.ts", "")]
+            .map(|(path, content)| (path.to_string(), content.to_string()));
+        let city = create_snapshot(crate::parse_files(&files, None), vec![]);
+
+        let Regrouped { districts, places } = regroup_folder(&city.files, "src", LayoutMode::Folder);
+        let mut found: Vec<_> = places.iter().map(|p| (p.path.as_str(), p.district.as_str())).collect();
+        found.sort();
+        assert_eq!(found, [("src/lib/b.ts", "src/lib"), ("src/main.ts", "src"), ("src/ui/a.ts", "src/ui")]);
+        assert!(places.iter().all(|place| districts.iter().any(|d| d.name == place.district && d.files.contains(&place.path))));
+        assert!(regroup_folder(&city.files, "nothing", LayoutMode::Folder).places.is_empty());
     }
 
     #[test]

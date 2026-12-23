@@ -175,6 +175,18 @@ pub fn file_identity(meta: &fs::Metadata) -> Option<String> {
     }
 }
 
+/// Tells a replaced file from one that only grew. Windows can give a replacement the creation
+/// time of the file it replaced, so there the open file is asked for its own number.
+fn open_file_identity(file: &File, meta: &fs::Metadata) -> Option<String> {
+    #[cfg(windows)]
+    if let Ok(info) = winapi_util::file::information(file) {
+        return Some(format!("{}:{}", info.volume_serial_number(), info.file_index()));
+    }
+    #[cfg(not(windows))]
+    let _ = file;
+    file_identity(meta)
+}
+
 pub fn file_mtime_ms(meta: &fs::Metadata) -> i64 {
     meta.modified()
         .ok()
@@ -511,7 +523,7 @@ pub fn read_incremental_lines(
     let mut file = File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     let file_size = meta.len();
-    let file_id = file_identity(&meta);
+    let file_id = open_file_identity(&file, &meta);
     let mtime_ms = file_mtime_ms(&meta);
 
     let reset = match existing {

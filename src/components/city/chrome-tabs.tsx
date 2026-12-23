@@ -24,6 +24,8 @@ export interface ChromeTabItem {
   pinned?: boolean
   /** A Git diff: it has its own icon and, not being a file, cannot be pinned. */
   diff?: boolean
+  /** The city of one folder, which cannot be pinned either. */
+  city?: boolean
   dirty?: boolean
   loading?: boolean
 }
@@ -102,9 +104,9 @@ export function ChromeTabs({
           ) : tab.diff ? (
             <AppIcon icon={GitCommitHorizontalIcon} className="size-3.5" />
           ) : (
-            <FileIcon name={tab.name} className="!size-3.5 shrink-0" />
+            <FileIcon name={tab.name} folder={tab.city} className="!size-3.5 shrink-0" />
           )
-          const canPin = Boolean(onTogglePin) && !tab.diff
+          const canPin = Boolean(onTogglePin) && !tab.diff && !tab.city
           return (
             <ContextMenuTrigger key={tab.id}>
               <div

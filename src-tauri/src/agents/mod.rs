@@ -393,13 +393,15 @@ mod tests {
 
     use crate::agents::providers::{
         aider, amp, antigravity, claude, codex, copilot, cursor, custom, dropfolder, gemini_cli,
-        goose, opencode, redact_and_cap_summary, relative_to_root, vscode_ext, zed,
+        goose, opencode, read_incremental_lines, redact_and_cap_summary, relative_to_root,
+        vscode_ext, zed,
     };
     use crate::agents::turn::TurnState;
     use crate::agents::types::{
         build_session_from_events, builtin_profiles, format_ts_ms, make_session_id, AgentEvent,
         AgentEventKind, AgentProfile, AgentSourceKind,
     };
+    use crate::analysis::db::AgentCursorRecord;
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -733,6 +735,55 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&claude_root);
+    }
+
+    /// Windows gives a file that takes over a name the creation time of the file before it.
+    #[test]
+    fn a_replacement_with_the_old_creation_time_is_read_from_its_start() {
+        let dir = temp_dir("same-birth");
+        let path = dir.join("session.jsonl");
+        fs::write(&path, "old\n").unwrap();
+        #[cfg(windows)]
+        let created = fs::metadata(&path).unwrap().created().unwrap();
+        let first = read_incremental_lines(&path, None).unwrap();
+        let cursor = AgentCursorRecord {
+            project_id: String::new(),
+            source_path: String::new(),
+            agent_id: String::new(),
+            byte_offset: first.new_offset,
+            last_rowid: 0,
+            file_size: first.file_size,
+            file_id: first.file_id,
+            mtime_ms: first.mtime_ms,
+            turn: None,
+        };
+
+        let replacement = dir.join("session.tmp");
+        fs::write(&replacement, "new one\nnew two\n").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTimesExt;
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_times(fs::FileTimes::new().set_created(created)).unwrap();
+        }
+
+        let second = read_incremental_lines(&path, Some(&cursor)).unwrap();
+        assert!(second.reset);
+        assert_eq!(second.lines, ["new one", "new two"]);
+
+        // A file that only grew is read on from the cursor
+        let grown = AgentCursorRecord {
+            byte_offset: second.new_offset,
+            file_id: second.file_id,
+            ..cursor
+        };
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(file, "new three").unwrap();
+        let third = read_incremental_lines(&path, Some(&grown)).unwrap();
+        assert!(!third.reset);
+        assert_eq!(third.lines, ["new three"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
