@@ -7,6 +7,7 @@ import { useState } from "react"
 import { ThemeApplier } from "@/lib/settings"
 import { OpenedFilesListener } from "@/lib/opened-files"
 import { UpdateWatcher } from "@/lib/app-updater"
+import { hideBrowserMenu } from "@/lib/browser-menu"
 import { watchFocusKeys } from "@/lib/keyboard"
 import { watchErrors } from "@/lib/watch-errors"
 
@@ -16,6 +17,7 @@ const SettingsDialog = dynamic(() => import("@/components/city/settings-panel").
 if (typeof window !== "undefined") {
   watchErrors()
   watchFocusKeys()
+  hideBrowserMenu()
 }
 
 export function Providers({

@@ -104,6 +104,12 @@
     @apply border-border;
     box-sizing: border-box;
   }
+  /* The window is the page: panes scroll, the whole of it never moves or bounces. */
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   body {
     @apply bg-background text-foreground;
     background: var(--bg-deep);
