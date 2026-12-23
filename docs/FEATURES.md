@@ -25,6 +25,8 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 - **File panel.** For the selected file: lines, functions and complexity, then lists of its functions, types, imports, the files that use it and the packages it needs.
 - **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview that follows GitHub: alerts, footnotes, math, emoji and tables included. Jump straight to a function.
+- **Diagrams.** Mermaid blocks and `.mmd` files are drawn in the app's colours: every group of a flowchart has its own, and decisions, stores and ends stand out. Pinch, or hold ⌘ and scroll, to zoom at the pointer.
+- **Translate a Markdown file.** One click writes it in another language with your own model. The language and the model are in Settings, under Cody, and the file itself stays as it is.
 - **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
 - **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
 - **Search.** `⌘K` or `/` finds files, folders and lines of code in one list, with switches for names only, content only and upper and lower case.

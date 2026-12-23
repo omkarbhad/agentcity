@@ -1,23 +1,16 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import {
-  CheckIcon,
-  CodeXmlIcon,
-  CopyIcon,
-  ExpandIcon,
-  MinusIcon,
-  PlusIcon,
-  RotateCcwIcon,
-} from "@/components/ui/icons"
+import { CheckIcon, CodeXmlIcon, CopyIcon, ExpandIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/ui/icons"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { WindowBar, WindowDragArea } from "@/components/window-frame"
 import { useResolvedTheme } from "@/lib/settings"
-import { UI_FONT } from "@/lib/theme"
+import { useZoomPan, type Size } from "@/lib/use-zoom-pan"
 import { cx } from "@/utils/cx"
+import { cleanMermaidError, renderMermaid, safeMermaidSvg } from "./mermaid-render"
 
 const MermaidStreamingContext = createContext(false)
 
@@ -26,292 +19,202 @@ export function MermaidStreamingProvider({ streaming, children }: { streaming: b
   return <MermaidStreamingContext.Provider value={streaming}>{children}</MermaidStreamingContext.Provider>
 }
 
-type ResolvedScheme = "light" | "dark"
+const ZOOM_STEP = 1.3
+/** The tallest a diagram gets inside a text. */
+const INLINE_HEIGHT = 520
+const INLINE_PADDING = 24
 
-// Mermaid stores config on a module singleton, so serialize renders to prevent
-// concurrent blocks or theme switches from racing each other.
-let renderQueue: Promise<void> = Promise.resolve()
-let renderCounter = 0
-let lastInitializedScheme: ResolvedScheme | null = null
+type Zoom = ReturnType<typeof useZoomPan>
 
-const MERMAID_PALETTE = {
-  dark: {
-    canvas: "#121212",
-    surface: "#171717",
-    elevated: "#262626",
-    border: "#262626",
-    borderLight: "#404040",
-    text: "#fafafa",
-    textSecondary: "#d4d4d4",
-    textMuted: "#a3a3a3",
-    accent: "#3392ff",
-    git1: "#22c55e",
-    git2: "#f97316",
-    git3: "#f43f5e",
-  },
-  light: {
-    canvas: "#ffffff",
-    surface: "#f7f7f7",
-    elevated: "#ebebeb",
-    border: "#ebebeb",
-    borderLight: "#d4d4d4",
-    text: "#0a0a0a",
-    textSecondary: "#525252",
-    textMuted: "#737373",
-    accent: "#2b7fff",
-    git1: "#16a34a",
-    git2: "#ea580c",
-    git3: "#e11d48",
-  },
-} as const
-
-function buildThemeVariables(scheme: ResolvedScheme) {
-  const isDark = scheme === "dark"
-  const p = isDark ? MERMAID_PALETTE.dark : MERMAID_PALETTE.light
-  const nodeFill = isDark ? p.elevated : p.canvas
-  const secondaryFill = isDark ? p.surface : p.elevated
-  const clusterFill = isDark ? p.canvas : p.surface
-
-  return {
-    darkMode: isDark,
-    fontFamily: UI_FONT,
-    fontSize: "13px",
-    background: "transparent",
-    primaryColor: nodeFill,
-    primaryTextColor: p.text,
-    primaryBorderColor: p.borderLight,
-    secondaryColor: secondaryFill,
-    secondaryTextColor: p.text,
-    secondaryBorderColor: p.borderLight,
-    tertiaryColor: clusterFill,
-    tertiaryTextColor: p.textSecondary,
-    tertiaryBorderColor: p.border,
-    lineColor: p.textMuted,
-    textColor: p.text,
-    mainBkg: nodeFill,
-    nodeBorder: p.borderLight,
-    clusterBkg: clusterFill,
-    clusterBorder: p.borderLight,
-    titleColor: p.text,
-    edgeLabelBackground: p.canvas,
-    actorBkg: nodeFill,
-    actorBorder: p.borderLight,
-    actorTextColor: p.text,
-    actorLineColor: p.textMuted,
-    signalColor: p.text,
-    signalTextColor: p.text,
-    labelBoxBkgColor: nodeFill,
-    labelBoxBorderColor: p.borderLight,
-    labelTextColor: p.text,
-    noteBkgColor: secondaryFill,
-    noteTextColor: p.text,
-    noteBorderColor: p.borderLight,
-    activationBkgColor: secondaryFill,
-    activationBorderColor: p.accent,
-    pieStrokeColor: p.canvas,
-    git0: p.accent,
-    git1: p.git1,
-    git2: p.git2,
-    git3: p.git3,
-  }
-}
-
-/**
- * Clean up common LLM/JSON formatting artifacts in Mermaid definitions:
- * - Markdown fences (```mermaid ... ```)
- * - Escaped literal `\n` / `\t` when passed through JSON strings
- * - Smart quotes and `<br/>` tags inside labels
- */
-function normalizeMermaidCode(raw: string): string {
-  let s = raw.trim()
-  // Strip wrapping fenced code block if an LLM included one
-  s = s.replace(/^```(?:mermaid|mmd)?\s*\n?/i, "").replace(/\n?```\s*$/, "").trim()
-  // Unescape literal \n when there are no real newlines (common in OpenUI/JSON tool strings)
-  if (!s.includes("\n") && s.includes("\\n")) {
-    s = s.replace(/\\n/g, "\n").replace(/\\t/g, "  ")
-  }
-  // Replace curly quotes with straight quotes
-  s = s.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'")
-  // Convert HTML <br> tags to Mermaid newlines when htmlLabels is disabled
-  s = s.replace(/<br\s*\/?>/gi, "\n")
-  return s.trim()
-}
-
-/**
- * Fallback sanitizer run ONLY when the first Mermaid parse fails:
- * quotes unquoted node labels like `A[src/lib/tauri.ts (RPC)]` -> `A["src/lib/tauri.ts (RPC)"]`
- * and `subgraph Foo (Bar)` -> `subgraph "Foo (Bar)"`.
- */
-function sanitizeMermaidFallback(src: string): string {
-  return src
-    .split("\n")
-    .map((line) => {
-      // Quote square-bracket node labels containing special chars like (, ), /, :, &, <, >
-      let next = line.replace(
-        /\b([A-Za-z0-9_-]+)\[([^\]"\n]+)\]/g,
-        (full, id: string, label: string) => {
-          if (/[()/:&<>@,]/.test(label)) {
-            const safe = label.replace(/"/g, "'")
-            return `${id}["${safe}"]`
-          }
-          return full
-        }
-      )
-      // Quote edge labels containing special chars: -->|foo (bar)| -> -->|"foo (bar)"|
-      next = next.replace(/\|([^|"\n]+)\|/g, (full, label: string) => {
-        if (/[()/:&<>]/.test(label)) {
-          return `|"${label.replace(/"/g, "'")}"|`
-        }
-        return full
-      })
-      return next
-    })
-    .join("\n")
-}
-
-function renderMermaidSvg(source: string, scheme: ResolvedScheme): Promise<string> {
-  const task = renderQueue.then(async () => {
-    const mermaid = (await import("mermaid")).default
-    if (lastInitializedScheme !== scheme) {
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        suppressErrorRendering: true,
-        theme: "base",
-        themeVariables: buildThemeVariables(scheme),
-        flowchart: { htmlLabels: false, curve: "basis" },
-        sequence: { useMaxWidth: true },
-      })
-      lastInitializedScheme = scheme
-    }
-
-    const attempt = async (code: string) => {
-      const id = `cc-mermaid-${++renderCounter}`
-      try {
-        const { svg } = await mermaid.render(id, code)
-        return svg
-      } finally {
-        document.getElementById(`d${id}`)?.remove()
-      }
-    }
-
-    const normalized = normalizeMermaidCode(source)
-    try {
-      return await attempt(normalized)
-    } catch (firstErr) {
-      const sanitized = sanitizeMermaidFallback(normalized)
-      if (sanitized !== normalized) {
-        try {
-          return await attempt(sanitized)
-        } catch {
-          // fall through to original error
-        }
-      }
-      throw firstErr
-    }
-  })
-
-  renderQueue = task.then(
-    () => undefined,
-    () => undefined
+/** The diagram on a surface that zooms and moves. */
+function Stage({ zoom, html, className, style, onDoubleClick }: {
+  zoom: Zoom
+  html: string
+  className?: string
+  style?: React.CSSProperties
+  onDoubleClick?: () => void
+}) {
+  // Kept as one element, so zooming never parses the SVG again
+  const drawing = useMemo(() => <div dangerouslySetInnerHTML={{ __html: html }} />, [html])
+  return (
+    <div
+      ref={zoom.stageRef}
+      {...zoom.dragProps}
+      onDoubleClick={onDoubleClick}
+      style={style}
+      className={cx("relative touch-none overflow-hidden select-none", zoom.dragging ? "cursor-grabbing" : "cursor-grab", className)}
+    >
+      <div ref={zoom.contentRef} className="cc-mermaid-svg absolute top-0 left-0 origin-top-left">
+        {drawing}
+      </div>
+    </div>
   )
-  return task
 }
 
-function clampZoom(value: number) {
-  return Math.min(4, Math.max(0.25, Math.round(value * 100) / 100))
+function ZoomButtons({ zoom }: { zoom: Zoom }) {
+  return (
+    <>
+      <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={() => zoom.zoomBy(1 / ZOOM_STEP)} title="Zoom out" aria-label="Zoom out" />
+      <span className="min-w-[42px] text-center text-[11.5px] tabular-nums text-text-secondary">{zoom.percent}%</span>
+      <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={() => zoom.zoomBy(ZOOM_STEP)} title="Zoom in" aria-label="Zoom in" />
+      <Button
+        variant="quiet"
+        size="xs"
+        iconOnly
+        leadingIcon={RotateCcwIcon}
+        onClick={() => zoom.fit()}
+        title="Show all"
+        aria-label="Show all"
+        className={zoom.isFit ? "invisible" : undefined}
+      />
+    </>
+  )
 }
 
-function cleanMermaidError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  return raw.replace(/^Error:\s*/i, "").trim() || "Failed to render Mermaid diagram."
-}
+const Divider = () => <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
 
-interface SvgDimensions {
-  width: number
-  height: number
-}
-
-function parseSvgDimensions(root: Element): SvgDimensions | null {
-  const vb = root.getAttribute("viewBox")
-  if (vb) {
-    const parts = vb.trim().split(/[\s,]+/).map(Number)
-    if (parts.length === 4 && Number.isFinite(parts[2]) && Number.isFinite(parts[3]) && parts[2] > 0 && parts[3] > 0) {
-      return { width: parts[2], height: parts[3] }
-    }
-  }
-  const w = parseFloat(root.getAttribute("width") ?? "")
-  const h = parseFloat(root.getAttribute("height") ?? "")
-  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
-    return { width: w, height: h }
-  }
-  return null
-}
-
-function sanitizeMermaidSvg(svg: string | null): { html: string; dims: SvgDimensions | null } | null {
-  if (!svg) return null
-  if (typeof window === "undefined") return { html: svg, dims: null }
-  try {
-    const parser = new DOMParser()
-    const doc = parser.parseFromString(svg, "image/svg+xml")
-    const root = doc.documentElement
-    if (!root || root.tagName.toLowerCase() !== "svg") {
-      const htmlDoc = parser.parseFromString(svg, "text/html")
-      const svgEl = htmlDoc.querySelector("svg")
-      if (!svgEl) return null
-      stripUnsafeNodes(svgEl)
-      const dims = parseSvgDimensions(svgEl)
-      if (dims) {
-        svgEl.setAttribute("width", String(Math.round(dims.width)))
-        svgEl.setAttribute("height", String(Math.round(dims.height)))
+/** Copies `text` and says so for a moment. */
+function CopyTextButton({ text, label, children }: { text: string; label: string; children: string }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return (
+    <Button
+      variant="quiet"
+      size="xs"
+      leadingIcon={copied ? CheckIcon : CopyIcon}
+      title={label}
+      aria-label={label}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true)
+          window.clearTimeout(timer.current)
+          timer.current = window.setTimeout(() => setCopied(false), 1500)
+        })
       }
-      svgEl.style.maxWidth = "100%"
-      svgEl.style.height = "auto"
-      svgEl.style.display = "block"
-      return { html: svgEl.outerHTML, dims }
-    }
-    stripUnsafeNodes(root)
-    const dims = parseSvgDimensions(root)
-    if (dims) {
-      // Replace Mermaid's `width="100%"` with explicit intrinsic dimensions so
-      // flex-centered containers never collapse the SVG to 300px.
-      root.setAttribute("width", String(Math.round(dims.width)))
-      root.setAttribute("height", String(Math.round(dims.height)))
-    }
-    root.setAttribute("style", "max-width: 100%; height: auto; display: block;")
-    return { html: new XMLSerializer().serializeToString(root), dims }
-  } catch {
-    return { html: svg.replace(/<script[\s\S]*?<\/script>/gi, ""), dims: null }
-  }
+    >
+      {copied ? "Copied" : children}
+    </Button>
+  )
 }
 
-/**
- * Produces a crisp vector-scaled SVG string at explicit pixel dimensions so
- * WebKit/WKWebView re-rasterizes vector paths at full Retina sharpness instead
- * of stretching a blurry 1× bitmap via CSS `transform: scale()`.
- */
-function scaleMermaidSvg(safeHtml: string, dims: SvgDimensions | null, zoom: number): string {
-  if (!dims || typeof window === "undefined") return safeHtml
-  const w = Math.max(40, Math.round(dims.width * zoom))
-  const h = Math.max(40, Math.round(dims.height * zoom))
-  return safeHtml
-    .replace(/\bwidth="[^"]*"/, `width="${w}"`)
-    .replace(/\bheight="[^"]*"/, `height="${h}"`)
-    .replace(/\bstyle="[^"]*"/, `style="width: ${w}px; height: ${h}px; max-width: none; display: block;"`)
+function SourceButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
+  return (
+    <Button
+      variant="quiet"
+      size="xs"
+      leadingIcon={CodeXmlIcon}
+      onClick={onToggle}
+      aria-pressed={shown}
+      className={shown ? "bg-(--selected) text-(--cream)" : undefined}
+    >
+      {shown ? "Diagram" : "Source"}
+    </Button>
+  )
 }
 
-function stripUnsafeNodes(root: Element) {
-  root.querySelectorAll("script, iframe, object, embed").forEach((el) => el.remove())
-  const all = [root, ...Array.from(root.querySelectorAll("*"))]
-  for (const el of all) {
-    for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase()
-      const val = attr.value.trim().toLowerCase()
-      if (name.startsWith("on") || ((name === "href" || name === "xlink:href") && val.startsWith("javascript:"))) {
-        el.removeAttribute(attr.name)
-      }
+function Source({ code, className }: { code: string; className?: string }) {
+  return (
+    <pre className={cx("scroll-thin overflow-x-auto font-mono text-[12.5px] leading-[1.65] text-text-secondary", className)}>
+      <code>{code}</code>
+    </pre>
+  )
+}
+
+interface Drawing {
+  html: string
+  size: Size | null
+}
+
+/** The whole window for one diagram. */
+function FullscreenDiagram({ title, code, drawing, onClose }: { title?: string; code: string; drawing: Drawing; onClose: () => void }) {
+  const [showSource, setShowSource] = useState(false)
+  const zoom = useZoomPan({ size: drawing.size, content: drawing.html, padding: 48, maxFit: 2, scrollPans: true })
+  const { zoomBy, fit } = zoom
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const command = e.metaKey || e.ctrlKey
+      if (e.key === "Escape") onClose()
+      else if (command && (e.key === "=" || e.key === "+")) zoomBy(ZOOM_STEP)
+      else if (command && e.key === "-") zoomBy(1 / ZOOM_STEP)
+      else if (command && e.key === "0") fit()
+      else return
+      e.preventDefault()
     }
-  }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [onClose, zoomBy, fit])
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ? `${title}: diagram` : "Diagram"}
+      className="fixed inset-0 z-[150] flex flex-col bg-background-primary-default text-text-primary"
+    >
+      <WindowBar>
+        <span className="min-w-0 truncate text-[13px] font-medium text-(--cream)">{title || "Diagram"}</span>
+        <span className="hidden shrink-0 pl-2 text-[12px] text-(--dim) sm:inline">Scroll to move, pinch or ⌘ and scroll to zoom</span>
+        <WindowDragArea />
+        <div className="flex shrink-0 items-center gap-1">
+          {!showSource && (
+            <>
+              <ZoomButtons zoom={zoom} />
+              <Divider />
+            </>
+          )}
+          <SourceButton shown={showSource} onToggle={() => setShowSource((shown) => !shown)} />
+          <CopyTextButton text={code} label="Copy the source">Copy</CopyTextButton>
+          <CopyTextButton text={drawing.html} label="Copy as SVG">SVG</CopyTextButton>
+          <Divider />
+          <CloseButton size="sm" onClick={onClose} aria-label="Close" title="Close (Esc)" />
+        </div>
+      </WindowBar>
+      {showSource ? (
+        <div className="scroll-thin min-h-0 flex-1 overflow-auto p-6">
+          <Source code={code} className="glass-pane mx-auto max-w-[900px] rounded-[14px] p-5" />
+        </div>
+      ) : (
+        <Stage zoom={zoom} html={drawing.html} className="min-h-0 flex-1" />
+      )}
+    </div>,
+    document.body,
+  )
+}
+
+/** The drawing of `code` in the current theme. The last one stays while the next is made. */
+function useMermaid(code: string) {
+  const scheme = useResolvedTheme()
+  const streaming = useContext(MermaidStreamingContext)
+  const [drawing, setDrawing] = useState<Drawing | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setError(null)
+    if (!code) return setDrawing(null)
+    let cancelled = false
+    // Half a diagram often fails, so one that is still being written is tried less often and quietly
+    const timer = window.setTimeout(
+      () => {
+        renderMermaid(code, scheme).then(
+          (svg) => !cancelled && setDrawing(safeMermaidSvg(svg)),
+          (err: unknown) => {
+            if (cancelled || streaming) return
+            setDrawing(null)
+            setError(cleanMermaidError(err))
+          },
+        )
+      },
+      streaming ? 450 : 60,
+    )
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [code, scheme, streaming])
+
+  return { drawing, error }
 }
 
 interface MermaidDiagramProps {
@@ -323,583 +226,115 @@ interface MermaidDiagramProps {
   className?: string
 }
 
-/** Interactive fullscreen pan/zoom modal for inspecting large Mermaid diagrams. */
-function MermaidFullscreenModal({
-  title,
-  code,
-  svg,
-  safeSvg,
-  svgDims,
-  onClose,
-}: {
-  title?: string
-  code: string
-  svg: string
-  safeSvg: string
-  svgDims: SvgDimensions | null
-  onClose: () => void
-}) {
-  const [zoom, setZoom] = useState(1)
-  const [fitZoom, setFitZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [dragging, setDragging] = useState(false)
-  const [showSource, setShowSource] = useState(false)
-  const [copied, setCopied] = useState<"source" | "svg" | null>(null)
-  const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
-  const stageRef = useRef<HTMLDivElement | null>(null)
-  const didAutoFitRef = useRef(false)
-
-  // Compute crisp fit-to-viewport zoom on open so large diagrams fill the canvas legibly.
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || !svgDims || showSource) return
-    const computeFit = () => {
-      const rect = el.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return
-      const pad = 72
-      const nextFit = clampZoom(
-        Math.min((rect.width - pad) / svgDims.width, (rect.height - pad) / svgDims.height, 2.2)
-      )
-      setFitZoom(nextFit)
-      if (!didAutoFitRef.current) {
-        didAutoFitRef.current = true
-        setZoom(nextFit)
-        setPan({ x: 0, y: 0 })
-      }
-    }
-    computeFit()
-    const observer = new ResizeObserver(computeFit)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [svgDims, showSource])
-
-  const resetToFit = useCallback(() => {
-    setZoom(fitZoom)
-    setPan({ x: 0, y: 0 })
-  }, [fitZoom])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose()
-      else if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault()
-        setZoom((z) => clampZoom(z + 0.2))
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "-") {
-        e.preventDefault()
-        setZoom((z) => clampZoom(z - 0.2))
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "0") {
-        e.preventDefault()
-        resetToFit()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onClose, resetToFit])
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const onWheel = (e: globalThis.WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
-      e.preventDefault()
-      const delta = e.deltaY < 0 ? 0.14 : -0.14
-      setZoom((z) => clampZoom(z + delta))
-    }
-    el.addEventListener("wheel", onWheel, { passive: false })
-    return () => el.removeEventListener("wheel", onWheel)
-  }, [])
-
-  const copy = (kind: "source" | "svg", text: string) => {
-    void navigator.clipboard.writeText(text)
-    setCopied(kind)
-    window.setTimeout(() => setCopied(null), 1500)
-  }
-
-  const isTransformed = Math.abs(zoom - fitZoom) > 0.02 || pan.x !== 0 || pan.y !== 0
-  const crispSvg = useMemo(() => scaleMermaidSvg(safeSvg, svgDims, zoom), [safeSvg, svgDims, zoom])
-
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={title ? `${title}: Mermaid fullscreen` : "Mermaid fullscreen viewer"}
-      className="fixed inset-0 z-[150] flex flex-col bg-background-primary-default text-text-primary"
-    >
-      <WindowBar>
-        <span className="min-w-0 truncate text-[13px] font-medium text-(--cream)">{title || "Diagram"}</span>
-        <span className="hidden shrink-0 pl-2 text-[12px] text-(--dim) sm:inline">Drag to move, ⌘ and scroll to zoom</span>
-        <WindowDragArea />
-
-        <div className="flex shrink-0 items-center gap-1">
-          {!showSource && (
-            <>
-              <Button
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={MinusIcon}
-                onClick={() => setZoom((z) => clampZoom(z - 0.2))}
-                title="Zoom out"
-                aria-label="Zoom out"
-              />
-              <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-text-secondary">
-                {Math.round(zoom * 100)}%
-              </span>
-              <Button
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={PlusIcon}
-                onClick={() => setZoom((z) => clampZoom(z + 0.2))}
-                title="Zoom in"
-                aria-label="Zoom in"
-              />
-              {isTransformed && (
-                <Button
-                  variant="quiet"
-                  size="xs"
-                  iconOnly
-                  leadingIcon={RotateCcwIcon}
-                  onClick={resetToFit}
-                  title="Fit to screen (⌘0)"
-                  aria-label="Fit to screen"
-                />
-              )}
-              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
-            </>
-          )}
-          <Button
-            variant="quiet"
-            size="xs"
-            leadingIcon={CodeXmlIcon}
-            onClick={() => setShowSource((v) => !v)}
-            aria-pressed={showSource}
-            className={showSource ? "bg-(--selected) text-(--cream)" : undefined}
-          >
-            {showSource ? "Chart" : "Source"}
-          </Button>
-          <Button
-            variant="quiet"
-            size="xs"
-            leadingIcon={copied === "source" ? CheckIcon : CopyIcon}
-            onClick={() => copy("source", code)}
-            className={copied === "source" ? "text-(--sev-ok)" : undefined}
-          >
-            {copied === "source" ? "Copied" : "Copy"}
-          </Button>
-          <Button
-            variant="quiet"
-            size="xs"
-            leadingIcon={copied === "svg" ? CheckIcon : CopyIcon}
-            onClick={() => copy("svg", svg)}
-            className={copied === "svg" ? "text-(--sev-ok)" : undefined}
-          >
-            {copied === "svg" ? "Copied" : "SVG"}
-          </Button>
-          <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
-          <CloseButton
-            size="sm"
-            onClick={onClose}
-            aria-label="Close fullscreen"
-            title="Close (Esc)"
-          />
-        </div>
-      </WindowBar>
-
-      {/* Canvas or source */}
-      {showSource ? (
-        <div className="min-h-0 flex-1 overflow-auto p-6 scroll-thin">
-          <pre className="glass-pane mx-auto max-w-[900px] overflow-x-auto rounded-[10px] p-5 font-mono text-[13px] leading-[1.65] text-text-secondary">
-            <code>{code}</code>
-          </pre>
-        </div>
-      ) : (
-        <div
-          ref={stageRef}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return
-            e.currentTarget.setPointerCapture(e.pointerId)
-            dragOriginRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
-            setDragging(true)
-          }}
-          onPointerMove={(e) => {
-            const origin = dragOriginRef.current
-            if (!origin) return
-            setPan({
-              x: origin.panX + (e.clientX - origin.x),
-              y: origin.panY + (e.clientY - origin.y),
-            })
-          }}
-          onPointerUp={(e) => {
-            if (!dragOriginRef.current) return
-            dragOriginRef.current = null
-            setDragging(false)
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId)
-            }
-          }}
-          onPointerCancel={(e) => {
-            dragOriginRef.current = null
-            setDragging(false)
-            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-              e.currentTarget.releasePointerCapture(e.pointerId)
-            }
-          }}
-          className={cx(
-            "flex min-h-0 flex-1 items-center justify-center overflow-hidden p-10 select-none",
-            dragging ? "cursor-grabbing" : "cursor-grab"
-          )}
-        >
-          <div
-            className="shrink-0"
-            style={{
-              transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
-              transition: dragging ? "none" : "transform 80ms ease-out",
-            }}
-          >
-            <div
-              className="cc-mermaid-svg"
-              dangerouslySetInnerHTML={{ __html: crispSvg }}
-            />
-          </div>
-        </div>
-      )}
-    </div>,
-    document.body
-  )
-}
-
-/**
- * Renders a Mermaid diagram to sanitized SVG, themed to Agentcity's active
- * light/dark palette, with zoom/pan, fullscreen viewer, and resilient parsing.
- */
-export function MermaidDiagram({ code, variant = "inline", title, className }: MermaidDiagramProps) {
-  const scheme = useResolvedTheme()
-  const isStreaming = useContext(MermaidStreamingContext)
-  const trimmed = code.trim()
-
-  const [svg, setSvg] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [rendering, setRendering] = useState(false)
+/** A Mermaid diagram in the colours of the app, with zoom, a full window view and its source. */
+export function MermaidDiagram({ code: raw, variant = "inline", title, className }: MermaidDiagramProps) {
+  const code = raw.trim()
+  const standalone = variant === "standalone"
+  const { drawing, error } = useMermaid(code)
   const [showSource, setShowSource] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [copied, setCopied] = useState<"source" | "svg" | null>(null)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [dragging, setDragging] = useState(false)
-  const dragOriginRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const size = drawing?.size ?? null
+  const zoom = useZoomPan({
+    size,
+    content: drawing?.html ?? null,
+    padding: standalone ? 40 : INLINE_PADDING,
+    maxFit: standalone ? 1.5 : 1,
+    scrollPans: standalone,
+  })
 
-  // While streaming, never flash parse errors, wait until streaming settles,
-  // or render opportunistically if the partial diagram is already valid.
-  useEffect(() => {
-    if (!trimmed) {
-      setSvg(null)
-      setError(null)
-      setRendering(false)
-      return
-    }
-
-    let cancelled = false
-    setRendering(true)
-    if (isStreaming) setError(null)
-
-    const delay = isStreaming ? 450 : 120
-    const timer = window.setTimeout(() => {
-      renderMermaidSvg(trimmed, scheme)
-        .then((rendered) => {
-          if (cancelled) return
-          setSvg(rendered)
-          setError(null)
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return
-          if (!isStreaming) {
-            setError(cleanMermaidError(err))
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setRendering(false)
-        })
-    }, delay)
-
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [trimmed, scheme, isStreaming])
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    }
-  }, [])
-
-  const copyText = useCallback((kind: "source" | "svg", text: string) => {
-    void navigator.clipboard.writeText(text)
-    setCopied(kind)
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopied(null), 1500)
-  }, [])
-
-  const resetView = useCallback(() => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-  }, [])
-
-  const zoomIn = useCallback(() => setZoom((z) => clampZoom(z + 0.2)), [])
-  const zoomOut = useCallback(() => setZoom((z) => clampZoom(z - 0.2)), [])
-
-  const stageRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || variant !== "standalone") return
-    const onWheel = (e: globalThis.WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
-      e.preventDefault()
-      const delta = e.deltaY < 0 ? 0.12 : -0.12
-      setZoom((z) => clampZoom(z + delta))
-    }
-    el.addEventListener("wheel", onWheel, { passive: false })
-    return () => el.removeEventListener("wheel", onWheel)
-  }, [variant])
-
-  const sanitized = useMemo(() => sanitizeMermaidSvg(svg), [svg])
-  const safeSvg = sanitized?.html ?? null
-  const svgDims = sanitized?.dims ?? null
-  const standaloneSvg = useMemo(
-    () => (safeSvg ? scaleMermaidSvg(safeSvg, svgDims, zoom) : null),
-    [safeSvg, svgDims, zoom]
+  const failure = error && (
+    <div role="alert" className="text-[13px] leading-relaxed">
+      <p className="font-medium text-(--cream)">This diagram has a mistake</p>
+      <pre className="mt-1 font-mono text-[12px] break-words whitespace-pre-wrap text-(--muted)">{error}</pre>
+    </div>
+  )
+  const waiting = !code ? (
+    "This diagram is empty."
+  ) : (
+    <span className="flex items-center gap-2">
+      <SpinnerGlyph size="sm" /> Drawing the diagram…
+    </span>
+  )
+  const expand = (
+    <Button variant="quiet" size="xs" iconOnly leadingIcon={ExpandIcon} onClick={() => setFullscreen(true)} title="Fill the window" aria-label="Fill the window" />
+  )
+  const overlay = fullscreen && drawing && (
+    <FullscreenDiagram title={title} code={code} drawing={drawing} onClose={() => setFullscreen(false)} />
   )
 
-  const handlePointerDown = useCallback(
-    (e: PointerEvent<HTMLDivElement>) => {
-      if (variant !== "standalone" || e.button !== 0) return
-      e.currentTarget.setPointerCapture(e.pointerId)
-      dragOriginRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
-      setDragging(true)
-    },
-    [variant, pan.x, pan.y]
-  )
-
-  const handlePointerMove = useCallback((e: PointerEvent<HTMLDivElement>) => {
-    const origin = dragOriginRef.current
-    if (!origin) return
-    setPan({
-      x: origin.panX + (e.clientX - origin.x),
-      y: origin.panY + (e.clientY - origin.y),
-    })
-  }, [])
-
-  const handlePointerUp = useCallback((e: PointerEvent<HTMLDivElement>) => {
-    if (!dragOriginRef.current) return
-    dragOriginRef.current = null
-    setDragging(false)
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId)
-    }
-  }, [])
-
-  const isTransformed = zoom !== 1 || pan.x !== 0 || pan.y !== 0
-
-  if (variant === "standalone") {
-    if (!trimmed) {
-      return (
-        <div className={cx("flex h-full w-full items-center justify-center p-6 text-[13px] text-text-secondary", className)}>
-          Empty Mermaid diagram.
-        </div>
-      )
-    }
-
-    if (error && !svg) {
+  if (standalone) {
+    if (failure) {
       return (
         <div className={cx("mx-auto max-w-[860px] space-y-4 px-8 py-6", className)}>
-          <div role="alert" className="text-[13px] text-(--sev-high)">
-            <p>Could not draw this diagram.</p>
-            <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-[12px]">{error}</pre>
-          </div>
-          <pre className="glass-pane overflow-x-auto rounded-[10px] p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
-            <code>{code}</code>
-          </pre>
+          {failure}
+          <Source code={raw} className="glass-pane rounded-[14px] p-4" />
         </div>
       )
     }
-
     return (
-      <div className={cx("relative flex h-full w-full flex-col overflow-hidden bg-background-secondary-default", className)}>
-        {fullscreen && svg && safeSvg && (
-          <MermaidFullscreenModal
-            title={title}
-            code={trimmed}
-            svg={svg}
-            safeSvg={safeSvg}
-            svgDims={svgDims}
-            onClose={() => setFullscreen(false)}
-          />
+      <div className={cx("relative flex h-full w-full flex-col overflow-hidden", className)}>
+        {overlay}
+        {drawing ? (
+          <Stage zoom={zoom} html={drawing.html} className="min-h-0 flex-1" />
+        ) : (
+          <div className="flex flex-1 items-center justify-center text-[13px] text-(--muted)">{waiting}</div>
         )}
-        <div
-          ref={stageRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          className={cx(
-            "flex min-h-0 flex-1 items-center justify-center overflow-hidden p-8 select-none",
-            dragging ? "cursor-grabbing" : "cursor-grab"
-          )}
-        >
-          {rendering && !standaloneSvg ? (
-            <span className="text-[13px] text-text-secondary">Rendering diagram…</span>
-          ) : standaloneSvg ? (
-            <div
-              className="shrink-0"
-              style={{
-                transform: `translate(${Math.round(pan.x)}px, ${Math.round(pan.y)}px)`,
-                transition: dragging ? "none" : "transform 80ms ease-out",
-              }}
-            >
-              <div className="cc-mermaid-svg" dangerouslySetInnerHTML={{ __html: standaloneSvg }} />
-            </div>
-          ) : null}
-        </div>
-
-        {/* Floating zoom, fullscreen & copy controls */}
-        <div className="absolute right-4 bottom-4 flex items-center gap-0.5 glass-float rounded-full p-1">
-          <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-          <span className="min-w-[42px] text-center text-[11.5px] tabular-nums text-text-secondary">
-            {Math.round(zoom * 100)}%
-          </span>
-          <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
-          {isTransformed && (
-            <Button variant="quiet" size="xs" iconOnly leadingIcon={RotateCcwIcon} onClick={resetView} title="Reset view" aria-label="Reset view" />
-          )}
-          {svg && (
-            <>
-              <span className="mx-1 h-4 w-px bg-separator-border" aria-hidden="true" />
-              <Button
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={ExpandIcon}
-                onClick={() => setFullscreen(true)}
-                title="Fullscreen view"
-                aria-label="Fullscreen view"
-              />
-              <Button
-                variant="quiet"
-                size="xs"
-                leadingIcon={copied === "svg" ? CheckIcon : CopyIcon}
-                onClick={() => copyText("svg", svg)}
-                title="Copy SVG"
-                aria-label="Copy SVG"
-              >
-                {copied === "svg" ? "Copied" : "SVG"}
-              </Button>
-            </>
-          )}
-        </div>
+        {drawing && (
+          <div className="glass-float absolute right-4 bottom-4 flex items-center gap-0.5 rounded-full p-1">
+            <ZoomButtons zoom={zoom} />
+            <Divider />
+            {expand}
+            <CopyTextButton text={drawing.html} label="Copy as SVG">SVG</CopyTextButton>
+          </div>
+        )}
       </div>
     )
   }
 
-  // Inline card for ```mermaid blocks inside Markdown and Assistant
   return (
     <div className={cx("glass-pane mb-4 overflow-hidden rounded-[18px]", className)}>
-      {fullscreen && svg && safeSvg && (
-        <MermaidFullscreenModal
-          title={title}
-          code={trimmed}
-          svg={svg}
-          safeSvg={safeSvg}
-          svgDims={svgDims}
-          onClose={() => setFullscreen(false)}
-        />
-      )}
-      <div className="flex h-10 items-center justify-between gap-2 pl-4 pr-1.5">
-        <span className="truncate text-[12px] text-(--muted)">
-          {title || "Diagram"}
-        </span>
+      {overlay}
+      <div className="flex h-10 items-center justify-between gap-2 pr-1.5 pl-4">
+        <span className="truncate text-[12px] text-(--muted)">{title || "Diagram"}</span>
         <div className="flex shrink-0 items-center gap-0.5">
-          {!showSource && svg && (
+          {drawing && !showSource && (
             <>
-              <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-              <span className="min-w-[38px] text-center text-[11.5px] tabular-nums text-text-secondary">
-                {Math.round(zoom * 100)}%
-              </span>
-              <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
-              {zoom !== 1 && (
-                <Button variant="quiet" size="xs" iconOnly leadingIcon={RotateCcwIcon} onClick={resetView} title="Reset zoom" aria-label="Reset zoom" />
-              )}
-              <Button
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={ExpandIcon}
-                onClick={() => setFullscreen(true)}
-                title="Fullscreen viewer"
-                aria-label="Fullscreen viewer"
-              />
-              <span className="mx-1 h-3.5 w-px bg-separator-border" aria-hidden="true" />
+              <ZoomButtons zoom={zoom} />
+              {expand}
+              <Divider />
             </>
           )}
-          <Button
-            variant="quiet"
-            size="xs"
-            leadingIcon={CodeXmlIcon}
-            onClick={() => setShowSource((s) => !s)}
-            aria-pressed={showSource}
-            title={showSource ? "Show diagram" : "Show source"}
-            className={showSource ? "bg-(--selected) text-(--cream)" : undefined}
-          >
-            {showSource ? "Chart" : "Source"}
-          </Button>
-          <Button
-            variant="quiet"
-            size="xs"
-            leadingIcon={copied === "source" ? CheckIcon : CopyIcon}
-            onClick={() => copyText("source", trimmed)}
-            title="Copy Mermaid source"
-            aria-label="Copy Mermaid source"
-          >
-            {copied === "source" ? "Copied" : "Copy"}
-          </Button>
+          <SourceButton shown={showSource} onToggle={() => setShowSource((shown) => !shown)} />
+          <CopyTextButton text={code} label="Copy the source">Copy</CopyTextButton>
         </div>
       </div>
-
       {showSource ? (
-        <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
-          <code>{code}</code>
-        </pre>
-      ) : isStreaming && !safeSvg ? (
-        <div className="flex items-center justify-center p-6">
-          <span className="flex items-center gap-2 text-[13px] text-(--muted)"><SpinnerGlyph size="sm" /> Drawing the diagram…</span>
+        <Source code={raw} className="p-4" />
+      ) : failure ? (
+        <div className="space-y-3 px-4 pb-4">
+          {failure}
+          <Source code={raw} />
         </div>
-      ) : error && !svg ? (
-        <div className="space-y-3 p-4">
-          <p role="alert" className="break-words text-[12.5px] text-(--sev-high)">
-            Could not draw this diagram: {error}
-          </p>
-          <pre className="overflow-x-auto font-mono text-[12px] leading-[1.6] text-text-secondary">
-            <code>{code}</code>
-          </pre>
-        </div>
-      ) : !trimmed ? (
-        <div className="p-6 text-center text-[12.5px] text-text-secondary">Empty Mermaid diagram.</div>
-      ) : rendering && !svg ? (
-        <div className="p-6 text-center text-[12.5px] text-text-secondary">Rendering diagram…</div>
-      ) : safeSvg ? (
-        <div className="overflow-x-auto p-4">
-          <div
-            onDoubleClick={() => setFullscreen(true)}
-            title="Double-click for fullscreen"
-            className="mx-auto flex w-fit origin-top cursor-zoom-in justify-center transition-transform duration-150"
-            style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: "top center" } : undefined}
-          >
-            <div className="cc-mermaid-svg" dangerouslySetInnerHTML={{ __html: safeSvg }} />
-          </div>
-        </div>
-      ) : null}
+      ) : drawing ? (
+        <Stage
+          zoom={zoom}
+          html={drawing.html}
+          onDoubleClick={() => setFullscreen(true)}
+          style={
+            size
+              ? {
+                  // As tall as the diagram needs at this width, and never taller than it is
+                  aspectRatio: `${size.width + 2 * INLINE_PADDING} / ${size.height + 2 * INLINE_PADDING}`,
+                  maxHeight: Math.min(INLINE_HEIGHT, size.height + 2 * INLINE_PADDING),
+                  minHeight: 96,
+                }
+              : { height: INLINE_HEIGHT }
+          }
+          className="w-full"
+        />
+      ) : (
+        <div className="flex items-center justify-center p-6 text-[13px] text-(--muted)">{waiting}</div>
+      )}
     </div>
   )
 }
