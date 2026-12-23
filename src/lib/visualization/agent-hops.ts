@@ -60,6 +60,17 @@ export interface BuildAgentHopsOptions {
   maxHops?: number
 }
 
+/**
+ * Step numbers help to read a replay or the trail of one session. On live
+ * trails of every agent they only cover the map.
+ */
+export function showsStepNumbers({
+  cursor,
+  selectedSessionId,
+}: Pick<BuildAgentHopsOptions, "cursor" | "selectedSessionId">): boolean {
+  return (cursor ?? null) !== null || (selectedSessionId ?? null) !== null
+}
+
 export interface AgentTrailResult {
   hops: AgentTrailHop[]
   waypoints: AgentTrailWaypoint[]
@@ -67,7 +78,7 @@ export interface AgentTrailResult {
   totalSteps: number
 }
 
-interface OrderedStep {
+export interface OrderedStep {
   session: AgentSession
   event: AgentEvent
   filePath: string
@@ -159,6 +170,39 @@ export function buildAgentTrailKey(
 }
 
 /**
+ * Every file touched by the visible sessions, oldest first, up to the replay
+ * cursor. The trails, the replay slider and the moving agents all count steps
+ * with this, so "step 12" is the same moment in each of them.
+ */
+export function orderedAgentSteps(
+  sessions: readonly AgentSession[],
+  options: BuildAgentHopsOptions = {},
+): { steps: OrderedStep[]; totalSteps: number } {
+  const includeReads = options.includeReads ?? true
+  const steps: OrderedStep[] = []
+  for (const session of getVisibleSessions(sessions, options)) {
+    for (const event of session.events) {
+      if (!event.filePath) continue
+      if (!includeReads && !isEditEventKind(event.kind)) continue
+      steps.push({ session, event, filePath: event.filePath, stepIndex: 0 })
+    }
+  }
+  steps.sort((a, b) => {
+    if (a.event.tsMs !== b.event.tsMs) return a.event.tsMs - b.event.tsMs
+    if (a.event.seq !== b.event.seq) return a.event.seq - b.event.seq
+    return a.session.id.localeCompare(b.session.id)
+  })
+  steps.forEach((step, i) => {
+    step.stepIndex = i + 1
+  })
+  const cursor = options.cursor ?? null
+  return {
+    steps: cursor === null ? steps : steps.slice(0, Math.max(0, Math.floor(cursor))),
+    totalSteps: steps.length,
+  }
+}
+
+/**
  * Pure hop & waypoint builder (no Three.js).
  * Turns ordered session events into rooftop-to-rooftop hops, subagent spawn arcs,
  * and deduplicated rooftop waypoints with step indices and age-decay alpha.
@@ -167,47 +211,19 @@ export function buildAgentHops(
   sessions: readonly AgentSession[],
   options: BuildAgentHopsOptions = {},
 ): AgentTrailResult {
-  const includeReads = options.includeReads ?? true
   const maxHops = Math.max(0, options.maxHops ?? DEFAULT_MAX_AGENT_HOPS)
-  const visibleSessions = getVisibleSessions(sessions, options)
 
   const sessionById = new Map<string, AgentSession>()
   for (const s of sessions) sessionById.set(s.id, s)
 
-  // 1. Collect all file-anchored events across visible sessions in chronological order
-  const rawSteps: Omit<OrderedStep, "stepIndex">[] = []
-  for (const session of visibleSessions) {
-    for (const event of session.events) {
-      if (!event.filePath) continue
-      if (!includeReads && !isEditEventKind(event.kind)) continue
-      rawSteps.push({ session, event, filePath: event.filePath })
-    }
-  }
+  const { steps, totalSteps } = orderedAgentSteps(sessions, options)
 
-  rawSteps.sort((a, b) => {
-    if (a.event.tsMs !== b.event.tsMs) return a.event.tsMs - b.event.tsMs
-    if (a.event.seq !== b.event.seq) return a.event.seq - b.event.seq
-    return a.session.id.localeCompare(b.session.id)
-  })
-
-  const totalSteps = rawSteps.length
-  const orderedSteps: OrderedStep[] = rawSteps.map((step, idx) => ({
-    ...step,
-    stepIndex: idx + 1,
-  }))
-
-  // 2. Apply replay cursor if set
-  const slicedSteps =
-    options.cursor !== null && options.cursor !== undefined
-      ? orderedSteps.slice(0, Math.max(0, Math.floor(options.cursor)))
-      : orderedSteps
-
-  // 3. Build intra-session hops, subagent origin arcs, and deduplicated rooftop waypoints
+  // Build intra-session hops, subagent origin arcs, and deduplicated rooftop waypoints
   const prevPathBySession = new Map<string, string>()
   const allHops: AgentTrailHop[] = []
   const waypointMap = new Map<string, AgentTrailWaypoint>()
 
-  for (const step of slicedSteps) {
+  for (const step of steps) {
     const { session, event, filePath, stepIndex } = step
     const isEdit = isEditEventKind(event.kind)
     const prevPath = prevPathBySession.get(session.id)
@@ -278,7 +294,7 @@ export function buildAgentHops(
     }
   }
 
-  // 4. Cap hops to newest maxHops and compute age-decay alpha [0.25 .. 1.0]
+  // Cap hops to newest maxHops and compute age-decay alpha [0.25 .. 1.0]
   const wasCapped = allHops.length > maxHops
   const hops = wasCapped ? allHops.slice(allHops.length - maxHops) : allHops
   const hopCount = hops.length
@@ -287,7 +303,7 @@ export function buildAgentHops(
       hopCount <= 1 ? 1.0 : MIN_HOP_ALPHA + (1.0 - MIN_HOP_ALPHA) * (i / (hopCount - 1))
   }
 
-  // 5. Filter & compute alpha for waypoints
+  // Filter & compute alpha for waypoints
   let activePaths: Set<string> | null = null
   if (wasCapped) {
     activePaths = new Set<string>()

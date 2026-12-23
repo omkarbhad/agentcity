@@ -291,12 +291,20 @@ export interface AgentProfile {
   config: Record<string, unknown>
 }
 
+/** What a session's own log says it is doing right now. */
+export interface AgentTurn {
+  state: "thinking" | "running" | "asking" | "failed" | "done"
+  sinceMs: number
+  /** The running tool, as the agent calls it. */
+  tool: string | null
+}
+
 export interface AgentSession {
   /** Dynamic profile ID: "claude", "codex", "opencode", "antigravity", "gemini-cli", or drop-folder ID. */
   agent: string
   id: string
   parentSessionId?: string | null
-  /** The session's log changed in the last two minutes. */
+  /** At work: the log says so, or it changed in the last two minutes. */
   active: boolean
   idleSeconds: number
   currentFile: string | null
@@ -304,6 +312,8 @@ export interface AgentSession {
   files: AgentFile[]
   /** Chronological ordered trail events (oldest first) for Trail & 3D/2D arcs. */
   events: AgentEvent[]
+  /** Missing for agents whose log does not say when a turn ends. */
+  turn?: AgentTurn | null
 }
 
 export interface AgentActivity {
