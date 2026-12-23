@@ -46,3 +46,10 @@ it("holds no private path and no email address", () => {
     expect(read(name)).not.toMatch(/\/(Users|private|home)\/\w+\/|[\w.]+@[\w-]+\.(com|hu|org|net|dev|io)\b/)
   }
 })
+
+it("is linked from the homepage and the README, and leads back to the download", async () => {
+  const { SITE } = await import("../../homepage/src/lib/site")
+  expect(readFileSync("README.md", "utf8")).toContain(`href="${SITE.demo}"`)
+  expect(readFileSync("homepage/src/pages/index.astro", "utf8")).toContain("href={SITE.demo}")
+  expect(read("demo.js")).toContain(`${SITE.url}/#download`)
+})

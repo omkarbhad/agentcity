@@ -2,6 +2,7 @@
 export const SITE = {
   name: "Agentcity",
   url: "https://agentcity.magnova.ai",
+  demo: "https://demo.agentcity.magnova.ai",
   repo: "https://github.com/omkarbhad/agentcity",
   releases: "https://github.com/omkarbhad/agentcity/releases/latest",
   license: "https://github.com/omkarbhad/agentcity/blob/main/LICENSE",
