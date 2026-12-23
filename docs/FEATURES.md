@@ -5,7 +5,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 ## See the shape of a codebase
 
-- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. Settings can split islands by deeper folders or put everything on one.
+- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. The bar above the city can split islands by deeper folders or put everything on one.
 - **2D map.** The same files as a treemap: folders are blocks, and a bigger tile is a longer file.
 - **Three ways to group files.** By folder, by file type, or by clusters of files that import each other; files without links stay together.
 - **Five colour modes.** Dependencies, complexity, unused exports, file size and type count. Keys `1` to `5` switch between them, and a legend shows what the colours mean.
@@ -24,7 +24,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 ## Read and edit the files
 
 - **File panel.** For the selected file: lines, functions and complexity, then lists of its functions, types, imports, the files that use it and the packages it needs.
-- **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview. Jump straight to a function.
+- **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview that follows GitHub: alerts, footnotes, math, emoji and tables included. Jump straight to a function.
 - **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
 - **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
 - **Search.** `⌘K` or `/` finds files, folders and lines of code in one list, with switches for names only, content only and upper and lower case.
@@ -33,11 +33,11 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 ## Watch coding agents work
 
 - **Chronological agent trails.** Tracks ordered reads, edits, file creations/deletions, searches, shell commands, subagent branches, and file revisits across sessions, persisted locally in SQLite with incremental cursors for historical replay.
-- **What each agent is doing.** The label in the city and the panel say it in words, with the time it has taken: "Running pnpm test", "Searching renderScene", "Thinking", "Waiting for your answer", "Failed: pnpm lint", "Done". Claude Code and Codex write all of this in their logs. The logs of the other agents do not say when a turn ends, so for those you see the latest step. An agent that waits for a permission still shows as running, because no log records that.
+- **What each agent is doing.** The label in the city and the panel say it in words, with the time it has taken: "Run the login tests", "Searching renderScene", "Thinking", "Waiting for your answer", "Failed: pnpm lint", "Done". Claude Code and Codex write all of this in their logs. The logs of the other agents do not say when a turn ends, so for those you see the latest step. An agent that waits for a permission still shows as running, because no log records that.
 - **A face for each agent.** Every built-in agent is a small glowing face drawn after its own logo: Claude Code's orange crab, Codex's blue prompt, Copilot's goggles, and so on; other agents get a robot in their colour. Settings → Agents gives any agent another name, face or colour. The face jumps to the file being worked on and leaves a glowing trail. Its look shows what it is doing there: its eyes run along the lines when it reads, look down when it edits, look up when it thinks and laugh when it is done, and it shakes its head when a command fails. With "Reduce motion" on, it stays still.
 - **3D Sky-Arc trails & playback scrubber.** Renders rooftop-to-rooftop Sky-Arcs, rainbow glass around edited buildings (bright until the edit is committed), and a playback scrubber to play, pause, step through hops, or toggle read-only hops. Steps are numbered (`#1`, `#2`, …) during a replay and when one session is selected.
 - **2D map & Network trail overlays.** The same mascots and trails on the 2D map and Network canvas, with repeated hops merged and revisits kept.
-- **Agents found for you.** Settings → Agents lists the coding agents installed on your computer: Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed. Each has a switch and its number of sessions.
+- **Agents found for you.** Settings → Agents lists the coding agents installed on your computer: Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed. Threads in T3 Code are read as well, with their titles, for every agent it runs. Each has a switch and its number of sessions.
 - **Your own agents.** Add any other agent in Settings → Agents using declarative **JSONL** pointer mappings, **Regex** log tailers, or guarded read-only **SQLite** queries, and try them on a file with **Test** before saving.
 - **Hooks, OTLP, drop folder & MCP.** Stream live trails over a loopback-only `127.0.0.1` HTTP & OTLP/HTTP (`/v1/traces`) receiver protected by a bearer token, pipe host agent hooks through `codecity-cli hook` (with automatic drop-folder fallback), append JSONL lines to `~/.agentcity/trails/<agent-id>/<session-id>.jsonl`, or let MCP-connected agents self-report via `codecity-mcp`'s `report_activity` tool.
 - **Private by design.** Reads transcripts and databases read-only on your computer, redacts common secrets from command summaries, and binds optional ingest strictly to `127.0.0.1`. Nothing is sent off your machine.
@@ -48,7 +48,7 @@ Cody is the assistant in the panel beside the city:
 
 - **Questions about the open project.** Cody searches the code, reads the files it needs and shows each step. File names in the answer open the file.
 - **Quick questions.** `/overview`, `/hubs`, `/startup` and `/risks`, or type `@` to add a file.
-- **Your choice of model.** Your own server (llama-server, LM Studio, Ollama or anything that speaks the OpenAI API), Gemini, OpenUI Gateway, Qwen Cloud or Hermes. Without a model, Cody gives ready-made answers from the project's own data and works offline.
+- **Your choice of model.** Your own server (llama-server, LM Studio, Ollama or anything that speaks the OpenAI API), Gemini, OpenUI Gateway, Qwen Cloud, Hermes, or one of more than 35 other providers with your own key, among them OpenAI, Anthropic, Mistral, Groq, OpenRouter and Amazon Bedrock. Without a model, Cody gives ready-made answers from the project's own data and works offline.
 - **Your own assistant.** Settings → Cody changes the name, the face (cat, beetle, drop, bear, sprout or bunny) and the colour, which is also the colour of the light in the panel.
 
 ## Follow the Git history
@@ -71,6 +71,9 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 - **A dashboard of cities.** Every project is a picture of its own city that you click to open, as tiles or as a list. Put cities in coloured groups. A city that is being built rises in its tile while you wait.
 - **File explorer.** Walk through the folders on your computer, open files in the same viewers and build a city from any folder.
 - **Trending and your repositories.** Browse what is popular on GitHub, or sign in with GitHub's device flow to list your own repositories.
+- **Your folder for GitHub copies.** Settings → Appearance → Files chooses where repositories are saved. The app replaces a copy only if nothing in it was changed.
+- **Ignored files in or out.** The project menu switches "Respect .gitignore" for each city.
+- **Automatic updates of a city.** With Auto on, a folder is followed as it changes, and a GitHub repository is checked for new commits every five minutes.
 - **40+ languages.** Parsed with tree-sitter grammars: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Emacs Lisp, HCL, Protobuf, CSS, HTML, JSON, YAML, Markdown and TOML.
 
 ## For terminals and agents
@@ -81,6 +84,7 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 ## Built to stay on your machine
 
 - **Runs locally.** Analysis happens on your computer. No account is needed for local folders or public repositories.
+- **No data is collected.** No analytics and no tracking. GitHub is asked for the repositories you open and for updates, and a cloud model you choose for Cody gets your messages and the code it reads. Settings → About says the same.
 - **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report. If macOS stops the window because memory ran out, it loads again by itself.
 - **Open source.** Free to use, change and share under the MIT License.
 - **Updates you decide on.** The app looks for a newer version on GitHub and offers it in the sidebar. It downloads and installs only when you say so, and never restarts over a file you have not saved. Settings → About checks by hand and switches the search off.

@@ -51,11 +51,11 @@ For the CLI and MCP server setup (`codecity-cli` and `codecity-mcp`), see [Getti
 
 ## Track 14+ coding agents
 
-Built-in profiles cover **Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed**.
+Built-in profiles cover **Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed**. Threads in **T3 Code** show up too, with their titles, whichever agent runs them.
 
 **Settings → Agents** lists the ones on your computer; or add a custom JSONL, Regex, or read-only SQLite profile. One-click hook installation currently supports Claude Code, Codex, Cursor, and Gemini CLI; any other tool can post events over loopback HTTP/OTLP (`127.0.0.1`) or write JSONL files to `~/.agentcity/trails`.
 
-Each agent is a small glowing face, drawn after its own logo. Its label says what it is doing right now, such as "Running pnpm test" or "Waiting for your answer", and its eyes show it: they run along the lines when it reads, look down at the work when it edits and laugh when it is done. It leaves a trail of light on its way to the next file, in the 3D city, the 2D map and the network view, and the buildings it edits stand in rainbow glass that shines until the edit is committed.
+Each agent is a small glowing face, drawn after its own logo. Its label says what it is doing right now, such as "Run the tests" or "Waiting for your answer", and its eyes show it: they run along the lines when it reads, look down at the work when it edits and laugh when it is done. It leaves a trail of light on its way to the next file, in the 3D city, the 2D map and the network view, and the buildings it edits stand in rainbow glass that shines until the edit is committed.
 
 ## Map a codebase before reading a line
 
