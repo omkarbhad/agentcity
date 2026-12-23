@@ -11,24 +11,11 @@ import { InputBase } from "@/components/base/input/input";
 import type { InputSize } from "@/components/base/input/input";
 import { Label } from "@/components/base/input/label";
 import { SpinnerGlyph } from "@/components/base/spinner/spinner";
-import { useTemplateCopy } from "@/components/foundations/template-copy/template-copy";
 import { cx } from "@/utils/cx";
 
 /**
- * Search field: a text field for a query: filter a list, search a table,
- * look something up.
- *
- *   <SearchField aria-label="Search teammates" placeholder="Search" value={query} onChange={setQuery} />
- *
- * Input's field (surface, hover and focus rings, invalid and disabled states,
- * two sizes) with a search icon and a small clear button that fades in once
- * there is text. It is a pill by default, like the tables' and the docs
- * sidebar's search; `shape="rounded"` matches Input in a form. `isLoading`
- * turns the icon into Spinner's orbiting light while results load.
- *
- * Built on React Aria's SearchField: Escape clears the text, Enter calls
- * `onSubmit`, and the clear button stays out of the tab order, since Escape
- * does its job from the keyboard.
+ * A field for a query. A clear button fades in once there is text; Escape clears it from the
+ * keyboard, so the button stays out of the tab order. `isLoading` swaps the icon for the spinner.
  */
 
 type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
@@ -39,8 +26,6 @@ export interface SearchFieldProps extends Omit<AriaSearchFieldProps, "className"
   placeholder?: string;
   /** 36px (default) or 32px. */
   size?: InputSize;
-  /** `pill` (default) or `rounded`, Input's corners. */
-  shape?: "pill" | "rounded";
   /** Show Spinner's light in place of the icon while results load. */
   isLoading?: boolean;
   /** Replaces the search icon. */
@@ -56,7 +41,6 @@ export function SearchField({
   hint,
   placeholder,
   size = "medium",
-  shape = "pill",
   isLoading = false,
   icon: Icon = SearchIcon,
   clearLabel = "Clear search",
@@ -69,7 +53,6 @@ export function SearchField({
   fieldClassName,
   ...props
 }: SearchFieldProps) {
-  const localize = useTemplateCopy();
   const inputRef = useRef<HTMLInputElement>(null);
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
   const value = controlledValue ?? uncontrolledValue;
@@ -105,14 +88,14 @@ export function SearchField({
             ref={inputRef}
             size={size}
             placeholder={placeholder}
-            fieldClassName={cx(shape === "pill" && "rounded-full", fieldClassName)}
+            fieldClassName={fieldClassName}
             className="[&::-webkit-search-cancel-button]:hidden"
             leadingAddon={
               // The icon and the light share one 20px box and cross-fade.
-              <span aria-hidden className="relative ms-1 size-5 shrink-0">
+              <span aria-hidden className="relative ms-1 size-4 shrink-0">
                 <Icon
                   className={cx(
-                    "absolute inset-0 size-5 transition-[opacity,scale] duration-200 ease-out",
+                    "absolute inset-0 size-4 transition-[opacity,scale] duration-200 ease-out",
                     isLoading && "scale-75 opacity-0",
                   )}
                 />
@@ -123,14 +106,14 @@ export function SearchField({
                     !isLoading && "scale-75 opacity-0 [&_*]:[animation-play-state:paused]",
                   )}
                 >
-                  <SpinnerGlyph size="sm" />
+                  <SpinnerGlyph size="xs" />
                 </span>
               </span>
             }
             trailingAddon={
               <CloseButton
                 size="2xs"
-                aria-label={localize(clearLabel)}
+                aria-label={clearLabel}
                 aria-hidden={isEmpty || undefined}
                 tabIndex={-1}
                 disabled={isDisabled}
@@ -138,7 +121,7 @@ export function SearchField({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={clear}
                 className={cx(
-                  "me-0.5 bg-background-tertiary-hover transition-[opacity,scale,color] duration-150 ease-out",
+                  "me-0.5 transition-[opacity,scale,color] duration-150 ease-out",
                   isEmpty || isDisabled ? "pointer-events-none scale-50 opacity-0" : "scale-100 opacity-100",
                 )}
               />

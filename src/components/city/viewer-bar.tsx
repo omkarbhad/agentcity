@@ -55,7 +55,7 @@ export function ViewerToolbar({ children }: { children: ReactNode }) {
   return (
     <ViewerBarSlot
       fallback={
-        <div className="flex h-9.5 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
+        <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-hidden border-b border-(--border-pixel) px-3">
           {children}
         </div>
       }
@@ -71,7 +71,7 @@ export function ViewerSearch({ className, ...props }: Omit<SearchFieldProps, "si
     <SearchField
       size="small"
       className={cn("w-[164px] shrink-0", className)}
-      fieldClassName="!h-7 [&_input]:!text-[12px] [&_span[aria-hidden]>svg]:!scale-75"
+      fieldClassName="h-7"
       {...props}
     />
   )
@@ -82,7 +82,7 @@ export function ViewerMessage({ children, error = false }: { children: ReactNode
   return (
     <p
       role={error ? "alert" : "status"}
-      className={`flex min-h-0 flex-1 items-center justify-center p-6 text-center text-[12.5px] ${
+      className={`flex min-h-0 flex-1 items-center justify-center p-6 text-center text-[13px] ${
         error ? "text-(--sev-high)" : "text-(--muted)"
       }`}
     >

@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Chip } from "@/components/base/badges/chip"
 import { Button } from "@/components/base/buttons/button"
 import {
   ContextMenu,
@@ -10,15 +9,15 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/base/context-menu/context-menu"
+import { MENU_DIVIDER, MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
+import { SearchField } from "@/components/base/search-field/search-field"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { SearchField } from "@/components/base/search-field/search-field"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
-import { FileIcon } from "@/components/city/file-icons"
-import { PathBar } from "@/components/city/path-bar"
 import { AppIcon } from "@/components/ui/app-icon"
+import { EmptyState } from "@/components/ui/empty-state"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -26,17 +25,16 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CopyIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FolderOpenIcon,
   LayoutGridIcon,
-  ListFilterIcon,
   ListIcon,
 } from "@/components/ui/icons"
 import type { BrowseEntry } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
+import { CopyPathButton } from "./file-frame"
+import { FileIcon } from "./file-icons"
+import { PathBar } from "./path-bar"
+import { ROW_TOOL } from "./tree-row"
 
 type ViewMode = "list" | "grid"
 type SortKey = "name" | "kind" | "size"
@@ -65,7 +63,7 @@ export function writeStoredViewMode(mode: ViewMode, storage?: StorageLike): void
   }
 }
 
-/** Finder-style kinds, in the order groups and filter chips appear. */
+/** Finder-style kinds, in the order the groups and the menu show them. */
 const KIND_CATEGORIES = [
   "Folders",
   "Code",
@@ -113,7 +111,7 @@ const SIZE_GROUPS = [
   { label: "Empty", test: () => true },
 ]
 
-const GROUP_BY_LABEL: Record<GroupBy, string> = { none: "None", kind: "Kind", size: "Size", name: "Name" }
+const GROUP_BY_LABEL: Record<GroupBy, string> = { none: "No groups", kind: "By kind", size: "By size", name: "By name" }
 
 interface EntryGroup {
   key: string
@@ -145,17 +143,23 @@ function groupEntries(entries: BrowseEntry[], groupBy: GroupBy): EntryGroup[] {
   return order.filter((k) => buckets.has(k)).map((k) => ({ key: k, label: k, entries: buckets.get(k)! }))
 }
 
-/** Collapsible Finder-style group header; renders children bare when not grouping. */
+/** The columns of the list and its header. */
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_120px_72px] items-center gap-3 px-3"
+
+/** A group under a heading that folds it; without grouping, just its items. */
 function GroupSection({
   group,
   grouped,
   collapsed,
+  belowColumns,
   onToggle,
   children,
 }: {
   group: EntryGroup
   grouped: boolean
   collapsed: boolean
+  /** The names of the columns stay on top, so the heading stops under them. */
+  belowColumns: boolean
   onToggle: () => void
   children: ReactNode
 }) {
@@ -166,13 +170,13 @@ function GroupSection({
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
-        className="sticky top-0 z-10 flex h-7 w-full cursor-pointer items-center gap-1.5 border-b border-separator-border bg-(--bg) px-1.5 text-left text-[11.5px] font-semibold text-text-secondary hover:text-text-primary"
+        className={cx("sticky z-10 flex h-8 w-full cursor-pointer items-center gap-1.5 bg-(--bg-deep) px-3 text-left text-[13px] text-(--muted) hover:text-(--cream)", belowColumns ? "top-8" : "top-0")}
       >
-        <AppIcon icon={collapsed ? ChevronRightIcon : ChevronDownIcon} className="size-3 text-text-tertiary" />
+        <AppIcon icon={collapsed ? ChevronRightIcon : ChevronDownIcon} className="size-3" />
         {group.label}
-        <span className="font-normal tabular-nums text-text-tertiary">{group.entries.length}</span>
+        <span className="tabular-nums text-(--dim)">{group.entries.length}</span>
       </button>
-      {!collapsed && <div className="pt-1">{children}</div>}
+      {!collapsed && children}
     </section>
   )
 }
@@ -323,7 +327,6 @@ export function FolderExplorer({
   }
   const [sortKey, setSortKey] = useState<SortKey>("name")
   const [sortAsc, setSortAsc] = useState(true)
-  const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   const [kindFilter, setKindFilter] = useState<KindCategory | "all">("all")
   const [groupBy, setGroupBy] = useState<GroupBy>("none")
@@ -337,7 +340,7 @@ export function FolderExplorer({
       return next
     })
 
-  // Kinds present in this folder (before the kind filter), for the filter chips.
+  // The kinds of file in this folder, for the menu that picks one.
   const shownEntries = useMemo(() => (showHidden ? entries : entries.filter((e) => !e.isHidden)), [entries, showHidden])
   const kindCounts = useMemo(() => {
     const counts = new Map<KindCategory, number>()
@@ -371,18 +374,16 @@ export function FolderExplorer({
   const stats = useMemo(() => {
     let folders = 0
     let files = 0
-    let repos = 0
     let totalBytes = 0
     for (const e of visibleEntries) {
       if (e.isDir) {
         folders += 1
-        if (e.isRepo) repos += 1
       } else {
         files += 1
         totalBytes += e.size
       }
     }
-    return { folders, files, repos, totalBytes }
+    return { folders, files, totalBytes }
   }, [visibleEntries])
 
   const toggleSort = (key: SortKey) => {
@@ -391,13 +392,6 @@ export function FolderExplorer({
       setSortKey(key)
       setSortAsc(key !== "size")
     }
-  }
-
-  const copyPath = (p: string) => {
-    void navigator.clipboard.writeText(p).then(() => {
-      setCopiedPath(p)
-      window.setTimeout(() => setCopiedPath((curr) => (curr === p ? null : curr)), 1400)
-    })
   }
 
   // The trail starts at the home folder, or at the disk for a path outside it.
@@ -412,233 +406,151 @@ export function FolderExplorer({
   const handleBreadcrumbClick = (index: number) =>
     onOpenFolder([trailRoot, ...trail.slice(0, index + 1)].join("/") || "/")
 
-  const SortIcon = sortAsc ? ArrowUpIcon : ArrowDownIcon
+  const open = (entry: BrowseEntry) => (entry.isDir ? onOpenFolder(entry.path) : onOpenFile(entry.path))
 
-  const renderRow = (entry: BrowseEntry) => {
-    const kind = fileKindLabel(entry)
-    const sizeText = entry.isDir ? "" : formatBytes(entry.size)
-    const isCopied = copiedPath === entry.path
-    return (
-      <ContextMenuTrigger key={entry.path}>
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => (entry.isDir ? onOpenFolder(entry.path) : onOpenFile(entry.path))}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault()
-              if (entry.isDir) onOpenFolder(entry.path)
-              else onOpenFile(entry.path)
-            }
-          }}
-          title={entry.path}
-          {...drag.source(() => [entry.path])}
-          {...(entry.isDir ? drag.target(entry.path) : {})}
-          className={cx(
-            "group relative grid h-7.5 cursor-pointer grid-cols-[minmax(0,1fr)_128px_72px] items-center gap-3 rounded-2lg px-2.5 text-[13px] transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:bg-background-primary-hover focus-visible:bg-background-primary-hover focus-visible:outline-none",
-            drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
-            drag.over === entry.path && DROP_HIGHLIGHT,
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <FileIcon name={entry.name} folder={entry.isDir} className="!size-4 shrink-0" />
-            <span
-              className={cx(
-                "truncate",
-                entry.isDir
-                  ? "font-medium text-text-primary"
-                  : "text-text-secondary group-hover:text-text-primary",
-              )}
-            >
-              {entry.name}
-            </span>
-            {entry.isRepo ? (
-              <Chip variant="caption" color="blue" className="py-0 text-[10px]">
-                Git
-              </Chip>
-            ) : null}
-          </div>
+  /** What a row and a tile have in common: open, drag, drop and the menu under the pointer. */
+  const renderEntry = (entry: BrowseEntry, className: string, children: ReactNode) => (
+    <ContextMenuTrigger key={entry.path}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => open(entry)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
+          e.preventDefault()
+          open(entry)
+        }}
+        title={entry.path}
+        {...drag.source(() => [entry.path])}
+        {...(entry.isDir ? drag.target(entry.path) : {})}
+        className={cx(
+          "group cursor-pointer transition-colors duration-100 hover:bg-(--hover)",
+          className,
+          drag.isDragging(entry.path) && "opacity-45",
+          drag.over === entry.path && DROP_HIGHLIGHT,
+        )}
+      >
+        {children}
+      </div>
 
-          <span className="truncate text-[12px] text-text-tertiary">{kind}</span>
+      <ContextMenu
+        aria-label={`${entry.name} actions`}
+        onAction={(key) => {
+          if (key === "open") open(entry)
+          else if (key === "pin") onTogglePinFolder?.(entry.path)
+          else if (key === "city") onCreateCity(entry.path)
+          else if (key === "rename") onRequestRename?.(entry.path)
+          else if (key === "copy") void navigator.clipboard.writeText(entry.path)
+          else if (key === "trash") onRequestTrash?.([entry.path])
+        }}
+      >
+        <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
+        {entry.isDir && <ContextMenuItem id="city">Build a city from it</ContextMenuItem>}
+        {entry.isDir && onTogglePinFolder && (
+          <ContextMenuItem id="pin">{pinnedFolders?.includes(entry.path) ? "Unpin" : "Pin"}</ContextMenuItem>
+        )}
+        <ContextMenuSeparator />
+        {onRequestRename && <ContextMenuItem id="rename">Rename…</ContextMenuItem>}
+        <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+        {onRequestTrash && (
+          <ContextMenuItem id="trash" variant="danger">
+            Move to Trash
+          </ContextMenuItem>
+        )}
+      </ContextMenu>
+    </ContextMenuTrigger>
+  )
 
-          <span className="whitespace-nowrap text-right text-[11.5px] tabular-nums text-text-tertiary">
-            {sizeText}
+  const cityButton = (entry: BrowseEntry, className?: string) =>
+    entry.isDir && (
+      <Button
+        variant="quiet"
+        size="xs"
+        iconOnly
+        leadingIcon={Building2Icon}
+        disabled={checkingCityPath !== null}
+        onClick={(e) => {
+          e.stopPropagation()
+          onCreateCity(entry.path)
+        }}
+        title={`Build a city from ${entry.name}`}
+        aria-label={`Build a city from ${entry.name}`}
+        className={cx("size-6", ROW_TOOL, className)}
+      />
+    )
+
+  const renderRow = (entry: BrowseEntry) =>
+    renderEntry(
+      entry,
+      cx(COLUMNS, "h-9 rounded-[10px] text-[13px]"),
+      <>
+        <span className="flex min-w-0 items-center gap-2.5">
+          <FileIcon name={entry.name} folder={entry.isDir} className="!size-[18px] shrink-0" />
+          <span className="truncate text-(--cream)">{entry.name}</span>
+          {entry.isRepo && <span className="shrink-0 text-[12px] text-(--dim)">Git</span>}
+          <span className="ml-auto flex shrink-0 items-center">
+            {cityButton(entry)}
+            <CopyPathButton path={entry.path} className={cx("size-6", ROW_TOOL)} />
           </span>
-
-          <div className="absolute right-[212px] flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            {entry.isDir && (
-              <Button
-                variant="quiet"
-                size="xs"
-                iconOnly
-                leadingIcon={Building2Icon}
-                disabled={checkingCityPath !== null}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onCreateCity(entry.path)
-                }}
-                title={`Create 3D City from ${entry.name}`}
-                aria-label={`Create 3D City from ${entry.name}`}
-                className="size-6 text-primary"
-              />
-            )}
-            <Button
-              variant="quiet"
-              size="xs"
-              iconOnly
-              leadingIcon={isCopied ? CheckIcon : CopyIcon}
-              onClick={(e) => {
-                e.stopPropagation()
-                copyPath(entry.path)
-              }}
-              title="Copy path"
-              aria-label={`Copy path for ${entry.name}`}
-              className={cx("size-6", isCopied && "text-(--sev-ok)")}
-            />
-          </div>
-        </div>
-
-        <ContextMenu
-          aria-label={`${entry.name} actions`}
-          onAction={(key) => {
-            if (key === "open") {
-              if (entry.isDir) onOpenFolder(entry.path)
-              else onOpenFile(entry.path)
-            } else if (key === "pin") {
-              onTogglePinFolder?.(entry.path)
-            } else if (key === "city") {
-              onCreateCity(entry.path)
-            } else if (key === "rename") {
-              onRequestRename?.(entry.path)
-            } else if (key === "copy") {
-              copyPath(entry.path)
-            } else if (key === "trash") {
-              onRequestTrash?.([entry.path])
-            }
-          }}
-        >
-          <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
-          {entry.isDir && onTogglePinFolder ? (
-            <ContextMenuItem id="pin">
-              {pinnedFolders?.includes(entry.path) ? "Remove from Favorites" : "Pin to Favorites"}
-            </ContextMenuItem>
-          ) : null}
-          {entry.isDir ? <ContextMenuItem id="city">Create City from folder</ContextMenuItem> : null}
-          <ContextMenuSeparator />
-          {onRequestRename ? <ContextMenuItem id="rename">Rename…</ContextMenuItem> : null}
-          <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-          {onRequestTrash ? (
-            <ContextMenuItem id="trash" variant="danger">
-              Move to Trash
-            </ContextMenuItem>
-          ) : null}
-        </ContextMenu>
-      </ContextMenuTrigger>
+        </span>
+        <span className="truncate text-(--muted)">{fileKindLabel(entry)}</span>
+        <span className="text-right tabular-nums text-(--muted)">{entry.isDir ? "" : formatBytes(entry.size)}</span>
+      </>,
     )
-  }
 
-  const renderTile = (entry: BrowseEntry) => {
-    const kind = fileKindLabel(entry)
-    const sizeText = entry.isDir ? "" : formatBytes(entry.size)
-    const subtitle = [entry.isDir ? "" : kind, sizeText].filter(Boolean).join(" · ")
-    return (
-      <ContextMenuTrigger key={entry.path}>
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => (entry.isDir ? onOpenFolder(entry.path) : onOpenFile(entry.path))}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault()
-              if (entry.isDir) onOpenFolder(entry.path)
-              else onOpenFile(entry.path)
-            }
-          }}
-          title={entry.path}
-          {...drag.source(() => [entry.path])}
-          {...(entry.isDir ? drag.target(entry.path) : {})}
-          className={cx(
-            "group relative flex cursor-pointer flex-col items-center gap-1.5 rounded-2lg border border-transparent p-2.5 text-center transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out hover:border-separator-border hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:outline-none",
-            drag.isDragging(entry.path) && "scale-[0.97] opacity-45",
-            drag.over === entry.path && DROP_HIGHLIGHT,
-          )}
-        >
-          <div className="flex size-10 items-center justify-center">
-            <FileIcon name={entry.name} folder={entry.isDir} className="!size-9 shrink-0" />
-          </div>
-          <div className="w-full min-w-0">
-            <div className="flex min-w-0 items-center justify-center gap-1">
-              <p className="truncate text-[12.5px] font-medium text-text-primary">{entry.name}</p>
-              {entry.isRepo ? (
-                <Chip variant="caption" color="blue" className="shrink-0 py-0 text-[9.5px]">
-                  Git
-                </Chip>
-              ) : null}
-            </div>
-            {subtitle ? (
-              <p className="mt-0.5 truncate text-[11px] tabular-nums text-text-tertiary">{subtitle}</p>
-            ) : null}
-          </div>
-        </div>
-
-        <ContextMenu
-          aria-label={`${entry.name} actions`}
-          onAction={(key) => {
-            if (key === "open") {
-              if (entry.isDir) onOpenFolder(entry.path)
-              else onOpenFile(entry.path)
-            } else if (key === "pin") {
-              onTogglePinFolder?.(entry.path)
-            } else if (key === "city") {
-              onCreateCity(entry.path)
-            } else if (key === "rename") {
-              onRequestRename?.(entry.path)
-            } else if (key === "copy") {
-              copyPath(entry.path)
-            } else if (key === "trash") {
-              onRequestTrash?.([entry.path])
-            }
-          }}
-        >
-          <ContextMenuItem id="open">{entry.isDir ? "Open folder" : "Open in viewer"}</ContextMenuItem>
-          {entry.isDir && onTogglePinFolder ? (
-            <ContextMenuItem id="pin">
-              {pinnedFolders?.includes(entry.path) ? "Remove from Favorites" : "Pin to Favorites"}
-            </ContextMenuItem>
-          ) : null}
-          {entry.isDir ? <ContextMenuItem id="city">Create City from folder</ContextMenuItem> : null}
-          <ContextMenuSeparator />
-          {onRequestRename ? <ContextMenuItem id="rename">Rename…</ContextMenuItem> : null}
-          <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-          {onRequestTrash ? (
-            <ContextMenuItem id="trash" variant="danger">
-              Move to Trash
-            </ContextMenuItem>
-          ) : null}
-        </ContextMenu>
-      </ContextMenuTrigger>
+  const renderTile = (entry: BrowseEntry) =>
+    renderEntry(
+      entry,
+      "relative flex flex-col items-center gap-3 rounded-[18px] px-3 pt-5 pb-3.5 text-center",
+      <>
+        <FileIcon name={entry.name} folder={entry.isDir} className="!size-14 shrink-0" />
+        <span className="w-full min-w-0">
+          <span className="block truncate text-[13px] text-(--cream)">{entry.name}</span>
+          <span className="mt-0.5 flex h-4 justify-center gap-2 text-[12px] tabular-nums text-(--dim)">
+            {entry.isRepo && <span>Git</span>}
+            {!entry.isDir && <span className="truncate">{fileKindLabel(entry)}</span>}
+            {!entry.isDir && <span className="shrink-0">{formatBytes(entry.size)}</span>}
+          </span>
+        </span>
+        {cityButton(entry, "absolute top-2 right-2")}
+      </>,
     )
-  }
+
+  const listed = groups.map((group) => (
+    <GroupSection
+      key={group.key}
+      group={group}
+      grouped={groupBy !== "none"}
+      collapsed={collapsedGroups.has(group.key)}
+      belowColumns={viewMode === "list"}
+      onToggle={() => toggleGroup(group.key)}
+    >
+      {viewMode === "list" ? (
+        group.entries.map(renderRow)
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-1">{group.entries.map(renderTile)}</div>
+      )}
+    </GroupSection>
+  ))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-(--bg)">
-      {/* Single unified header bar */}
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-separator-border px-3">
-        <Button
-          variant="quiet"
-          size="xs"
-          iconOnly
-          leadingIcon={ArrowUpIcon}
-          disabled={!upDir}
-          onClick={() => upDir && onOpenFolder(upDir)}
-          {...(upDir ? drag.target(upDir) : {})}
-          title={upDir ? `Up to ${upDir}` : "At root"}
-          aria-label="Go to parent folder"
-          className={cx("size-7 shrink-0", upDir && drag.over === upDir && DROP_HIGHLIGHT)}
-        />
-
-        <div className="min-w-0 flex-1">
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3 pb-1">
+        <div className="flex min-w-0 flex-1 basis-60 items-center gap-1">
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={ArrowUpIcon}
+            disabled={!upDir}
+            onClick={() => upDir && onOpenFolder(upDir)}
+            {...(upDir ? drag.target(upDir) : {})}
+            title={upDir ? `Up to ${upDir}` : "This is the top folder"}
+            aria-label="Go to parent folder"
+            className={cx("shrink-0", upDir && drag.over === upDir && DROP_HIGHLIGHT)}
+          />
           <PathBar
+            title
             rootLabel={trail.length > 0 ? trailRootLabel : undefined}
             folders={trail.slice(0, -1)}
             fileName={trail[trail.length - 1] ?? trailRootLabel}
@@ -647,229 +559,164 @@ export function FolderExplorer({
             onFolderClick={handleBreadcrumbClick}
             onSubmitPath={onSubmitPath}
           />
+          <p className="hidden shrink-0 gap-4 pt-1 pl-3 text-[13px] tabular-nums text-(--dim) @[1000px]:flex">
+            {stats.folders > 0 && <span>{stats.folders.toLocaleString()} {stats.folders === 1 ? "folder" : "folders"}</span>}
+            {stats.files > 0 && <span>{stats.files.toLocaleString()} {stats.files === 1 ? "file" : "files"}</span>}
+            {stats.totalBytes > 0 && <span>{formatBytes(stats.totalBytes)}</span>}
+          </p>
         </div>
 
-        <SearchField
-          aria-label="Filter this folder"
-          placeholder="Filter by name"
-          size="small"
-          shape="pill"
-          value={query}
-          onChange={setQuery}
-          className="w-[160px] shrink-0"
-          fieldClassName="!h-7 bg-(--bg-raised) [&_input]:!text-[12px] [&_span[aria-hidden]>svg]:!scale-75"
-        />
-
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="quiet"
-            size="xs"
-            iconOnly
-            leadingIcon={showHidden ? EyeIcon : EyeOffIcon}
-            onClick={onToggleHidden}
-            title={showHidden ? "Hide dotfiles" : "Show dotfiles"}
-            aria-label={showHidden ? "Hide dotfiles" : "Show dotfiles"}
-            aria-pressed={showHidden}
-            className="size-7"
+        <div className="flex shrink-0 items-center gap-2">
+          <SearchField
+            aria-label="Filter this folder"
+            placeholder="Filter"
+            size="small"
+            value={query}
+            onChange={setQuery}
+            className="w-36 shrink-0"
           />
 
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
-              <Button
-                variant="quiet"
-                size="xs"
-                leadingIcon={ListFilterIcon}
-                className="h-7 shrink-0 gap-1 px-2 text-[12px] font-normal text-text-secondary data-[state=open]:bg-background-primary-hover"
-              >
-                {groupBy === "none" ? "Group" : `Group: ${GROUP_BY_LABEL[groupBy]}`}
+              <Button variant="quiet" size="small" title="What is listed, and how" className="data-[state=open]:bg-(--selected)">
+                {activeKind === "all" ? "View" : activeKind}
+                <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="end"
-                sideOffset={6}
-                className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-              >
-                <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">Group by</DropdownMenu.Label>
-                <DropdownMenu.RadioGroup value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+              <DropdownMenu.Content align="end" sideOffset={6} className={MENU_PANEL}>
+                <DropdownMenu.RadioGroup aria-label="Group items" value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
                   {(Object.keys(GROUP_BY_LABEL) as GroupBy[]).map((g) => (
-                    <DropdownMenu.RadioItem
-                      key={g}
-                      value={g}
-                      className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                    >
-                      <span className="flex size-3.5 items-center justify-center">
-                        <DropdownMenu.ItemIndicator>
-                          <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />
-                        </DropdownMenu.ItemIndicator>
-                      </span>
-                      {GROUP_BY_LABEL[g]}
-                    </DropdownMenu.RadioItem>
+                    <MenuRadio key={g} value={g} label={GROUP_BY_LABEL[g]} />
                   ))}
                 </DropdownMenu.RadioGroup>
+                {kindCounts.length > 1 && (
+                  <>
+                    <DropdownMenu.Separator className={MENU_DIVIDER} />
+                    <DropdownMenu.Label className={MENU_LABEL}>Show only</DropdownMenu.Label>
+                    <DropdownMenu.RadioGroup
+                      aria-label="Filter by kind"
+                      value={activeKind}
+                      onValueChange={(v) => setKindFilter(v as KindCategory | "all")}
+                    >
+                      <MenuRadio value="all" label="Everything" count={shownEntries.length} />
+                      {kindCounts.map(({ kind, count }) => (
+                        <MenuRadio key={kind} value={kind} label={kind} count={count} />
+                      ))}
+                    </DropdownMenu.RadioGroup>
+                  </>
+                )}
+                <DropdownMenu.Separator className={MENU_DIVIDER} />
+                <DropdownMenu.Item onSelect={onToggleHidden} className={MENU_ROW}>
+                  {showHidden ? "Hide hidden files" : "Show hidden files"}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => void navigator.clipboard.writeText(folderPath)} className={MENU_ROW}>
+                  Copy path of this folder
+                </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
 
           <SegmentedControl
-            aria-label="Folder view layout"
-            variant="solid"
+            aria-label="Folder layout"
             selectedKeys={new Set([viewMode])}
             onSelectionChange={(keys) => {
               const next = [...keys][0] as ViewMode | undefined
               if (next) changeViewMode(next)
             }}
-            className="h-7 p-0.5"
+            className="shrink-0"
           >
-            <SegmentedControlItem id="list" aria-label="List view" className="h-6 px-2">
+            <SegmentedControlItem id="grid" aria-label="Grid" className="h-7 px-2.5">
+              <AppIcon icon={LayoutGridIcon} className="size-3.5" active={viewMode === "grid"} />
+            </SegmentedControlItem>
+            <SegmentedControlItem id="list" aria-label="List" className="h-7 px-2.5">
               <AppIcon icon={ListIcon} className="size-3.5" />
             </SegmentedControlItem>
-            <SegmentedControlItem id="grid" aria-label="Grid view" className="h-6 px-2">
-              <AppIcon icon={LayoutGridIcon} className="size-3.5" />
-            </SegmentedControlItem>
           </SegmentedControl>
-        </div>
-      </div>
 
-      {/* Main file list / grid */}
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
-        {kindCounts.length > 1 && (
-          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 pt-2.5 pb-1" role="group" aria-label="Filter by kind">
-            {[{ kind: "all" as const, count: shownEntries.length }, ...kindCounts].map(({ kind, count }) => {
-              const selected = activeKind === kind
-              return (
-                <button
-                  key={kind}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setKindFilter(selected && kind !== "all" ? "all" : kind)}
-                  className={cx(
-                    "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-colors",
-                    selected
-                      ? "bg-background-tertiary-default text-text-primary"
-                      : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
-                  )}
-                >
-                  {kind === "all" ? "All" : kind}
-                  <span className="tabular-nums text-text-tertiary">{count}</span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+          <Button size="small" disabled={checkingCityPath !== null} onClick={() => onCreateCity(folderPath)} title={`Build a city from ${folderPath}`}>
+            {checkingCityPath ? "Starting" : "Build city"}
+          </Button>
+        </div>
+      </header>
+
+      <div className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
         {loading ? (
-          <div className="flex h-48 items-center justify-center gap-2 text-body-medium text-text-tertiary">
+          <p className="m-auto flex items-center gap-2 text-[13px] text-(--muted)">
             <SpinnerGlyph size="sm" />
             Loading folder…
-          </div>
+          </p>
         ) : error ? (
-          <div className="flex h-48 flex-col items-center justify-center gap-2 px-6 text-center">
-            <p className="text-body-medium text-(--sev-high)">{error}</p>
+          <div className="m-auto">
+            <EmptyState tone="danger" title="This folder cannot be opened" description={error} />
           </div>
         ) : visibleEntries.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center gap-1.5 text-center">
-            <AppIcon icon={FolderOpenIcon} className="size-7 text-foreground-icon-tertiary" />
-            <p className="text-body-medium text-text-secondary">
-              {isFiltering ? "Nothing here matches the filter" : "This folder is empty"}
-            </p>
-            {isFiltering ? (
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => {
-                  setQuery("")
-                  setKindFilter("all")
-                }}
-                className="mt-1"
-              >
-                Clear filter
-              </Button>
-            ) : !showHidden && entries.length > 0 && (
-              <Button variant="quiet" size="xs" onClick={onToggleHidden} className="mt-1">
-                Show {entries.length} hidden {entries.length === 1 ? "item" : "items"}
-              </Button>
-            )}
-          </div>
-        ) : viewMode === "list" ? (
-          <div className="mx-auto w-full px-3 py-1.5">
-            {/* Subtle column header */}
-            <div className="grid grid-cols-[minmax(0,1fr)_128px_72px] items-center gap-3 border-b border-separator-border px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-text-tertiary">
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => toggleSort("name")}
-                className="-ml-1.5 h-6 justify-start gap-1 px-1.5 text-[11px] font-medium text-text-tertiary hover:text-text-primary"
-              >
-                Name
-                {sortKey === "name" && <AppIcon icon={SortIcon} className="size-3" />}
-              </Button>
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => toggleSort("kind")}
-                className="-ml-1.5 h-6 justify-start gap-1 px-1.5 text-[11px] font-medium text-text-tertiary hover:text-text-primary"
-              >
-                Kind
-                {sortKey === "kind" && <AppIcon icon={SortIcon} className="size-3" />}
-              </Button>
-              <Button
-                variant="quiet"
-                size="xs"
-                onClick={() => toggleSort("size")}
-                className="-mr-1.5 h-6 justify-end gap-1 px-1.5 text-[11px] font-medium text-text-tertiary hover:text-text-primary"
-              >
-                Size
-                {sortKey === "size" && <AppIcon icon={SortIcon} className="size-3" />}
-              </Button>
-            </div>
-
-            <div {...drag.target(folderPath)} className={cx("min-h-24 py-1", drag.over === folderPath && DROP_HIGHLIGHT)}>
-              {groups.map((group) => (
-                <GroupSection key={group.key} group={group} grouped={groupBy !== "none"} collapsed={collapsedGroups.has(group.key)} onToggle={() => toggleGroup(group.key)}>
-                  {group.entries.map(renderRow)}
-                </GroupSection>
-              ))}
-            </div>
+          <div className="m-auto">
+            <EmptyState
+              title={isFiltering ? "Nothing here matches" : "This folder is empty"}
+              action={
+                isFiltering ? (
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onClick={() => {
+                      setQuery("")
+                      setKindFilter("all")
+                    }}
+                  >
+                    Show everything
+                  </Button>
+                ) : (
+                  !showHidden &&
+                  entries.length > 0 && (
+                    <Button variant="secondary" size="small" onClick={onToggleHidden}>
+                      Show {entries.length} hidden {entries.length === 1 ? "item" : "items"}
+                    </Button>
+                  )
+                )
+              }
+            />
           </div>
         ) : (
-          <div {...drag.target(folderPath)} className={cx("flex min-h-32 flex-col gap-1 p-3.5", drag.over === folderPath && DROP_HIGHLIGHT)}>
-            {groups.map((group) => (
-              <GroupSection key={group.key} group={group} grouped={groupBy !== "none"} collapsed={collapsedGroups.has(group.key)} onToggle={() => toggleGroup(group.key)}>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-1">{group.entries.map(renderTile)}</div>
-              </GroupSection>
-            ))}
+          <div {...drag.target(folderPath)} className={cx("flex-1 px-4 pb-6", drag.over === folderPath && DROP_HIGHLIGHT)}>
+            {viewMode === "list" && (
+              <div className={cx(COLUMNS, "sticky top-0 z-20 h-8 bg-(--bg-deep) text-[12px] text-(--dim)")}>
+                {(["name", "kind", "size"] as const).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => toggleSort(key)}
+                    title={`Sort by ${key}`}
+                    className={cx(
+                      "flex cursor-pointer items-center gap-1 capitalize transition-colors hover:text-(--cream)",
+                      key === "size" && "justify-end",
+                      sortKey === key && "text-(--cream-dark)",
+                    )}
+                  >
+                    {key}
+                    {sortKey === key && <AppIcon icon={sortAsc ? ArrowUpIcon : ArrowDownIcon} className="size-3" />}
+                  </button>
+                ))}
+              </div>
+            )}
+            {listed}
           </div>
         )}
       </div>
-
-      {/* Quiet Finder-style status footer */}
-      <div className="flex min-h-8.5 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-3.5 py-1.5 text-[11.5px] text-text-tertiary">
-        <div className="flex min-w-0 items-center gap-2 tabular-nums">
-          <span>
-            {stats.folders} {stats.folders === 1 ? "folder" : "folders"}
-          </span>
-          <span aria-hidden>·</span>
-          <span>
-            {stats.files} {stats.files === 1 ? "file" : "files"}
-          </span>
-          {stats.totalBytes > 0 && (
-            <>
-              <span aria-hidden>·</span>
-              <span className="">{formatBytes(stats.totalBytes)}</span>
-            </>
-          )}
-        </div>
-
-        <Button
-          variant="quiet"
-          size="xs"
-          onClick={() => copyPath(folderPath)}
-          title={`Click to copy ${folderPath}`}
-          className="h-6 shrink-0 px-1.5 text-[11px] font-normal text-text-tertiary hover:text-text-primary"
-        >
-          {copiedPath === folderPath ? "Copied" : "Copy path"}
-        </Button>
-      </div>
     </div>
+  )
+}
+
+function MenuRadio({ value, label, count }: { value: string; label: string; count?: number }) {
+  return (
+    <DropdownMenu.RadioItem value={value} className={MENU_ROW}>
+      <span className="flex-1">{label}</span>
+      {count !== undefined && <span className="tabular-nums text-(--dim)">{count.toLocaleString()}</span>}
+      <span className="flex size-4 items-center justify-center">
+        <DropdownMenu.ItemIndicator>
+          <AppIcon icon={CheckIcon} className="size-3.5" />
+        </DropdownMenu.ItemIndicator>
+      </span>
+    </DropdownMenu.RadioItem>
   )
 }

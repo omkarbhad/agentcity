@@ -7,7 +7,7 @@ import type { AppIconType } from "./icons"
  *   16px  size-4      inside buttons and toolbars (the default)
  *   18px  size-[18px] navigation (rails, sidebar rows)
  *   20px+ size-5/6    empty and error states
- * Bold weight by default for crisp readability at small sizes; `active` fills the icon.
+ * Bold like every icon (app/providers.tsx sets it for those drawn without this); `active` fills it.
  */
 export function AppIcon({
   icon: Icon,

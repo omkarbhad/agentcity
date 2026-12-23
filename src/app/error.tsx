@@ -19,7 +19,7 @@ export default function PageError({ error, retry }: { error: unknown; retry: () 
           <Button variant="secondary" onClick={() => window.location.assign("/dashboard")}>
             Go to dashboard
           </Button>
-          <CopyReport />
+          <CopyReport size="small" />
         </div>
       </div>
     </main>

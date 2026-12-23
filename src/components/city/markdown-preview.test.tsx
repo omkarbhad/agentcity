@@ -18,6 +18,12 @@ const { MarkdownPreview } = MarkdownModule
 const noHighlightPlugins = (MarkdownModule as Record<string, unknown>)
   .REHYPE_PLUGINS_NO_HIGHLIGHT as unknown[] | undefined
 
+it("lines up a table's columns as its author asked", () => {
+  const html = renderToStaticMarkup(<MarkdownPreview source={"| Name | Lines |\n|---|---:|\n| core | 9,204 |"} />)
+  expect(html).toMatch(/<th style="text-align:right"[^>]*>Lines/)
+  expect(html).toMatch(/<td style="text-align:right"[^>]*>9,204/)
+})
+
 describe("MarkdownPreview size tiers", () => {
   it("exports REHYPE_PLUGINS_NO_HIGHLIGHT preserving rehypeSanitize without rehypeHighlight", () => {
     expect(noHighlightPlugins).toBeDefined()
@@ -37,8 +43,8 @@ describe("MarkdownPreview size tiers", () => {
       <MarkdownPreview source="# Title\n\nHello world." filePath="README.md" />
     )
     expect(html).toContain("Hello world.")
-    expect(html).not.toContain("Syntax highlighting paused")
-    expect(html).not.toContain("Render full preview")
+    expect(html).not.toContain("Highlighting is off")
+    expect(html).not.toContain("Show all")
   })
 
   it("renders highlight-paused note for 150 KB markdown", () => {
@@ -46,16 +52,16 @@ describe("MarkdownPreview size tiers", () => {
     const html = renderToStaticMarkup(
       <MarkdownPreview source={medium} filePath="BIG.md" />
     )
-    expect(html).toContain("Syntax highlighting paused")
-    expect(html).not.toContain("Render full preview")
+    expect(html).toContain("Highlighting is off")
+    expect(html).not.toContain("Show all")
   })
 
-  it("renders capped banner with Render full preview button for 350 KB markdown", () => {
+  it("renders capped banner with a Show all button for 350 KB markdown", () => {
     const large = "Paragraph text here.\n\n".repeat(16_000)
     const html = renderToStaticMarkup(
       <MarkdownPreview source={large} filePath="HUGE.md" />
     )
-    expect(html).toContain("Render full preview")
-    expect(html).toContain("Showing first")
+    expect(html).toContain("Show all")
+    expect(html).toContain("without highlighting")
   })
 })

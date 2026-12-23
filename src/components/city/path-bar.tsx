@@ -24,15 +24,16 @@ interface PathBarProps {
   onFileClick?: () => void
   /** Go to a typed path. Resolve to an error message to keep the field open. */
   onSubmitPath?: (path: string) => Promise<string | null> | string | null
+  /** Drawn as the heading of a page. */
+  title?: boolean
   className?: string
 }
 
 /**
- * File path trail on BoardUI's Breadcrumb: click a folder to jump to it, or the
- * pencil (or double-click the bar) to type a path in BoardUI's Input. Scrolls
- * sideways with the wheel, no visible scrollbar.
+ * Where a file is: click a folder to go to it, or the pencil (or double-click) to type a path.
+ * Scrolls sideways with the wheel, without a scrollbar.
  */
-export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolder = false, onFolderClick, onFileClick, onSubmitPath, className }: PathBarProps) {
+export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolder = false, onFolderClick, onFileClick, onSubmitPath, title = false, className }: PathBarProps) {
   const navRef = useRef<HTMLElement>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(fullPath)
@@ -40,9 +41,14 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolde
   useHorizontalWheel(navRef)
 
   useEffect(() => {
-    // Keep the file name (the end of the path) in view.
+    // Keep the file name (the end of the path) in view, also when the window changes size.
     const el = navRef.current
-    if (el) el.scrollLeft = el.scrollWidth
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      el.scrollLeft = el.scrollWidth
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [fullPath, editing])
 
   const startEdit = () => {
@@ -64,9 +70,17 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolde
     else setEditing(false)
   }
 
+  const text = title ? "text-[22px] font-medium leading-8 tracking-[-0.02em]" : undefined
+  const current = (
+    <>
+      {!title && <FileIcon name={fileName} folder={currentIsFolder} className="!size-3.5 shrink-0" />}
+      {fileName}
+    </>
+  )
+
   if (editing) {
     return (
-      <div className={cx("flex min-w-[220px] flex-1 flex-col", className)}>
+      <div className={cx("relative min-w-[220px] flex-1", className)}>
         <Input
           aria-label="Go to path"
           size="small"
@@ -92,10 +106,10 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolde
           isInvalid={Boolean(error)}
           placeholder="Type a path and press Enter"
           className="w-full"
-          fieldClassName="h-6.5 rounded-lg bg-(--bg-card) px-2 text-[11.5px] ring-1 ring-(--border-pixel) shadow-none focus-within:bg-(--bg) focus-within:ring-1 focus-within:ring-border-focus-ring"
+          fieldClassName="h-7"
         />
         {error ? (
-          <p role="alert" className="mt-1 px-1 text-[11px] text-(--sev-high)">
+          <p role="alert" className="glass-float absolute left-0 top-full z-20 mt-1.5 max-w-full rounded-[10px] px-2.5 py-1.5 text-[12px] text-(--sev-high)">
             {error}
           </p>
         ) : null}
@@ -105,16 +119,20 @@ export function PathBar({ rootLabel, folders, fileName, fullPath, currentIsFolde
 
   return (
     <div className={cx("group/path flex min-w-0 items-center gap-0.5", className)} onDoubleClick={startEdit}>
-      <Breadcrumb ref={navRef} aria-label="File path" className="min-w-0">
-        {rootLabel ? <BreadcrumbItem onClick={() => onFolderClick?.(-1)}>{rootLabel}</BreadcrumbItem> : null}
+      <Breadcrumb
+        ref={navRef}
+        aria-label="File path"
+        onScroll={(e) => e.currentTarget.toggleAttribute("data-cut", e.currentTarget.scrollLeft > 0)}
+        className="min-w-0 data-cut:[mask-image:linear-gradient(to_right,transparent,black_32px)]"
+      >
+        {rootLabel ? <BreadcrumbItem onClick={() => onFolderClick?.(-1)} className={text}>{rootLabel}</BreadcrumbItem> : null}
         {folders.map((folder, i) => (
-          <BreadcrumbItem key={`${folder}-${i}`} onClick={() => onFolderClick?.(i)}>
+          <BreadcrumbItem key={`${folder}-${i}`} onClick={() => onFolderClick?.(i)} className={text}>
             {folder}
           </BreadcrumbItem>
         ))}
-        <BreadcrumbItem current onClick={onFileClick}>
-          <FileIcon name={fileName} folder={currentIsFolder} className="!size-3.5 shrink-0" />
-          {fileName}
+        <BreadcrumbItem current onClick={onFileClick} className={cx(text, title && "text-(--cream)")}>
+          {title ? <h1>{current}</h1> : current}
         </BreadcrumbItem>
       </Breadcrumb>
       {onSubmitPath ? (

@@ -9,15 +9,12 @@ import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js"
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js"
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js"
 import {
-  BoxIcon,
   LayoutGridIcon,
   LoaderCircleIcon,
   RefreshCwIcon,
   RotateCcwIcon,
-  TriangleAlertIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import {
   SegmentedControl,
@@ -27,7 +24,7 @@ import { cn } from "@codecity/ui/lib/utils"
 import { readBinaryFileBase64 } from "@/lib/tauri"
 import { useResolvedTheme } from "@/lib/settings"
 import { formatBytes } from "@/lib/format-bytes"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
 import { ReleaseOnClose } from "./release-on-close"
 
 export interface Model3DViewerProps {
@@ -372,7 +369,6 @@ export function Model3DViewer({
   const [resetTick, setResetTick] = useState(0)
 
   const ext = useMemo(() => getExtension(fileName), [fileName])
-  const formatBadge = ext ? ext.toUpperCase() : "3D"
 
   useEffect(() => {
     let cancelled = false
@@ -422,7 +418,6 @@ export function Model3DViewer({
       <div className="flex min-w-0 items-center gap-2">
         <SegmentedControl
           aria-label="Shading mode"
-          variant="solid"
           selectedKeys={new Set([renderMode])}
           onSelectionChange={(keys) => {
             const first = [...keys][0]
@@ -489,26 +484,23 @@ export function Model3DViewer({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-(--muted)">
-        <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] uppercase">
-          {formatBadge}
-        </Chip>
+      <div className="flex shrink-0 items-center gap-3 text-[12px] tabular-nums text-(--muted)">
         {model && (
           <>
             <span>
               {model.stats.meshes} {model.stats.meshes === 1 ? "mesh" : "meshes"}
             </span>
             <span className="hidden sm:inline">
-              · {formatCompactCount(model.stats.triangles)}{" "}
-              {model.stats.triangles === 1 ? "tri" : "tris"}
+              {formatCompactCount(model.stats.triangles)}{" "}
+              {model.stats.triangles === 1 ? "triangle" : "triangles"}
             </span>
             <span className="hidden md:inline">
-              · {formatCompactCount(model.stats.vertices)} verts
+              {formatCompactCount(model.stats.vertices)} vertices
             </span>
           </>
         )}
         {size !== undefined && (
-          <span className="hidden lg:inline">· {formatBytes(size)}</span>
+          <span className="hidden lg:inline">{formatBytes(size)}</span>
         )}
       </div>
     </div>
@@ -516,21 +508,7 @@ export function Model3DViewer({
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <AppIcon icon={BoxIcon} className="size-4 shrink-0 text-primary" />
-              <span className="max-w-[180px] truncate text-[12.5px] font-medium text-(--cream)" title={fileName}>
-                {fileName}
-              </span>
-            </div>
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       <div className="relative min-h-0 flex-1">
         {loading ? (
@@ -539,11 +517,8 @@ export function Model3DViewer({
             <span>Loading 3D model…</span>
           </div>
         ) : error ? (
-          <div className="flex h-full w-full items-center justify-center p-6">
-            <div className="flex max-w-lg items-start gap-2 rounded-[10px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-4 py-3 text-[12.5px] text-(--sev-high)">
-              <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-              <span>Could not load 3D model: {error}</span>
-            </div>
+          <div className="flex h-full">
+            <ViewerMessage error>Could not load this 3D model: {error}</ViewerMessage>
           </div>
         ) : model ? (
           <Canvas

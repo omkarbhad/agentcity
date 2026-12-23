@@ -1,11 +1,11 @@
 "use client"
 
 import { useEffect, useState, type ComponentProps } from "react"
-import { DropdownMenu } from "radix-ui"
 import { Button } from "@/components/base/buttons/button"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { AppIcon } from "@/components/ui/app-icon"
-import { CheckIcon, ChevronDownIcon, CopyIcon, DownloadIcon, TranslateIcon } from "@/components/ui/icons"
+import { ChoiceMenu } from "@/components/ui/choice-menu"
+import { CopyIcon, DownloadIcon, TranslateIcon } from "@/components/ui/icons"
 import { createLocalFile, isTauri, translateMarkdown } from "@/lib/tauri"
 import { MarkdownPreview } from "./markdown-preview"
 import { ViewerBarSlot } from "./viewer-bar"
@@ -31,6 +31,8 @@ const LANGUAGES = [
 ] as const
 
 type Language = (typeof LANGUAGES)[number]
+
+const ORIGINAL = "original"
 
 /** `/a/README.md` + `es` → `/a/README.es.md` */
 function translatedPath(path: string, code: string): string {
@@ -99,55 +101,25 @@ export function TranslatableMarkdown(props: ComponentProps<typeof MarkdownPrevie
   }
 
   const menu = isTauri() ? (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <Button
-          variant="quiet"
-          size="xs"
-          leadingIcon={busy ? undefined : TranslateIcon}
-          disabled={busy}
-          aria-busy={busy}
-          className="h-7 shrink-0 gap-1 px-2 text-[12px] font-normal data-[state=open]:bg-background-primary-hover"
-        >
-          {busy ? <SpinnerGlyph size="xs" /> : null}
-          {busy ? `Translating to ${language?.name}…` : language && translation ? language.name : "Translate"}
-          <AppIcon icon={ChevronDownIcon} className="size-3 text-text-tertiary" />
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          align="end"
-          sideOffset={6}
-          className="z-50 max-h-[360px] min-w-[200px] overflow-y-auto rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-        >
-          <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">Translate into</DropdownMenu.Label>
-          {translation && (
-            <>
-              <DropdownMenu.Item
-                onSelect={showOriginal}
-                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-              >
-                <span className="size-3.5" />
-                Original
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-            </>
-          )}
-          {LANGUAGES.map((lang) => (
-            <DropdownMenu.Item
-              key={lang.code}
-              onSelect={() => void translate(lang)}
-              className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-            >
-              <span className="flex size-3.5 items-center justify-center">
-                {language?.code === lang.code && translation ? <AppIcon icon={CheckIcon} className="size-3.5 text-primary" /> : null}
-              </span>
-              {lang.name}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <ChoiceMenu
+      label="Language"
+      align="end"
+      value={language && translation ? language.code : ORIGINAL}
+      onChange={(code) => {
+        const next = LANGUAGES.find((lang) => lang.code === code)
+        if (next) void translate(next)
+        else showOriginal()
+      }}
+      groups={[
+        { items: [{ key: ORIGINAL, label: "Original" }] },
+        { label: "Translate into", items: LANGUAGES.map(({ code, name }) => ({ key: code, label: name })) },
+      ]}
+    >
+      <Button variant="quiet" size="xs" disabled={busy} aria-busy={busy} className="shrink-0 data-[state=open]:bg-(--selected)">
+        {busy ? <SpinnerGlyph size="xs" /> : <AppIcon icon={TranslateIcon} className="size-3.5" />}
+        {busy ? `Translating to ${language?.name}…` : language && translation ? language.name : "Translate"}
+      </Button>
+    </ChoiceMenu>
   ) : null
 
   return (
@@ -159,19 +131,13 @@ export function TranslatableMarkdown(props: ComponentProps<typeof MarkdownPrevie
       )}
 
       {(translation || error) && (
-        <div className="mx-auto flex max-w-[780px] flex-wrap items-center gap-2 px-7 pt-4 text-[12px]">
+        <div className="mx-auto flex max-w-[780px] flex-wrap items-center gap-2 px-7 pt-4 text-[13px] text-(--muted)">
           {error ? (
             <p role="alert" className="text-(--sev-high)">{error}</p>
           ) : (
             <>
-              <span className="text-text-secondary">
-                Machine translation into {language?.name}. The file itself is unchanged.
-              </span>
-              <span className="flex-1" />
-              <Button variant="quiet" size="xs" onClick={showOriginal} className="h-6 px-1.5 text-[12px] font-normal">
-                Show original
-              </Button>
-              <Button variant="quiet" size="xs" leadingIcon={CopyIcon} onClick={copyTranslation} className="h-6 px-1.5 text-[12px] font-normal">
+              <span className="flex-1">Machine translation into {language?.name}. The file itself is unchanged.</span>
+              <Button variant="quiet" size="xs" leadingIcon={CopyIcon} onClick={copyTranslation}>
                 Copy
               </Button>
               {absolutePath && language && (
@@ -180,14 +146,13 @@ export function TranslatableMarkdown(props: ComponentProps<typeof MarkdownPrevie
                   size="xs"
                   leadingIcon={DownloadIcon}
                   onClick={() => void saveCopy()}
-                  className="h-6 px-1.5 text-[12px] font-normal"
                 >
                   Save as {translatedPath(absolutePath, language.code).split("/").pop()}
                 </Button>
               )}
             </>
           )}
-          {notice && <span className="w-full text-text-tertiary">{notice}</span>}
+          {notice && <span className="w-full text-(--dim)">{notice}</span>}
         </div>
       )}
 

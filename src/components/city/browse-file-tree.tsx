@@ -8,24 +8,14 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/base/context-menu/context-menu"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { FileIcon } from "@/components/city/file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import {
-  Building2Icon,
-  CheckIcon,
-  CheckSquareIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  CopyIcon,
-  FolderOpenIcon,
-  MultiSelectIcon,
-  SquareIcon,
-  Trash2Icon,
-  XIcon,
-} from "@/components/ui/icons"
+import { ChevronDownIcon, ChevronRightIcon, MultiSelectIcon, Trash2Icon } from "@/components/ui/icons"
 import type { BrowseEntry } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
 import { DROP_HIGHLIGHT, parentPath, useDragMove } from "./drag-move"
+import { ROW_TOOL, RowCheckbox, SelectionBar, treeRow } from "./tree-row"
 
 export interface BrowseFileTreeProps {
   rootPath: string
@@ -50,11 +40,7 @@ export interface BrowseFileTreeProps {
   onMovePaths?: (paths: string[], destDir: string) => void
 }
 
-/**
- * Local filesystem sidebar tree using the exact same compact row design,
- * multi-select checkboxes, Shift-range selection, and bulk action bar as
- * City's `FileTree`: plus `Move to Trash` support for single or bulk items.
- */
+/** The folders and files of this computer as a tree, with the selection and tools of the project's own tree. */
 export function BrowseFileTree({
   rootPath,
   rootLabel,
@@ -303,46 +289,28 @@ export function BrowseFileTree({
                 style={{ paddingLeft: indent }}
                 title={entry.path}
                 className={cn(
-                  "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1.5 text-[12px] outline-none transition-colors focus:bg-(--bg-raised) focus:text-(--cream) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
-                  isChecked
-                    ? "bg-primary/12 text-(--cream)"
-                    : isTarget
-                      ? "bg-(--bg-on) text-(--cream)"
-                      : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)",
-                  drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
+                  treeRow(isChecked || isTarget),
+                  "gap-1",
+                  drag.isDragging(entry.path) && "opacity-45",
                   drag.over === entry.path && DROP_HIGHLIGHT,
                 )}
               >
-                {multiSelectMode ? (
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    aria-label={isChecked ? `Deselect ${entry.name}` : `Select ${entry.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleMultiSelectClick(entry.path, e.shiftKey)
-                    }}
-                    className="mr-1 flex size-4 shrink-0 items-center justify-center text-(--muted) hover:text-(--cream)"
-                  >
-                    <AppIcon
-                      icon={isChecked ? CheckSquareIcon : SquareIcon}
-                      className={isChecked ? "size-3.5 text-primary" : "size-3.5"}
-                    />
-                  </button>
-                ) : null}
+                {multiSelectMode && (
+                  <RowCheckbox name={entry.name} checked={isChecked} onClick={(e) => handleMultiSelectClick(entry.path, e.shiftKey)} />
+                )}
                 <span
                   onClick={(e) => {
                     if (!multiSelectMode) return
                     e.stopPropagation()
                     onToggleFolder(entry.path)
                   }}
-                  className="flex w-4 shrink-0 items-center justify-center text-(--muted)"
+                  className="flex w-3.5 shrink-0 items-center justify-center text-(--muted)"
                 >
-                  <AppIcon icon={expanded ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" />
+                  <AppIcon icon={expanded ? ChevronDownIcon : ChevronRightIcon} className="size-3" />
                 </span>
-                <FileIcon name={entry.name} folder expanded={expanded} className="mr-1.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-                {isLoading && <span className="mr-1 text-[10px] text-(--muted)">…</span>}
+                <FileIcon name={entry.name} folder expanded={expanded} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                {isLoading && <SpinnerGlyph size="xs" />}
               </div>
 
               <ContextMenu
@@ -358,7 +326,7 @@ export function BrowseFileTree({
                   }
                 }}
               >
-                <ContextMenuItem id="city">Create City from folder</ContextMenuItem>
+                <ContextMenuItem id="city">Build a city from it</ContextMenuItem>
                 <ContextMenuItem id="root">Open as root folder</ContextMenuItem>
                 <ContextMenuSeparator />
                 {onRequestRename && <ContextMenuItem id="rename" shortcut="F2">Rename…</ContextMenuItem>}
@@ -403,36 +371,14 @@ export function BrowseFileTree({
             style={{ paddingLeft: indent }}
             data-file-path={entry.path}
             title={entry.path}
-            className={cn(
-              "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-2 text-[12px] outline-none transition-[transform,opacity,background-color,box-shadow] duration-150 ease-out focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
-              drag.isDragging(entry.path) && "scale-[0.98] opacity-45",
-              isChecked
-                ? "bg-primary/12 text-(--cream)"
-                : isActive
-                  ? "bg-(--bg-on) text-(--cream) shadow-[inset_0_0_0_1px_var(--border-light)]"
-                  : "text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)",
-            )}
+            className={cn(treeRow(isChecked || isActive), "gap-1", drag.isDragging(entry.path) && "opacity-45")}
           >
             {multiSelectMode ? (
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-label={isChecked ? `Deselect ${entry.name}` : `Select ${entry.name}`}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleMultiSelectClick(entry.path, e.shiftKey)
-                }}
-                className="mr-1 flex size-4 shrink-0 items-center justify-center text-(--muted) hover:text-(--cream)"
-              >
-                <AppIcon
-                  icon={isChecked ? CheckSquareIcon : SquareIcon}
-                  className={isChecked ? "size-3.5 text-primary" : "size-3.5"}
-                />
-              </button>
+              <RowCheckbox name={entry.name} checked={isChecked} onClick={(e) => handleMultiSelectClick(entry.path, e.shiftKey)} />
             ) : (
-              <span className="w-4 shrink-0" aria-hidden="true" />
+              <span className="w-3.5 shrink-0" aria-hidden="true" />
             )}
-            <FileIcon name={entry.name} className="mr-1.5 shrink-0" />
+            <FileIcon name={entry.name} className="shrink-0" />
             <span className="min-w-0 flex-1 truncate">{entry.name}</span>
           </div>
 
@@ -473,8 +419,8 @@ export function BrowseFileTree({
         onKeyDown={handleTreeKeyDown}
         className="no-scrollbar min-h-0 flex-1 select-none overflow-y-auto py-1.5"
       >
-        {loading && <p className="px-3.5 py-6 text-[12px] text-(--muted)">Loading folder…</p>}
-        {error && <p className="px-3.5 py-6 text-[12px] text-(--sev-high)">{error}</p>}
+        {loading && <p className="px-3 py-6 text-[13px] text-(--muted)">Loading folder…</p>}
+        {error && <p className="px-3 py-6 text-[13px] text-(--sev-high)">{error}</p>}
         {!loading && !error && rootPath && (
           <div>
             <ContextMenuTrigger>
@@ -497,26 +443,24 @@ export function BrowseFileTree({
                 style={{ paddingLeft: 8 }}
                 title={rootPath}
                 className={cn(
-                  "group relative mx-1.5 flex h-7 cursor-pointer select-none items-center rounded-md pr-1 text-[12px] outline-none transition-colors focus:bg-(--bg-raised) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
-                  activeFolder === rootPath && !activeTabPath
-                    ? "bg-(--bg-on) text-(--cream)"
-                    : "text-(--cream) hover:bg-(--bg-raised)",
+                  treeRow(activeFolder === rootPath && !activeTabPath),
+                  "gap-1 pr-1.5 text-(--cream)",
                   drag.over === rootPath && DROP_HIGHLIGHT,
                 )}
               >
-                <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)">
+                <span className="flex w-3.5 shrink-0 items-center justify-center text-(--muted)">
                   <AppIcon
                     icon={expandedDirs.has(rootPath) ? ChevronDownIcon : ChevronRightIcon}
-                    className="size-3.5"
+                    className="size-3"
                   />
                 </span>
                 <FileIcon
                   name={rootLabel}
                   folder
                   expanded={expandedDirs.has(rootPath)}
-                  className="mr-1.5 shrink-0"
+                  className="shrink-0"
                 />
-                <span className="min-w-0 flex-1 truncate font-semibold">{rootLabel}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">{rootLabel}</span>
                 <Button
                   variant="quiet"
                   size="xs"
@@ -530,12 +474,7 @@ export function BrowseFileTree({
                     if (multiSelectMode) clearSelection()
                     else setMultiSelectMode(true)
                   }}
-                  className={cn(
-                    "size-5.5 p-0 transition-opacity",
-                    multiSelectMode
-                      ? "bg-primary/15 text-primary opacity-100"
-                      : "opacity-0 group-hover:opacity-100 focus:opacity-100",
-                  )}
+                  className={cn("size-5", !multiSelectMode && ROW_TOOL)}
                 />
               </div>
 
@@ -546,7 +485,7 @@ export function BrowseFileTree({
                   else if (key === "copy") void navigator.clipboard.writeText(rootPath)
                 }}
               >
-                <ContextMenuItem id="city">Create City from folder</ContextMenuItem>
+                <ContextMenuItem id="city">Build a city from it</ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem id="copy">Copy path</ContextMenuItem>
               </ContextMenu>
@@ -557,64 +496,48 @@ export function BrowseFileTree({
         )}
       </div>
 
-      {/* Multi-select bulk action bar: identical pattern to City FileTree */}
       {multiSelected.size > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-(--border-pixel) bg-(--bg-card)/80 px-2.5 py-2">
-          <span className="text-[11.5px] font-medium tabular-nums text-(--cream)">
-            {multiSelected.size} selected
-          </span>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="secondary"
-              size="xs"
-              leadingIcon={copiedMulti ? CheckIcon : CopyIcon}
-              onClick={() => {
-                void navigator.clipboard.writeText(selectedPaths.join("\n")).then(() => {
-                  setCopiedMulti(true)
-                  window.setTimeout(() => setCopiedMulti(false), 1500)
-                })
-              }}
-              title="Copy selected paths"
-            >
-              {copiedMulti ? "Copied" : "Copy"}
-            </Button>
-            {selectedFilePaths.length > 0 && (
-              <Button
-                variant="secondary"
-                size="xs"
-                leadingIcon={FolderOpenIcon}
-                onClick={() => {
-                  for (const p of selectedFilePaths.slice(0, 12)) onOpenFile(p)
-                  clearSelection()
-                }}
-                title={`Open ${Math.min(selectedFilePaths.length, 12)} selected file(s)`}
-              >
-                Open
-              </Button>
-            )}
-            <Button
-              variant="danger"
-              size="xs"
-              iconOnly
-              leadingIcon={Trash2Icon}
-              onClick={() => {
-                onRequestTrash(selectedPaths)
-                clearSelection()
-              }}
-              title={`Move ${multiSelected.size} item(s) to Trash`}
-              aria-label={`Move ${multiSelected.size} item(s) to Trash`}
-            />
+        <SelectionBar count={multiSelected.size} onClear={clearSelection}>
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => {
+              void navigator.clipboard.writeText(selectedPaths.join("\n")).then(() => {
+                setCopiedMulti(true)
+                window.setTimeout(() => setCopiedMulti(false), 1500)
+              })
+            }}
+            title="Copy the selected paths"
+          >
+            {copiedMulti ? "Copied" : "Copy"}
+          </Button>
+          {selectedFilePaths.length > 0 && (
             <Button
               variant="quiet"
               size="xs"
-              iconOnly
-              leadingIcon={XIcon}
-              onClick={clearSelection}
-              title="Clear selection"
-              aria-label="Clear selection"
-            />
-          </div>
-        </div>
+              onClick={() => {
+                for (const p of selectedFilePaths.slice(0, 12)) onOpenFile(p)
+                clearSelection()
+              }}
+              title={selectedFilePaths.length > 12 ? "Open the first 12 selected files" : "Open the selected files"}
+            >
+              Open
+            </Button>
+          )}
+          <Button
+            variant="quiet"
+            size="xs"
+            iconOnly
+            leadingIcon={Trash2Icon}
+            onClick={() => {
+              onRequestTrash(selectedPaths)
+              clearSelection()
+            }}
+            className="hover:text-(--sev-high)"
+            title="Move the selected items to the Trash"
+            aria-label="Move the selected items to the Trash"
+          />
+        </SelectionBar>
       )}
     </div>
   )

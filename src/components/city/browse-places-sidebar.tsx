@@ -1,5 +1,7 @@
 "use client"
 
+import type { ReactNode } from "react"
+import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import {
   ContextMenu,
@@ -10,7 +12,6 @@ import {
 import { FileIcon } from "@/components/city/file-icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import {
-  ClockIcon,
   DownloadIcon,
   FileTextIcon,
   FolderIcon,
@@ -20,7 +21,7 @@ import {
   PinIcon,
 } from "@/components/ui/icons"
 import type { BrowseShortcut } from "@/lib/tauri"
-import { cx } from "@/utils/cx"
+import { ROW_TOOL, SIDEBAR_LABEL, treeRow } from "./tree-row"
 
 export interface BrowsePlacesSidebarProps {
   currentPath: string
@@ -50,10 +51,7 @@ function shortcutIcon(label: string) {
   return FolderIcon
 }
 
-/**
- * Finder-inspired Places sidebar for `/browse` when viewing folders,
- * built with BoardUI surfaces, Phosphor icons, and ContextMenus.
- */
+/** Where to look for a folder: the usual places, what you pinned, and what you opened last. */
 export function BrowsePlacesSidebar({
   currentPath,
   shortcuts,
@@ -63,202 +61,87 @@ export function BrowsePlacesSidebar({
   onCreateCity,
   onTogglePinFolder,
 }: BrowsePlacesSidebarProps) {
-  const activeNorm = normalizePath(currentPath)
+  const current = normalizePath(currentPath)
   const shortcutSet = new Set(shortcuts.map((s) => normalizePath(s.path)))
-  const customPins = pinnedFolders.filter((p) => !shortcutSet.has(normalizePath(p)))
   const pinnedSet = new Set(pinnedFolders.map(normalizePath))
+  const pins = pinnedFolders.filter((p) => !shortcutSet.has(normalizePath(p)))
+  // A folder is listed once.
+  const recents = recentFolders.filter((p) => !shortcutSet.has(normalizePath(p)) && !pinnedSet.has(normalizePath(p)))
 
-  // Keep Recents free of items already listed in Favorites
-  const filteredRecents = recentFolders.filter((p) => {
-    const norm = normalizePath(p)
-    return !shortcutSet.has(norm) && !pinnedSet.has(norm)
-  })
+  const place = (path: string, label: string, icon: ReactNode, pin?: "add" | "remove") => (
+    <ContextMenuTrigger key={path}>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-current={current === normalizePath(path) ? "true" : undefined}
+        onClick={() => onOpenFolder(path)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
+          e.preventDefault()
+          onOpenFolder(path)
+        }}
+        title={path}
+        className={treeRow(current === normalizePath(path))}
+      >
+        {icon}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {pin === "remove" && (
+          <CloseButton
+            size="xs"
+            aria-label={`Unpin ${label}`}
+            title="Unpin"
+            onClick={(e) => {
+              e.stopPropagation()
+              onTogglePinFolder(path)
+            }}
+            className={ROW_TOOL}
+          />
+        )}
+        {pin === "add" && (
+          <Button
+            variant="quiet"
+            size="xs"
+            iconOnly
+            leadingIcon={PinIcon}
+            aria-label={`Pin ${label}`}
+            title="Pin"
+            onClick={(e) => {
+              e.stopPropagation()
+              onTogglePinFolder(path)
+            }}
+            className={`size-5 ${ROW_TOOL}`}
+          />
+        )}
+      </div>
+      <ContextMenu
+        aria-label={`${label} actions`}
+        onAction={(key) => {
+          if (key === "open") onOpenFolder(path)
+          else if (key === "city") onCreateCity(path)
+          else if (key === "pin") onTogglePinFolder(path)
+          else if (key === "copy") void navigator.clipboard.writeText(path)
+        }}
+      >
+        <ContextMenuItem id="open">Open folder</ContextMenuItem>
+        <ContextMenuItem id="city">Build a city from it</ContextMenuItem>
+        <ContextMenuSeparator />
+        {pin ? <ContextMenuItem id="pin">{pin === "add" ? "Pin" : "Unpin"}</ContextMenuItem> : null}
+        <ContextMenuItem id="copy">Copy path</ContextMenuItem>
+      </ContextMenu>
+    </ContextMenuTrigger>
+  )
+  const folderIcon = (path: string) => <FileIcon name={baseName(path)} folder className="!size-4 shrink-0" />
 
   return (
-    <nav
-      aria-label="Favorite locations"
-      className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 py-2.5"
-    >
-      {/* Favorites */}
+    <nav aria-label="Places" className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-2">
       <div>
-        <div className="px-2 pb-1 text-[11px] font-medium tracking-[0.01em] text-text-tertiary">
-          Favorites
-        </div>
-        <div className="flex flex-col gap-0.5">
-          {shortcuts.map((s) => {
-            const norm = normalizePath(s.path)
-            const active = activeNorm === norm
-            const Icon = shortcutIcon(s.label)
-            return (
-              <ContextMenuTrigger key={s.path}>
-                <button
-                  type="button"
-                  onClick={() => onOpenFolder(s.path)}
-                  title={s.path}
-                  className={cx(
-                    "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-2lg px-2 text-left text-[13px] transition-colors outline-none",
-                    "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                    active
-                      ? "bg-background-tertiary-default font-medium text-text-primary"
-                      : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
-                  )}
-                >
-                  <AppIcon
-                    icon={Icon}
-                    active={active}
-                    className={cx(
-                      "size-4 shrink-0",
-                      active ? "text-primary" : "text-text-tertiary group-hover:text-text-secondary",
-                    )}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{s.label}</span>
-                </button>
-
-                <ContextMenu
-                  aria-label={`${s.label} actions`}
-                  onAction={(key) => {
-                    if (key === "open") onOpenFolder(s.path)
-                    else if (key === "city") onCreateCity(s.path)
-                    else if (key === "copy") void navigator.clipboard.writeText(s.path)
-                  }}
-                >
-                  <ContextMenuItem id="open">Open folder</ContextMenuItem>
-                  <ContextMenuItem id="city">Create City from folder</ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-                </ContextMenu>
-              </ContextMenuTrigger>
-            )
-          })}
-
-          {customPins.map((folderPath) => {
-            const norm = normalizePath(folderPath)
-            const active = activeNorm === norm
-            const name = baseName(folderPath)
-            return (
-              <ContextMenuTrigger key={folderPath}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onOpenFolder(folderPath)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      onOpenFolder(folderPath)
-                    }
-                  }}
-                  title={folderPath}
-                  className={cx(
-                    "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-2lg px-2 text-left text-[13px] transition-colors outline-none",
-                    "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                    active
-                      ? "bg-background-tertiary-default font-medium text-text-primary"
-                      : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
-                  )}
-                >
-                  <FileIcon name={name} folder className="!size-4 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">{name}</span>
-                  <CloseButton
-                    size="2xs"
-                    aria-label={`Remove ${name} from Favorites`}
-                    title="Remove from Favorites"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onTogglePinFolder(folderPath)
-                    }}
-                    className="bg-transparent opacity-0 transition-opacity group-hover:opacity-100"
-                  />
-                </div>
-
-                <ContextMenu
-                  aria-label={`${name} actions`}
-                  onAction={(key) => {
-                    if (key === "open") onOpenFolder(folderPath)
-                    else if (key === "city") onCreateCity(folderPath)
-                    else if (key === "unpin") onTogglePinFolder(folderPath)
-                    else if (key === "copy") void navigator.clipboard.writeText(folderPath)
-                  }}
-                >
-                  <ContextMenuItem id="open">Open folder</ContextMenuItem>
-                  <ContextMenuItem id="city">Create City from folder</ContextMenuItem>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem id="unpin">Remove from Favorites</ContextMenuItem>
-                  <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-                </ContextMenu>
-              </ContextMenuTrigger>
-            )
-          })}
-        </div>
+        {shortcuts.map((s) => place(s.path, s.label, <AppIcon icon={shortcutIcon(s.label)} className="size-4 shrink-0 text-(--muted)" />))}
+        {pins.map((path) => place(path, baseName(path), folderIcon(path), "remove"))}
       </div>
-
-      {/* Recents */}
-      {filteredRecents.length > 0 && (
+      {recents.length > 0 && (
         <div>
-          <div className="flex items-center gap-1.5 px-2 pb-1 text-[11px] font-medium tracking-[0.01em] text-text-tertiary">
-            <AppIcon icon={ClockIcon} className="size-3" />
-            <span>Recents</span>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            {filteredRecents.map((folderPath) => {
-              const norm = normalizePath(folderPath)
-              const active = activeNorm === norm
-              const name = baseName(folderPath)
-              return (
-                <ContextMenuTrigger key={folderPath}>
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenFolder(folderPath)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault()
-                        onOpenFolder(folderPath)
-                      }
-                    }}
-                    title={folderPath}
-                    className={cx(
-                      "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-2lg px-2 text-left text-[13px] transition-colors outline-none",
-                      "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                      active
-                        ? "bg-background-tertiary-default font-medium text-text-primary"
-                        : "text-text-secondary hover:bg-background-primary-hover hover:text-text-primary",
-                    )}
-                  >
-                    <FileIcon name={name} folder className="!size-4 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{name}</span>
-                    <button
-                      type="button"
-                      aria-label={`Pin ${name} to Favorites`}
-                      title="Pin to Favorites"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onTogglePinFolder(folderPath)
-                      }}
-                      className="flex size-5 shrink-0 items-center justify-center rounded-md text-text-tertiary opacity-0 transition-opacity hover:bg-background-tertiary-default hover:text-text-primary group-hover:opacity-100"
-                    >
-                      <AppIcon icon={PinIcon} className="size-3" />
-                    </button>
-                  </div>
-
-                  <ContextMenu
-                    aria-label={`${name} actions`}
-                    onAction={(key) => {
-                      if (key === "open") onOpenFolder(folderPath)
-                      else if (key === "pin") onTogglePinFolder(folderPath)
-                      else if (key === "city") onCreateCity(folderPath)
-                      else if (key === "copy") void navigator.clipboard.writeText(folderPath)
-                    }}
-                  >
-                    <ContextMenuItem id="open">Open folder</ContextMenuItem>
-                    <ContextMenuItem id="pin">Pin to Favorites</ContextMenuItem>
-                    <ContextMenuItem id="city">Create City from folder</ContextMenuItem>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem id="copy">Copy path</ContextMenuItem>
-                  </ContextMenu>
-                </ContextMenuTrigger>
-              )
-            })}
-          </div>
+          <div className={SIDEBAR_LABEL}>Recent</div>
+          {recents.map((path) => place(path, baseName(path), folderIcon(path), "add"))}
         </div>
       )}
     </nav>

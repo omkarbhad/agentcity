@@ -24,29 +24,11 @@ import { HintText, hintTextClassName } from "./hint-text";
 import { cx, sortCx } from "@/utils/cx";
 
 /**
- * Figma source: Board UI → Input (node 3665:1849).
+ * Text fields on React Aria, which ties label, hint, error and field together.
  *
- * Architecture (mirrors the Untitled UI / React Aria pattern):
- *
- *   InputBase  : the styled field shell. Renders <AriaGroup> + adornments
- *                 + <AriaInput>. State (hover / focus / disabled / invalid)
- *                 arrives as render-prop booleans from Aria.
- *   TextField  : wraps <AriaTextField> and a TextFieldContext so size /
- *                 classes can flow from the composer down into InputBase
- *                 without prop drilling.
- *   Input      : opinionated composition: TextField → Label → InputBase
- *                 → HintText, or React Aria's FieldError for `errorMessage`
- *                 while the field is invalid. The component most consumers use.
- *
- * Why React Aria:
- *   - Label ↔ input ↔ hint association via aria-labelledby / aria-describedby
- *   - aria-required, aria-invalid auto-applied
- *   - Form library / native validation integration
- *   - i18n, RTL, autofill edge cases handled
- *   - Render-prop state surfaces `isFocusWithin`, `isHovered`, `isDisabled`,
- *     `isInvalid`, `isRequired`: no CSS pseudo gymnastics
- *
- * Visuals stay 1:1 with Figma; see `styles/theme.css` for the tokens.
+ *   InputBase  the field shell with its icons or add-ons
+ *   TextField  React Aria's TextField, handing size and classes down to InputBase
+ *   Input      TextField with label, InputBase, hint and error message
  */
 
 export type InputSize = "medium" | "small";
@@ -134,32 +116,29 @@ export interface InputBaseProps extends Omit<AriaInputProps, "size" | "className
 const inputStyles = sortCx({
   field: [
     "relative flex w-full items-center",
-    "rounded-2lg",
-    "bg-background-tertiary-default text-foreground-icon-tertiary",
-    "ring-2 ring-inset ring-transparent",
+    "glass-well rounded-full text-foreground-icon-tertiary",
     "transition-[background-color,box-shadow,color] duration-[var(--input-transition-ms)] ease",
   ].join(" "),
 
   fieldSize: {
-    medium: "p-2",                // 8px all sides → h auto = 36
-    small:  "h-8 px-1.5 py-2",    // 32 / 6 / 8
+    medium: "h-9 px-3",
+    small: "h-8 px-2.5",
   },
 
-  // When a leadingAddon is present (Phone basic): tighten left padding.
+  // An add-on brings its own space at the start.
   fieldWithAddonSize: {
-    medium: "h-9 ps-1 pe-2 py-2", // 36 / 4 / 8 / 8
-    small:  "h-8 ps-1 pe-1.5 py-2",
+    medium: "h-9 ps-1.5 pe-2",
+    small: "h-8 ps-1 pe-1.5",
   },
 
   content: "flex w-full items-center gap-2 min-w-0",
   leftSection: "flex flex-1 items-center gap-0.5 min-w-0",
 
   input: [
-    "min-w-0 flex-1 bg-transparent border-0 outline-none p-0 m-0",
+    "min-w-0 flex-1 bg-transparent border-0 p-0 m-0",
     "font-sans text-body-regular text-text-primary",
     "placeholder:text-text-tertiary",
-    "focus:placeholder:text-text-primary",
-    "disabled:text-input-disabled-text disabled:placeholder:text-input-disabled-text",
+    "disabled:text-text-disabled disabled:placeholder:text-text-disabled",
     "disabled:cursor-not-allowed",
     "aria-invalid:placeholder:text-text-error-placeholder",
   ].join(" "),
@@ -167,17 +146,8 @@ const inputStyles = sortCx({
   icon: "size-5 shrink-0",
 });
 
-/**
- * The editable element's own classes (type, placeholder and disabled colours),
- * for fields that lay their <input> out themselves inside the shell
- * (ComboBox's multiple variant wraps it after its tags).
- */
-export const inputElementClassName = inputStyles.input;
-
 /** The field shell's state for a render-prop className. */
 export interface InputFieldState {
-  isFocusWithin: boolean;
-  isHovered: boolean;
   isDisabled: boolean;
   isInvalid: boolean;
 }
@@ -187,20 +157,14 @@ export interface InputFieldState {
  * whose editable part isn't an <input> (Time Field's segments).
  */
 export function inputFieldClassName(
-  { isFocusWithin, isHovered, isDisabled, isInvalid }: InputFieldState,
+  { isDisabled, isInvalid }: InputFieldState,
   size: InputSize = "medium",
   hasAddon = false,
 ) {
   return cx(
     inputStyles.field,
     hasAddon ? inputStyles.fieldWithAddonSize[size] : inputStyles.fieldSize[size],
-    // Hover: idle, no focus, no disabled, no invalid
-    isHovered && !isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-hover",
-    // Focus wins over hover
-    isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-active",
-    // Disabled
-    isDisabled && "bg-input-disabled-background text-input-disabled-foreground",
-    // Invalid
+    isDisabled && "opacity-60",
     isInvalid && "bg-background-tertiary-error text-foreground-icon-error",
   );
 }

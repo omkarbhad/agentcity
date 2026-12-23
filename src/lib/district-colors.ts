@@ -85,183 +85,93 @@ export function recolorSnapshot<T>(snapshot: T): T {
   return snapshot
 }
 
-/** Return a deterministic hex from the 48-color 3-tier palette, with 4-tier golden-angle HSL fallback. */
-export function getFolderPaletteColor(index: number): string {
-  if (index >= 0 && index < DISTRICT_COLORS.length) {
-    return DISTRICT_COLORS[index]
-  }
-  const i = Math.abs(index)
-  const h = (i * 0.61803398875) % 1
-  const sTiers = [0.62, 0.54, 0.66, 0.5]
-  const lTiers = [0.38, 0.52, 0.64, 0.74]
-  const s = sTiers[i % sTiers.length]
-  const l = lTiers[(i >> 2) % lTiers.length]
-  return toHex([h, s, l])
+/** The folder a file stands in, as its full path, whatever the city is grouped by. */
+export function getInternalFolderKey(file: { path: string }): string {
+  const end = file.path.lastIndexOf("/")
+  return end < 0 ? "(root)" : file.path.slice(0, end)
 }
 
-const colorMetricsCache = new Map<string, { r: number; g: number; b: number; h: number; l: number }>()
+/** One calm colour per part of the project, all of similar weight. The largest part gets the first. */
+const AREA_COLORS = [
+  "#4d8fe6", "#e88a4a", "#43ad82", "#9a7be0", "#d9ac42", "#2fa5b0",
+  "#dd6d92", "#8db14c", "#d5645c", "#62b3e4", "#bd72c9", "#b08a68",
+]
+/** Loose files at the top: configuration rather than code. */
+const ROOT_COLOR = "#8a97aa"
+/** A folder with this share of all files is a part of its own; smaller ones wear a shade of their parent's colour. */
+const AREA_SHARE = 0.03
+const MIN_AREA_FILES = 4
+const SHADES = [0, 0.08, -0.05, 0.04, -0.03]
 
-function getColorMetrics(hex: string) {
-  const cached = colorMetricsCache.get(hex)
+function shade(hex: string, turn: number, lift: number): string {
+  const [h, s, l] = toHsl(hex)
+  return toHex([(h + turn) % 1, s, Math.min(0.82, Math.max(0.3, l + lift))])
+}
+
+type FolderSource = { files: readonly { path: string }[] }
+
+// Both depend only on the file paths, so a folder keeps its place and colour in every layout and view
+const folderAreaCache = new WeakMap<FolderSource, Map<string, string>>()
+const folderColorCache = new WeakMap<FolderSource, Map<string, string>>()
+
+/** Which large part of the project each folder with files belongs to; a large folder is its own. */
+export function getFolderAreas(snapshot: FolderSource): Map<string, string> {
+  const cached = folderAreaCache.get(snapshot)
   if (cached) return cached
-  const n = parseInt(hex.replace("#", ""), 16)
-  const r = ((n >> 16) & 255) / 255
-  const g = ((n >> 8) & 255) / 255
-  const b = (n & 255) / 255
-  const [h, , l] = toHsl(hex)
-  const m = { r, g, b, h, l }
-  colorMetricsCache.set(hex, m)
-  return m
-}
 
-type ColorMetrics = ReturnType<typeof getColorMetrics>
-
-/** Perceptual color distance mixing redmean RGB, circular hue separation, and lightness contrast. */
-export function colorDistanceSq(aHex: string, bHex: string): number {
-  return metricsDistanceSq(getColorMetrics(aHex), getColorMetrics(bHex))
-}
-
-function metricsDistanceSq(a: ColorMetrics, b: ColorMetrics): number {
-  const rmean = (a.r + b.r) * 0.5
-  const dr = a.r - b.r
-  const dg = a.g - b.g
-  const db = a.b - b.b
-  const rgbSq = (2 + rmean) * dr * dr + 4 * dg * dg + (3 - rmean) * db * db
-  const rawDh = Math.abs(a.h - b.h)
-  const dh = Math.min(rawDh, 1 - rawDh) * 2
-  const dl = a.l - b.l
-  return rgbSq + 2.8 * dh * dh + 2.2 * dl * dl
-}
-
-/** Resolve every file's full real folder path so folders at every nesting depth get unique colors. */
-export function getInternalFolderKey(file: { path: string; district: string; subFolder?: string }): string {
-  const parts = file.path.split("/")
-  if (parts.length <= 1) return "(root)"
-  return parts.slice(0, -1).join("/")
-}
-
-/** Palette candidates by index, with lowercase key and metrics, grown on demand. */
-const paletteCandidates: { color: string; low: string; metrics: ColorMetrics }[] = []
-
-function ensurePaletteCandidates(count: number) {
-  for (let i = paletteCandidates.length; i < count; i++) {
-    const color = getFolderPaletteColor(i)
-    paletteCandidates.push({ color, low: color.toLowerCase(), metrics: getColorMetrics(color) })
+  const parentOf = (folder: string) => folder.slice(0, Math.max(0, folder.lastIndexOf("/")))
+  const areas = new Map<string, string>()
+  const totals = new Map<string, number>()
+  for (const file of snapshot.files) {
+    const folder = getInternalFolderKey(file)
+    areas.set(folder, folder)
+    for (let f = folder; f; f = parentOf(f)) totals.set(f, (totals.get(f) ?? 0) + 1)
   }
+  const least = Math.max(MIN_AREA_FILES, snapshot.files.length * AREA_SHARE)
+  for (const folder of areas.keys()) {
+    let area = folder
+    while (area.includes("/") && totals.get(area)! < least) area = parentOf(area)
+    areas.set(folder, area)
+  }
+  folderAreaCache.set(snapshot, areas)
+  return areas
 }
 
-type FolderColorSnapshot = {
-  districts: { name: string; color: string }[]
-  files: { path: string; district: string; subFolder?: string; position?: { x: number; z: number } }[]
-}
-
-// Depends only on district names/order and file paths/positions, never on district colors.
-const folderColorMapCache = new WeakMap<FolderColorSnapshot, Map<string, string>>()
-
-/** Assign maximally contrasting colors from the 48-color palette to internal folders per island. */
-export function buildIslandFolderColorMap(snapshot: FolderColorSnapshot): Map<string, string> {
-  const cached = folderColorMapCache.get(snapshot)
+/**
+ * Colours that say where a file belongs: every large part of the project has a
+ * hue, and the small folders inside it are shades of that hue.
+ */
+export function buildFolderColorMap(snapshot: FolderSource): Map<string, string> {
+  const cached = folderColorCache.get(snapshot)
   if (cached) return cached
-  const map = new Map<string, string>()
-  const foldersByDistrict = new Map<
-    string,
-    Map<string, { count: number; sumX: number; sumZ: number; posCount: number }>
-  >()
 
-  for (const f of snapshot.files) {
-    let inner = foldersByDistrict.get(f.district)
-    if (!inner) {
-      inner = new Map()
-      foldersByDistrict.set(f.district, inner)
-    }
-    const key = getInternalFolderKey(f)
-    let entry = inner.get(key)
-    if (!entry) {
-      entry = { count: 0, sumX: 0, sumZ: 0, posCount: 0 }
-      inner.set(key, entry)
-    }
-    entry.count++
-    if (f.position) {
-      entry.sumX += f.position.x
-      entry.sumZ += f.position.z
-      entry.posCount++
-    }
+  const areaOf = getFolderAreas(snapshot)
+  const sizes = new Map<string, number>()
+  for (const file of snapshot.files) {
+    const area = areaOf.get(getInternalFolderKey(file))!
+    sizes.set(area, (sizes.get(area) ?? 0) + 1)
   }
-
-  const globalUsedCounts = new Map<string, number>()
-
-  snapshot.districts.forEach((district, dIdx) => {
-    const inner = foldersByDistrict.get(district.name)
-    if (!inner || inner.size === 0) return
-
-    const sortedFolders = Array.from(inner.entries())
-      .map(([folderKey, stats]) => ({
-        folderKey,
-        count: stats.count,
-        cx: stats.posCount > 0 ? stats.sumX / stats.posCount : 0,
-        cz: stats.posCount > 0 ? stats.sumZ / stats.posCount : 0,
-      }))
-      .sort((a, b) => {
-        if (b.count !== a.count) return b.count - a.count
-        return a.folderKey.localeCompare(b.folderKey)
-      })
-
-    const usedOnIsland = new Set<string>()
-    const assignedOnIsland: { cx: number; cz: number; metrics: ColorMetrics }[] = []
-    const candidateCount = Math.max(DISTRICT_COLORS.length + 48, sortedFolders.length * 2 + 24)
-    ensurePaletteCandidates(candidateCount)
-    const nearestNeighbors: { metrics: ColorMetrics; distSq: number }[] = []
-
-    sortedFolders.forEach((folder, k) => {
-      let chosen: string
-      if (k === 0) {
-        chosen = getFolderPaletteColor(dIdx)
-      } else {
-        // Up to 6 nearest already-colored neighbor folders on the same island, ties in assignment order
-        nearestNeighbors.length = 0
-        for (const item of assignedOnIsland) {
-          const distSq = (item.cx - folder.cx) ** 2 + (item.cz - folder.cz) ** 2
-          if (nearestNeighbors.length === 6 && distSq >= nearestNeighbors[5].distSq) continue
-          let pos = Math.min(nearestNeighbors.length, 5)
-          while (pos > 0 && nearestNeighbors[pos - 1].distSq > distSq) pos--
-          if (nearestNeighbors.length === 6) nearestNeighbors.pop()
-          nearestNeighbors.splice(pos, 0, { metrics: item.metrics, distSq })
-        }
-
-        let bestCandidate = ""
-        let bestScore = -Infinity
-
-        for (let ci = 0; ci < candidateCount; ci++) {
-          const cand = paletteCandidates[ci]
-          if (usedOnIsland.has(cand.low)) continue
-
-          let minNeighborDist = Infinity
-          for (let nIdx = 0; nIdx < nearestNeighbors.length; nIdx++) {
-            const weight = nIdx < 2 ? 1.0 : 1.12
-            const d = metricsDistanceSq(cand.metrics, nearestNeighbors[nIdx].metrics) * weight
-            if (d < minNeighborDist) minNeighborDist = d
-          }
-          if (!Number.isFinite(minNeighborDist)) minNeighborDist = 10
-
-          const globalUse = globalUsedCounts.get(cand.low) ?? 0
-          const score = minNeighborDist - 0.35 * globalUse
-          if (score > bestScore) {
-            bestScore = score
-            bestCandidate = cand.color
-          }
-        }
-
-        chosen = bestCandidate || getFolderPaletteColor(k + snapshot.districts.length)
-      }
-
-      const low = chosen.toLowerCase()
-      usedOnIsland.add(low)
-      globalUsedCounts.set(low, (globalUsedCounts.get(low) ?? 0) + 1)
-      assignedOnIsland.push({ cx: folder.cx, cz: folder.cz, metrics: getColorMetrics(chosen) })
-      map.set(`${district.name}::${folder.folderKey}`, chosen)
-    })
+  const folders = new Map<string, string[]>()
+  for (const folder of [...areaOf.keys()].sort()) {
+    const area = areaOf.get(folder)!
+    const members = folders.get(area)
+    if (members) members.push(folder)
+    else folders.set(area, [folder])
+  }
+  const colors = new Map<string, string>()
+  if (sizes.delete("(root)")) colors.set("(root)", ROOT_COLOR)
+  const bySize = [...sizes].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+  bySize.forEach(([area], i) => {
+    // Past the last colour they start over, turned halfway to the next one
+    const round = Math.floor(i / AREA_COLORS.length)
+    const base = shade(AREA_COLORS[i % AREA_COLORS.length], round * 0.045, round % 2 === 0 ? 0 : 0.07)
+    folders.get(area)!.forEach((folder, k) => colors.set(folder, k === 0 ? base : shade(base, 0, SHADES[k % SHADES.length])))
   })
+  folderColorCache.set(snapshot, colors)
+  return colors
+}
 
-  folderColorMapCache.set(snapshot, map)
-  return map
+/** The colour a file has wherever it is shown: the one of its folder. */
+export function getFileColor(snapshot: FolderSource, file: { path: string }): string {
+  return buildFolderColorMap(snapshot).get(getInternalFolderKey(file)) ?? ROOT_COLOR
 }

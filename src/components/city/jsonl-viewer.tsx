@@ -82,17 +82,11 @@ function extractBadge(val: unknown): Badge | null {
   return null
 }
 
-function badgeClasses(tone: Badge["tone"]) {
-  switch (tone) {
-    case "high":
-      return "border-(--sev-high)/30 bg-(--sev-high)/12 text-(--sev-high)"
-    case "ok":
-      return "border-(--sev-ok)/30 bg-(--sev-ok)/12 text-(--sev-ok)"
-    case "med":
-      return "border-(--sev-med)/30 bg-(--sev-med)/12 text-(--sev-med)"
-    default:
-      return "border-(--sev-low)/30 bg-(--sev-low)/12 text-(--sev-low)"
-  }
+const BADGE_COLOR: Record<Badge["tone"], string> = {
+  high: "text-(--sev-high)",
+  ok: "text-(--sev-ok)",
+  med: "text-(--sev-med)",
+  low: "text-(--sev-low)",
 }
 
 function cellColorClass(val: unknown): string {
@@ -123,7 +117,7 @@ function summarizeValue(val: unknown): string {
       if (parts.length >= 2) break
     }
   }
-  if (parts.length > 0) return parts.join(" · ")
+  if (parts.length > 0) return parts.join(", ")
   if (keys.length === 0) return "{}"
   return `{${keys.slice(0, 4).join(", ")}${keys.length > 4 ? ", …" : ""}}`
 }
@@ -227,7 +221,6 @@ export function JsonlViewer({ source, fileName }: { source: TextSource; fileName
       <ViewerToolbar>
         <SegmentedControl
           aria-label="Layout"
-          variant="solid"
           selectedKeys={new Set([mode])}
           onSelectionChange={(keys) => setMode([...keys][0] === "table" ? "table" : "split")}
         >
@@ -246,7 +239,7 @@ export function JsonlViewer({ source, fileName }: { source: TextSource; fileName
           isLoading={rows.count === null && rows.error === null}
           className="w-[144px]"
         />
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {rows.count === null
             ? "Counting…"
             : count === rows.total
@@ -339,7 +332,7 @@ export function JsonlViewer({ source, fileName }: { source: TextSource; fileName
                   <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
                   Line {(openRow.row + 1).toLocaleString()}: {openRecord.error}
                 </p>
-                <pre className="whitespace-pre-wrap break-words rounded-lg border border-(--border-pixel) bg-(--bg-card) p-3 font-mono text-[12px] leading-relaxed">
+                <pre className="glass-pane whitespace-pre-wrap break-words rounded-[10px] p-3 font-mono text-[12px] leading-relaxed">
                   {openText}
                 </pre>
               </div>
@@ -385,7 +378,7 @@ function RecordRow({
           <span className="flex items-center gap-1.5">
             <span className="text-[11px] tabular-nums text-(--muted)">{(row.row + 1).toLocaleString()}</span>
             {badge && (
-              <span className={cn("max-w-[130px] truncate rounded border px-1.5 text-[10px] font-medium", badgeClasses(badge.tone))}>
+              <span className={cn("max-w-[130px] truncate text-[11px] font-medium", BADGE_COLOR[badge.tone])}>
                 {badge.label}
               </span>
             )}

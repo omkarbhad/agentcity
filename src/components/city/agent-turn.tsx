@@ -15,8 +15,7 @@ import {
   TerminalIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
-import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { library } from "@/lib/openui"
 import { cx } from "@/utils/cx"
 import { MarkdownPreview } from "./markdown-preview"
@@ -49,8 +48,8 @@ type ToolKind = "repo" | "search" | "file" | "command"
 
 const TOOL_META: Record<string, { kind: ToolKind; running: string; done: string }> = {
   overview: { kind: "repo", running: "Reading project overview", done: "Read project overview" },
-  hubs: { kind: "repo", running: "Finding complexity hubs", done: "Found complexity hubs" },
-  get_district: { kind: "repo", running: "Inspecting district", done: "Inspected district" },
+  hubs: { kind: "repo", running: "Finding hub files", done: "Found hub files" },
+  get_district: { kind: "repo", running: "Reading folder", done: "Read folder" },
   find_symbol: { kind: "search", running: "Finding symbol", done: "Found symbol" },
   read_files: { kind: "file", running: "Reading files", done: "Read files" },
   explain: { kind: "file", running: "Explaining file", done: "Explained file" },
@@ -158,17 +157,6 @@ function formatBytes(bytes?: number): string | null {
   if (bytes === undefined) return null
   if (bytes < 1024) return `${bytes} B`
   return `${(bytes / 1024).toFixed(1)} KB`
-}
-
-/** 3×3 pixel mark beside a finished turn's "Worked for" line. */
-function PixelMark() {
-  return (
-    <span className="cc-pixels" aria-hidden="true">
-      {Array.from({ length: 9 }, (_, i) => (
-        <i key={i} />
-      ))}
-    </span>
-  )
 }
 
 const OPENUI_COMPONENTS =
@@ -507,7 +495,7 @@ function ToolOutput({ title, note, text }: { title: string; note?: string | null
         <span>{title}</span>
         {note && <span className="tabular-nums">{note}</span>}
       </div>
-      <pre className="max-h-48 overflow-auto rounded-md bg-background-secondary-default p-2 font-mono text-[11px] leading-relaxed text-text-secondary scroll-thin">
+      <pre className="glass-pane max-h-48 overflow-auto rounded-[10px] p-2.5 font-mono text-[11px] leading-relaxed text-text-secondary scroll-thin">
         {formatJsonPretty(text)}
       </pre>
     </div>
@@ -527,7 +515,7 @@ function ToolStepRow({ step }: { step: AgentToolStep }) {
 
   return (
     <li>
-      <div className={cx("cc-step", `cc-tool-${meta.kind}`, running && "is-live")}>
+      <div className={cx("cc-step", running && "is-live")}>
         <AppIcon icon={TOOL_ICONS[meta.kind]} />
         <span className="cc-step-verb">{running ? meta.running : meta.done}</span>
         {subject &&
@@ -553,7 +541,7 @@ function ToolStepRow({ step }: { step: AgentToolStep }) {
               type="button"
               aria-expanded={open}
               aria-label={`${open ? "Hide" : "Show"} details for ${meta.done}`}
-              className="rounded-sm p-0.5 outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              className="rounded-sm p-0.5 hover:text-text-primary"
               onClick={() => setOpen((v) => !v)}
             >
               <AppIcon icon={open ? ChevronDownIcon : ChevronRightIcon} />
@@ -562,13 +550,23 @@ function ToolStepRow({ step }: { step: AgentToolStep }) {
         </span>
       </div>
       {open && (
-        <div className="my-1 ml-2 space-y-2 rounded-lg border border-separator-border bg-background-primary-default p-2.5">
+        <div className="my-1 ml-6 space-y-2">
           {args && <ToolOutput title="Input" text={args} />}
           {step.output && <ToolOutput title="Output" note={size} text={step.output} />}
         </div>
       )}
     </li>
   )
+}
+
+/** Time since the question was asked, counting up. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  return <span className="shrink-0 tabular-nums">{workedFor(now - since)}</span>
 }
 
 export const AgentTurn = memo(function AgentTurn({
@@ -598,7 +596,7 @@ export const AgentTurn = memo(function AgentTurn({
   const activeObj = latestTool ? summarizeArgs(latestTool.args) : undefined
 
   const runningLabel = activeMeta
-    ? [activeMeta.running, activeObj].filter(Boolean).join(" · ")
+    ? [activeMeta.running, activeObj].filter(Boolean).join(" ")
     : "Thinking…"
 
   const doneLabel = stopped
@@ -630,9 +628,7 @@ export const AgentTurn = memo(function AgentTurn({
       {/* Assistant turn */}
       <article className={`cc-turn${latest ? " is-latest" : ""}`}>
         {(hasSteps || running || stopped || failed) && (
-          <div
-            className={`cc-worked${running ? " is-running" : stopped ? " is-stopped" : failed ? " is-failed" : ""}${hasSteps ? " has-steps" : ""}`}
-          >
+          <div className="cc-worked">
             <button
               type="button"
               className="cc-worked-toggle"
@@ -641,30 +637,27 @@ export const AgentTurn = memo(function AgentTurn({
               onClick={() => hasSteps && setOpen((v) => !v)}
             >
               {running ? (
-                <AgentThinking
-                  variant="wave"
-                  label={runningLabel}
-                  showTimer
-                  className="min-w-0 flex-1 overflow-hidden [&>span:nth-child(2)]:min-w-0 [&>span:nth-child(2)]:flex-1 [&>span:nth-child(2)]:truncate [&>span:nth-child(2)]:text-[12.5px]"
-                />
+                <>
+                  <SpinnerGlyph size="xs" className="shrink-0" />
+                  <span className="cc-worked-label">{runningLabel}</span>
+                  <Elapsed since={turn.startedAt} />
+                </>
               ) : (
                 <>
                   {stopped ? (
                     <AppIcon icon={StopIcon} className="size-3.5 shrink-0 text-text-tertiary" />
                   ) : failed ? (
                     <AppIcon icon={CircleAlertIcon} className="size-3.5 shrink-0 text-text-error-primary" />
-                  ) : (
-                    <PixelMark />
-                  )}
+                  ) : null}
                   <span className="cc-worked-label">{doneLabel}</span>
                 </>
               )}
 
               {!running && hasSteps && (
-                <Chip variant="caption" color={failedStepCount > 0 ? "rose" : "neutral"} className="shrink-0 py-0 text-[10.5px]">
-                  {turn.tools.length} {turn.tools.length === 1 ? "tool" : "tools"}
-                  {failedStepCount > 0 ? ` · ${failedStepCount} err` : ""}
-                </Chip>
+                <span className="shrink-0 tabular-nums">
+                  {turn.tools.length} {turn.tools.length === 1 ? "step" : "steps"}
+                  {failedStepCount > 0 ? `, ${failedStepCount} failed` : ""}
+                </span>
               )}
               {hasSteps && (
                 <AppIcon
@@ -675,13 +668,11 @@ export const AgentTurn = memo(function AgentTurn({
             </button>
 
             {hasSteps && open && (
-              <div className="cc-worked-panel">
-                <ol className="cc-steps" aria-label="Tool calls">
-                  {turn.tools.map((step) => (
-                    <ToolStepRow key={step.id} step={step} />
-                  ))}
-                </ol>
-              </div>
+              <ol className="cc-steps" aria-label="Tool calls">
+                {turn.tools.map((step) => (
+                  <ToolStepRow key={step.id} step={step} />
+                ))}
+              </ol>
             )}
           </div>
         )}
@@ -713,18 +704,16 @@ export const AgentTurn = memo(function AgentTurn({
             </MermaidStreamingProvider>
           </div>
         ) : failed ? (
-          <p className="rounded-[10px] border border-border-error-default/30 bg-background-tertiary-error px-3 py-2 text-[12px] text-text-error-primary">
-            {turn.error || "No response was returned."}
-          </p>
+          <p className="text-[13px] break-words text-(--sev-high)">{turn.error || "No answer came back."}</p>
         ) : stopped ? (
-          <p className="text-[12px] text-text-tertiary">Stopped before answering.</p>
+          <p className="text-[13px] text-text-tertiary">Stopped before answering.</p>
         ) : null}
 
         {/* Quiet action footer */}
         {!running && canCopy && (
           <footer className="cc-turn-foot" role="group" aria-label="Answer actions">
             <CopyAnswerButton text={turn.content} />
-            {turn.elapsedMs != null && (
+            {turn.elapsedMs != null && !hasSteps && (
               <span className="ml-auto text-[11px] tabular-nums text-text-tertiary">
                 {workedFor(turn.elapsedMs)}
               </span>

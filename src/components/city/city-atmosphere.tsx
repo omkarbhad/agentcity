@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react"
 import * as THREE from "three"
 import { DUSK_SCENE, useSceneLook } from "@/lib/theme"
 import type { DistrictData } from "@/lib/types/city"
+import { DRAW_ORDER } from "@/lib/visualization/draw-order"
 
 /**
  * Atmospheric sky dome for both Dusk (midnight twilight gradient, stars, soft moon glow)
@@ -146,7 +147,7 @@ export function NightSky({ centerX, centerZ, radius }: { centerX: number; center
   useEffect(() => () => material.dispose(), [material])
 
   return (
-    <mesh position={[centerX, 0, centerZ]} material={material} renderOrder={-1} frustumCulled={false}>
+    <mesh position={[centerX, 0, centerZ]} material={material} renderOrder={DRAW_ORDER.sky} frustumCulled={false}>
       <sphereGeometry args={[radius, 48, 24]} />
     </mesh>
   )

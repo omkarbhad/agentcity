@@ -9,7 +9,6 @@ import {
 } from "@/lib/visualization/agent-hops"
 import {
   build2DTrailEdges,
-  buildActiveAgentNodes,
   buildNodeAgentBadges,
   buildNodeBadgesKey,
   groupTrailHops,
@@ -130,6 +129,12 @@ describe("build2DTrailEdges", () => {
     expect(reverse?.label).toBe("#2")
     expect(reverse?.style?.strokeWidth).toBe(1.8)
     expect(reverse?.style?.strokeDasharray).toBeTruthy()
+  })
+
+  it("leaves the step numbers out when they are not asked for", () => {
+    const hops = [makeHop({ fromPath: "src/a.ts", toPath: "src/b.ts", stepIndex: 1 })]
+    const [edge] = build2DTrailEdges(hops, new Set(["src/a.ts", "src/b.ts"]), colorForAgent, false)
+    expect(edge.label).toBeUndefined()
   })
 
   it("keeps revisits across different sessions as separate edges", () => {
@@ -358,84 +363,6 @@ describe("buildNodeAgentBadges", () => {
         edited: true,
         uncommitted: false,
       },
-    ])
-  })
-})
-
-describe("buildActiveAgentNodes", () => {
-  it("returns only active visible currentFile targets respecting filters", () => {
-    const activeClaude = makeSession("s1", [makeEvent(1, "src/a.ts", "edit", 1000)], {
-      agent: "claude",
-      active: true,
-      currentFile: "src/a.ts",
-    })
-    const idleCodex = makeSession("s2", [makeEvent(1, "src/b.ts", "edit", 1000)], {
-      agent: "codex",
-      active: false,
-      currentFile: "src/b.ts",
-    })
-    const hiddenFile = makeSession("s3", [makeEvent(1, "src/hidden.ts", "edit", 1000)], {
-      agent: "opencode",
-      active: true,
-      currentFile: "src/hidden.ts",
-    })
-    const visible = new Set(["src/a.ts", "src/b.ts"])
-
-    const active = buildActiveAgentNodes(
-      [activeClaude, idleCodex, hiddenFile],
-      visible,
-      new Set(),
-      colorForAgent,
-      (id) => id.toUpperCase(),
-    )
-
-    expect(active).toEqual([
-      {
-        path: "src/a.ts",
-        agentId: "claude",
-        name: "CLAUDE",
-        color: "#e0875f",
-      },
-    ])
-  })
-
-  it("includes direct child subagents when selectedSessionId focuses their parent and deduplicates per (path, agentId)", () => {
-    const parent = makeSession("s-parent", [makeEvent(1, "src/a.ts", "edit", 1000)], {
-      agent: "claude",
-      active: true,
-      currentFile: "src/a.ts",
-    })
-    const child = makeSession("s-child", [makeEvent(1, "src/b.ts", "read", 2000)], {
-      agent: "claude",
-      parentSessionId: "s-parent",
-      active: true,
-      currentFile: "src/b.ts",
-    })
-    const duplicate = makeSession("s-parent-2", [makeEvent(1, "src/a.ts", "read", 1500)], {
-      agent: "claude",
-      parentSessionId: "s-parent",
-      active: true,
-      currentFile: "src/a.ts",
-    })
-    const unrelated = makeSession("s-other", [makeEvent(1, "src/c.ts", "edit", 1800)], {
-      agent: "codex",
-      active: true,
-      currentFile: "src/c.ts",
-    })
-    const visible = new Set(["src/a.ts", "src/b.ts", "src/c.ts"])
-
-    const active = buildActiveAgentNodes(
-      [parent, child, duplicate, unrelated],
-      visible,
-      new Set(),
-      colorForAgent,
-      undefined,
-      "s-parent",
-    )
-
-    expect(active.map((a) => `${a.agentId}@${a.path}`)).toEqual([
-      "claude@src/a.ts",
-      "claude@src/b.ts",
     ])
   })
 })

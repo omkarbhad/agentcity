@@ -1,6 +1,6 @@
-import type { CitySnapshot, DistrictData, FileData, SubDistrictData } from "@/lib/types/city"
+import type { CitySnapshot, DistrictData, FileData } from "@/lib/types/city"
 import type { IslandLayout } from "@/lib/settings"
-import { getInternalFolderKey } from "@/lib/district-colors"
+import { getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
 import { getBuildingWidth } from "@/lib/visualization/building-dimensions"
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -33,18 +33,28 @@ function spiralCoords(count: number): [number, number][] {
   return coords
 }
 
-interface PlacedBlock {
-  subFolder: string
+/** A piece of the city: files placed on a rectangle that starts at 0, 0. */
+interface Block {
   width: number
   depth: number
   placements: { fileIndex: number; lx: number; lz: number }[]
 }
 
+/** Streets get wider the larger the things they part: files of a folder, folders of a part, parts of a district, districts. */
+const ALLEY = 0.48
+const LANE = 0.9
+const STREET = 1.7
+const AVENUE = 3.4
+const BOULEVARD = 5
+const MAX_FILES_PER_BLOCK = 36
+/** Width / depth a part of the project can take to fit in with the others. */
+const PART_SHAPES = [1, 0.7, 1.4, 0.45, 2.2]
+
 /**
  * Lay out one urban block with a center-outward downtown skyline spiral:
  * the most central/important files stand in the core, smaller helpers radiate outward.
  */
-function layoutUrbanBlock(fileIndices: number[], files: FileData[], subFolder: string): PlacedBlock {
+function layoutUrbanBlock(fileIndices: number[], files: FileData[]): Block {
   const sorted = [...fileIndices].sort((a, b) => fileImportance(files[b]) - fileImportance(files[a]))
   const n = sorted.length
   const coords = spiralCoords(n)
@@ -55,7 +65,7 @@ function layoutUrbanBlock(fileIndices: number[], files: FileData[], subFolder: s
     const w = getBuildingWidth(files[idx])
     if (w > maxLot) maxLot = w
   }
-  const pitch = maxLot + 0.48
+  const pitch = maxLot + ALLEY
 
   let minGX = Infinity, maxGX = -Infinity, minGZ = Infinity, maxGZ = -Infinity
   for (const [gx, gz] of coords) {
@@ -77,126 +87,108 @@ function layoutUrbanBlock(fileIndices: number[], files: FileData[], subFolder: s
     }
   })
 
+  return { width: cols * pitch - ALLEY, depth: rows * pitch - ALLEY, placements }
+}
+
+/** Ground used, and how far from `aspect` (width / depth) it is. Lower is better. */
+const packingCost = (b: { width: number; depth: number }, aspect = 1) =>
+  b.width * b.depth * (1 + 0.5 * Math.abs(Math.log(b.width / b.depth / aspect)))
+
+/**
+ * Fits blocks into a compact whole of about `aspect` (width / depth) with `gap` between them.
+ * Each block goes as far back as it fits; the best of a few orders and widths wins.
+ */
+export function packBlocks(blocks: Block[], gap: number, aspect = 1): Block {
+  if (blocks.length === 1) return blocks[0]
+  const area = blocks.reduce((sum, b) => sum + (b.width + gap) * (b.depth + gap), 0)
+  const widest = blocks.reduce((most, b) => Math.max(most, b.width + gap), 0)
+  const EPS = 1e-6
+
+  let best = { cost: Infinity, width: 0, depth: 0, order: blocks, spots: [] as { x: number; z: number }[] }
+  for (const size of [(b: Block) => Math.max(b.width, b.depth), (b: Block) => b.depth, (b: Block) => b.width * b.depth]) {
+    const order = [...blocks].sort((a, b) => size(b) - size(a))
+    for (const share of [0.88, 0.94, 1, 1.06, 1.12, 1.2, 1.3]) {
+      const limit = Math.max(widest, Math.sqrt(area * aspect) * share)
+      // How far each stretch along x is built up already
+      let front = [{ x: 0, end: limit, z: 0 }]
+      let width = 0
+      let depth = 0
+      const spots = order.map((b) => {
+        const w = b.width + gap
+        let spot = { x: 0, z: Infinity }
+        for (let i = 0; i < front.length && front[i].x + w <= limit + EPS; i++) {
+          const { x } = front[i]
+          let z = 0
+          for (let j = i; j < front.length && front[j].x < x + w - EPS; j++) z = Math.max(z, front[j].z)
+          if (z < spot.z - EPS) spot = { x, z }
+        }
+        const end = spot.x + w
+        const next = front.filter((s) => s.end <= spot.x + EPS)
+        const cut = front.find((s) => s.x < spot.x - EPS && s.end > spot.x + EPS)
+        if (cut) next.push({ ...cut, end: spot.x })
+        next.push({ x: spot.x, end, z: spot.z + b.depth + gap })
+        for (const s of front) if (s.end > end + EPS) next.push({ ...s, x: Math.max(s.x, end) })
+        front = next
+        width = Math.max(width, end - gap)
+        depth = Math.max(depth, spot.z + b.depth)
+        return spot
+      })
+      const cost = packingCost({ width, depth }, aspect)
+      if (cost < best.cost) best = { cost, width, depth, order, spots }
+    }
+  }
   return {
-    subFolder,
-    width: cols * pitch - 0.48,
-    depth: rows * pitch - 0.48,
-    placements,
+    width: best.width,
+    depth: best.depth,
+    placements: best.order.flatMap((b, i) =>
+      b.placements.map((p) => ({ fileIndex: p.fileIndex, lx: p.lx + best.spots[i].x, lz: p.lz + best.spots[i].z }))
+    ),
   }
 }
 
 /**
- * Pack a list of rectangular blocks into a compact, balanced near-square district
- * separated by clean architectural avenues (`avenueGap`).
+ * Fits parts together that each come in several shapes. Starting from square
+ * ones, every part keeps the shape that wastes the least ground.
  */
-function packBlocksIntoDistrict(blocks: PlacedBlock[], avenueGap: number): {
-  width: number
-  depth: number
-  placed: { block: PlacedBlock; ox: number; oz: number }[]
-} {
-  if (blocks.length === 0) return { width: 4, depth: 4, placed: [] }
-  const sorted = [...blocks].sort((a, b) => Math.max(b.width, b.depth) - Math.max(a.width, a.depth))
-  const totalArea = sorted.reduce((acc, b) => acc + (b.width + avenueGap) * (b.depth + avenueGap), 0)
-  const targetRowWidth = Math.max(
-    sorted[0].width,
-    Math.sqrt(totalArea) * 1.12
+function packShapes(parts: Block[][], gap: number): Block {
+  const chosen = parts.map((shapes) => shapes[0])
+  let best = packBlocks(chosen, gap)
+  for (let pass = 0; pass < 2; pass++) {
+    parts.forEach((shapes, i) => {
+      for (const shape of shapes) {
+        if (shape === chosen[i]) continue
+        const before = chosen[i]
+        chosen[i] = shape
+        const packed = packBlocks(chosen, gap)
+        if (packingCost(packed) < packingCost(best)) best = packed
+        else chosen[i] = before
+      }
+    })
+  }
+  return best
+}
+
+/** One folder. A large one is several blocks with lanes between them, its most important files in the first. */
+function layoutFolder(fileIndices: number[], files: FileData[]): Block {
+  const ordered = [...fileIndices].sort((a, b) => fileImportance(files[b]) - fileImportance(files[a]))
+  const count = ordered.length <= MAX_FILES_PER_BLOCK ? 1 : Math.ceil(ordered.length / 20)
+  const size = Math.ceil(ordered.length / count)
+  return packBlocks(
+    Array.from({ length: count }, (_, i) => layoutUrbanBlock(ordered.slice(i * size, (i + 1) * size), files)),
+    LANE
   )
-
-  const placed: { block: PlacedBlock; ox: number; oz: number }[] = []
-  let cursorX = 0
-  let cursorZ = 0
-  let rowDepth = 0
-  let maxRowWidth = 0
-
-  for (const block of sorted) {
-    if (cursorX > 0 && cursorX + block.width > targetRowWidth) {
-      maxRowWidth = Math.max(maxRowWidth, cursorX - avenueGap)
-      cursorX = 0
-      cursorZ += rowDepth + avenueGap
-      rowDepth = 0
-    }
-    placed.push({ block, ox: cursorX, oz: cursorZ })
-    cursorX += block.width + avenueGap
-    rowDepth = Math.max(rowDepth, block.depth)
-  }
-
-  maxRowWidth = Math.max(maxRowWidth, cursorX - avenueGap)
-  const totalDepth = cursorZ + rowDepth
-  return { width: Math.max(2, maxRowWidth), depth: Math.max(2, totalDepth), placed }
 }
 
-/** Split huge flat folders (e.g., 175 Python scripts in 1 subfolder) into clean city blocks with avenues. */
-function splitIntoCityBlocks(fileIndices: number[], files: FileData[], subFolder: string): PlacedBlock[] {
-  const MAX_PER_BLOCK = 36
-  if (fileIndices.length <= MAX_PER_BLOCK) {
-    return [layoutUrbanBlock(fileIndices, files, subFolder)]
-  }
-
-  // Group by file extension first, then chunk into clean ~16-20 building blocks
-  const byGroup = new Map<string, number[]>()
-  for (const idx of fileIndices) {
-    const f = files[idx]
-    const parts = f.path.split("/")
-    // Use nested subfolder segment if present, otherwise language/extension
-    const key = parts.length > 3 ? parts[2] : (f.language || f.extension || "other")
-    const list = byGroup.get(key)
-    if (list) list.push(idx)
-    else byGroup.set(key, [idx])
-  }
-
-  const blocks: PlacedBlock[] = []
-  for (const [, indices] of byGroup) {
-    // Sort by importance so the first block becomes the primary downtown hub block
-    const ordered = [...indices].sort((a, b) => fileImportance(files[b]) - fileImportance(files[a]))
-    const chunkCount = Math.ceil(ordered.length / 20)
-    const chunkSize = Math.ceil(ordered.length / chunkCount)
-    for (let s = 0; s < ordered.length; s += chunkSize) {
-      blocks.push(layoutUrbanBlock(ordered.slice(s, s + chunkSize), files, subFolder))
-    }
-  }
-  return blocks
-}
-
-interface LaidOutDistrict {
+interface LaidOutDistrict extends Block {
   district: DistrictData
-  width: number
-  depth: number
   weight: number
-  filePlacements: { fileIndex: number; lx: number; lz: number }[]
-  subBounds: Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>
-}
-
-function updateSubDistrictBounds(
-  subs: SubDistrictData[] | undefined,
-  subBounds: Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>,
-  ox: number,
-  oz: number
-): SubDistrictData[] | undefined {
-  if (!subs?.length) return undefined
-  const out: SubDistrictData[] = []
-  for (const sub of subs) {
-    const b = subBounds.get(sub.name)
-    if (b) {
-      out.push({
-        ...sub,
-        bounds: {
-          x: ox + b.minX - 0.15,
-          z: oz + b.minZ - 0.15,
-          width: Math.max(1, b.maxX - b.minX + 0.3),
-          depth: Math.max(1, b.maxZ - b.minZ + 0.3),
-        },
-        subDistricts: undefined,
-      })
-    }
-  }
-  return out
 }
 
 const READABLE_LAYOUT_CACHE = new WeakMap<CitySnapshot, Partial<Record<IslandLayout, CitySnapshot>>>()
 
 /**
  * Transform a CitySnapshot into a clean, code-comprehension urban layout:
- * - Breaks dense flat grids ("ice-cube trays") into readable city blocks with avenues
+ * - Nests like the project: files in folders, folders in the parts they belong to, parts in districts
  * - Places key code hubs in the center of each block/district for natural downtown skylines
  * - In Archipelago mode: places Core modules centrally across a grand channel and arranges
  *   satellite modules around them by dependency affinity with wide navigable ocean channels
@@ -217,64 +209,33 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
     else filesByDistrict.set(f.district, [idx])
   })
 
-  // Step 1: Lay out the interior of every district with avenues + downtown skyline spirals
+  // Step 1: Lay out the interior of every district from the inside out
+  const areaOf = getFolderAreas(snapshot)
   const laidOut: LaidOutDistrict[] = []
   for (const district of snapshot.districts) {
     const indices = filesByDistrict.get(district.name) ?? []
     if (indices.length === 0) continue
 
-    const bySub = new Map<string, number[]>()
+    const parts = new Map<string, Map<string, number[]>>()
     for (const idx of indices) {
-      const sf = getInternalFolderKey(snapshot.files[idx])
-      const list = bySub.get(sf)
-      if (list) list.push(idx)
-      else bySub.set(sf, [idx])
+      const folder = getInternalFolderKey(snapshot.files[idx])
+      const area = areaOf.get(folder)!
+      const folders = parts.get(area) ?? new Map<string, number[]>()
+      parts.set(area, folders)
+      const members = folders.get(folder)
+      if (members) members.push(idx)
+      else folders.set(folder, [idx])
     }
-
-    const blocks: PlacedBlock[] = []
-    for (const [sf, subIndices] of bySub) {
-      blocks.push(...splitIntoCityBlocks(subIndices, snapshot.files, sf))
-    }
-
-    const avenueGap = blocks.length > 24 ? 1.15 : blocks.length > 10 ? 1.4 : 1.65
-    const packed = packBlocksIntoDistrict(blocks, avenueGap)
-
-    const filePlacements: { fileIndex: number; lx: number; lz: number }[] = []
-    const subBounds = new Map<string, { minX: number; maxX: number; minZ: number; maxZ: number }>()
-
-    for (const { block, ox, oz } of packed.placed) {
-      for (const p of block.placements) {
-        const lx = ox + p.lx
-        const lz = oz + p.lz
-        filePlacements.push({ fileIndex: p.fileIndex, lx, lz })
-      }
-      if (block.subFolder !== "_root") {
-        const cur = subBounds.get(block.subFolder)
-        if (cur) {
-          cur.minX = Math.min(cur.minX, ox)
-          cur.maxX = Math.max(cur.maxX, ox + block.width)
-          cur.minZ = Math.min(cur.minZ, oz)
-          cur.maxZ = Math.max(cur.maxZ, oz + block.depth)
-        } else {
-          subBounds.set(block.subFolder, {
-            minX: ox,
-            maxX: ox + block.width,
-            minZ: oz,
-            maxZ: oz + block.depth,
-          })
-        }
-      }
-    }
+    const block = packShapes(
+      [...parts.values()].map((folders) => {
+        const blocks = [...folders.values()].map((members) => layoutFolder(members, snapshot.files))
+        return (parts.size > 1 ? PART_SHAPES : [1]).map((aspect) => packBlocks(blocks, STREET, aspect))
+      }),
+      AVENUE
+    )
 
     const totalIn = indices.reduce((s, i) => s + (snapshot.files[i].inDegree ?? 0), 0)
-    laidOut.push({
-      district,
-      width: packed.width,
-      depth: packed.depth,
-      weight: indices.length + totalIn * 0.25,
-      filePlacements,
-      subBounds,
-    })
+    laidOut.push({ ...block, district, weight: indices.length + totalIn * 0.25 })
   }
 
   if (laidOut.length === 0) return snapshot
@@ -302,7 +263,9 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
   const origins = new Map<string, { ox: number; oz: number }>()
 
   if (layout === "archipelago" && laidOut.length > 1) {
-    const channel = 11.5
+    // Water between islands stays visible from above, however large they are
+    const land = laidOut.reduce((sum, b) => sum + b.width * b.depth, 0)
+    const channel = Math.max(11.5, Math.sqrt(land) * 0.03)
     const coreCount = laidOut.length >= 3 && laidOut[1].weight >= laidOut[0].weight * 0.25 ? 2 : 1
     const cores = laidOut.slice(0, coreCount)
     const satellites = laidOut.slice(coreCount)
@@ -315,7 +278,7 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
       placedBoxes.push({ name: c.district.name, x: -c.width * 0.5, z: -c.depth * 0.5, w: c.width, d: c.depth })
     } else {
       const [c0, c1] = cores
-      const coreGap = 13.0
+      const coreGap = channel * 1.13
       const totalCoreW = c1.width + coreGap + c0.width
       const startX = -totalCoreW * 0.5
       const maxCoreD = Math.max(c0.depth, c1.depth)
@@ -459,9 +422,7 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
       }
     }
 
-    // Iterative AABB separation guaranteeing navigable ocean channels (minGap = 11.5)
-    const minGap = 11.5
-    separateBoxes(placedBoxes, minGap, 16)
+    separateBoxes(placedBoxes, channel, 16)
 
     // Gentle pull-in pass so outer satellites hug nearby islands without leaving long straits
     for (let pass = 0; pass < 10; pass++) {
@@ -479,19 +440,19 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
             nearestBox = cand
           }
         }
-        if (nearestGap > minGap + 1.2) {
+        if (nearestGap > channel + 1.2) {
           const dx = nearestBox.x + nearestBox.w * 0.5 - (sat.x + sat.w * 0.5)
           const dz = nearestBox.z + nearestBox.d * 0.5 - (sat.z + sat.d * 0.5)
           const len = Math.hypot(dx, dz) || 1
-          const step = Math.min(1.4, (nearestGap - minGap) * 0.5)
+          const step = Math.min(1.4, (nearestGap - channel) * 0.5)
           sat.x += (dx / len) * step
           sat.z += (dz / len) * step
         }
       }
-      separateBoxes(placedBoxes, minGap, 4)
+      separateBoxes(placedBoxes, channel, 4)
     }
 
-    separateBoxes(placedBoxes, minGap, 20)
+    separateBoxes(placedBoxes, channel, 20)
 
     // Re-center whole archipelago around (0, 0)
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
@@ -507,38 +468,14 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
       origins.set(b.name, { ox: b.x - cx, oz: b.z - cz })
     }
   } else {
-    // Single Island: pack districts with clean 3.8-unit main boulevards around the origin
-    const boulevard = 3.8
-    const totalArea = laidOut.reduce((s, d) => s + (d.width + boulevard) * (d.depth + boulevard), 0)
-    const targetW = Math.max(laidOut[0].width, Math.sqrt(totalArea) * 1.18)
-
-    const placedBoxes: { name: string; x: number; z: number; w: number; d: number }[] = []
-    let cx = 0
-    let cz = 0
-    let rowD = 0
-
-    for (const item of laidOut) {
-      if (cx > 0 && cx + item.width > targetW) {
-        cx = 0
-        cz += rowD + boulevard
-        rowD = 0
-      }
-      placedBoxes.push({ name: item.district.name, x: cx, z: cz, w: item.width, d: item.depth })
-      cx += item.width + boulevard
-      rowD = Math.max(rowD, item.depth)
-    }
-
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-    for (const b of placedBoxes) {
-      minX = Math.min(minX, b.x)
-      maxX = Math.max(maxX, b.x + b.w)
-      minZ = Math.min(minZ, b.z)
-      maxZ = Math.max(maxZ, b.z + b.d)
-    }
-    const shiftX = (minX + maxX) * 0.5
-    const shiftZ = (minZ + maxZ) * 0.5
-    for (const b of placedBoxes) {
-      origins.set(b.name, { ox: b.x - shiftX, oz: b.z - shiftZ })
+    // Single Island: one compact whole with a wide boulevard around every district
+    const city = packBlocks(
+      laidOut.map(({ width, depth }, i) => ({ width, depth, placements: [{ fileIndex: i, lx: -width / 2, lz: -depth / 2 }] })),
+      BOULEVARD
+    )
+    for (const spot of city.placements) {
+      const { district, width, depth } = laidOut[spot.fileIndex]
+      origins.set(district.name, { ox: spot.lx + width / 2 - city.width / 2, oz: spot.lz + depth / 2 - city.depth / 2 })
     }
   }
 
@@ -549,7 +486,7 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
   for (const item of laidOut) {
     const origin = origins.get(item.district.name)
     if (!origin) continue
-    for (const p of item.filePlacements) {
+    for (const p of item.placements) {
       const f = snapshot.files[p.fileIndex]
       newFiles[p.fileIndex] = {
         ...f,
@@ -564,7 +501,7 @@ export function applyReadableCityLayout(snapshot: CitySnapshot, layout: IslandLa
         width: item.width,
         depth: item.depth,
       },
-      subDistricts: updateSubDistrictBounds(item.district.subDistricts, item.subBounds, origin.ox, origin.oz),
+      subDistricts: undefined,
     })
   }
 

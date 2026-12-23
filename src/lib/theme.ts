@@ -15,8 +15,6 @@ export const THEME = {
   creamDark: "#a3a3a3",
   muted: "#969696",
   dim: "#525252",
-  lime: "#ef4444",
-  limeShadow: "#7f1d1d",
   sevHigh: "#f43f5e",
   sevMed: "#f97316",
   sevLow: "#3392ff",
@@ -50,8 +48,6 @@ export const LIGHT_THEME: Palette = {
   creamDark: "#525252",
   muted: "#737373",
   dim: "#a3a3a3",
-  lime: "#dc2626",
-  limeShadow: "#7f1d1d",
   sevHigh: "#e11d48",
   sevMed: "#ea580c",
   sevLow: "#155dfc",
@@ -78,8 +74,6 @@ export interface SceneLook {
   /** Low light from the camera side that lifts the walls facing the viewer (neutral, not tinted). */
   warm: { color: string; intensity: number }
   windowGlow: number
-  /** Strength of the studio reflections on glass and metal. */
-  envIntensity: number
   streetLights: number
   /** Island & ocean colours matched to this lighting mood. */
   island: {
@@ -109,17 +103,16 @@ export const DUSK_SCENE: SceneLook = {
   fogScale: 0.78,
   ground: "#12151d",
   groundLine: "#232a38",
-  hemi: { sky: "#adc8f2", ground: "#1f2536", intensity: 0.9 },
-  ambient: { color: "#6c7a96", intensity: 0.42 },
+  hemi: { sky: "#c6d6ee", ground: "#2a2f3b", intensity: 1.25 },
+  ambient: { color: "#8590a3", intensity: 0.6 },
   key: { color: "#e4f0ff", intensity: 2.5 },
   fill: { color: "#9ebce8", intensity: 0.72 },
   warm: { color: "#ffddb5", intensity: 0.44 },
   windowGlow: 0.65,
-  envIntensity: 0.36,
   streetLights: 0.55,
   island: {
-    deck: "#131926",
-    deckGrain: "#1e283b",
+    deck: "#44464c",
+    deckGrain: "#4c4e54",
     waterDeep: "#08182c",
     waterShallow: "#12324c",
     waterOrganicShallow: "#144257",
@@ -127,7 +120,7 @@ export const DUSK_SCENE: SceneLook = {
     waterSpecular: "#dbeeff",
     waterCityGlow: "#f5c07a",
     seawall: "#242f42",
-    promenade: "#4a5873",
+    promenade: "#4c5463",
     sand: "#726149",
     grass: "#254835",
     tree: "#1d553a",
@@ -144,17 +137,16 @@ const DAY_SCENE: SceneLook = {
   fogScale: 0.24,
   ground: "#dce2ec",
   groundLine: "#b7c3d4",
-  hemi: { sky: "#cce2ff", ground: "#637288", intensity: 0.72 },
-  ambient: { color: "#eef4fc", intensity: 0.18 },
-  key: { color: "#fff6e6", intensity: 2.85 },
+  hemi: { sky: "#e3eefc", ground: "#8f98a6", intensity: 1.15 },
+  ambient: { color: "#f2f5fa", intensity: 0.4 },
+  key: { color: "#fff6e6", intensity: 2.5 },
   fill: { color: "#9dc0ea", intensity: 0.44 },
   warm: { color: "#ffefd6", intensity: 0.22 },
   windowGlow: 0.05,
-  envIntensity: 0.3,
   streetLights: 0,
   island: {
-    deck: "#5f6b7a",
-    deckGrain: "#4c5766",
+    deck: "#aab3c0",
+    deckGrain: "#9da7b5",
     waterDeep: "#1d5d8f",
     waterShallow: "#2587a3",
     waterOrganicShallow: "#249aa8",

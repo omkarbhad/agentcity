@@ -54,7 +54,8 @@ export function createAgentWaypointChannel(): AgentWaypointChannel {
 
 /**
  * Pure React 2D overlay sitting above the WebGL canvas alongside `CityLabelsOverlay`.
- * Renders projected chronological agent trail step badges (`#1`, `#2`, …).
+ * Renders projected chronological agent trail step badges (`#1`, `#2`, …) just
+ * below each roof, so an agent standing there stays in view.
  */
 export function AgentWaypointsOverlay({ channel }: { channel: AgentWaypointChannel }) {
   const [frame, setFrame] = useState<AgentWaypointFrame>(() => channel.getLatest())
@@ -72,9 +73,9 @@ export function AgentWaypointsOverlay({ channel }: { channel: AgentWaypointChann
       {frame.waypoints.map((wp) => (
         <div
           key={wp.key}
-          className="absolute left-0 top-0 flex w-max items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums shadow-sm backdrop-blur-sm"
+          className="absolute left-0 top-0 flex w-max items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums"
           style={{
-            transform: `translate3d(${wp.sx.toFixed(1)}px, ${wp.sy.toFixed(1)}px, 0) translate(-50%, calc(-100% - 6px))`,
+            transform: `translate3d(${wp.sx.toFixed(1)}px, ${wp.sy.toFixed(1)}px, 0) translate(-50%, 8px)`,
             opacity: Math.max(0.45, Math.min(1, wp.alpha)),
             backgroundColor: wp.isEdit
               ? wp.color

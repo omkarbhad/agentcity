@@ -2,29 +2,8 @@ import type { ButtonHTMLAttributes, Ref } from "react";
 import { cx, sortCx } from "@/utils/cx";
 
 /**
- * Compact circular dismiss control: the "X" used to close announcements,
- * toasts, modals, and drawers. Companion to `IconButton`, but ships its own
- * glyph (rather than taking an `icon` prop) so every consumer gets an
- * identical X with a stroke that's a true CSS pixel value per size, not a
- * scaled approximation.
- *
- * The glyph is a hand-drawn SVG per size (not a shared icon scaled up/down)
- * because scaling a single glyph across sizes scales its stroke too; a 2px
- * line at 20px becomes ~3.2px at 32px. Each size below renders its own X in a
- * viewBox equal to its own pixel dimensions, so `strokeWidth` is always a
- * literal CSS pixel value, at every size (not a scaled approximation).
- *
- * Sizes (px):
- *   2xs = 16 container, 6.8px glyph, 1.6px stroke   (compact floating surfaces)
- *   xs = 20 container, 10.8px glyph, 2px stroke     (Announcement dismiss corner)
- *   sm = 24 container, 12.6px glyph, 2px stroke
- *   md = 32 container, 16.2px glyph, 2.5px stroke   (modal header close; a touch
- *                                                     bolder to hold its own at
- *                                                     the larger size)
- *
- * Glyph sizes are 90% of the container's natural proportion (12/14/18 → the
- * above), tuned down 10% across the board so the X reads a touch smaller
- * inside its circle.
+ * The "X" of tabs, panels and dialogs. Each size draws its own X, so the line is as thin at every size.
+ * No fill until hover, like every other icon button in a header or a row.
  */
 
 type CloseButtonSize = "2xs" | "xs" | "sm" | "md";
@@ -37,43 +16,24 @@ export interface CloseButtonProps
   ref?: Ref<HTMLButtonElement>;
 }
 
-const GLYPH_SIZE: Record<CloseButtonSize, number> = {
-  "2xs": 6.8,
-  xs: 10.8,
-  sm: 12.6,
-  md: 16.2,
-};
+const GLYPH_SIZE: Record<CloseButtonSize, number> = { "2xs": 8, xs: 10, sm: 12, md: 13 };
 
-const STROKE_WIDTH: Record<CloseButtonSize, number> = {
-  "2xs": 1.6,
-  xs: 2,
-  sm: 2,
-  md: 2.5,
-};
-
-const GLYPH_INSET: Record<CloseButtonSize, number> = {
-  // Figma's 8px bars rotate inside a 6.8px square, leaving ~0.57px at
-  // each corner once projected onto the diagonal.
-  "2xs": 0.57,
-  xs: 2,
-  sm: 2,
-  md: 2,
-};
+const STROKE_WIDTH = 1.5;
+const GLYPH_INSET = 1;
 
 const styles = sortCx({
   base: [
     "inline-flex shrink-0 items-center justify-center rounded-full",
-    "bg-background-tertiary-default text-foreground-icon-secondary",
+    "bg-transparent text-text-tertiary",
     "select-none cursor-pointer",
     "transition-colors duration-150 ease",
-    "hover:text-text-primary",
-    "outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-border-focus-ring",
+    "hover:bg-(--hover) hover:text-text-primary",
   ].join(" "),
   container: {
     "2xs": "size-4",
     xs: "size-5",
     sm: "size-6",
-    md: "size-8",
+    md: "size-7",
   },
 });
 
@@ -85,8 +45,6 @@ export function CloseButton({
   ...props
 }: CloseButtonProps) {
   const glyph = GLYPH_SIZE[size];
-  const strokeWidth = STROKE_WIDTH[size];
-  const inset = GLYPH_INSET[size];
 
   return (
     <button
@@ -97,15 +55,15 @@ export function CloseButton({
     >
       <svg width={glyph} height={glyph} viewBox={`0 0 ${glyph} ${glyph}`} fill="none" aria-hidden>
         <path
-          d={`M${inset} ${inset}L${glyph - inset} ${glyph - inset}`}
+          d={`M${GLYPH_INSET} ${GLYPH_INSET}L${glyph - GLYPH_INSET} ${glyph - GLYPH_INSET}`}
           stroke="currentColor"
-          strokeWidth={strokeWidth}
+          strokeWidth={STROKE_WIDTH}
           strokeLinecap="round"
         />
         <path
-          d={`M${glyph - inset} ${inset}L${inset} ${glyph - inset}`}
+          d={`M${glyph - GLYPH_INSET} ${GLYPH_INSET}L${GLYPH_INSET} ${glyph - GLYPH_INSET}`}
           stroke="currentColor"
-          strokeWidth={strokeWidth}
+          strokeWidth={STROKE_WIDTH}
           strokeLinecap="round"
         />
       </svg>

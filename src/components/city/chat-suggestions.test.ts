@@ -29,6 +29,12 @@ describe("matchFiles", () => {
     expect(matchFiles(files, "main", ["docs/main-page.md"])).toEqual(["src/domain/main.rs", "main/readme.md"])
     expect(matchFiles(Array.from({ length: 50 }, (_, i) => `a/f${i}.ts`), "")).toHaveLength(8)
   })
+
+  it("puts the file that is open first, as long as it fits what is typed", () => {
+    expect(matchFiles(files, "", [], "src/app.tsx")).toEqual(["src/app.tsx", ...files.slice(0, 3)])
+    expect(matchFiles(files, "main", [], "src/app.tsx")).not.toContain("src/app.tsx")
+    expect(matchFiles(files, "", ["src/app.tsx"], "src/app.tsx")).not.toContain("src/app.tsx")
+  })
 })
 
 it("matches commands by the start of their name", () => {

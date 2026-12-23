@@ -4,8 +4,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { KeyboardEvent, Ref } from "react"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
-import { AppIcon } from "@/components/ui/app-icon"
-import { ArrowUpIcon, GitBranchIcon, PlusIcon, StopIcon } from "@/components/ui/icons"
+import { GlassLight } from "@/components/ui/glass-light"
+import { ArrowUpIcon, PlusIcon, StopIcon } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
 import { activeToken, matchCommands, matchFiles, type ChatCommand } from "./chat-suggestions"
 import { FileIcon } from "./file-icons"
@@ -29,11 +29,8 @@ export interface ChatInputProps {
   commands: ChatCommand[]
   attached: string[]
   onAttachedChange: (paths: string[]) => void
-  /** File open or selected in the city, offered as a one-click attachment. */
+  /** The file open or selected in the city, offered first. */
   currentFile?: string | null
-  branch?: string
-  /** Rough share of the model's context already used, 0 to 100. */
-  contextPercent: number
 }
 
 /** Message box for the assistant: `@` attaches files, `/` fills in a prepared question. */
@@ -50,8 +47,6 @@ export function ChatInput({
   attached,
   onAttachedChange,
   currentFile,
-  branch,
-  contextPercent,
 }: ChatInputProps) {
   const listId = useId()
   const boxRef = useRef<HTMLTextAreaElement>(null)
@@ -71,7 +66,7 @@ export function ChatInput({
   const query = token?.query ?? ""
   const options = useMemo(() => {
     if (kind === "file") {
-      return matchFiles(files, query, attached).map((path) => ({
+      return matchFiles(files, query, attached, currentFile).map((path) => ({
         key: path,
         label: fileName(path),
         hint: folderOf(path),
@@ -89,20 +84,27 @@ export function ChatInput({
       }))
     }
     return []
-  }, [kind, query, files, commands, attached])
+  }, [kind, query, files, commands, attached, currentFile])
 
   const listOpen = token !== null && options.length > 0 && closedFor !== value
   const selected = Math.min(choice, options.length - 1)
   const canSend = value.trim().length > 0 && !busy
 
-  function attach(path: string) {
-    if (!attached.includes(path)) onAttachedChange([...attached, path])
+  /** Types the `@` that opens the list of files. */
+  function askForFile() {
+    const before = value.slice(0, caret)
+    const typed = /(^|\s)$/.test(before) ? `${before}@` : `${before} @`
+    onChange(typed + value.slice(caret))
+    setCaret(typed.length)
+    setChoice(0)
+    setClosedFor(null)
+    boxRef.current?.focus()
   }
 
   function pick(option: (typeof options)[number]) {
     if (!token) return
     if (option.file) {
-      attach(option.file)
+      onAttachedChange([...attached, option.file])
       onChange(value.slice(0, token.start) + value.slice(caret))
       setCaret(token.start)
     } else {
@@ -154,7 +156,7 @@ export function ChatInput({
           id={listId}
           role="listbox"
           aria-label={kind === "file" ? "Project files" : "Commands"}
-          className="absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-60 overflow-y-auto rounded-lg border border-border-button-default bg-background-primary-default p-1 shadow-lg scroll-thin"
+          className="glass-float absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-60 overflow-y-auto rounded-[18px] p-1.5 scroll-thin"
         >
           {options.map((option, i) => (
             <li
@@ -167,8 +169,8 @@ export function ChatInput({
               onMouseEnter={() => setChoice(i)}
               onClick={() => pick(option)}
               className={cx(
-                "flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-[12px]",
-                i === selected && "bg-background-secondary-default",
+                "flex h-8 cursor-pointer items-center gap-2 rounded-xl px-2.5 text-[13px]",
+                i === selected && "bg-(--hover)",
               )}
             >
               {option.file && <FileIcon name={option.label} className="size-4 shrink-0" />}
@@ -179,14 +181,20 @@ export function ChatInput({
         </ul>
       )}
 
-      <div className="rounded-lg border border-border-button-default bg-background-secondary-default transition-colors focus-within:border-border-button-active">
+      <div
+        className={cx(
+          "relative isolate rounded-3xl transition-[box-shadow,background-color] duration-300",
+          busy ? "glass-light-host" : "glass-well",
+        )}
+      >
+        <GlassLight off={!busy} />
         {attached.length > 0 && (
-          <ul aria-label="Attached files" className="flex flex-wrap gap-1 px-2.5 pt-2">
+          <ul aria-label="Attached files" className="flex flex-wrap gap-1 px-3 pt-2.5">
             {attached.map((path) => (
               <li
                 key={path}
                 title={path}
-                className="flex h-6 max-w-full items-center gap-1 rounded-md border border-separator-border bg-background-primary-default pr-1 pl-1.5 text-[11.5px] text-text-secondary"
+                className="flex h-6 max-w-full items-center gap-1 rounded-full bg-(--selected) pr-1 pl-2 text-[12px]"
               >
                 <FileIcon name={fileName(path)} className="size-3.5 shrink-0" />
                 <span className="truncate">{fileName(path)}</span>
@@ -200,71 +208,45 @@ export function ChatInput({
           </ul>
         )}
 
-        <textarea
-          ref={(node) => {
-            boxRef.current = node
-            if (typeof ref === "function") ref(node)
-            else if (ref) ref.current = node
-          }}
-          rows={1}
-          value={value}
-          placeholder={placeholder}
-          aria-label="Message Cody"
-          aria-controls={listOpen ? listId : undefined}
-          aria-activedescendant={listOpen ? `${listId}-${selected}` : undefined}
-          onChange={(e) => {
-            onChange(e.target.value)
-            setCaret(e.target.selectionStart)
-            setChoice(0)
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={handleKeys}
-          className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1 text-[13px] leading-[1.5] text-text-primary outline-none placeholder:text-text-tertiary scroll-thin"
-        />
-
-        <div className="flex items-center gap-1.5 px-2 pb-2 text-[11.5px] text-text-tertiary">
-          {currentFile && !attached.includes(currentFile) && (
-            <button
-              type="button"
-              title={`Attach ${currentFile}`}
-              onClick={() => attach(currentFile)}
-              className="flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-text-secondary outline-none hover:bg-background-tertiary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-            >
-              <AppIcon icon={PlusIcon} className="size-3 shrink-0" />
-              <span className="truncate">{fileName(currentFile)}</span>
-            </button>
-          )}
-          {branch && (
-            <span title={`Branch ${branch}`} className="flex min-w-0 items-center gap-1 px-1">
-              <AppIcon icon={GitBranchIcon} className="size-3 shrink-0" />
-              <span className="truncate">{branch}</span>
-            </span>
-          )}
-          <span className="ml-auto shrink-0 px-1 tabular-nums" title="Rough share of the model's context in use">
-            {contextPercent}% used
-          </span>
+        <div className="flex items-end gap-1 p-2">
+          <Button
+            variant="quiet"
+            size="small"
+            iconOnly
+            leadingIcon={PlusIcon}
+            onClick={askForFile}
+            title="Attach a file"
+            aria-label="Attach a file"
+            className="text-inherit"
+          />
+          <textarea
+            ref={(node) => {
+              boxRef.current = node
+              if (typeof ref === "function") ref(node)
+              else if (ref) ref.current = node
+            }}
+            rows={1}
+            value={value}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            aria-controls={listOpen ? listId : undefined}
+            aria-activedescendant={listOpen ? `${listId}-${selected}` : undefined}
+            onChange={(e) => {
+              onChange(e.target.value)
+              setCaret(e.target.selectionStart)
+              setChoice(0)
+            }}
+            onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+            onKeyDown={handleKeys}
+            className={cx(
+              "block min-w-0 flex-1 resize-none self-center bg-transparent px-1 text-[14px] leading-[1.5] scroll-thin",
+              busy ? "placeholder:text-current placeholder:opacity-75" : "placeholder:text-text-tertiary",
+            )}
+          />
           {busy ? (
-            <Button
-              variant="secondary"
-              size="xs"
-              iconOnly
-              leadingIcon={StopIcon}
-              onClick={onStop}
-              title="Stop"
-              aria-label="Stop"
-              className="size-7 shrink-0 rounded-md"
-            />
+            <Button variant="quiet" size="small" iconOnly leadingIcon={StopIcon} onClick={onStop} title="Stop" aria-label="Stop" className="text-inherit" />
           ) : (
-            <Button
-              type="submit"
-              size="xs"
-              iconOnly
-              leadingIcon={ArrowUpIcon}
-              disabled={!canSend}
-              title="Send"
-              aria-label="Send"
-              className="size-7 shrink-0 rounded-md"
-            />
+            <Button type="submit" size="small" iconOnly leadingIcon={ArrowUpIcon} disabled={!canSend} title="Send" aria-label="Send" />
           )}
         </div>
       </div>

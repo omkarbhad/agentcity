@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: undefined, isLoading: false }),
 }))
-vi.mock("@/lib/tauri", () => ({ checkProjectStatus: vi.fn(), isTauri: () => false }))
+vi.mock("@/lib/tauri", () => ({ isTauri: () => false }))
 vi.mock("@/lib/projects", () => ({ fetchProjects: vi.fn(async () => []) }))
 vi.mock("./use-city-store", () => ({
   useCityStore: (selector?: (s: Record<string, unknown>) => unknown) =>
@@ -21,9 +21,6 @@ vi.mock("./file-tree", () => ({ FileTree: () => null }))
 vi.mock("./search-modal", () => ({ SearchModal: () => null }))
 vi.mock("./side-panel", () => ({ SidePanel: () => null }))
 vi.mock("./help-dialog", () => ({ HelpDialog: () => null }))
-vi.mock("./settings-panel", () => ({
-  SettingsDialog: () => null,
-}))
 vi.mock("./city-tooltip", () => ({ CityTooltip: () => null }))
 vi.mock("./editor-pane", () => ({
   EditorPane: () => null,
@@ -36,61 +33,40 @@ vi.mock("@/components/logo", () => ({
   AssistantMascot: () => null,
   LogoMark: () => null,
 }))
-vi.mock("@/components/window-frame", () => ({
-  FrameNav: () => null,
-  ThemeToggle: () => null,
-  useReserveTrafficLights: () => false,
-}))
+import { ColorLegend, TitleBarTools } from "./project-shell"
+import { SidebarFooter } from "./shell-parts"
 
-import {
-  PILL_DOCK_CLASS,
-  ProjectShellPillDock,
-  shouldShowSyncDivider,
-} from "./project-shell"
-
-describe("ProjectShellPillDock", () => {
-  const countDividers = (html: string) => (html.match(/h-3\.5 w-px/g) ?? []).length
-
-  it("renders rounded-full gap-1 px-1 py-0.5 and exactly 2 hairline dividers with valid navbarActions", () => {
-    expect(PILL_DOCK_CLASS).toContain("rounded-full")
-    expect(PILL_DOCK_CLASS).toContain("gap-1")
-    expect(PILL_DOCK_CLASS).toContain("px-1")
-    expect(PILL_DOCK_CLASS).toContain("py-0.5")
-    expect(PILL_DOCK_CLASS).not.toContain("gap-0.5")
-    expect(PILL_DOCK_CLASS).not.toContain("p-0.5")
-
-    const html = renderToStaticMarkup(
-      <ProjectShellPillDock
-        navbarActions={<button type="button">Sync</button>}
-        assistantOpen={false}
-        agentsOpen={false}
-        onAssistantClick={() => {}}
-        onAgentsClick={() => {}}
-      />,
-    )
-    expect(html).toContain("gap-1")
-    expect(html).toContain("px-1 py-0.5")
-    expect(html).not.toContain("gap-0.5")
-    expect(html).not.toContain("p-0.5")
-    expect(countDividers(html)).toBe(2)
-  })
-
-  it("returns false from shouldShowSyncDivider and renders exactly 1 divider for empty/falsy/blank navbarActions", () => {
-    const emptyCases = [undefined, null, false, "", "   ", <></>, [null, false]]
-    for (const value of emptyCases) {
-      expect(shouldShowSyncDivider(value)).toBe(false)
-      const html = renderToStaticMarkup(
-        <ProjectShellPillDock
-          navbarActions={value}
+describe("TitleBarTools", () => {
+  it("says on the title bar whether file details open with a building", () => {
+    const button = (detailsOpen: boolean) =>
+      renderToStaticMarkup(
+        <TitleBarTools
           assistantOpen={false}
           agentsOpen={false}
+          detailsOpen={detailsOpen}
           onAssistantClick={() => {}}
           onAgentsClick={() => {}}
+          onDetailsClick={() => {}}
         />,
-      )
-      expect(countDividers(html)).toBe(1)
-    }
-    expect(shouldShowSyncDivider(<span />)).toBe(true)
-    expect(shouldShowSyncDivider([<span key="a" />])).toBe(true)
+      ).match(/<button[^>]*aria-label="File details panel"[^>]*>/)?.[0]
+    expect(button(true)).toContain('aria-pressed="true"')
+    expect(button(false)).toContain('aria-pressed="false"')
+  })
+})
+
+describe("SidebarFooter", () => {
+  it("holds Settings, the actions of the page and the theme, in that order", () => {
+    const html = renderToStaticMarkup(<SidebarFooter actions={<button type="button">Refresh</button>} />)
+    const at = ["Settings</span>", "Refresh", "Switch to"].map((text) => html.indexOf(text))
+    expect(at).not.toContain(-1)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+})
+
+describe("ColorLegend", () => {
+  it("names both ends of the scale while colours stand for something else than folders", () => {
+    expect(renderToStaticMarkup(<ColorLegend mode="complexity" />)).toMatch(/Simple.*Complex/)
+    expect(renderToStaticMarkup(<ColorLegend mode="unused" />)).toMatch(/Imported.*Nothing imports it/)
+    expect(renderToStaticMarkup(<ColorLegend mode="dependencies" />)).toBe("")
   })
 })

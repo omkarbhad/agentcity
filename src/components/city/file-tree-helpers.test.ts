@@ -2,50 +2,10 @@ import { describe, expect, it } from "vitest"
 import {
   EXPAND_ALL_LIMIT,
   getExpandCollapseState,
-  getHiddenItemsSummary,
   getRootHeaderModel,
   getRootToggleAction,
   shouldShowPathActions,
 } from "./file-tree-helpers"
-
-describe("getHiddenItemsSummary", () => {
-  it("merges hidden paths and extensions into sorted entries with counts", () => {
-    const summary = getHiddenItemsSummary(
-      new Set(["src/legacy.ts", "dist/bundle.js"]),
-      new Set([".log", ".map"])
-    )
-    expect(summary.totalCount).toBe(4)
-    expect(summary.pathCount).toBe(2)
-    expect(summary.extensionCount).toBe(2)
-    expect(summary.items).toEqual([
-      { kind: "extension", value: ".log", label: "*.log" },
-      { kind: "extension", value: ".map", label: "*.map" },
-      { kind: "path", value: "dist/bundle.js", label: "dist/bundle.js" },
-      { kind: "path", value: "src/legacy.ts", label: "src/legacy.ts" },
-    ])
-  })
-
-  it("returns an empty summary when nothing is hidden", () => {
-    const summary = getHiddenItemsSummary(new Set(), new Set())
-    expect(summary.totalCount).toBe(0)
-    expect(summary.items).toEqual([])
-  })
-
-  it("lists paths alone when only paths are hidden", () => {
-    const summary = getHiddenItemsSummary(new Set(["vendor/lib.ts"]), new Set())
-    expect(summary.pathCount).toBe(1)
-    expect(summary.extensionCount).toBe(0)
-    expect(summary.items).toEqual([
-      { kind: "path", value: "vendor/lib.ts", label: "vendor/lib.ts" },
-    ])
-  })
-
-  it("lists extensions alone when only extensions are hidden", () => {
-    const summary = getHiddenItemsSummary(new Set(), new Set(["png"]))
-    expect(summary.extensionCount).toBe(1)
-    expect(summary.items).toEqual([{ kind: "extension", value: "png", label: "*.png" }])
-  })
-})
 
 describe("getExpandCollapseState", () => {
   it("is disabled in both directions on an empty tree", () => {

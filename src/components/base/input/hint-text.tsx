@@ -9,11 +9,6 @@ import { cx } from "@/utils/cx";
  * Caption text rendered below a field. Wraps `react-aria-components`' Text
  * so the parent `TextField` automatically wires `aria-describedby` (when
  * `slot="description"`) or `aria-errormessage` (when `slot="errorMessage"`).
- *
- * Visuals come from Figma:
- *   - Inter Medium 12/16, letter-spacing 0.15px
- *   - color text/secondary (default) or text/error-primary (invalid)
- *   - 1px top padding to align with the field's bottom edge
  */
 
 export interface HintTextProps extends AriaTextProps {

@@ -1,16 +1,11 @@
 "use client"
 
 import {
-  Children,
-  Fragment,
-  isValidElement,
-  useRef,
+  startTransition,
   useEffect,
   useMemo,
   useState,
   useCallback,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
 import dynamic from "next/dynamic"
@@ -21,28 +16,26 @@ import { DropdownMenu } from "radix-ui"
 import {
   CheckIcon,
   ChevronDownIcon,
-  NetworkIcon,
   BoxIcon,
-  FileCodeIcon,
   FolderIcon,
   LayoutGridIcon,
   WaypointsIcon,
   SearchIcon,
-  SettingsIcon,
   PanelLeftIcon,
   PaletteIcon,
-  RobotIcon,
+  AgentIcon,
+  TreesIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
-import { checkProjectStatus, isTauri } from "@/lib/tauri"
 import { fetchProjects } from "@/lib/projects"
 import { isTypingTarget } from "@/lib/keyboard"
+import { COLOR_SCALES } from "@/lib/visualization/color-utils"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
-import { StatusDot } from "@/components/base/badges/status-dot"
-import { Kbd } from "@/components/base/kbd/kbd"
+import { MENU_DIVIDER, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
+import { ChoiceMenu, type Choice } from "@/components/ui/choice-menu"
 import { Loader } from "@/components/ui/loader"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
 import { useAgentActivity } from "./use-agent-activity"
@@ -50,9 +43,9 @@ import { useEditorStore } from "./use-editor-store"
 import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
 import { SearchModal } from "./search-modal"
+import { useCodyName, useSettings } from "@/lib/settings"
 import { SidePanel } from "./side-panel"
 import { HelpDialog } from "./help-dialog"
-import { SettingsDialog } from "./settings-panel"
 import { CityTooltip } from "./city-tooltip"
 import { EditorPane, EditorTabStrip, FileDialogs, useEditorBridge } from "./editor-pane"
 import { ProjectIcon } from "@/components/project-icon"
@@ -61,221 +54,107 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { FrameNav, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+import { FrameNav, PANEL_TOGGLE, SidebarToggle, WindowBar } from "@/components/window-frame"
+import { ResizeHandle, SidebarFooter } from "./shell-parts"
 
-export const PILL_DOCK_CLASS =
-  "flex h-7.5 shrink-0 items-center gap-1 rounded-full border border-(--border-pixel) bg-(--bg) px-1 py-0.5"
+/** A text button of the title bar. Its look when pressed comes from the button itself. */
+const TITLE_BUTTON = "gap-1 text-[13px]"
 
-export function shouldShowSyncDivider(navbarActions: ReactNode): boolean {
-  return Children.toArray(navbarActions).some((child) => {
-    if (child == null || typeof child === "boolean") return false
-    if (typeof child === "string") return child.trim().length > 0
-    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
-      return shouldShowSyncDivider(child.props.children)
-    }
-    return true
-  })
-}
-
-export interface ProjectShellPillDockProps {
-  navbarActions?: ReactNode
-  assistantOpen: boolean
-  agentsOpen: boolean
-  onAssistantClick: () => void
-  onAgentsClick: () => void
-}
-
-export function ProjectShellPillDock({
-  navbarActions,
+/** The right end of the title bar: the two assistants and the details panel. */
+export function TitleBarTools({
   assistantOpen,
   agentsOpen,
+  detailsOpen,
   onAssistantClick,
   onAgentsClick,
-}: ProjectShellPillDockProps) {
-  const showSyncDivider = shouldShowSyncDivider(navbarActions)
+  onDetailsClick,
+}: {
+  assistantOpen: boolean
+  agentsOpen: boolean
+  detailsOpen: boolean
+  onAssistantClick: () => void
+  onAgentsClick: () => void
+  onDetailsClick: () => void
+}) {
+  const codyName = useCodyName()
   return (
-    <div className={PILL_DOCK_CLASS}>
-      {showSyncDivider && navbarActions}
-      {showSyncDivider && (
-        <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
-      )}
+    <div className="flex shrink-0 items-center gap-0.5">
       <Button
         variant="quiet"
-        size="xs"
+        size="small"
+        leadingIcon={AssistantMascot}
         onClick={onAssistantClick}
         aria-pressed={assistantOpen}
-        title="Cody · Agentcity Assistant (⌘J)"
-        aria-label="Cody Assistant"
-        className={cx(
-          "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
-          assistantOpen && "bg-primary/12 text-text-primary hover:bg-primary/16"
-        )}
+        title={`Ask ${codyName} about this project (⌘J)`}
+        aria-label={codyName}
+        className={TITLE_BUTTON}
       >
-        <AssistantMascot className="size-3.5 rounded-[4px]" />
-        <span className="hidden sm:inline">Cody</span>
+        <span className="hidden sm:inline">{codyName}</span>
       </Button>
-      <AgentsHeaderButton active={agentsOpen} onClick={onAgentsClick} />
-      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
-      <ThemeToggle size="xs" className="rounded-full" />
+      <AgentsButton pressed={agentsOpen} onClick={onAgentsClick} />
+      <Button
+        variant="quiet"
+        size="small"
+        iconOnly
+        leadingIcon={PanelLeftIcon}
+        onClick={onDetailsClick}
+        aria-pressed={detailsOpen}
+        title={detailsOpen ? "File details open with a building. Click to keep them closed" : "Open file details with a building"}
+        aria-label="File details panel"
+        className={cx(PANEL_TOGGLE, "-scale-x-100")}
+      />
     </div>
   )
 }
 
-// Lazy-load the OpenUI Assistant bundle only when opened so initial project load stays instant.
+function AgentsButton({ pressed, onClick }: { pressed: boolean; onClick: () => void }) {
+  const agentMode = useCityStore((s) => s.agentMode)
+  const { sessions } = useAgentActivity()
+  const working = agentMode && sessions.some((s) => s.active)
+  return (
+    <Button
+      variant="quiet"
+      size="small"
+      leadingIcon={AgentIcon}
+      onClick={onClick}
+      aria-pressed={pressed}
+      title={working ? "An agent is working in this project" : "Follow coding agents through the city"}
+      aria-label="Agents"
+      className={TITLE_BUTTON}
+    >
+      <span className="hidden sm:inline">Agents</span>
+      {working && <span className="size-1.5 shrink-0 rounded-full bg-(--sev-ok)" aria-hidden="true" />}
+    </Button>
+  )
+}
+
+// Loaded when the panel first opens: its renderer is large.
 const AssistantPanel = dynamic(
   () => import("./assistant-panel").then((mod) => ({ default: mod.AssistantPanel })),
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full items-center justify-center bg-background-primary-default">
-        <Loader size="sm" text="Loading Assistant…" />
+      <div className="flex h-full items-center justify-center">
+        <Loader size="sm" variant="inline" text="Loading" />
       </div>
     ),
   }
 )
 
-// ── Resize Handle ───────────────────────────────────────────────────────────
-
-function ResizeHandle({
-  side,
-  width,
-  onWidthChange,
-  label,
-}: {
-  side: "left" | "right"
-  width: number
-  onWidthChange: (width: number) => void
-  label?: string
-}) {
-  const widthRef = useRef(width)
-  widthRef.current = width
-  const dragRef = useRef<{
-    pointerId: number
-    startX: number
-    startWidth: number
-    rafId: number
-    pendingClientX: number
-  } | null>(null)
-  const [dragging, setDragging] = useState(false)
-
-  useEffect(() => {
-    return () => {
-      const drag = dragRef.current
-      if (drag) {
-        if (drag.rafId) cancelAnimationFrame(drag.rafId)
-        dragRef.current = null
-        document.body.style.cursor = ""
-        document.body.style.userSelect = ""
-      }
-    }
-  }, [])
-
-  const endDrag = useCallback((el?: HTMLDivElement | null, pointerId?: number) => {
-    const drag = dragRef.current
-    if (!drag || (pointerId !== undefined && drag.pointerId !== pointerId)) return
-    if (drag.rafId) cancelAnimationFrame(drag.rafId)
-    dragRef.current = null
-    setDragging(false)
-    document.body.style.cursor = ""
-    document.body.style.userSelect = ""
-    if (el && pointerId !== undefined && el.hasPointerCapture(pointerId)) {
-      try {
-        el.releasePointerCapture(pointerId)
-      } catch {
-        // Ignore if capture was already released.
-      }
-    }
-  }, [])
-
-  const handlePointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startWidth: widthRef.current,
-      rafId: 0,
-      pendingClientX: e.clientX,
-    }
-    setDragging(true)
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-  }, [])
-
-  const handlePointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
-      const drag = dragRef.current
-      if (!drag || drag.pointerId !== e.pointerId) return
-      drag.pendingClientX = e.clientX
-      if (drag.rafId) return
-      drag.rafId = requestAnimationFrame(() => {
-        const active = dragRef.current
-        if (!active) return
-        active.rafId = 0
-        const delta = active.pendingClientX - active.startX
-        onWidthChange(active.startWidth + (side === "left" ? delta : -delta))
-      })
-    },
-    [side, onWidthChange]
-  )
-
-  const handleKeyDown = useCallback(
-    (e: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-      e.preventDefault()
-      const step = e.key === "ArrowRight" ? 16 : -16
-      onWidthChange(widthRef.current + (side === "left" ? step : -step))
-    },
-    [side, onWidthChange]
-  )
-
-  return (
-    <div
-      role="separator"
-      tabIndex={0}
-      aria-orientation="vertical"
-      aria-valuenow={Math.round(width)}
-      aria-label={label ?? (side === "left" ? "Resize explorer" : "Resize details panel")}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={(e) => endDrag(e.currentTarget, e.pointerId)}
-      onPointerCancel={(e) => endDrag(e.currentTarget, e.pointerId)}
-      onLostPointerCapture={(e) => endDrag(e.currentTarget, e.pointerId)}
-      onKeyDown={handleKeyDown}
-      className="group relative z-20 hidden w-2 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none md:flex"
-    >
-      <span
-        aria-hidden="true"
-        className={cx(
-          "pointer-events-none flex h-[25px] w-[15px] items-center justify-center gap-[2px] rounded-full border border-border-button-default bg-background-primary-default shadow-xs transition-opacity duration-150",
-          dragging
-            ? "border-primary/60 opacity-100"
-            : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-        )}
-      >
-        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
-        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
-        <span className="h-2.5 w-px rounded-full bg-text-tertiary" />
-      </span>
-    </div>
-  )
-}
-
 // ── Constants ───────────────────────────────────────────────────────────────
 
 const MODES: { key: VisualizationMode; label: string; hint: string; shortcut: string }[] = [
-  { key: "dependencies", label: "Dependencies", hint: "District colours, busier files stronger", shortcut: "1" },
+  { key: "dependencies", label: "Dependencies", hint: "Every part of the project in its own colour", shortcut: "1" },
   { key: "complexity", label: "Complexity", hint: "Green is simple, red is complex", shortcut: "2" },
-  { key: "unused", label: "Unused", hint: "Files whose exports nothing imports", shortcut: "3" },
+  { key: "unused", label: "Unused", hint: "Code that no other file imports", shortcut: "3" },
   { key: "filesize", label: "Size", hint: "Blue is small, red is large", shortcut: "4" },
   { key: "types", label: "Types", hint: "Files that declare many types", shortcut: "5" },
 ]
 
-const LAYOUTS: { key: LayoutMode; label: string; hint: string; icon: AppIconType }[] = [
-  { key: "folder", label: "Folder", hint: "One district per top-level folder", icon: FolderIcon },
-  { key: "extension", label: "Extension", hint: "One district per file type", icon: FileCodeIcon },
-  { key: "semantic", label: "Cluster", hint: "Files that import each other", icon: NetworkIcon },
+const LAYOUTS: { key: LayoutMode; label: string; hint: string }[] = [
+  { key: "folder", label: "Folder", hint: "One district per top-level folder" },
+  { key: "extension", label: "Extension", hint: "One district per file type" },
+  { key: "semantic", label: "Cluster", hint: "Files that import each other" },
 ]
 
 const VIEWS = [
@@ -301,7 +180,7 @@ interface ProjectShellProps {
   projectId?: string
   projectRoot?: string
   repoUrl?: string
-  navbarActions?: ReactNode
+  sidebarActions?: ReactNode
   onFilesChanged?: () => void
   children: ReactNode
 }
@@ -319,14 +198,15 @@ function SecondaryPanel({
 }) {
   const selectedFile = useCityStore((s) => s.selectedFile)
   const activeTab = useEditorStore((s) => s.active)
-  if (!selectedFile || activeTab !== null) return null
+  const detailsOpen = useSettings((s) => s.detailsOpen)
+  if (!detailsOpen || !selectedFile || activeTab !== null) return null
 
   return (
     <>
       <ResizeHandle side="right" width={width} onWidthChange={onWidthChange} label="Resize details panel" />
       <aside
         style={{ width }}
-        className="hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex"
+        className="hidden shrink-0 flex-col overflow-hidden md:flex"
       >
         <SidePanel snapshot={snapshot} />
       </aside>
@@ -336,62 +216,48 @@ function SecondaryPanel({
 
 // ── Canvas Toolbar (floating over City view only) ───────────────────────────
 
-const menuContent =
-  "z-50 min-w-[232px] rounded-[12px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg) outline-none"
-const menuItem =
-  "flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 outline-none transition-colors data-[highlighted]:bg-(--bg-raised)"
-
-function ToolbarMenu<K extends string>({
-  label,
-  icon,
-  value,
-  options,
-  onChange,
-}: {
+/** A menu of the bar: its button shows the choice made, its name is read out and in the tooltip. */
+function ToolbarMenu<K extends string>({ label, icon, value, items, onChange }: {
   label: string
   icon: AppIconType
   value: K
-  options: { key: K; label: string; hint: string; shortcut?: string; icon?: AppIconType }[]
+  items: Choice<K>[]
   onChange: (key: K) => void
 }) {
-  const current = options.find((o) => o.key === value)
+  const current = items.find((item) => item.key === value)?.label
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <Button
-          variant="quiet"
-          size="xs"
-          leadingIcon={current?.icon ?? icon}
-          trailingIcon={ChevronDownIcon}
-          aria-label={`${label}: ${current?.label}`}
-          title={label}
-          className="h-7 rounded-lg px-2 data-[state=open]:bg-(--bg-on) data-[state=open]:text-(--cream)"
-        >
-          <span className="hidden @[520px]:inline">{current?.label}</span>
-        </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content align="center" sideOffset={8} className={menuContent}>
-          <DropdownMenu.Label className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-(--muted)">{label}</DropdownMenu.Label>
-          <DropdownMenu.RadioGroup value={value} onValueChange={(key) => onChange(key as K)}>
-            {options.map((o) => (
-              <DropdownMenu.RadioItem key={o.key} value={o.key} className={menuItem}>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[13px] font-medium text-(--cream)">{o.label}</span>
-                  <span className="truncate text-[11.5px] text-(--muted)">{o.hint}</span>
-                </span>
-                {o.shortcut && <Kbd className="shrink-0">{o.shortcut}</Kbd>}
-                <span className="flex size-4 shrink-0 items-center justify-center text-(--cream)">
-                  <DropdownMenu.ItemIndicator>
-                    <AppIcon icon={CheckIcon} className="size-3.5" />
-                  </DropdownMenu.ItemIndicator>
-                </span>
-              </DropdownMenu.RadioItem>
-            ))}
-          </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+    <ChoiceMenu label={label} value={value} groups={[{ label, items }]} align="center" onChange={onChange}>
+      <Button
+        variant="quiet"
+        size="xs"
+        leadingIcon={icon}
+        trailingIcon={ChevronDownIcon}
+        aria-label={`${label}: ${current}`}
+        title={label}
+        className={cx(BAR_BUTTON, "data-[state=open]:bg-(--selected) data-[state=open]:text-text-primary")}
+      >
+        <span className="hidden @[520px]:inline">{current}</span>
+      </Button>
+    </ChoiceMenu>
+  )
+}
+
+const BAR_BUTTON = "h-7 px-2.5 text-[12.5px]"
+
+/** What the building colours mean while they show something else than the folders. */
+export function ColorLegend({ mode }: { mode: VisualizationMode }) {
+  if (mode === "dependencies") return null
+  const { from, to, colors } = COLOR_SCALES[mode]
+  return (
+    <div className="glass-float flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] leading-none text-(--cream-dark)">
+      {from}
+      <span className="flex overflow-hidden rounded-[3px]" aria-hidden="true">
+        {colors.map((color) => (
+          <span key={color} className="h-2 w-5" style={{ backgroundColor: color }} />
+        ))}
+      </span>
+      {to}
+    </div>
   )
 }
 
@@ -402,11 +268,13 @@ function CanvasToolbar() {
   const setLayoutMode = useCityStore((s) => s.setLayoutMode)
   const viewDimension = useCityStore((s) => s.viewDimension)
   const setViewDimension = useCityStore((s) => s.setViewDimension)
+  const showTrees = useSettings((s) => s.showTrees)
+  const setShowTrees = useSettings((s) => s.setShowTrees)
+  const hasTrees = useSettings((s) => s.terrainStyle !== "plain") && viewDimension === "3d"
 
-  // Concentric curved floating pill toolbar with BoardUI sliding SegmentedControl.
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3">
-      <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg-card)/95 p-1 shadow-(--shadow-lg)">
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-col items-center gap-1.5 px-3">
+      <div className="pointer-events-auto flex max-w-full items-center gap-1 glass-float rounded-full p-1">
         <SegmentedControl
           aria-label="View"
           selectedKeys={new Set([viewDimension])}
@@ -416,54 +284,40 @@ function CanvasToolbar() {
           }}
         >
           {VIEWS.map(({ key, label, icon }) => (
-            <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12px]">
+            <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12.5px]">
               <AppIcon icon={icon} className="size-3.5" active={viewDimension === key} />
               <span className="hidden @[640px]:inline">{label}</span>
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
-        <span className="h-4 w-px shrink-0 bg-(--border-light)" aria-hidden="true" />
-        <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} options={LAYOUTS} onChange={setLayoutMode} />
-        <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} options={MODES} onChange={setMode} />
+        {/* The network has its own arrangement and colours: neither menu changes it */}
+        {viewDimension !== "network" && (
+          <>
+            <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} items={LAYOUTS} onChange={setLayoutMode} />
+            <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} items={MODES} onChange={setMode} />
+          </>
+        )}
+        {hasTrees && (
+          <Button
+            variant="quiet"
+            size="xs"
+            aria-pressed={showTrees}
+            aria-label="Trees"
+            title={showTrees ? "Hide trees and parks" : "Show trees and parks"}
+            onClick={() => startTransition(() => setShowTrees(!showTrees))}
+            leadingIcon={TreesIcon}
+            className={BAR_BUTTON}
+          >
+            <span className="hidden @[640px]:inline">Trees</span>
+          </Button>
+        )}
       </div>
+      {viewDimension !== "network" && <ColorLegend mode={visualizationMode} />}
     </div>
   )
 }
 
 // ── Project Shell ───────────────────────────────────────────────────────────
-
-function AgentsHeaderButton({
-  active,
-  onClick,
-}: {
-  active: boolean
-  onClick: () => void
-}) {
-  const agentMode = useCityStore((s) => s.agentMode)
-  const { sessions } = useAgentActivity()
-  const hasActiveAgent = sessions.some((s) => s.active)
-
-  return (
-    <Button
-      variant="quiet"
-      size="xs"
-      onClick={onClick}
-      aria-pressed={active}
-      title="Agents · Live activity & trails"
-      aria-label="Agents"
-      className={cx(
-        "h-6 gap-1.5 rounded-full px-2 text-[12px] font-medium",
-        active && "bg-primary/12 text-text-primary hover:bg-primary/16"
-      )}
-    >
-      <AppIcon icon={RobotIcon} active={active} className="size-3.5" />
-      <span className="hidden sm:inline">Agents</span>
-      {agentMode && (
-        <StatusDot color={hasActiveAgent ? "green" : "yellow"} halo={false} />
-      )}
-    </Button>
-  )
-}
 
 export function ProjectShell({
   snapshot,
@@ -472,14 +326,17 @@ export function ProjectShell({
   projectId,
   projectRoot,
   repoUrl,
-  navbarActions,
+  sidebarActions,
   onFilesChanged,
   children,
 }: ProjectShellProps) {
   useEditorBridge(onFilesChanged)
   const router = useRouter()
-  const reserveLights = useReserveTrafficLights()
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  // Remembered, so a sidebar you closed stays closed in the next project too
+  const sidebarOpen = useSettings((s) => s.sidebarOpen)
+  const setSidebarOpen = useSettings((s) => s.setSidebarOpen)
+  const detailsOpen = useSettings((s) => s.detailsOpen)
+  const setDetailsOpen = useSettings((s) => s.setDetailsOpen)
   useEffect(() => {
     const openSidebar = () => setSidebarOpen(true)
     window.addEventListener("codecity:reveal-folder", openSidebar)
@@ -488,9 +345,8 @@ export function ProjectShell({
       window.removeEventListener("codecity:reveal-folder", openSidebar)
       window.removeEventListener("codecity:reveal-file", openSidebar)
     }
-  }, [])
+  }, [setSidebarOpen])
   const [searchOpen, setSearchOpen] = useState(false)
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [primaryWidth, setPrimaryWidth] = useState(250)
   const [secondaryWidth, setSecondaryWidth] = useState(280)
@@ -515,14 +371,6 @@ export function ProjectShell({
     staleTime: 30_000,
   })
 
-  const isDesktop = isTauri()
-  const { data: projectStatus } = useQuery({
-    queryKey: ["project-status", projectId],
-    queryFn: () => checkProjectStatus(projectId!),
-    enabled: isDesktop && Boolean(projectId),
-    staleTime: 30_000,
-  })
-  const activeBranch = projectStatus?.branch || undefined
 
   const handleAgentsClick = useCallback(() => {
     setAgentsOpen((v) => {
@@ -561,10 +409,9 @@ export function ProjectShell({
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
-        if (key === "b" || key === "e") { e.preventDefault(); setSidebarOpen((v) => !v); return }
+        if (key === "b" || key === "e") { e.preventDefault(); setSidebarOpen(!sidebarOpen); return }
         if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
-        if (key === ",") { e.preventDefault(); setSettingsOpen((v) => !v); return }
         if (key === "j") {
           e.preventDefault()
           setAssistantOpen((v) => {
@@ -590,15 +437,15 @@ export function ProjectShell({
       }
       if (e.key === "l" || e.key === "L") {
         e.preventDefault()
-        setSidebarOpen((v) => !v)
+        setSidebarOpen(!sidebarOpen)
       }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [openSearch])
+  }, [openSearch, sidebarOpen, setSidebarOpen])
 
   const showDockedAssistant = assistantOpen && !assistantExpanded
-  const rightOpen = showDockedAssistant || agentsOpen || Boolean(selectedFile)
+  const rightOpen = showDockedAssistant || agentsOpen || (detailsOpen && Boolean(selectedFile))
 
   const clampAssistant = useCallback(
     (w: number) => {
@@ -632,43 +479,26 @@ export function ProjectShell({
       <FileDialogs />
       <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 
-      {/* Sculpted macOS titlebar with top-right pill dock */}
-      <header
-        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) pr-2.5"
-        style={{ paddingLeft: reserveLights ? 80 : 12 }}
-      >
+      <WindowBar>
         <div className="flex shrink-0 items-center gap-0.5">
-          <Button
-            variant="quiet"
-            size="small"
-            iconOnly
-            leadingIcon={PanelLeftIcon}
-            title={sidebarOpen ? "Hide explorer (⌘B)" : "Show explorer (⌘B)"}
-            aria-label={sidebarOpen ? "Hide explorer" : "Show explorer"}
-            aria-pressed={sidebarOpen}
-            onClick={() => setSidebarOpen((v) => !v)}
-          />
+          <SidebarToggle shortcut="⌘B" />
           <FrameNav />
           <Button
             variant="quiet"
             size="small"
             iconOnly
             leadingIcon={SearchIcon}
-            title="Search files & code (⌘K)"
+            title="Search files and code (⌘K)"
             aria-label="Search files and code"
             aria-pressed={searchOpen}
             onClick={toggleSearch}
           />
         </div>
 
-        <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
-
-        {/* Project switcher dropdown: never unexpectedly exits to main menu */}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <Button variant="quiet" size="small" title="Switch project" className="shrink-0 data-[state=open]:bg-background-secondary-default">
+            <Button variant="quiet" size="small" title="Switch project" className="shrink-0 text-[13px] data-[state=open]:bg-(--selected)">
               <ProjectIcon name={projectName} repoUrl={repoUrl} className="size-[18px]" />
               <span className="max-w-[150px] truncate">{projectName}</span>
               <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
@@ -678,63 +508,50 @@ export function ProjectShell({
             <DropdownMenu.Content
               align="start"
               sideOffset={6}
-              className="z-50 min-w-[210px] max-w-[280px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+              className={cx(MENU_PANEL, "max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] max-w-[280px]")}
             >
               {activeTab !== null && (
                 <>
-                  <DropdownMenu.Item
-                    onSelect={() => activateTab(null)}
-                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] font-medium text-(--cream) outline-none data-[highlighted]:bg-(--bg-raised)"
-                  >
-                    <LogoMark className="size-4 rounded-[4px]" />
-                    <span>Show 3D City</span>
+                  <DropdownMenu.Item onSelect={() => activateTab(null)} className={MENU_ROW}>
+                    <LogoMark className="size-5" />
+                    Back to the city
                   </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+                  <DropdownMenu.Separator className={MENU_DIVIDER} />
                 </>
               )}
-              {recentProjects.length > 0 && (
-                <div className="max-h-[240px] overflow-y-auto scroll-thin">
-                  {recentProjects.map((p) => {
-                    const label = p.name.includes("/") ? p.name.split("/").pop() ?? p.name : p.name
-                    const isCurrent = p.id === projectId
-                    return (
-                      <DropdownMenu.Item
-                        key={p.id}
-                        onSelect={() => {
-                          if (!isCurrent) router.push(`/project?id=${encodeURIComponent(p.id)}`)
-                        }}
-                        className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                      >
-                        <ProjectIcon name={label} repoUrl={p.repoUrl} className="size-4 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">{label}</span>
-                        {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0 text-primary" />}
-                      </DropdownMenu.Item>
-                    )
-                  })}
-                </div>
-              )}
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
+              {recentProjects.map((p) => {
+                const label = p.name.split("/").pop() || p.name
+                const isCurrent = p.id === projectId
+                return (
+                  <DropdownMenu.Item
+                    key={p.id}
+                    onSelect={() => {
+                      if (!isCurrent) router.push(`/project?id=${encodeURIComponent(p.id)}`)
+                    }}
+                    className={cx(MENU_ROW, isCurrent && "text-(--cream)")}
+                  >
+                    <ProjectIcon name={label} repoUrl={p.repoUrl} className="size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                    {isCurrent && <AppIcon icon={CheckIcon} className="size-3.5 shrink-0" />}
+                  </DropdownMenu.Item>
+                )
+              })}
+              <DropdownMenu.Separator className={MENU_DIVIDER} />
               <DropdownMenu.Item asChild>
-                <Link
-                  href="/dashboard"
-                  className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--muted) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                >
-                  <AppIcon icon={LayoutGridIcon} className="size-3.5" />
-                  <span>All cities</span>
+                <Link href="/dashboard" className={MENU_ROW}>
+                  <AppIcon icon={LayoutGridIcon} className="size-4" />
+                  All cities
                 </Link>
               </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
 
-        {/* Pill tab strip directly inside the unified titlebar */}
         <div className="flex h-full min-w-0 flex-1 items-center overflow-hidden">
-          <EditorTabStrip embedded />
+          <EditorTabStrip />
         </div>
 
-        {/* Compact top-right pill dock */}
-        <ProjectShellPillDock
-          navbarActions={navbarActions}
+        <TitleBarTools
           assistantOpen={assistantOpen}
           agentsOpen={agentsOpen}
           onAssistantClick={() => {
@@ -747,20 +564,21 @@ export function ProjectShell({
             })
           }}
           onAgentsClick={handleAgentsClick}
+          detailsOpen={detailsOpen}
+          onDetailsClick={() => setDetailsOpen(!detailsOpen)}
         />
-      </header>
+      </WindowBar>
 
-      {/* Sculpted curved bento workspace: Stacked Left Capsules | Curved Stage | Curved Right Panel */}
+      {/* The panels lie on the ground of the window, so the city is the one lit thing in it */}
       <div className="flex min-h-0 flex-1 px-2 pb-2">
         {sidebarOpen && (
           <>
             <div
               style={{ width: primaryWidth }}
-              className="flex shrink-0 flex-col gap-2 overflow-hidden"
+              className="flex shrink-0 flex-col overflow-hidden"
             >
-              {/* Top left capsule: Clean file tree */}
-              <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
-                {/* File tree */}
+              {/* The file tree */}
+              <aside className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div className="flex min-h-0 flex-1 flex-col">
                   <FileTree
                     snapshot={explorerSnapshot}
@@ -771,24 +589,12 @@ export function ProjectShell({
                 </div>
               </aside>
 
-              {/* Bottom left capsule: Settings */}
-              <div className="shrink-0 rounded-[16px] border border-(--border-pixel) bg-(--bg) p-1.5">
-                <Button
-                  variant="quiet"
-                  size="small"
-                  leadingIcon={SettingsIcon}
-                  onClick={() => setSettingsOpen(true)}
-                  className="w-full justify-start"
-                >
-                  Settings
-                </Button>
-              </div>
+              <SidebarFooter actions={sidebarActions} />
             </div>
             <ResizeHandle side="left" width={primaryWidth} onWidthChange={clampPrimary} label="Resize explorer" />
           </>
         )}
 
-        {/* Main curved canvas / editor stage */}
         <section className="@container relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
           <div className="relative flex-1 overflow-hidden">
             <CanvasToolbar />
@@ -796,11 +602,10 @@ export function ProjectShell({
             <CityTooltip snapshot={snapshot} />
             <EditorPane projectName={projectName} />
             {assistantOpen && assistantExpanded && (
-              <div className="absolute inset-0 z-30 flex flex-col bg-background-primary-default">
+              <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
                 <AssistantPanel
                   projectId={projectId}
                   projectName={projectName}
-                  branch={activeBranch}
                   filePaths={filePaths}
                   expanded
                   onToggleExpand={() => setAssistantExpanded(false)}
@@ -814,15 +619,14 @@ export function ProjectShell({
           </div>
         </section>
 
-        {/* Right-hand sculpted panel: Assistant (docked) > Agents > File Details */}
+        {/* One panel at a time: Cody, the agents, or the file that is selected */}
         {showDockedAssistant ? (
           <>
-            <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize Cody panel" />
-            <div key="dock-assistant" style={{ width: assistantWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+            <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize the chat" />
+            <div key="dock-assistant" style={{ width: assistantWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
-                branch={activeBranch}
                 filePaths={filePaths}
                 expanded={false}
                 onToggleExpand={() => setAssistantExpanded(true)}
@@ -833,7 +637,7 @@ export function ProjectShell({
         ) : agentsOpen ? (
           <>
             <ResizeHandle side="right" width={secondaryWidth} onWidthChange={clampSecondary} label="Resize agents panel" />
-            <aside key="dock-agents" style={{ width: secondaryWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) md:flex">
+            <aside key="dock-agents" style={{ width: secondaryWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden md:flex">
               <AgentsPanel snapshot={snapshot} onClose={() => setAgentsOpen(false)} />
             </aside>
           </>

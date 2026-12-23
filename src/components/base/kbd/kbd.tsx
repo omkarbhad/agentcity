@@ -1,13 +1,7 @@
 import type { HTMLAttributes, Ref } from "react";
 import { cx } from "@/utils/cx";
 
-/**
- * Figma source: Board UI → dashboard 1 quick-search shortcut (node 3731:2955).
- *
- * Keyboard shortcut hint: 12/16 semibold on a fully-rounded neutral pill.
- *   - semantic neutral background and foreground for theme-safe contrast
- *   - px 4, py 2, radius full
- */
+/** Keyboard shortcut hint: a small outlined key cap. */
 
 export interface KbdProps extends HTMLAttributes<HTMLElement> {
   ref?: Ref<HTMLElement>;
@@ -18,7 +12,7 @@ export function Kbd({ className, ref, ...props }: KbdProps) {
     <kbd
       ref={ref}
       className={cx(
-        "inline-flex items-center justify-center rounded-full bg-kbd-background px-1 py-0.5 font-sans text-caption-1-semibold tracking-normal whitespace-nowrap text-kbd-foreground",
+        "inline-flex h-5 min-w-5 items-center justify-center rounded-[5px] border border-border-button-default px-1 font-sans text-[11px] font-medium whitespace-nowrap text-text-secondary",
         className,
       )}
       {...props}

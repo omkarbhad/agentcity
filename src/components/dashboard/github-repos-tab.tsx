@@ -1,35 +1,12 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import {
-  ArrowUpRightIcon,
-  BuildingIcon,
-  ChevronDownIcon,
-  CircleAlertIcon,
-  CircleCheckIcon,
-  ClockIcon,
-  GitBranchIcon,
-  GithubIcon,
-  GlobeIcon,
-  LayoutGridIcon,
-  ListIcon,
-  LockIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  UserIcon,
-} from "@/components/ui/icons"
+import { ChevronDownIcon } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { SearchField } from "@/components/base/search-field/search-field"
-import {
-  SegmentedControl as BuiSegmentedControl,
-  SegmentedControlItem as BuiSegmentedControlItem,
-} from "@/components/base/segmented-control/segmented-control"
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control"
 import { Button } from "@/components/base/buttons/button"
-import { Chip } from "@/components/base/badges/chip"
-import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { GitHubAccount } from "./github-account"
 import { ProjectIcon } from "@/components/project-icon"
 import { fetchProjects, type Project } from "@/lib/projects"
@@ -44,22 +21,24 @@ import {
 } from "@/lib/tauri"
 import { AppIcon } from "@/components/ui/app-icon"
 import { EmptyState } from "@/components/ui/empty-state"
+import { SidebarPage } from "@/components/window-frame"
+import { cx } from "@/utils/cx"
 
-type SortMode = "updated" | "name" | "owner"
+type SortMode = "updated" | "name"
 type OwnerFilter = "all" | "user" | "org"
 type VisibilityFilter = "all" | "public" | "private"
 type QueueState = Record<number, "queued" | "queueing" | "failed">
-
-const SORT_OPTIONS = [
-  { value: "updated" as const, label: "Updated", icon: ClockIcon },
-  { value: "name" as const, label: "A-Z", icon: ChevronDownIcon },
-  { value: "owner" as const, label: "Owner", icon: UserIcon },
-]
 
 const VISIBILITY_FILTERS: { value: VisibilityFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "public", label: "Public" },
   { value: "private", label: "Private" },
+]
+
+const OWNER_FILTERS: { value: OwnerFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "user", label: "Yours" },
+  { value: "org", label: "Organizations" },
 ]
 
 const MS_PER_DAY = 86_400_000
@@ -75,17 +54,11 @@ function timeAgo(dateStr: string): string {
 }
 
 function sortRepos(repos: GitHubRepoSummary[], sort: SortMode): GitHubRepoSummary[] {
-  switch (sort) {
-    case "name":
-      return [...repos].sort((a, b) => a.full_name.localeCompare(b.full_name))
-    case "owner":
-      return [...repos].sort(
-        (a, b) => a.owner_login.localeCompare(b.owner_login) || a.full_name.localeCompare(b.full_name),
-      )
-    case "updated":
-    default:
-      return [...repos].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
-  }
+  return [...repos].sort((a, b) =>
+    sort === "name"
+      ? a.full_name.localeCompare(b.full_name)
+      : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+  )
 }
 
 function getOwnerFilter(repo: GitHubRepoSummary): OwnerFilter {
@@ -112,7 +85,6 @@ export function GitHubReposTab() {
   const [sort, setSort] = useState<SortMode>("updated")
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>("all")
   const [visibilityFilter, setVisibilityFilter] = useState<VisibilityFilter>("all")
-  const [view, setView] = useState<"grid" | "list">("grid")
   const [queueState, setQueueState] = useState<QueueState>({})
   const [error, setError] = useState<string | null>(null)
 
@@ -183,16 +155,17 @@ export function GitHubReposTab() {
 
   if (!isTauri()) {
     return (
-      <EmptyState
-        icon={<AppIcon icon={GithubIcon} />}
-        title="Desktop app needed"
-        description="GitHub repositories load through the Agentcity desktop app. Open it to browse and build your repos."
-      />
+      <SidebarPage title="GitHub">
+        <EmptyState
+          title="Desktop app needed"
+          description="GitHub repositories load through the Agentcity desktop app. Open it to browse and build your repos."
+        />
+      </SidebarPage>
     )
   }
 
   return (
-    <div className="space-y-6">
+    <SidebarPage title="GitHub">
       <GitHubAccount
         user={user}
         repos={repos}
@@ -201,118 +174,61 @@ export function GitHubReposTab() {
         onRefresh={() => void refetch()}
       />
 
-      {/* Repositories section (when signed in) */}
       {user && (
-        <section className="space-y-3.5">
-          {/* Row 1: Title + count on left, Search + Grid/List switcher pinned right */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-              <h3 className="text-[14px] font-semibold text-(--cream)">Repositories</h3>
-              <span className="text-[12px] tabular-nums text-(--muted)">
-                {filteredRepos.length} / {repos.length}
-              </span>
-              {error && (
-                <span role="alert" className="flex items-center gap-1 text-[11.5px] text-(--sev-high)">
-                  <AppIcon icon={CircleAlertIcon} className="size-3.5 shrink-0" />
-                  {error}
-                </span>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              <SearchField
-                aria-label="Search repositories"
-                placeholder="Search repos, orgs…"
-                size="small"
-                shape="pill"
-                value={search}
-                onChange={setSearch}
-                className="w-56"
-                fieldClassName="!h-8 !text-[12.5px]"
-              />
-
-              <BuiSegmentedControl
-                aria-label="Layout"
-                variant="solid"
-                selectedKeys={new Set([view])}
-                onSelectionChange={(keys) => {
-                  const first = [...keys][0]
-                  if (first === "grid" || first === "list") setView(first)
-                }}
-              >
-                <BuiSegmentedControlItem id="grid" className="h-7 px-2.5" aria-label="Grid view">
-                  <AppIcon icon={LayoutGridIcon} className="size-3.5" />
-                </BuiSegmentedControlItem>
-                <BuiSegmentedControlItem id="list" className="h-7 px-2.5" aria-label="List view">
-                  <AppIcon icon={ListIcon} className="size-3.5" />
-                </BuiSegmentedControlItem>
-              </BuiSegmentedControl>
-            </div>
-          </div>
-
-          {/* Row 2: Filters on left, Sort on right */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <BuiSegmentedControl
-                aria-label="Visibility filter"
-                variant="solid"
-                selectedKeys={new Set([visibilityFilter])}
-                onSelectionChange={(keys) => {
-                  const first = [...keys][0]
-                  if (typeof first === "string") setVisibilityFilter(first as VisibilityFilter)
-                }}
-              >
-                {VISIBILITY_FILTERS.map((filter) => (
-                  <BuiSegmentedControlItem key={filter.value} id={filter.value} className="h-7 px-2.5 text-[12px]">
-                    {filter.label}
-                  </BuiSegmentedControlItem>
-                ))}
-              </BuiSegmentedControl>
-
-              <BuiSegmentedControl
-                aria-label="Owner filter"
-                variant="solid"
-                selectedKeys={new Set([ownerFilter])}
-                onSelectionChange={(keys) => {
-                  const first = [...keys][0]
-                  if (typeof first === "string") setOwnerFilter(first as OwnerFilter)
-                }}
-              >
-                <BuiSegmentedControlItem id="all" className="h-7 px-2 text-[12px]">
-                  All
-                </BuiSegmentedControlItem>
-                <BuiSegmentedControlItem id="user" className="h-7 gap-1 px-2 text-[12px]">
-                  <AppIcon icon={UserIcon} className="size-3.5" />
-                  Personal
-                </BuiSegmentedControlItem>
-                <BuiSegmentedControlItem id="org" className="h-7 gap-1 px-2 text-[12px]">
-                  <AppIcon icon={BuildingIcon} className="size-3.5" />
-                  Orgs
-                </BuiSegmentedControlItem>
-              </BuiSegmentedControl>
-            </div>
-
-            <BuiSegmentedControl
-              aria-label="Sort repositories"
-              variant="solid"
-              selectedKeys={new Set([sort])}
+        <section aria-label="Repositories">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <SearchField
+              aria-label="Search repositories"
+              placeholder="Search repositories"
+              size="small"
+              value={search}
+              onChange={setSearch}
+              className="w-60"
+            />
+            <SegmentedControl
+              aria-label="Visibility filter"
+              selectedKeys={new Set([visibilityFilter])}
               onSelectionChange={(keys) => {
                 const first = [...keys][0]
-                if (typeof first === "string") setSort(first as SortMode)
+                if (typeof first === "string") setVisibilityFilter(first as VisibilityFilter)
               }}
             >
-              {SORT_OPTIONS.map((opt) => (
-                <BuiSegmentedControlItem key={opt.value} id={opt.value} className="h-7 gap-1 px-2 text-[12px]">
-                  <AppIcon icon={opt.icon} className="size-3.5" />
-                  {opt.label}
-                </BuiSegmentedControlItem>
+              {VISIBILITY_FILTERS.map((filter) => (
+                <SegmentedControlItem key={filter.value} id={filter.value} className="h-7 text-[13px]">
+                  {filter.label}
+                </SegmentedControlItem>
               ))}
-            </BuiSegmentedControl>
+            </SegmentedControl>
+            <SegmentedControl
+              aria-label="Owner filter"
+              selectedKeys={new Set([ownerFilter])}
+              onSelectionChange={(keys) => {
+                const first = [...keys][0]
+                if (typeof first === "string") setOwnerFilter(first as OwnerFilter)
+              }}
+            >
+              {OWNER_FILTERS.map((filter) => (
+                <SegmentedControlItem key={filter.value} id={filter.value} className="h-7 text-[13px]">
+                  {filter.label}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+            {filteredRepos.length !== repos.length && (
+              <span className="ml-auto text-[13px] tabular-nums text-(--dim)">
+                {filteredRepos.length} of {repos.length}
+              </span>
+            )}
           </div>
+
+          {error && (
+            <p role="alert" className="mb-3 text-[13px] text-(--sev-high)">
+              {error}
+            </p>
+          )}
 
           {isError ? (
             <EmptyState
-              icon={<AppIcon icon={CircleAlertIcon} />}
+              tone="danger"
               title="Couldn't load repositories"
               description={
                 loadError instanceof Error && loadError.message
@@ -320,60 +236,37 @@ export function GitHubReposTab() {
                   : "GitHub did not respond. Check your connection and try again."
               }
               action={
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="small"
-                  onClick={() => void refetch()}
-                  disabled={isFetching}
-                >
-                  {isFetching ? <SpinnerGlyph size="xs" /> : <AppIcon icon={RefreshCwIcon} className="size-3.5" />}
+                <Button variant="secondary" size="small" onClick={() => void refetch()} disabled={isFetching}>
                   Try again
                 </Button>
               }
             />
           ) : isLoading ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div aria-busy="true" aria-label="Loading repositories" className="space-y-1">
               {Array.from({ length: 9 }).map((_, i) => (
-                <div key={i} className="h-28 animate-pulse rounded-[16px] border border-(--border-pixel) bg-(--bg-raised) p-4" />
+                <div key={i} className="h-10 animate-pulse rounded-[10px] bg-(--bg-card)" />
               ))}
             </div>
           ) : filteredRepos.length === 0 ? (
-            <EmptyState
-              icon={<AppIcon icon={SearchIcon} />}
-              title="No matching repositories"
-              description="Try another search, owner or visibility filter."
-            />
-          ) : view === "grid" ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {filteredRepos.map((repo) => (
-                <RepoCard
-                  key={repo.id}
-                  repo={repo}
-                  builtCity={builtCityByUrl.get(normalizeRepoUrl(repo.html_url)) ?? null}
-                  queueState={queueState[repo.id]}
-                  view={view}
-                  onQueue={() => queueRepo(repo)}
-                />
-              ))}
-            </div>
+            <EmptyState title="No matching repositories" description="Try another search, owner or visibility filter." />
           ) : (
-            <div className="overflow-x-auto rounded-[16px] border border-(--border-pixel) bg-(--bg-card) scroll-thin">
-              <div className="min-w-[580px]">
-                <div className="grid grid-cols-[minmax(0,1.6fr)_110px_90px_92px_88px] gap-3 border-b border-(--border-pixel) bg-(--bg-raised)/60 px-3.5 py-2.5 text-[11px] font-medium leading-none text-(--muted)">
-                  <span>Repository</span>
-                  <span>Owner</span>
+            <div className="scroll-thin -mx-3 overflow-x-auto">
+              <div className="min-w-[560px]">
+                <div className={cx("h-8 px-3 text-[12px] text-(--dim)", COLUMNS)}>
+                  <SortButton active={sort === "name"} onClick={() => setSort("name")}>
+                    Repository
+                  </SortButton>
                   <span>Access</span>
-                  <span>Updated</span>
-                  <span className="text-right">City</span>
+                  <SortButton active={sort === "updated"} onClick={() => setSort("updated")} className="justify-end">
+                    Updated
+                  </SortButton>
                 </div>
                 {filteredRepos.map((repo) => (
-                  <RepoCard
+                  <RepoRow
                     key={repo.id}
                     repo={repo}
                     builtCity={builtCityByUrl.get(normalizeRepoUrl(repo.html_url)) ?? null}
                     queueState={queueState[repo.id]}
-                    view={view}
                     onQueue={() => queueRepo(repo)}
                   />
                 ))}
@@ -382,162 +275,86 @@ export function GitHubReposTab() {
           )}
         </section>
       )}
-    </div>
+    </SidebarPage>
   )
 }
 
-function RepoCard({
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_72px_96px_112px] items-center gap-4"
+
+/** A column head that sorts by its column. */
+function SortButton({ active, onClick, className, children }: {
+  active: boolean
+  onClick: () => void
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cx("flex cursor-pointer items-center gap-1 hover:text-(--cream)", active && "text-(--cream)", className)}
+    >
+      {children}
+      {active && <AppIcon icon={ChevronDownIcon} className="size-3" />}
+    </button>
+  )
+}
+
+function RepoRow({
   repo,
   builtCity,
   queueState,
-  view,
   onQueue,
 }: {
   repo: GitHubRepoSummary
   builtCity: Project | null
   queueState?: "queued" | "queueing" | "failed"
-  view: "grid" | "list"
   onQueue: () => void
 }) {
+  const router = useRouter()
   const isOrg = repo.owner_type === "Organization"
   const repoName = repo.full_name.split("/")[1] ?? repo.full_name
-  const isQueued = queueState === "queued"
-  const isQueueing = queueState === "queueing"
-  const ownerAvatarUrl = `https://github.com/${encodeURIComponent(repo.owner_login)}.png?size=64`
-
-  if (view === "list") {
-    return (
-      <div className="grid min-h-12 grid-cols-[minmax(0,1.6fr)_110px_90px_92px_88px] items-center gap-3 border-b border-(--border-pixel) px-3.5 py-2 transition-colors last:border-b-0 hover:bg-(--bg-raised)/60">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <ProjectIcon
-            name={repoName}
-            repoUrl={repo.html_url}
-            imageUrl={isOrg ? ownerAvatarUrl : undefined}
-            allowGithubAvatar={isOrg}
-            className="size-6 shrink-0 rounded-[7px] text-[11px]"
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] text-(--muted)">{repo.owner_login}/</p>
-            <h4 className="truncate text-[12.5px] font-medium leading-tight text-(--cream)">{repoName}</h4>
-          </div>
-        </div>
-
-        <span className="inline-flex items-center gap-1.5 text-[11.5px] text-(--muted)">
-          <AppIcon icon={isOrg ? BuildingIcon : UserIcon} className="size-3.5 shrink-0" />
-          {isOrg ? "Org" : "Profile"}
-        </span>
-
-        <span className="inline-flex w-fit items-center gap-1 rounded-md border border-(--border-pixel) bg-(--bg-raised) px-1.5 py-0.5 text-[11px] text-(--muted)">
-          <AppIcon icon={repo.private ? LockIcon : GlobeIcon} className="size-3" />
-          {repo.private ? "Private" : "Public"}
-        </span>
-
-        <span className="truncate text-[11.5px] text-(--muted)">{timeAgo(repo.updated_at)}</span>
-
-        <div className="flex justify-end">
-          {builtCity ? (
-            <Link
-              href={`/project?id=${encodeURIComponent(builtCity.id)}`}
-              className="inline-flex h-7 items-center gap-1 rounded-[8px] border border-(--border-pixel) bg-(--bg) px-2 text-[11.5px] font-medium text-(--cream) transition-colors hover:bg-(--bg-raised)"
-            >
-              Open
-              <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-            </Link>
-          ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="xs"
-              onClick={onQueue}
-              disabled={isQueueing || isQueued}
-              title={isQueued ? "Queued" : "Build 3D city"}
-              aria-label={isQueued ? "Queued" : `Build 3D city for ${repo.full_name}`}
-              className="h-7 gap-1 rounded-[8px] px-2 text-[11.5px]"
-            >
-              {isQueueing ? (
-                <SpinnerGlyph size="xs" />
-              ) : isQueued ? (
-                <AppIcon icon={CircleCheckIcon} className="size-3.5" />
-              ) : (
-                <AppIcon icon={PlusIcon} className="size-3.5" />
-              )}
-              {isQueued ? "Queued" : "Build"}
-            </Button>
-          )}
-        </div>
-      </div>
-    )
-  }
+  const label = queueState === "queued" ? "Queued" : queueState === "queueing" ? "Queueing" : "Build city"
 
   return (
-    <div className="group flex flex-col justify-between rounded-[16px] border border-(--border-pixel) bg-(--bg-card) p-4 transition-colors hover:border-(--border-light)">
-      <div className="mb-3 flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <ProjectIcon
-            name={repoName}
-            repoUrl={repo.html_url}
-            imageUrl={isOrg ? ownerAvatarUrl : undefined}
-            allowGithubAvatar={isOrg}
-            className="mt-0.5 size-8 shrink-0 rounded-[9px] text-[13px]"
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] text-(--muted)">{repo.owner_login}/</p>
-            <h4 className="truncate text-[13.5px] font-semibold leading-tight text-(--cream)">{repoName}</h4>
-          </div>
-        </div>
-        <span
-          title={isOrg ? "Organization repository" : "Personal profile repository"}
-          className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-(--border-pixel) bg-(--bg-raised) text-(--muted)"
-        >
-          <AppIcon icon={isOrg ? BuildingIcon : UserIcon} className="size-3.5" />
+    <div className={cx("h-11 rounded-[10px] px-3 text-[13px] transition-colors hover:bg-(--hover)", COLUMNS)}>
+      <div className="flex min-w-0 items-center gap-2.5" title={`${repo.full_name}, ${repo.default_branch}`}>
+        <ProjectIcon
+          name={repoName}
+          repoUrl={repo.html_url}
+          imageUrl={isOrg ? `https://github.com/${encodeURIComponent(repo.owner_login)}.png?size=64` : undefined}
+          allowGithubAvatar={isOrg}
+          className="size-5 shrink-0"
+        />
+        <span className="min-w-0 truncate">
+          <span className="text-(--dim)">{repo.owner_login}/</span>
+          <span className="font-medium text-(--cream)">{repoName}</span>
         </span>
       </div>
-
-      <div className="mb-3.5 flex flex-wrap items-center gap-1.5 text-[11px] text-(--muted)">
-        <Chip variant="caption" color="neutral" className="gap-1 py-0 text-[10.5px]">
-          <AppIcon icon={repo.private ? LockIcon : GlobeIcon} className="size-3" />
-          {repo.private ? "Private" : "Public"}
-        </Chip>
-        <Chip variant="caption" color="neutral" className="gap-1 py-0 text-[10.5px]">
-          <AppIcon icon={GitBranchIcon} className="size-3" />
-          <span className="max-w-[110px] truncate">{repo.default_branch}</span>
-        </Chip>
-        {builtCity && (
-          <Chip variant="caption" color="blue" className="py-0 text-[10.5px]">
-            Built
-          </Chip>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between gap-3 border-t border-(--border-pixel) pt-3">
-        <span className="text-[11.5px] text-(--muted)">updated {timeAgo(repo.updated_at)}</span>
+      <span className="text-(--muted)">{repo.private ? "Private" : "Public"}</span>
+      <span className="text-right text-(--dim)">{timeAgo(repo.updated_at)}</span>
+      <div className="flex justify-end">
         {builtCity ? (
-          <Link
-            href={`/project?id=${encodeURIComponent(builtCity.id)}`}
-            className="inline-flex h-7 items-center gap-1 rounded-[9px] border border-(--border-pixel) bg-(--bg) px-2.5 text-[11.5px] font-medium text-(--cream) transition-colors hover:border-(--border-light) hover:bg-(--bg-raised)"
-          >
-            Open city
-            <AppIcon icon={ArrowUpRightIcon} className="size-3" />
-          </Link>
-        ) : (
           <Button
-            type="button"
             variant="secondary"
             size="xs"
-            onClick={onQueue}
-            disabled={isQueueing || isQueued}
-            title={isQueued ? "Queued" : "Build 3D city"}
-            aria-label={isQueued ? "Queued" : `Build 3D city for ${repo.full_name}`}
-            className="h-7 gap-1 rounded-[9px] px-2.5 text-[11.5px]"
+            onClick={() => router.push(`/project?id=${encodeURIComponent(builtCity.id)}`)}
+            aria-label={`Open the city of ${repo.full_name}`}
+            className="h-7"
           >
-            {isQueueing ? (
-              <SpinnerGlyph size="xs" />
-            ) : isQueued ? (
-              <AppIcon icon={CircleCheckIcon} className="size-3.5" />
-            ) : (
-              <AppIcon icon={PlusIcon} className="size-3.5" />
-            )}
-            {isQueued ? "Queued" : "Build city"}
+            Open city
+          </Button>
+        ) : (
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={onQueue}
+            disabled={queueState === "queueing" || queueState === "queued"}
+            aria-label={`${label}: ${repo.full_name}`}
+            className="h-7"
+          >
+            {label}
           </Button>
         )}
       </div>

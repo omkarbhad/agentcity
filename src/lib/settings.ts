@@ -3,84 +3,67 @@
 import { useEffect, useState } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-
-/** Icon set used by the file tree. */
-export type FileIconTheme = "material" | "bearded"
-
-export const FILE_ICON_THEMES: { key: FileIconTheme; label: string; description: string }[] = [
-  { key: "material", label: "Material", description: "Material Icon Theme, crisp full colour" },
-  { key: "bearded", label: "Bearded", description: "Bearded Icons, colourful glyphs" },
-]
+import { CHARACTERS, MASCOT_COLORS } from "@/lib/visualization/mascot-characters"
 
 /** Primary UI font. */
 export type UiFont = "instrument" | "inter" | "geist" | "jakarta" | "system"
 
-export const UI_FONTS: { key: UiFont; label: string; family: string; preview: string }[] = [
+export const UI_FONTS: { key: UiFont; label: string; family: string }[] = [
   {
     key: "instrument",
     label: "Instrument Sans",
     family: 'var(--font-instrument), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    preview: "Clean editorial geometric sans",
   },
   {
     key: "geist",
     label: "Geist",
     family: 'var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    preview: "Crisp Vercel developer sans",
   },
   {
     key: "inter",
     label: "Inter",
     family: 'var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    preview: "Neutral high-legibility UI",
   },
   {
     key: "jakarta",
     label: "Plus Jakarta",
     family: '"Plus Jakarta Sans Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-    preview: "Warm modern rounded sans",
   },
   {
     key: "system",
     label: "SF Pro / System",
     family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif',
-    preview: "Native macOS system font",
   },
 ]
 
 /** Monospace / code font. */
 export type MonoFont = "jetbrains" | "geistMono" | "sfMono" | "ibmPlex" | "firaCode"
 
-export const MONO_FONTS: { key: MonoFont; label: string; family: string; preview: string }[] = [
+export const MONO_FONTS: { key: MonoFont; label: string; family: string }[] = [
   {
     key: "jetbrains",
     label: "JetBrains Mono",
     family: '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
-    preview: "const fn = (x) => x !== 0",
   },
   {
     key: "geistMono",
     label: "Geist Mono",
     family: 'var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
-    preview: "const fn = (x) => x !== 0",
   },
   {
     key: "sfMono",
     label: "SF Mono",
     family: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-    preview: "const fn = (x) => x !== 0",
   },
   {
     key: "ibmPlex",
     label: "IBM Plex Mono",
     family: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    preview: "const fn = (x) => x !== 0",
   },
   {
     key: "firaCode",
     label: "Fira Code",
     family: '"Fira Code Variable", ui-monospace, SFMono-Regular, Menlo, monospace',
-    preview: "const fn = (x) => x !== 0",
   },
 ]
 
@@ -97,24 +80,33 @@ export const APPEARANCES: { key: Appearance; label: string }[] = [
 export type TerrainStyle = "plain" | "seawall" | "organic" | "plinth"
 
 export const TERRAIN_STYLES: { key: TerrainStyle; label: string; hint: string }[] = [
-  { key: "plain", label: "Infinite", hint: "Original endless asphalt grid" },
-  { key: "seawall", label: "Harbor", hint: "Architectural concrete seawall & promenade" },
-  { key: "organic", label: "Coastal", hint: "Organic shore, sandy slope & turquoise shallows" },
-  { key: "plinth", label: "Diorama", hint: "Sculpted cliff plinth rising from deep water" },
+  { key: "plain", label: "Infinite", hint: "Open ground without a shore" },
+  { key: "seawall", label: "Harbor", hint: "Islands behind a stone quay" },
+  { key: "organic", label: "Coastal", hint: "Islands with sand and shallow water" },
+  { key: "plinth", label: "Diorama", hint: "Islands on cliffs in deep water" },
 ]
 
 /** Whether island styles wrap the city in one landmass or separate district clusters. */
 export type IslandLayout = "single" | "archipelago"
 
 export const ISLAND_LAYOUTS: { key: IslandLayout; label: string; hint: string }[] = [
-  { key: "single", label: "Single Island", hint: "One landmass hugging the entire city" },
-  { key: "archipelago", label: "Archipelago", hint: "Separate district islands linked by bridges" },
+  { key: "single", label: "One island", hint: "The whole project on one island" },
+  { key: "archipelago", label: "One per folder", hint: "Every folder gets its own island, joined by bridges" },
 ]
 
 import type { IslandFolderDepth } from "@/lib/visualization/island-folder-depth"
 export type { IslandFolderDepth }
 
+/** What the assistant is called and how it looks. The light in its message box has the same colour. */
+export interface CodyLook {
+  name: string
+  color: string
+  icon: string
+}
+
 interface SettingsState {
+  cody: CodyLook
+  setCody: (change: Partial<CodyLook>) => void
   appearance: Appearance
   setAppearance: (appearance: Appearance) => void
   terrainStyle: TerrainStyle
@@ -125,14 +117,20 @@ interface SettingsState {
   setIslandFolderDepth: (depth: IslandFolderDepth) => void
   showTrees: boolean
   setShowTrees: (on: boolean) => void
-  fileIconTheme: FileIconTheme
+  /** The sidebar on the left of every page, and the file details that open on the right with a selected building. */
+  sidebarOpen: boolean
+  setSidebarOpen: (open: boolean) => void
+  detailsOpen: boolean
+  setDetailsOpen: (open: boolean) => void
+  /** How the home page shows the cities. */
+  cityView: "grid" | "list"
+  setCityView: (view: "grid" | "list") => void
   indentGuides: boolean
   /** Light highlighting for plain-text code blocks in Markdown. */
   textHighlight: boolean
   setTextHighlight: (on: boolean) => void
   uiFont: UiFont
   monoFont: MonoFont
-  setFileIconTheme: (theme: FileIconTheme) => void
   setIndentGuides: (on: boolean) => void
   setUiFont: (font: UiFont) => void
   setMonoFont: (font: MonoFont) => void
@@ -142,6 +140,8 @@ interface SettingsState {
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
+      cody: { name: "Cody", color: MASCOT_COLORS[0].value, icon: CHARACTERS[0].id },
+      setCody: (change) => set(({ cody }) => ({ cody: { ...cody, ...change } })),
       appearance: "system",
       setAppearance: (appearance) => set({ appearance }),
       terrainStyle: "seawall",
@@ -152,13 +152,17 @@ export const useSettings = create<SettingsState>()(
       setIslandFolderDepth: (islandFolderDepth) => set({ islandFolderDepth }),
       showTrees: true,
       setShowTrees: (showTrees) => set({ showTrees }),
-      fileIconTheme: "material",
+      sidebarOpen: true,
+      setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+      detailsOpen: true,
+      setDetailsOpen: (detailsOpen) => set({ detailsOpen }),
+      cityView: "grid",
+      setCityView: (cityView) => set({ cityView }),
       indentGuides: true,
       textHighlight: true,
       setTextHighlight: (textHighlight) => set({ textHighlight }),
       uiFont: "instrument",
       monoFont: "jetbrains",
-      setFileIconTheme: (fileIconTheme) => set({ fileIconTheme }),
       setIndentGuides: (indentGuides) => set({ indentGuides }),
       setUiFont: (uiFont) => set({ uiFont }),
       setMonoFont: (monoFont) => set({ monoFont }),
@@ -172,7 +176,6 @@ export const useSettings = create<SettingsState>()(
           version < 4
             ? {
                 ...state,
-                fileIconTheme: "material" as FileIconTheme,
                 uiFont: state.uiFont ?? ("instrument" as UiFont),
                 monoFont: state.monoFont ?? ("jetbrains" as MonoFont),
               }
@@ -205,6 +208,9 @@ export const useSettings = create<SettingsState>()(
   )
 )
 
+/** What the assistant is called. */
+export const useCodyName = () => useSettings((s) => s.cody.name.trim() || "Cody")
+
 /** The scheme actually in use: "dark" or "light". Follows the OS for "system". */
 export function useResolvedTheme(): "dark" | "light" {
   const appearance = useSettings((s) => s.appearance)
@@ -220,11 +226,16 @@ export function useResolvedTheme(): "dark" | "light" {
   return appearance
 }
 
-/** Puts the resolved scheme and selected fonts on <html>. Mount once. */
+/** Puts the resolved scheme, Cody's light and the selected fonts on <html>. Mount once. */
 export function ThemeApplier() {
   const theme = useResolvedTheme()
   const uiFont = useSettings((s) => s.uiFont)
   const monoFont = useSettings((s) => s.monoFont)
+  const light = useSettings((s) => MASCOT_COLORS.find(({ value }) => value === s.cody.color)?.id)
+
+  useEffect(() => {
+    document.documentElement.dataset.light = light ?? "red"
+  }, [light])
 
   useEffect(() => {
     const root = document.documentElement

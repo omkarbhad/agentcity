@@ -1,12 +1,7 @@
 import type { CitySnapshot, DistrictData } from "@/lib/types/city"
+import { MAX_ISLANDS } from "./island-geometry"
 
 export type IslandFolderDepth = 1 | 2 | 3
-
-export const ISLAND_FOLDER_DEPTHS: { key: IslandFolderDepth; label: string }[] = [
-  { key: 1, label: "1" },
-  { key: 2, label: "2" },
-  { key: 3, label: "3" },
-]
 
 const ROOT_GROUP = "(root)"
 const FALLBACK_COLORS = [
@@ -46,6 +41,22 @@ function hashColor(name: string): string {
 }
 
 /**
+ * The island of each file at `depth`. In a project with too many folders for that,
+ * only the largest get an island of their own; the rest stay with their top-level folder.
+ */
+function groupFiles(files: CitySnapshot["files"], depth: IslandFolderDepth): string[] {
+  const keys = files.map((file) => getFolderGroupKey(file.path, depth))
+  const sizes = new Map<string, number>()
+  for (const key of keys) sizes.set(key, (sizes.get(key) ?? 0) + 1)
+  if (sizes.size <= MAX_ISLANDS) return keys
+
+  const topOf = (key: string) => key.split("/", 1)[0]
+  const room = MAX_ISLANDS - new Set([...sizes.keys()].map(topOf)).size
+  const own = new Set([...sizes].sort(([, a], [, b]) => b - a).slice(0, Math.max(0, room)).map(([key]) => key))
+  return keys.map((key) => (own.has(key) ? key : topOf(key)))
+}
+
+/**
  * Regroups a `CitySnapshot` so each folder prefix up to `depth` becomes its own
  * district (and therefore its own separated island in Archipelago layout).
  * Depth `1` short-circuits returning the exact original `snapshot` reference.
@@ -67,8 +78,9 @@ export function regroupSnapshotByFolderDepth(
   }
 
   const groupMeta = new Map<string, { color: string; files: string[] }>()
-  const nextFiles = snapshot.files.map((file) => {
-    const key = getFolderGroupKey(file.path, safeDepth)
+  const keys = groupFiles(snapshot.files, safeDepth)
+  const nextFiles = snapshot.files.map((file, i) => {
+    const key = keys[i]
     let meta = groupMeta.get(key)
     if (!meta) {
       // Exact matches keep the parent district's color; split child islands get

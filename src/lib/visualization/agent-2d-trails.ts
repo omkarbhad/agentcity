@@ -33,13 +33,6 @@ export interface NodeAgentBadge {
   uncommitted: boolean
 }
 
-export interface ActiveAgentNode {
-  path: string
-  agentId: string
-  name: string
-  color: string
-}
-
 const EDIT_STROKE_WIDTH = 2.6
 const READ_STROKE_WIDTH = 1.8
 
@@ -50,7 +43,7 @@ const READ_STROKE_WIDTH = 1.8
  */
 export function groupTrailHops(
   hops: readonly AgentTrailHop[],
-  visiblePathSet: ReadonlySet<string>,
+  visiblePathSet: { has(path: string): boolean },
   colorForAgent: (agentId: string) => string,
 ): TrailSegment[] {
   interface DraftGroup {
@@ -124,12 +117,13 @@ export function groupTrailHops(
 /**
  * Converts visible chronological `AgentTrailHop[]` into ReactFlow `Edge[]`
  * with deterministic IDs, revisit merging, edit vs. read-only styling, and
- * BoardUI step-number pill labels.
+ * step-number pill labels when `numbered`.
  */
 export function build2DTrailEdges(
   hops: readonly AgentTrailHop[],
-  visiblePathSet: ReadonlySet<string>,
+  visiblePathSet: { has(path: string): boolean },
   colorForAgent: (agentId: string) => string,
+  numbered = true,
 ): Edge[] {
   const segments = groupTrailHops(hops, visiblePathSet, colorForAgent)
 
@@ -149,7 +143,7 @@ export function build2DTrailEdges(
       id: seg.id,
       source: seg.fromPath,
       target: seg.toPath,
-      type: "smoothstep",
+      type: "hop",
       sourceHandle: "s",
       targetHandle: "t",
       animated: !seg.isEdit,
@@ -172,7 +166,7 @@ export function build2DTrailEdges(
         width: seg.isEdit ? 15 : 13,
         height: seg.isEdit ? 15 : 13,
       },
-      label: seg.label,
+      label: numbered ? seg.label : undefined,
       labelShowBg: true,
       labelBgPadding: [5, 2],
       labelBgBorderRadius: 999,
@@ -295,47 +289,4 @@ export function buildNodeBadgesKey(
     .join(";")
 
   return `h=${hiddenSorted}|u=${uncommittedSorted}|s=${sessionPart}`
-}
-
-/**
- * Extracts active agent targets whose `currentFile` is visible, for rendering
- * pulsing focus rings in the Network canvas overlay.
- */
-export function buildActiveAgentNodes(
-  sessions: readonly AgentSession[],
-  visiblePathSet: ReadonlySet<string>,
-  hiddenAgentIds: ReadonlySet<string>,
-  colorForAgent: (agentId: string) => string,
-  nameForAgent?: (agentId: string) => string,
-  selectedSessionId?: string | null,
-): ActiveAgentNode[] {
-  const seen = new Set<string>()
-  const active: ActiveAgentNode[] = []
-
-  for (const session of sessions) {
-    if (!session.active || !session.currentFile) continue
-    if (hiddenAgentIds.has(session.agent)) continue
-    if (
-      selectedSessionId !== null &&
-      selectedSessionId !== undefined &&
-      session.id !== selectedSessionId &&
-      session.parentSessionId !== selectedSessionId
-    ) {
-      continue
-    }
-    if (!visiblePathSet.has(session.currentFile)) continue
-
-    const key = `${session.currentFile}\0${session.agent}`
-    if (seen.has(key)) continue
-    seen.add(key)
-
-    active.push({
-      path: session.currentFile,
-      agentId: session.agent,
-      name: nameForAgent ? nameForAgent(session.agent) : session.agent,
-      color: colorForAgent(session.agent),
-    })
-  }
-
-  return active
 }

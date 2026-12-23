@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useRouter, usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
 import {
   Building2Icon,
@@ -11,25 +11,13 @@ import {
   FolderOpenIcon,
   GithubIcon,
   LogOutIcon,
-  UserIcon,
+  SettingsIcon,
 } from "@/components/ui/icons"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { openSettings } from "@/lib/open-settings"
 import { fetchProjects, type Project } from "@/lib/projects"
 import { useCityGroups } from "@/lib/city-groups"
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarGroup,
-  SidebarTrigger,
-  useSidebar,
-} from "@codecity/ui/components/sidebar"
-import { Counter } from "@/components/base/badges/counter"
-import { IconButton } from "@/components/base/buttons/icon-button"
+import { Sidebar, SidebarTrigger, useSidebar } from "@codecity/ui/components/sidebar"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import {
   enqueueAnalysis,
@@ -42,71 +30,66 @@ import { UpdateButton } from "@/components/dashboard/update-button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
-import { Button as BuiButton } from "@/components/base/buttons/button"
-import { SidebarFrameNav, ThemeToggle, TRAFFIC_LIGHTS_HEIGHT, useReserveTrafficLights } from "@/components/window-frame"
+import { BELOW_WINDOW_BUTTONS, BESIDE_WINDOW_BUTTONS, shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+import { cx } from "@/utils/cx"
 
 function normalizeUrl(url: string | undefined): string {
   return (url ?? "").trim().toLowerCase().replace(/\.git$/, "").replace(/\/+$/, "")
 }
 
-function SidebarSection({
-  label,
-  badge,
-  defaultOpen = true,
-  more,
-  children,
-}: {
-  label: string
-  badge?: React.ReactNode
-  defaultOpen?: boolean
-  /** Shown under the items: a link to the full list. */
-  more?: { href: string; label: string }
-  children: React.ReactNode
-}) {
-  const [open, setOpen] = React.useState(defaultOpen)
+/** One line of the sidebar, for a link or a button. The page you are on keeps its pane, with a red icon. */
+const row =
+  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-[13px] text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream) aria-[current=page]:[&>svg]:text-(--brand-ink) disabled:cursor-default disabled:opacity-60"
+
+/** The same line as a round icon, in the closed sidebar. */
+const railItem =
+  "flex size-9 items-center justify-center rounded-full text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--brand-ink)"
+
+const PAGES = [
+  { href: "/dashboard", label: "My cities", icon: Building2Icon },
+  { href: "/browse", label: "File explorer", icon: FolderOpenIcon },
+  { href: "/trending", label: "Trending", icon: FlameIcon },
+] as const
+
+function SidebarSection({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = React.useState(true)
   return (
-    <SidebarGroup className="px-2 py-1">
+    <section>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="group/sec mb-1 flex h-6 w-full cursor-pointer items-center justify-between rounded-[7px] px-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-(--muted) transition-colors hover:bg-(--bg-raised)/60 hover:text-(--cream-dark)"
+        className="group/sec flex h-8 w-full cursor-pointer items-center gap-1 rounded-full px-3 text-[12px] text-(--dim) transition-colors hover:text-(--cream)"
       >
-        <span className="flex items-center gap-1.5">
-          {label}
-          {badge}
-        </span>
+        {label}
         <AppIcon
           icon={open ? ChevronDownIcon : ChevronRightIcon}
-          className="size-3 text-(--dim) transition-colors group-hover/sec:text-(--muted)"
+          className={cx("size-3 transition-opacity", open && "opacity-0 group-hover/sec:opacity-100 group-focus-visible/sec:opacity-100")}
         />
       </button>
       {open && children}
-      {open && more && (
-        <Link
-          href={more.href}
-          className="mt-0.5 flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12px] text-(--muted) transition-colors hover:bg-(--bg-raised)/75 hover:text-(--cream)"
-        >
-          {more.label}
-          <AppIcon icon={ChevronRightIcon} className="size-3" />
-        </Link>
-      )}
-    </SidebarGroup>
+    </section>
   )
 }
 
-export function AppSidebar({
-  user,
-  ...props
-}: React.ComponentProps<typeof Sidebar> & {
-  user?: { name: string | null; image: string | null; email?: string } | null
-}) {
+/** owner/repo, with the owner quieter than the name. */
+function RepoName({ name }: { name: string }) {
+  const slash = name.indexOf("/")
+  return (
+    <span className="min-w-0 truncate">
+      {slash > 0 && <span className="text-(--dim)">{name.slice(0, slash + 1)}</span>}
+      <span className="text-(--cream)">{name.slice(slash + 1)}</span>
+    </span>
+  )
+}
+
+export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null }) {
   const pathname = usePathname()
   const router = useRouter()
   const queryClient = useQueryClient()
   const reserveLights = useReserveTrafficLights()
-  const { state, isMobile, setOpen } = useSidebar()
-  const collapsed = state === "collapsed" && !isMobile
+  const { open, isMobile, setOpen } = useSidebar()
+  const collapsed = !open && !isMobile
   const [sidebarError, setSidebarError] = React.useState<string | null>(null)
 
   const groups = useCityGroups((s) => s.groups)
@@ -128,8 +111,6 @@ export function AppSidebar({
     },
   })
 
-  const activeUser = user ?? githubUser
-
   async function handleLogout(e: React.MouseEvent) {
     e.preventDefault()
     e.stopPropagation()
@@ -140,9 +121,7 @@ export function AppSidebar({
   }
 
   const isRepos = pathname.startsWith("/repos") || pathname.startsWith("/explore")
-  const isDashboard = pathname.startsWith("/dashboard")
-  const isBrowse = pathname.startsWith("/browse")
-  const isTrending = pathname.startsWith("/trending")
+  const isCurrent = (href: string) => pathname.startsWith(href) && !(href === "/dashboard" && activeGroupId)
 
   const { data: projects = [] } = useQuery<Project[]>({
     queryKey: ["projects"],
@@ -189,310 +168,179 @@ export function AppSidebar({
     }
   }
 
-  // Collapsed icon rail
+  const accountIcon = githubUser?.image ? (
+    <img src={githubUser.image} alt="" className="size-5 shrink-0 rounded-full object-cover" />
+  ) : (
+    <AppIcon icon={GithubIcon} className="size-4 shrink-0" />
+  )
+
+  // Closed: a rail with the pages and the account
   if (collapsed) {
-    const railButton = (active: boolean) =>
-      `flex size-9 items-center justify-center rounded-[10px] transition-[color,background-color,transform] duration-150 active:scale-[0.97] ${
-        active
-          ? "bg-(--bg-raised) text-(--cream)"
-          : "text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
-      }`
-    const group =
-      "flex flex-col items-center gap-1 rounded-[14px] border border-(--border-pixel) bg-(--bg) p-1"
     return (
-      <Sidebar variant="inset" collapsible="icon" {...props}>
+      <Sidebar>
         <div
           data-tauri-drag-region
-          className="flex h-full flex-col items-center"
-          style={{ paddingTop: reserveLights ? TRAFFIC_LIGHTS_HEIGHT + 6 : 4 }}
+          className="flex h-full flex-col items-center gap-1 pb-3"
+          style={{ paddingTop: reserveLights ? BELOW_WINDOW_BUTTONS : 10 }}
         >
-          <nav aria-label="Pages" className={group}>
-            <SidebarTrigger className={railButton(false)} title="Show sidebar" />
-            <span className="h-px w-5 bg-(--border-pixel)" aria-hidden="true" />
-            <Link
-              href="/dashboard"
-              title="My cities"
-              aria-label="My cities"
-              aria-current={isDashboard ? "page" : undefined}
-              className={railButton(isDashboard)}
-            >
-              <AppIcon icon={Building2Icon} className="size-[17px]" />
-            </Link>
-            <Link
-              href="/browse"
-              title="File explorer"
-              aria-label="File explorer"
-              aria-current={isBrowse ? "page" : undefined}
-              className={railButton(isBrowse)}
-            >
-              <AppIcon icon={FolderOpenIcon} className="size-[17px]" />
-            </Link>
-            <Link
-              href="/trending"
-              title="Trending"
-              aria-label="Trending"
-              aria-current={isTrending ? "page" : undefined}
-              className={railButton(isTrending)}
-            >
-              <AppIcon icon={FlameIcon} className="size-[17px]" />
-            </Link>
+          <SidebarTrigger title="Show sidebar" className="mb-2" />
+          <nav aria-label="Pages" className="flex flex-col items-center gap-1">
+            {PAGES.map(({ href, label, icon }) => (
+              <Link
+                key={href}
+                href={href}
+                title={label}
+                aria-label={label}
+                aria-current={isCurrent(href) ? "page" : undefined}
+                className={railItem}
+              >
+                <AppIcon icon={icon} className="size-[17px]" />
+              </Link>
+            ))}
           </nav>
           <div data-tauri-drag-region className="flex-1" />
-          <div className={group}>
-            <div className="flex size-9 items-center justify-center">
-              <ThemeToggle />
-            </div>
-            <Link
-              href="/repos"
-              title={activeUser?.name ? `${activeUser.name} · GitHub & repos` : "GitHub · Sign in & repos"}
-              aria-label={activeUser?.name ? `${activeUser.name} GitHub profile and repos` : "GitHub profile and repos"}
-              aria-current={isRepos ? "page" : undefined}
-              className={railButton(isRepos)}
-            >
-              {activeUser?.image ? (
-                <img
-                  src={activeUser.image}
-                  alt=""
-                  className="size-6 rounded-full border border-(--border-pixel) object-cover"
-                />
-              ) : (
-                <AppIcon icon={GithubIcon} className="size-[17px]" />
-              )}
-            </Link>
-          </div>
+          <button type="button" title="Settings (⌘,)" aria-label="Settings" onClick={() => openSettings()} className={cx(railItem, "cursor-pointer")}>
+            <AppIcon icon={SettingsIcon} className="size-[17px]" />
+          </button>
+          <ThemeToggle />
+          <Link
+            href="/repos"
+            title={githubUser?.name ? `${githubUser.name} on GitHub` : "Sign in to GitHub"}
+            aria-label={githubUser?.name ? `${githubUser.name} on GitHub` : "Sign in to GitHub"}
+            aria-current={isRepos ? "page" : undefined}
+            className={railItem}
+          >
+            {accountIcon}
+          </Link>
         </div>
       </Sidebar>
     )
   }
 
-  const navItemClass =
-    "h-8.5 gap-2.5 rounded-[9px] px-2.5 text-[13px] font-medium text-(--cream-dark) transition-colors hover:bg-(--bg-raised)/75 hover:text-(--cream) data-[active=true]:bg-(--bg-raised) data-[active=true]:text-(--cream) [&_svg]:text-(--muted) data-[active=true]:[&_svg]:text-(--cream)"
-
   return (
-    <Sidebar variant="inset" collapsible="icon" {...props}>
-      {/* Clean BoardUI Header */}
-      <SidebarHeader className="gap-0 p-0">
-        <div
-          data-tauri-drag-region
-          className="-mt-1 flex h-[36px] items-center justify-end pr-1"
-          style={{ paddingLeft: reserveLights ? 72 : 4 }}
-        >
-          <SidebarFrameNav />
-        </div>
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-0.5">
-          <Link href="/dashboard" className="flex min-w-0 flex-1 items-center gap-2">
-            <LogoMark className="size-5.5 shrink-0" />
-            <span className="truncate text-[14.5px] font-semibold tracking-[-0.015em] text-(--cream)">
-              Agentcity
-            </span>
-          </Link>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <ThemeToggle />
-            <UpdateButton />
-          </div>
-        </div>
-      </SidebarHeader>
+    <Sidebar>
+      <div
+        data-tauri-drag-region
+        className="flex h-11 shrink-0 items-center justify-between gap-2 pr-2"
+        style={{ paddingLeft: reserveLights ? BESIDE_WINDOW_BUTTONS : 14 }}
+      >
+        <Link href="/dashboard" className="flex min-w-0 items-center gap-2">
+          <LogoMark className="size-6" />
+          <span className="truncate text-[14px] font-medium tracking-[-0.01em] text-(--cream)">Agentcity</span>
+        </Link>
+        <SidebarTrigger title="Hide sidebar" />
+      </div>
 
-      <SidebarContent className="no-scrollbar gap-1 pt-0.5">
-        {/* Primary Navigation */}
-        <SidebarGroup className="px-2 pb-1.5">
-          <SidebarMenu className="gap-0.5">
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild isActive={isDashboard} className={navItemClass}>
-                <Link href="/dashboard" className="flex items-center justify-between">
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <AppIcon icon={Building2Icon} className="size-4 shrink-0" />
-                    <span className="truncate">My cities</span>
-                  </span>
-                  {activeCount > 0 ? (
-                    <span className="flex items-center gap-1 text-[11px] text-primary">
-                      <SpinnerGlyph size="xs" />
-                      {activeCount}
-                    </span>
-                  ) : projects.length > 0 ? (
-                    <Counter color="neutral">{projects.length}</Counter>
-                  ) : null}
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+      <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pb-4 pt-1">
+        <nav aria-label="Pages" className="flex flex-col gap-0.5">
+          {PAGES.map(({ href, label, icon }) => (
+            <Link key={href} href={href} aria-current={isCurrent(href) ? "page" : undefined} className={row}>
+              <AppIcon icon={icon} className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {href === "/dashboard" && activeCount > 0 && (
+                <span className="flex items-center gap-1.5 text-[12px] tabular-nums" title={`${activeCount} being built`}>
+                  <SpinnerGlyph size="xs" />
+                  {activeCount}
+                </span>
+              )}
+            </Link>
+          ))}
+        </nav>
 
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild isActive={isBrowse} className={navItemClass}>
-                <Link href="/browse">
-                  <AppIcon icon={FolderOpenIcon} className="size-4 shrink-0" />
-                  <span className="truncate">File explorer</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild isActive={isTrending} className={navItemClass}>
-                <Link href="/trending">
-                  <AppIcon icon={FlameIcon} className="size-4 shrink-0" />
-                  <span className="truncate">Trending</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroup>
-
-        <div className="mx-3 border-t border-(--border-pixel)/60" />
-
-        {/* City Groups (when any exist) */}
         {groups.length > 0 && (
           <SidebarSection label="Groups">
-            <SidebarMenu className="gap-0.5">
-              {groups.map((g) => (
-                <SidebarMenuItem key={g.id}>
-                  <SidebarMenuButton
-                    asChild
-                    className="h-7.5 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised)/75 hover:text-(--cream)"
-                  >
-                    <Link href="/dashboard" className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="size-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: g.color }}
-                        />
-                        <span className="truncate">{g.name}</span>
-                      </span>
-                      <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
-                        {g.projectIds.length}
-                      </span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
+            {groups.map((g) => (
+              <Link
+                key={g.id}
+                href={`/dashboard?group=${encodeURIComponent(g.id)}`}
+                aria-current={activeGroupId === g.id ? "page" : undefined}
+                className={row}
+              >
+                <span className="mx-1 size-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
+                <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                <span className="text-[12px] tabular-nums text-(--dim)">{g.projectIds.length}</span>
+              </Link>
+            ))}
           </SidebarSection>
         )}
 
-        {/* Recent Cities */}
-        <SidebarSection label="Recent">
-          <SidebarMenu className="gap-0.5">
-            {completedProjects.map((project) => {
-              const [owner, repo] = project.name.includes("/") ? project.name.split("/") : [null, project.name]
+        {completedProjects.length > 0 && (
+          <SidebarSection label="Recent">
+            {completedProjects.map((project) => (
+              <Link key={project.id} href={`/project?id=${encodeURIComponent(project.id)}`} className={row}>
+                <ProjectIcon
+                  name={project.name.split("/").at(-1) ?? project.name}
+                  repoUrl={project.repoUrl}
+                  className="size-4 shrink-0"
+                />
+                <RepoName name={project.name} />
+              </Link>
+            ))}
+          </SidebarSection>
+        )}
+
+        {/* Without the cities you already have */}
+        {freshTrending.length > 0 && (
+          <SidebarSection label="Trending on GitHub">
+            {freshTrending.map((repo) => {
+              const [owner, name] = repo.full_name.split("/")
+              const isQueueing = queueingTrendingId === repo.id
               return (
-                <SidebarMenuItem key={project.id}>
-                  <SidebarMenuButton
-                    asChild
-                    className="group h-7.5 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised)/75 hover:text-(--cream)"
-                  >
-                    <Link href={`/project?id=${encodeURIComponent(project.id)}`} className="flex items-center gap-2">
-                      <ProjectIcon name={repo} repoUrl={project.repoUrl} className="size-4 shrink-0 rounded-[5px]" />
-                      <span className="min-w-0 truncate">
-                        {owner && <span className="text-(--muted)">{owner}/</span>}
-                        <span className="font-medium text-(--cream)">{repo}</span>
-                      </span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
+                <button
+                  key={repo.id}
+                  type="button"
+                  onClick={() => handleTrendingClick(repo)}
+                  disabled={isQueueing}
+                  aria-busy={isQueueing}
+                  title={`Build a city from ${repo.full_name}`}
+                  className={row}
+                >
+                  {isQueueing ? (
+                    <SpinnerGlyph size="xs" />
+                  ) : (
+                    <ProjectIcon
+                      name={name}
+                      repoUrl={repo.html_url}
+                      imageUrl={`https://github.com/${encodeURIComponent(owner)}.png?size=64`}
+                      className="size-4 shrink-0"
+                    />
+                  )}
+                  <RepoName name={repo.full_name} />
+                </button>
               )
             })}
-            {completedProjects.length === 0 && (
-              <p className="px-2 py-2 text-[11.5px] text-(--muted)">No cities yet</p>
-            )}
-          </SidebarMenu>
-        </SidebarSection>
-
-        {/* Trending (deduplicated against your existing cities) */}
-        {freshTrending.length > 0 && (
-          <SidebarSection
-            label="Trending"
-            badge={<AppIcon icon={FlameIcon} className="size-3 text-primary" />}
-            more={{ href: "/trending", label: "See all trending" }}
-          >
-            <div className="space-y-0.5">
-              {freshTrending.map((repo) => {
-                const [owner, name] = repo.full_name.split("/")
-                const isQueueing = queueingTrendingId === repo.id
-
-                return (
-                  <BuiButton
-                    key={repo.id}
-                    type="button"
-                    variant="quiet"
-                    size="small"
-                    onClick={() => handleTrendingClick(repo)}
-                    disabled={isQueueing}
-                    aria-busy={isQueueing}
-                    title={`Build a city from ${repo.full_name}`}
-                    className="group h-7.5 w-full justify-start rounded-[8px] px-2 text-left text-[12.5px] font-normal text-(--cream-dark) hover:bg-(--bg-raised)/75 hover:text-(--cream) disabled:opacity-60 [&>span]:min-w-0 [&>span]:flex-1 [&>span]:justify-start"
-                  >
-                    {isQueueing ? (
-                      <SpinnerGlyph size="xs" />
-                    ) : (
-                      <ProjectIcon
-                        name={name}
-                        repoUrl={repo.html_url}
-                        imageUrl={`https://github.com/${encodeURIComponent(owner)}.png?size=64`}
-                        className="size-4 shrink-0 rounded-[5px]"
-                      />
-                    )}
-                    <span className="min-w-0 truncate">
-                      <span className="text-(--muted)">{owner}/</span>
-                      <span className="text-(--cream-dark) group-hover:text-(--cream)">{name}</span>
-                    </span>
-                  </BuiButton>
-                )
-              })}
-            </div>
           </SidebarSection>
         )}
-      </SidebarContent>
+      </div>
 
-      {/* Unified GitHub Profile & Repos footer card */}
-      <SidebarFooter className="border-t border-(--border-pixel)/60 p-2">
-        {sidebarError && (
-          <p className="mb-1.5 px-1 text-[11px] leading-4 text-(--sev-high)">{sidebarError}</p>
-        )}
-        <div
-          className={`group/gh flex items-center gap-2 rounded-[11px] border p-1.5 transition-colors ${
-            isRepos
-              ? "border-(--border-light) bg-(--bg-raised)"
-              : "border-(--border-pixel) bg-(--bg-card)/60 hover:border-(--border-light) hover:bg-(--bg-raised)/70"
-          }`}
-        >
-          <Link
-            href="/repos"
-            aria-current={isRepos ? "page" : undefined}
-            className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-0.5"
-          >
-            {activeUser?.image ? (
-              <img
-                src={activeUser.image}
-                alt=""
-                className="size-7 shrink-0 rounded-[8px] border border-(--border-pixel) object-cover"
-              />
-            ) : (
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-(--border-pixel) bg-(--bg-raised) text-(--cream)">
-                <AppIcon icon={activeUser?.name ? UserIcon : GithubIcon} className="size-4" />
-              </div>
-            )}
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[12.5px] font-medium leading-tight text-(--cream)">
-                {activeUser?.name ? activeUser.name : "GitHub"}
-              </span>
-              <span className="truncate text-[11px] leading-tight text-(--muted)">
-                {activeUser?.name ? "Profile & repos" : "Sign in & repos"}
-              </span>
-            </div>
-            {!activeUser?.name && (
-              <AppIcon icon={ChevronRightIcon} className="size-3.5 shrink-0 text-(--muted)" />
-            )}
+      <div className="shrink-0 p-2">
+        {sidebarError && <p className="px-3 pb-2 text-[12px] leading-snug text-(--sev-high)">{sidebarError}</p>}
+        <div className="flex items-center gap-0.5">
+          <button type="button" title="Settings (⌘,)" onClick={() => openSettings()} className={cx(row, "min-w-0 flex-1")}>
+            <AppIcon icon={SettingsIcon} className="size-4 shrink-0" />
+            Settings
+          </button>
+          <UpdateButton />
+          <ThemeToggle />
+        </div>
+        <div className="group/gh flex items-center gap-0.5">
+          <Link href="/repos" aria-current={isRepos ? "page" : undefined} className={cx(row, "min-w-0 flex-1")}>
+            {accountIcon}
+            <span className="min-w-0 truncate">{githubUser?.name ?? "Sign in to GitHub"}</span>
           </Link>
-          {activeUser?.name && (
-            <IconButton
-              icon={LogOutIcon}
-              size="small"
+          {githubUser?.name && (
+            <button
+              type="button"
               onClick={handleLogout}
               title="Sign out of GitHub"
               aria-label="Sign out of GitHub"
-              className="size-6 shrink-0 border-transparent bg-transparent text-(--muted) opacity-0 transition-opacity hover:bg-(--bg-card) hover:text-(--cream) group-hover/gh:opacity-100 focus:opacity-100"
-            />
+              className={cx(shellIconButton, "opacity-0 focus-visible:opacity-100 group-hover/gh:opacity-100")}
+            >
+              <AppIcon icon={LogOutIcon} />
+            </button>
           )}
         </div>
-      </SidebarFooter>
+      </div>
     </Sidebar>
   )
 }

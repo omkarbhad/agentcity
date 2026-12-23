@@ -1,7 +1,6 @@
 "use client"
 
 import { useMemo, useRef, useState } from "react"
-import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -23,21 +22,22 @@ function detectDelimiter(name: string, header: string): string {
   return [",", "\t", ";", "|"].reduce((best, d) => (uses(d) > uses(best) ? d : best))
 }
 
-function chipColorForValue(val: string): "lime" | "rose" | "orange" | "neutral" {
+/** The colour of a state word: passed, failed or still going. */
+function stateColor(val: string): string {
   const lower = val.trim().toLowerCase()
   if (["pass", "passed", "ok", "success", "completed", "done", "active", "true", "yes", "approved"].includes(lower)) {
-    return "lime"
+    return "text-(--sev-ok)"
   }
   if (["fail", "failed", "error", "critical", "high", "false", "no", "rejected", "blocked"].includes(lower)) {
-    return "rose"
+    return "text-(--sev-high)"
   }
   if (["warn", "warning", "pending", "processing", "waiting", "medium", "running", "in_progress"].includes(lower)) {
-    return "orange"
+    return "text-(--sev-med)"
   }
-  return "neutral"
+  return ""
 }
 
-const CHIP_HEADER_RE =
+const STATE_HEADER_RE =
   /^(status|state|result|verdict|pass|passed|severity|level|priority|tier|category|type|kind|label|grade|outcome)$/i
 
 function compareCells(a: string, b: string): number {
@@ -52,7 +52,7 @@ interface Layout {
   key: string
   names: string[]
   widths: number[]
-  chips: boolean[]
+  states: boolean[]
 }
 
 function layoutFor(header: string[], sample: string[][]): Omit<Layout, "key"> {
@@ -62,7 +62,7 @@ function layoutFor(header: string[], sample: string[][]): Omit<Layout, "key"> {
   return {
     names,
     widths: names.map((name, i) => widthFor(name, column(i))),
-    chips: names.map((name, i) => CHIP_HEADER_RE.test(name) && column(i).every((value) => value.length <= 24)),
+    states: names.map((name, i) => STATE_HEADER_RE.test(name) && column(i).every((value) => value.length <= 24)),
   }
 }
 
@@ -80,7 +80,7 @@ export function TableViewer({ source, fileName }: { source: TextSource; fileName
   const delimiter = detectDelimiter(fileName, header ?? "")
   const cellsOf = useMemo(() => cellSplitter(delimiter), [delimiter])
 
-  // Widths and chips come from the first rows, once, so columns stay put while scrolling and filtering.
+  // Widths and state columns come from the first rows, once, so columns stay put while scrolling and filtering.
   const [layout, setLayout] = useState<Layout | null>(null)
   const layoutKey = `${fileName}\n${header}`
   if (header !== null && layout?.key !== layoutKey && (rows.count === 0 || rows.at(0) !== undefined)) {
@@ -139,7 +139,7 @@ export function TableViewer({ source, fileName }: { source: TextSource; fileName
           onChange={setQuery}
           isLoading={rows.count === null && rows.error === null}
         />
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {rows.count === null
             ? "Counting…"
             : `${rows.truncated ? "First " : ""}${count.toLocaleString()} × ${layout?.names.length ?? 0}`}
@@ -148,7 +148,7 @@ export function TableViewer({ source, fileName }: { source: TextSource; fileName
         <GoToRow count={count} onGo={(row) => grid.current?.showRow(row)} />
         {selected.size > 0 && (
           <Button variant="quiet" size="xs" onClick={() => setSelected(new Set())}>
-            {selected.size.toLocaleString()} selected · Clear
+            Clear selection ({selected.size.toLocaleString()})
           </Button>
         )}
         {(all !== null || selected.size > 0) && (
@@ -193,7 +193,7 @@ export function TableViewer({ source, fileName }: { source: TextSource; fileName
                   />
                 )
               }
-              return <Cell value={cellsOf(row.text)[column - 1] ?? ""} chip={layout.chips[column - 1]} />
+              return <Cell value={cellsOf(row.text)[column - 1] ?? ""} state={layout.states[column - 1]} />
             }}
           />
         </div>
@@ -202,15 +202,9 @@ export function TableViewer({ source, fileName }: { source: TextSource; fileName
   )
 }
 
-function Cell({ value, chip }: { value: string; chip: boolean }) {
+function Cell({ value, state }: { value: string; state: boolean }) {
   if (value === "") return <span className="text-(--dim)">-</span>
-  if (chip) {
-    return (
-      <Chip variant="caption" color={chipColorForValue(value)} className="py-0 text-[11px]">
-        {value}
-      </Chip>
-    )
-  }
+  if (state) return <span className={`truncate ${stateColor(value)}`}>{value}</span>
   return (
     <span title={value} className={`truncate ${Number.isNaN(Number(value)) ? "" : "tabular-nums"}`}>
       {value}

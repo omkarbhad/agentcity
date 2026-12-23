@@ -35,7 +35,7 @@ const dmMono = localFont({
 
 export const metadata: Metadata = {
   title: "Agentcity",
-  description: "Analyze local code folders as an interactive 3D city",
+  description: "See a codebase as a 3D city",
 }
 
 export default function RootLayout({

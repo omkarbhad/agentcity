@@ -25,7 +25,7 @@ import {
 import { formatBytes } from "@/lib/format-bytes"
 import { ArchiveViewer } from "./archive-viewer"
 import { SpeakButton } from "./speak-button"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
 
 type ReadingMode = "book" | "viewer"
 type FontFamily = "serif" | "sans"
@@ -374,12 +374,11 @@ export function EpubViewer({
   if (inspectZip) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-(--border-pixel) bg-(--bg-card)/60 px-3 text-[12px]">
-          <span className="text-(--muted)">Inspecting EPUB archive contents</span>
-          <BuiButton variant="secondary" size="xs" onClick={() => setInspectZip(false)}>
-            Back to reader
+        <ViewerToolbar>
+          <BuiButton variant="quiet" size="xs" leadingIcon={ChevronLeftIcon} onClick={() => setInspectZip(false)}>
+            Back to the book
           </BuiButton>
-        </div>
+        </ViewerToolbar>
         <div className="min-h-0 flex-1">
           <ArchiveViewer repoUrl={repoUrl} filePath={filePath} path={path} />
         </div>
@@ -388,16 +387,16 @@ export function EpubViewer({
   }
 
   if (bookError) {
-    return <div className="p-6 text-[13px] text-(--sev-high)">{bookError}</div>
+    return <ViewerMessage error>{bookError}</ViewerMessage>
   }
 
   const pageLabel =
     prefs.mode === "book"
       ? totalChapters > 0
-        ? `Ch ${chapterIndex + 1}/${totalChapters} · ${spreadIndex + 1}/${totalSpreads}`
+        ? `Chapter ${chapterIndex + 1} of ${totalChapters}, page ${spreadIndex + 1} of ${totalSpreads}`
         : ""
       : totalChapters > 0
-        ? `Ch ${chapterIndex + 1}/${totalChapters}`
+        ? `Chapter ${chapterIndex + 1} of ${totalChapters}`
         : ""
 
   const controls = (
@@ -412,18 +411,16 @@ export function EpubViewer({
           aria-pressed={tocOpen}
           title={tocOpen ? "Hide table of contents" : "Table of contents"}
           aria-label={tocOpen ? "Hide table of contents" : "Show table of contents"}
-          className={tocOpen ? "size-7 bg-(--bg-raised) text-(--cream)" : "size-7"}
+          className="size-7"
         />
 
         <SegmentedControl
           aria-label="EPUB reading mode"
-          variant="solid"
           selectedKeys={new Set([prefs.mode])}
           onSelectionChange={(keys) => {
             const next = [...keys][0] as ReadingMode | undefined
             if (next === "book" || next === "viewer") updatePrefs({ mode: next })
           }}
-          className="h-7 p-0.5"
         >
           <SegmentedControlItem id="book" className="h-6 gap-1 px-2 text-[11.5px]">
             <AppIcon icon={BookOpenIcon} className="size-3.5" />
@@ -448,7 +445,7 @@ export function EpubViewer({
               aria-label={prefs.mode === "book" ? "Previous page" : "Previous chapter"}
               className="size-6.5"
             />
-            <span className="shrink-0 px-1 text-[11px] tabular-nums text-(--muted)">
+            <span className="shrink-0 px-1 text-[12px] tabular-nums text-(--muted)">
               {pageLabel}
             </span>
             <BuiButton
@@ -467,7 +464,7 @@ export function EpubViewer({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <div className="flex items-center rounded-lg border border-(--border-pixel) bg-(--bg-card)/40 p-0.5">
+        <div className="flex items-center">
           <BuiButton
             variant="quiet"
             size="xs"
@@ -479,7 +476,7 @@ export function EpubViewer({
             aria-label="Decrease font size"
             className="size-5.5"
           />
-          <span className="px-1 text-[10.5px] tabular-nums text-(--muted)">{prefs.fontSize}</span>
+          <span className="px-0.5 text-[12px] tabular-nums text-(--muted)">{prefs.fontSize}</span>
           <BuiButton
             variant="quiet"
             size="xs"
@@ -494,11 +491,10 @@ export function EpubViewer({
         </div>
 
         <BuiButton
-          variant="secondary"
+          variant="quiet"
           size="xs"
           onClick={() => updatePrefs({ fontFamily: prefs.fontFamily === "serif" ? "sans" : "serif" })}
           title={`Switch to ${prefs.fontFamily === "serif" ? "sans-serif" : "serif"} typeface`}
-          className="h-6.5 px-2 text-[11.5px]"
         >
           {prefs.fontFamily === "serif" ? "Serif" : "Sans"}
         </BuiButton>
@@ -507,7 +503,7 @@ export function EpubViewer({
           <>
             <SpeakButton text={chapter.plainText} fileKey={`${bookKey}#${chapterIndex}`} />
             <BuiButton
-              variant="secondary"
+              variant="quiet"
               size="xs"
               iconOnly
               leadingIcon={copiedText ? CheckIcon : CopyIcon}
@@ -525,13 +521,13 @@ export function EpubViewer({
         )}
 
         <BuiButton
-          variant="secondary"
+          variant="quiet"
           size="xs"
           iconOnly
           leadingIcon={FileZipIcon}
           onClick={() => setInspectZip(true)}
-          title="Inspect EPUB archive contents"
-          aria-label="Inspect EPUB archive contents"
+          title="The files inside the book"
+          aria-label="Show the files inside the book"
           className="size-6.5"
         />
       </div>
@@ -549,30 +545,21 @@ export function EpubViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            <AppIcon icon={BookOpenIcon} className="size-4 shrink-0 text-primary" />
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Table of Contents Sidebar */}
         {tocOpen && book && (
-          <aside className="flex w-[248px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)/40">
-            <div className="flex gap-3 border-b border-(--border-pixel) p-3.5">
+          <aside className="flex w-[248px] shrink-0 flex-col border-r border-(--border-pixel)">
+            <div className="flex gap-3 p-3.5">
               {book.coverDataUrl ? (
                 <img
                   src={book.coverDataUrl}
                   alt={book.title}
-                  className="h-20 w-14 shrink-0 rounded-md border border-(--border-pixel) object-cover shadow-sm"
+                  className="h-20 w-14 shrink-0 rounded-[6px] object-cover"
                 />
               ) : (
-                <div className="flex h-20 w-14 shrink-0 items-center justify-center rounded-md border border-(--border-pixel) bg-(--bg-card)">
+                <div className="flex glass-pane h-20 w-14 shrink-0 items-center justify-center rounded-[6px]">
                   <AppIcon icon={BookOpenIcon} className="size-5 text-(--muted)" />
                 </div>
               )}
@@ -585,14 +572,15 @@ export function EpubViewer({
                     {book.author}
                   </p>
                 )}
-                <p className="mt-1.5 text-[10.5px] tabular-nums text-(--dim)">
-                  {book.chapters.length} {book.chapters.length === 1 ? "chapter" : "chapters"} · {formatBytes(book.fileSize)}
+                <p className="mt-1.5 flex gap-3 text-[12px] tabular-nums text-(--dim)">
+                  <span>{book.chapters.length} {book.chapters.length === 1 ? "chapter" : "chapters"}</span>
+                  <span>{formatBytes(book.fileSize)}</span>
                 </p>
               </div>
             </div>
 
             <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
-              <p className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-(--muted)">
+              <p className="px-2 py-1 text-[12px] text-(--dim)">
                 Contents
               </p>
               <div className="space-y-0.5">
@@ -614,10 +602,10 @@ export function EpubViewer({
                       }}
                       style={{ paddingLeft: 10 + Math.min(item.depth, 3) * 12 }}
                       title={item.label}
-                      className={`flex w-full cursor-pointer items-center rounded-md py-1.5 pr-2 text-left text-[12px] transition-colors ${
+                      className={`flex w-full cursor-pointer items-center rounded-[10px] py-1.5 pr-2 text-left text-[12px] transition-colors ${
                         isActive
-                          ? "bg-(--bg-raised) font-medium text-(--cream)"
-                          : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
+                          ? "bg-(--selected) text-(--cream)"
+                          : "text-(--cream-dark) hover:bg-(--hover) hover:text-(--cream)"
                       }`}
                     >
                       <span className="truncate">{item.label}</span>
@@ -645,10 +633,10 @@ export function EpubViewer({
             </div>
           ) : prefs.mode === "book" ? (
             /* ── BOOK MODE: Paginated open-book spread ── */
-            <div className="flex min-h-0 flex-1 flex-col bg-(--bg-deep)/50 px-5 pb-4 pt-4">
-              <div className="epub-book-sheet relative mx-auto flex min-h-0 w-full max-w-[1140px] flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) shadow-[0_12px_36px_-18px_rgba(0,0,0,0.45)]">
+            <div className="flex min-h-0 flex-1 flex-col px-5 pb-4 pt-4">
+              <div className="epub-book-sheet relative mx-auto flex min-h-0 w-full max-w-[1140px] flex-1 flex-col overflow-hidden glass-pane rounded-[18px]">
                 {/* Running book header */}
-                <div className="flex h-9 shrink-0 items-center justify-between gap-4 border-b border-(--border-pixel)/60 px-7 text-[11px] text-(--muted)">
+                <div className="flex h-9 shrink-0 items-center justify-between gap-4 px-7 text-[11.5px] text-(--muted)">
                   <span className="min-w-0 truncate">{book.title}</span>
                   <span className="min-w-0 truncate text-right">
                     {activeChapterMeta?.title ?? ""}
@@ -673,7 +661,7 @@ export function EpubViewer({
                     aria-label="Previous page"
                     className="group absolute inset-y-0 left-0 z-20 flex w-10 cursor-pointer items-center justify-center text-(--muted) opacity-0 transition-opacity hover:opacity-100 disabled:pointer-events-none"
                   >
-                    <span className="flex size-7 items-center justify-center rounded-full border border-(--border-pixel) bg-(--bg-card)/90 shadow-sm">
+                    <span className="glass flex size-7 items-center justify-center rounded-full">
                       <AppIcon icon={ChevronLeftIcon} className="size-3.5" />
                     </span>
                   </button>
@@ -721,14 +709,14 @@ export function EpubViewer({
                     aria-label="Next page"
                     className="group absolute inset-y-0 right-0 z-20 flex w-10 cursor-pointer items-center justify-center text-(--muted) opacity-0 transition-opacity hover:opacity-100 disabled:pointer-events-none"
                   >
-                    <span className="flex size-7 items-center justify-center rounded-full border border-(--border-pixel) bg-(--bg-card)/90 shadow-sm">
+                    <span className="glass flex size-7 items-center justify-center rounded-full">
                       <AppIcon icon={ChevronRightIcon} className="size-3.5" />
                     </span>
                   </button>
                 </div>
 
                 {/* Running book footer + page stepper + progress bar */}
-                <div className="flex h-9 shrink-0 items-center justify-between gap-4 border-t border-(--border-pixel)/60 px-6 text-[11.5px] tabular-nums text-(--muted)">
+                <div className="flex h-9 shrink-0 items-center justify-between gap-4 px-6 text-[11.5px] tabular-nums text-(--muted)">
                   <div className="flex items-center gap-1">
                     <BuiButton
                       variant="quiet"
@@ -763,7 +751,7 @@ export function EpubViewer({
                         style={{ width: `${Math.min(100, Math.max(2, chapterProgressPct))}%` }}
                       />
                     </div>
-                    <span className="text-[10.5px]">{chapterProgressPct}%</span>
+                    <span>{chapterProgressPct}%</span>
                   </div>
                 </div>
               </div>
@@ -774,12 +762,12 @@ export function EpubViewer({
               <div className="mx-auto max-w-[740px] px-8 py-8">
                 {/* Book cover & metadata card on chapter 0 */}
                 {chapterIndex === 0 && (
-                  <div className="mb-8 flex items-start gap-5 border-b border-(--border-pixel) pb-7">
+                  <div className="mb-8 flex items-start gap-5 pb-4">
                     {book.coverDataUrl && (
                       <img
                         src={book.coverDataUrl}
                         alt={book.title}
-                        className="h-32 w-22 shrink-0 rounded-lg border border-(--border-pixel) object-cover shadow-sm"
+                        className="h-32 w-22 shrink-0 rounded-[8px] object-cover"
                       />
                     )}
                     <div className="min-w-0 flex-1">
@@ -789,22 +777,11 @@ export function EpubViewer({
                       {book.author && (
                         <p className="mt-1 text-[13.5px] text-(--cream-dark)">{book.author}</p>
                       )}
-                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-(--muted)">
+                      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-(--muted)">
                         <span>{book.chapters.length} chapters</span>
-                        <span>·</span>
                         <span>{formatBytes(book.fileSize)}</span>
-                        {book.publisher && (
-                          <>
-                            <span>·</span>
-                            <span>{book.publisher}</span>
-                          </>
-                        )}
-                        {book.language && (
-                          <>
-                            <span>·</span>
-                            <span className="uppercase">{book.language}</span>
-                          </>
-                        )}
+                        {book.publisher && <span>{book.publisher}</span>}
+                        {book.language && <span>{book.language}</span>}
                       </div>
                       {book.description && (
                         <p className="mt-3 line-clamp-3 text-[12.5px] leading-relaxed text-(--muted)">

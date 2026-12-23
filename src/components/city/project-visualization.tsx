@@ -4,51 +4,47 @@ import { TriangleAlertIcon as AlertTriangle } from "@/components/ui/icons"
 import { Component, type ReactNode, useState, useEffect, useRef, useCallback } from "react"
 import dynamic from "next/dynamic"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
-import { recomputeSnapshot } from "@/lib/tauri"
+import { regroupProject } from "@/lib/tauri"
 import { isTypingTarget } from "@/lib/keyboard"
 import { isPathHidden, useCityStore } from "./use-city-store"
-import { getExtension } from "./extension-filter"
 import { ProjectShell } from "./project-shell"
 import { useEditorStore } from "./use-editor-store"
-import { Loader } from "@/components/ui/loader"
+import { LoadingStatus } from "@/components/ui/loader"
+import type { CitySceneProps } from "./city-scene"
 import type { BuildingLoadProgress } from "./instanced-buildings"
 import { LoadStrip } from "./load-strip"
 
-const CitySceneCanvas = dynamic(
-  () => import("./city-scene").then((mod) => ({ default: mod.CitySceneCanvas })),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full w-full items-center justify-center bg-(--bg-deep)">
-        <Loader size="md" text="Constructing city..." />
-      </div>
-    ),
-  }
-)
+function Opening({ text }: { text: string }) {
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-(--bg-deep)">
+      <LoadingStatus text={text} />
+    </div>
+  )
+}
 
-const City2DCanvas = dynamic(
-  () => import("./city-2d-canvas").then((mod) => ({ default: mod.City2DCanvas })),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full w-full items-center justify-center bg-(--bg-deep)">
-        <Loader size="md" text="Laying out blocks..." />
-      </div>
-    ),
-  }
-)
+const CitySceneCanvas = dynamic(() => import("./city-scene").then((mod) => ({ default: mod.CitySceneCanvas })), { ssr: false })
 
-const CityNetworkCanvas = dynamic(
-  () => import("./city-network-canvas").then((mod) => ({ default: mod.CityNetworkCanvas })),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-full w-full items-center justify-center bg-(--bg-deep)">
-        <Loader size="md" text="Building network..." />
-      </div>
-    ),
-  }
-)
+const City2DCanvas = dynamic(() => import("./city-2d-canvas").then((mod) => ({ default: mod.City2DCanvas })), {
+  ssr: false,
+  loading: () => <Opening text="Opening the map" />,
+})
+
+const CityNetworkCanvas = dynamic(() => import("./city-network-canvas").then((mod) => ({ default: mod.CityNetworkCanvas })), {
+  ssr: false,
+  loading: () => <Opening text="Opening the network" />,
+})
+
+/** The 3D city, behind its loader until the first frame is drawn. */
+function CityStage(props: CitySceneProps) {
+  const [drawn, setDrawn] = useState(false)
+  const handleDrawn = useCallback(() => setDrawn(true), [])
+  return (
+    <>
+      <CitySceneCanvas {...props} onDrawn={handleDrawn} />
+      {!drawn && <Opening text="Opening the city" />}
+    </>
+  )
+}
 
 class SceneErrorBoundary extends Component<
   { children: ReactNode },
@@ -100,7 +96,7 @@ interface Props {
   projectId?: string
   projectRoot?: string
   repoUrl?: string
-  navbarActions?: ReactNode
+  sidebarActions?: ReactNode
   /** Called after files are created, renamed or deleted, to rebuild the city. */
   onFilesChanged?: () => void
 }
@@ -108,10 +104,10 @@ interface Props {
 function BuildingLoadStrip({ progress, leaving }: { progress: BuildingLoadProgress; leaving: boolean }) {
   const percent = (progress.loadedFiles / progress.totalFiles) * 100
   const detail = `${progress.loadedFiles.toLocaleString()} / ${progress.totalFiles.toLocaleString()}`
-  return <LoadStrip label="Loading city geometry" percent={percent} detail={detail} leaving={leaving} />
+  return <LoadStrip label="Loading buildings" percent={percent} detail={detail} leaving={leaving} />
 }
 
-function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, projectId, projectRoot, repoUrl, navbarActions, onFilesChanged }: Props) {
+function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, projectId, projectRoot, repoUrl, sidebarActions, onFilesChanged }: Props) {
   // An open editor tab covers the city, so stop rendering it until the tab closes.
   const editorInFront = useEditorStore((s) => s.active !== null)
   const [currentSnapshot, setCurrentSnapshot] = useState(originalSnapshot)
@@ -122,7 +118,6 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const [networkProgress, setNetworkProgress] = useState<{ percent: number; active: boolean } | null>(null)
   const originalRef = useRef(originalSnapshot)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const layoutMode = useCityStore((s) => s.layoutMode)
   const setRepoUrl = useCityStore((s) => s.setRepoUrl)
   const resetProjectState = useCityStore((s) => s.resetProjectState)
@@ -155,19 +150,19 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
     const id = ++recomputeIdRef.current
     try {
       if (originalRef.current.files.length === 0) return
-      if (mode === "folder") {
+      if (mode === "folder" || !projectId) {
         setCurrentSnapshot(originalRef.current)
         return
       }
-      const newSnapshot = await recomputeSnapshot(originalRef.current, [], [], mode)
+      const newSnapshot = await regroupProject(projectId, originalRef.current, mode)
       if (id === recomputeIdRef.current) setCurrentSnapshot(newSnapshot)
     } catch (err) {
-      // Keep the current layout; the overlay still clears below
+      // Keep the current layout; the strip still goes away below
       console.error("Layout recompute failed:", err)
     } finally {
       if (id === recomputeIdRef.current) setIsTransitioning(false)
     }
-  }, [])
+  }, [projectId])
 
   // Immediate re-layout on layout mode change with transition
   useEffect(() => {
@@ -180,7 +175,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
       if (transitionStartRef.current) clearTimeout(transitionStartRef.current)
       setIsTransitioning(true)
 
-      // Small delay for visual feedback; recompute clears the overlay when it finishes
+      // After a frame that shows the strip; recompute takes it away when it finishes
       transitionStartRef.current = setTimeout(() => void recompute(layoutMode), 50)
     }
 
@@ -208,15 +203,9 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   useEffect(() => {
     if (!selectedFile) return
     const file = currentSnapshot.files.find((item) => item.path === selectedFile)
-    if (
-      file &&
-      !isPathHidden(file.path, hiddenPaths) &&
-      !hiddenExtensions.has(getExtension(file.path))
-    ) {
-      return
-    }
+    if (file && !isPathHidden(file.path, hiddenPaths)) return
     selectFile(null, null)
-  }, [currentSnapshot.files, hiddenExtensions, hiddenPaths, selectedFile, selectFile])
+  }, [currentSnapshot.files, hiddenPaths, selectedFile, selectFile])
 
   const handleBuildingLoadProgress = useCallback((progress: BuildingLoadProgress | null) => {
     if (loadHideTimerRef.current) {
@@ -299,13 +288,13 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         projectId={projectId}
         projectRoot={projectRoot}
         repoUrl={repoUrl}
-        navbarActions={navbarActions}
+        sidebarActions={sidebarActions}
         onFilesChanged={onFilesChanged}
       >
-        <div className={`absolute inset-0 transition-opacity duration-150 ease-out ${isTransitioning ? "opacity-60" : "opacity-100"}`} aria-hidden="true">
+        <div className="absolute inset-0" aria-hidden="true">
           <SceneErrorBoundary key={viewDimension}>
             {viewDimension === "3d" && (
-              <CitySceneCanvas snapshot={currentSnapshot} paused={editorInFront} onBuildingLoadProgress={handleBuildingLoadProgress} />
+              <CityStage snapshot={currentSnapshot} projectId={projectId} paused={editorInFront} onBuildingLoadProgress={handleBuildingLoadProgress} />
             )}
             {viewDimension === "2d" && <City2DCanvas snapshot={currentSnapshot} />}
             {viewDimension === "network" && (
@@ -327,12 +316,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
           />
         )}
 
-        {/* Layout transition overlay */}
-        {isTransitioning && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none">
-            <Loader size="sm" text="Rebuilding layout..." />
-          </div>
-        )}
+        {isTransitioning && <LoadStrip label="Laying out the city" percent={0} />}
       </ProjectShell>
     </div>
   )

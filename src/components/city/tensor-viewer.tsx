@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { Chip, type ChipColor } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -22,16 +21,6 @@ function compactCount(value: number): string {
   if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
   return value.toLocaleString()
-}
-
-function dtypeColor(dtype: string): ChipColor {
-  const upper = dtype.trim().toUpperCase()
-  if (/^(F64|F32|FLOAT64|FLOAT32|FLOAT|DOUBLE)/.test(upper)) return "blue"
-  if (/^(BF16|F16|FLOAT16|BFLOAT16|HALF)/.test(upper)) return "cyan"
-  if (/^(Q|IQ|NF|FP8|F8|MXFP)/.test(upper)) return "orange"
-  if (/^(I8|I16|I32|I64|U8|U16|U32|U64|INT|UINT|BYTE)/.test(upper)) return "purple"
-  if (/^(BOOL|UTF8|STRING|STR|BINARY|LIST|STRUCT)/.test(upper)) return "lime"
-  return "neutral"
 }
 
 const COMPARE: Record<string, (a: Tensor, b: Tensor) => number> = {
@@ -105,7 +94,7 @@ export function TensorViewer({ repoUrl, filePath, path }: FileTarget) {
       case "shape":
         return <span className="truncate tabular-nums">{formatShape(tensor.shape)}</span>
       case "dtype":
-        return <Chip variant="caption" color={dtypeColor(tensor.dtype)} className="py-0 text-[11px]">{tensor.dtype}</Chip>
+        return <span className="truncate">{tensor.dtype}</span>
       case "elements":
         return <span className="tabular-nums">{tensor.elements.toLocaleString()}</span>
       default:
@@ -123,16 +112,14 @@ export function TensorViewer({ repoUrl, filePath, path }: FileTarget) {
           onChange={setQuery}
           className="w-[172px]"
         />
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {query.trim() ? `${rows.length.toLocaleString()} / ` : file.truncated ? `First ${rows.length.toLocaleString()} of ` : ""}
           {file.tensorCount.toLocaleString()} {noun}
         </Counter>
-        <Chip variant="caption" color="blue" className="shrink-0 py-0 text-[10.5px] uppercase">
-          {file.format}
-        </Chip>
-        <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)" title={file.totalParams.toLocaleString()}>
-          {compactCount(file.totalParams)} {isTable ? "rows" : "parameters"} · {formatBytes(file.fileSize)}
-        </span>
+        <Counter title={file.totalParams.toLocaleString()}>
+          {compactCount(file.totalParams)} {isTable ? "rows" : "parameters"}
+        </Counter>
+        <Counter>{formatBytes(file.fileSize)}</Counter>
         <span className="flex-1" />
         {file.metadata.length > 0 && (
           <Button variant="quiet" size="xs" aria-expanded={showMetadata} onClick={() => setShowMetadata((shown) => !shown)}>

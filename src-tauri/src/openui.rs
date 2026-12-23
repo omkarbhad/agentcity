@@ -106,6 +106,9 @@ pub struct ChatRequestParams {
     #[serde(default)]
     pub model: Option<String>,
     pub user_message: Value,
+    /// What the user calls the assistant.
+    #[serde(default)]
+    pub assistant_name: Option<String>,
 }
 
 fn validate_model(requested: Option<&str>) -> Result<&'static str, String> {
@@ -1650,9 +1653,9 @@ fn build_demo_openui_response(
     format!("root = Stack([{}])\n{}", children.join(", "), lines.join("\n"))
 }
 
-/// Keys owned by the local Hermes/Talos install, used when none is saved in the app:
+/// Keys owned by a local Hermes install, used when none is saved in the app:
 /// - gateway on 127.0.0.1:8642 -> `API_SERVER_KEY` in ~/.hermes/.env
-/// - the Qwen cloud endpoint Talos itself runs on -> `model.api_key` in ~/.hermes/config.yaml
+/// - the endpoint Hermes itself is set up with -> `model.api_key` in ~/.hermes/config.yaml
 pub fn hermes_env_key(base_url: &str) -> Option<String> {
     let home = std::path::PathBuf::from(std::env::var("HOME").ok()?);
     let unquote = |v: &str| v.trim().trim_matches(|c| c == '"' || c == '\'').to_string();
@@ -1821,7 +1824,7 @@ pub fn spawn_chat_stream(
     let (endpoint_url, model_id, api_key_opt, base_prompt) = if provider == "gateway" {
         let model = validate_model(params.model.as_deref())?;
         let api_key = db.thesys_api_key().map(|k| sanitize_api_key(&k)).ok_or_else(|| {
-            "OpenUI Gateway API key is not configured. Add THESYS_API_KEY in Assistant settings or switch to Built-in Demo / Qwen / Gemini."
+            "OpenUI Gateway needs a key. Add one in Settings, Cody, or choose another provider."
                 .to_string()
         })?;
         (
@@ -1859,7 +1862,7 @@ pub fn spawn_chat_stream(
             .filter(|k| !k.is_empty());
         if api_key.is_none() && !is_localhost_url(&base_url) {
             return Err(
-                "API key is required for remote endpoints (Gemini / DashScope Qwen). Add it in Assistant settings."
+                "This address needs a key. Add one in Settings, Cody."
                     .to_string(),
             );
         }
@@ -1881,9 +1884,14 @@ pub fn spawn_chat_stream(
     let request_id = params.request_id.clone();
     let thread_id = params.thread_id.clone();
     let user_message = params.user_message.clone();
+    let own_name = match params.assistant_name.as_deref().map(str::trim) {
+        Some(name) if !name.is_empty() && name != "Cody" => {
+            format!("\n\nThe user has renamed you. Your name is {name:?}, not Cody.")
+        }
+        _ => String::new(),
+    };
     let system_prompt = format!(
-        "{}{}",
-        base_prompt,
+        "{base_prompt}{own_name}{}",
         build_project_summary(&project.name, snapshot.as_ref(), repo_root.as_deref())
     );
     let snapshot_arc = Arc::new(snapshot);

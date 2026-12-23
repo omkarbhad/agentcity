@@ -1,17 +1,15 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { CheckIcon, CopyIcon, FileDocIcon, FileZipIcon } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
+import { ChevronLeftIcon } from "@/components/ui/icons"
 import { Counter } from "@/components/base/badges/counter"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Button } from "@/components/base/buttons/button"
 import { inspectDocumentFile, type DocumentInspectResult, type FileTarget } from "@/lib/tauri"
 import { formatBytes } from "@/lib/format-bytes"
 import { ArchiveViewer } from "./archive-viewer"
 import { SpeakButton } from "./speak-button"
 import { DataGrid, widthFor, type GridColumn } from "./data-grid"
-import { ViewerBarSlot, ViewerMessage } from "./viewer-bar"
+import { ViewerToolbar, ViewerMessage } from "./viewer-bar"
 
 /** One spreadsheet sheet; its first row names the columns. */
 function Sheet({ sheet }: { sheet: DocumentInspectResult["sheets"][number] }) {
@@ -50,7 +48,6 @@ export function DocViewer({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [copiedText, setCopiedText] = useState(false)
-  const [copiedPath, setCopiedPath] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -79,12 +76,11 @@ export function DocViewer({
   if (inspectZip) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-(--border-pixel) bg-(--bg-card)/60 px-3 text-[12px]">
-          <span className="text-(--muted)">Inspecting underlying Office archive contents</span>
-          <BuiButton variant="secondary" size="xs" onClick={() => setInspectZip(false)}>
-            Back to document view
-          </BuiButton>
-        </div>
+        <ViewerToolbar>
+          <Button variant="quiet" size="xs" leadingIcon={ChevronLeftIcon} onClick={() => setInspectZip(false)}>
+            Back to the document
+          </Button>
+        </ViewerToolbar>
         <div className="min-h-0 flex-1">
           <ArchiveViewer repoUrl={repoUrl} filePath={filePath} path={path} />
         </div>
@@ -93,97 +89,53 @@ export function DocViewer({
   }
 
   if (error) {
-    return <div className="p-6 text-[13px] text-(--sev-high)">{error}</div>
+    return <ViewerMessage error>{error}</ViewerMessage>
   }
 
   const sheet = data?.sheets[activeSheet]
   const hasText = sheet ? sheet.rows.length > 0 : Boolean(data?.plainText.trim())
 
-  const controls = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        {data && (
-          <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] uppercase">
-            {data.format}
-          </Chip>
-        )}
-        {data && (
-          <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
-            {formatBytes(data.fileSize)}
-          </span>
-        )}
-        {data && data.sheets.length > 0 && (
-          <Counter color="neutral">
-            {data.sheets.length} {data.sheets.length === 1 ? "sheet" : "sheets"}
-          </Counter>
-        )}
-        {sheet && (
-          <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
-            {sheet.truncated ? "First " : ""}
-            {Math.max(0, sheet.rows.length - 1).toLocaleString()} rows
-          </span>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        {data && hasText && (
-          <BuiButton
-            variant="secondary"
-            size="xs"
-            onClick={() => {
-              void navigator.clipboard.writeText(sheet ? sheet.rows.map((row) => row.join("\t")).join("\n") : data.plainText).then(() => {
-                setCopiedText(true)
-                window.setTimeout(() => setCopiedText(false), 1500)
-              })
-            }}
-          >
-            <AppIcon icon={copiedText ? CheckIcon : CopyIcon} className={copiedText ? "size-3 text-(--sev-ok)" : "size-3"} />
-            {copiedText ? "Copied" : "Copy text"}
-          </BuiButton>
-        )}
-        {isZipBacked && (
-          <BuiButton variant="secondary" size="xs" onClick={() => setInspectZip(true)} title="Browse inner XML/media files">
-            <AppIcon icon={FileZipIcon} className="size-3" />
-            Contents
-          </BuiButton>
-        )}
-      </div>
-    </div>
+  const controls = data && (
+    <>
+      <Counter>{formatBytes(data.fileSize)}</Counter>
+      {data.sheets.length > 0 && (
+        <Counter>
+          {data.sheets.length} {data.sheets.length === 1 ? "sheet" : "sheets"}
+        </Counter>
+      )}
+      {sheet && (
+        <Counter>
+          {sheet.truncated ? "First " : ""}
+          {Math.max(0, sheet.rows.length - 1).toLocaleString()} rows
+        </Counter>
+      )}
+      <span className="flex-1" />
+      {isZipBacked && (
+        <Button variant="quiet" size="xs" onClick={() => setInspectZip(true)} title="The XML and media files inside">
+          Contents
+        </Button>
+      )}
+      {hasText && (
+        <Button
+          variant="quiet"
+          size="xs"
+          onClick={() => {
+            void navigator.clipboard.writeText(sheet ? sheet.rows.map((row) => row.join("\t")).join("\n") : data.plainText).then(() => {
+              setCopiedText(true)
+              window.setTimeout(() => setCopiedText(false), 1500)
+            })
+          }}
+        >
+          {copiedText ? "Copied" : "Copy text"}
+        </Button>
+      )}
+      {data.plainText.trim() && <SpeakButton text={data.plainText} fileKey={pathToCopy || "doc"} />}
+    </>
   )
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            <AppIcon icon={FileDocIcon} className="size-4 shrink-0 text-primary" />
-            {controls}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {data && data.plainText.trim().length > 0 && (
-                <SpeakButton text={data.plainText} fileKey={pathToCopy || "doc"} />
-              )}
-              {pathToCopy && (
-                <BuiButton
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(pathToCopy).then(() => {
-                      setCopiedPath(true)
-                      window.setTimeout(() => setCopiedPath(false), 1500)
-                    })
-                  }}
-                  title="Copy file path"
-                >
-                  <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"} />
-                  {copiedPath ? "Copied" : "Copy path"}
-                </BuiButton>
-              )}
-            </div>
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       {/* Spreadsheet sheet tabs */}
       {data && data.sheets.length > 1 && (
@@ -215,14 +167,12 @@ export function DocViewer({
             {data.blocks.map((block, idx) => {
               if (block.kind === "slide") {
                 return (
-                  <div
+                  <p
                     key={idx}
-                    className="mt-6 flex items-center gap-2 border-b border-(--border-pixel) pb-1.5 first:mt-0"
+                    className="mt-6 border-b border-(--border-pixel) pb-1.5 text-[12px] text-(--muted) first:mt-0"
                   >
-                    <Chip variant="caption" color="neutral" className="py-0 text-[11px]">
-                      {block.text}
-                    </Chip>
-                  </div>
+                    {block.text}
+                  </p>
                 )
               }
               if (block.kind === "heading") {
@@ -257,14 +207,14 @@ export function DocViewer({
               }
               if (block.kind === "table" && block.rows && block.rows.length > 0) {
                 return (
-                  <div key={idx} className="my-4 overflow-x-auto rounded-[8px] border border-(--border-pixel)">
+                  <div key={idx} className="my-4 overflow-x-auto border-y border-(--border-pixel)">
                     <table className="w-full border-collapse text-[13px]">
-                      <thead className="bg-(--bg-card)">
+                      <thead>
                         <tr className="border-b border-(--border-pixel)">
                           {block.rows[0].map((cell, cIdx) => (
                             <th
                               key={cIdx}
-                              className="border-r border-(--border-pixel) px-3 py-2 text-left font-semibold text-(--md-heading) last:border-r-0"
+                              className="px-3 py-2 text-left font-semibold text-(--md-heading) first:pl-0"
                             >
                               {cell}
                             </th>
@@ -273,11 +223,11 @@ export function DocViewer({
                       </thead>
                       <tbody className="divide-y divide-(--border-pixel)">
                         {block.rows.slice(1).map((row, rIdx) => (
-                          <tr key={rIdx} className="even:bg-(--bg-card)/35">
+                          <tr key={rIdx}>
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
-                                className="border-r border-(--border-pixel) px-3 py-2 text-(--md-prose) last:border-r-0"
+                                className="px-3 py-2 text-(--md-prose) first:pl-0"
                               >
                                 {cell}
                               </td>

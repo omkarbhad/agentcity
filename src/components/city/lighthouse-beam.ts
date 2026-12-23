@@ -8,10 +8,10 @@ import { Euler, Vector3 } from "three"
  */
 export const LIGHTHOUSE_BEAM_ROTATION: readonly [number, number, number] = [-Math.PI / 2, 0, 0]
 
-/** Mesh `position` z in `HarborLighthouses` (island-ground.tsx). */
+/** Mesh `position` z in `LighthouseBeams` (harbor-traffic.tsx). */
 export const LIGHTHOUSE_BEAM_OFFSET_Z = 3.4
 
-/** Cone height in `HarborLighthouses` (`coneGeometry` args). */
+/** Cone height in `LighthouseBeams` (`coneGeometry` args). */
 export const LIGHTHOUSE_BEAM_LENGTH = 6.6
 
 /**

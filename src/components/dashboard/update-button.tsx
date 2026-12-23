@@ -4,7 +4,6 @@ import * as React from "react"
 import { DownloadIcon, RefreshCwIcon, RotateCcwIcon, CheckIcon } from "@/components/ui/icons"
 import { Button } from "@/components/base/buttons/button"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
-import { AppIcon } from "@/components/ui/app-icon"
 import { checkForAppUpdate, installAppUpdate, relaunchApp, type AppUpdateInfo } from "@/lib/app-updater"
 import { isTauri } from "@/lib/tauri"
 
@@ -15,6 +14,8 @@ function shortError(message: string): string {
   if (message.includes("public key") || message.includes("pubkey")) return "Updater key missing"
   return message
 }
+
+const Busy = () => <SpinnerGlyph size="xs" />
 
 export function UpdateButton() {
   const [canUpdate, setCanUpdate] = React.useState(false)
@@ -88,27 +89,16 @@ export function UpdateButton() {
         : RefreshCwIcon
 
   return (
-    <div className="relative flex shrink-0 justify-end">
-      <Button
-        type="button"
-        variant="quiet"
-        size="xs"
-        onClick={action}
-        disabled={disabled}
-        title={message}
-        aria-label={message}
-        className="size-7 p-0 border border-transparent bg-transparent text-[var(--muted)] hover:border-[var(--border-pixel)] hover:bg-[var(--bg-raised)] hover:text-[var(--cream)] disabled:cursor-wait disabled:opacity-70 rounded-md"
-      >
-        {disabled ? <SpinnerGlyph size="xs" /> : <AppIcon icon={icon} className="size-3.5 shrink-0" />}
-      </Button>
-      {state === "downloading" && (
-        <div className="absolute -bottom-1 left-0 right-0 h-0.5 overflow-hidden bg-[var(--border-pixel)]">
-          <div
-            className="h-full bg-primary transition-all duration-300"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-      )}
-    </div>
+    <Button
+      variant="quiet"
+      size="small"
+      iconOnly
+      onClick={action}
+      disabled={disabled}
+      leadingIcon={disabled ? Busy : icon}
+      title={state === "downloading" && progress > 0 ? `${message}, ${Math.round(progress)}%` : message}
+      aria-label={message}
+      className={state === "available" || state === "installed" ? "text-(--cream)" : undefined}
+    />
   )
 }

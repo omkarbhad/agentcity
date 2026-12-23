@@ -19,13 +19,13 @@ export function activeToken(
   return null
 }
 
-/** Files for a query: names that start with it first, then any path that contains it. */
-export function matchFiles(files: string[], query: string, exclude: string[] = []): string[] {
+/** Files for a query: the open one, names that start with it, then any path that contains it. */
+export function matchFiles(files: string[], query: string, exclude: string[] = [], open?: string | null): string[] {
   const q = query.toLowerCase()
-  const starts: string[] = []
+  const starts = open && !exclude.includes(open) && open.toLowerCase().includes(q) ? [open] : []
   const contains: string[] = []
   for (const path of files) {
-    if (exclude.includes(path)) continue
+    if (path === open || exclude.includes(path)) continue
     const lower = path.toLowerCase()
     if (lower.startsWith(q, lower.lastIndexOf("/") + 1)) {
       starts.push(path)

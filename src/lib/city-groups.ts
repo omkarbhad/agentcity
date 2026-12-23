@@ -10,16 +10,6 @@ export interface CityGroup {
   collapsed?: boolean
 }
 
-export const CITY_GROUP_COLORS = [
-  { id: "crimson", label: "Crimson", value: "#dc2626" },
-  { id: "amber", label: "Amber", value: "#d97706" },
-  { id: "emerald", label: "Emerald", value: "#059669" },
-  { id: "sky", label: "Sky", value: "#0284c7" },
-  { id: "indigo", label: "Indigo", value: "#4f46e5" },
-  { id: "rose", label: "Rose", value: "#e11d48" },
-  { id: "slate", label: "Slate", value: "#64748b" },
-] as const
-
 const STORAGE_KEY = "agentcity:city-groups"
 
 function loadGroups(): CityGroup[] {

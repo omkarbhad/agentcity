@@ -123,7 +123,7 @@ export function VirtualList({
       ref={scroller}
       tabIndex={0}
       onScroll={onScroll}
-      className={cn("scroll-thin min-h-0 overflow-auto outline-none", className)}
+      className={cn("scroll-thin min-h-0 overflow-auto", className)}
       {...rest}
     >
       {header && (

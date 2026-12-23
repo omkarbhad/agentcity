@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber"
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { PerformanceMonitor } from "@react-three/drei"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
@@ -11,7 +11,9 @@ import { DistrictGround } from "./district-ground"
 import { InstancedBuildings, type BuildingLoadProgress } from "./instanced-buildings"
 import { DependencyPipes } from "./dependency-pipes"
 import { CameraController } from "./camera-controller"
+import { CityPhotographer } from "./city-photographer"
 import { ReleaseOnClose } from "./release-on-close"
+import { RisingGroup } from "./rising-group"
 import { SelectionMarker } from "./selection-marker"
 import {
   BuildingLabelsProjector,
@@ -19,7 +21,6 @@ import {
   createLabelChannel,
 } from "./building-labels"
 import { NightSky, StreetLights } from "./city-atmosphere"
-import { SceneEnvironment } from "./scene-environment"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
@@ -35,9 +36,13 @@ import {
 import { useAgentActivity } from "./use-agent-activity"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
 
-interface CitySceneProps {
+export interface CitySceneProps {
   snapshot: CitySnapshot
+  /** The project whose picture on the home page is taken from this view. */
+  projectId?: string
   onBuildingLoadProgress?: (progress: BuildingLoadProgress | null) => void
+  /** Called once, when the first frame is drawn. */
+  onDrawn?: () => void
   /** Stop rendering (frameloop "never") while the city is hidden, e.g. behind an editor tab. */
   paused?: boolean
 }
@@ -201,14 +206,24 @@ function useWindowAttention() {
 
 const MemoLighting = memo(Lighting)
 const MemoGround = memo(Ground)
-const MemoSceneEnvironment = memo(SceneEnvironment)
 const MemoDistrictGround = memo(DistrictGround)
 const MemoInstancedBuildings = memo(InstancedBuildings)
 const MemoNightSky = memo(NightSky)
 const MemoStreetLights = memo(StreetLights)
 
+/** Says when there is something to see, so the loader can go. */
+function FirstFrame({ onDrawn }: { onDrawn?: () => void }) {
+  const told = useRef(false)
+  useFrame(() => {
+    if (told.current) return
+    told.current = true
+    onDrawn?.()
+  })
+  return null
+}
+
 /** Canvas-only scene: zustand store is global, no provider needed. */
-export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress, paused = false }: CitySceneProps) {
+export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLoadProgress, onDrawn, paused = false }: CitySceneProps) {
   const look = useSceneLook()
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
@@ -234,7 +249,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
   const attention = useWindowAttention()
   const fps = sceneFps({ liveAgents: hasLiveAgents, ambient: isIsland || hasSelection || agentMode, ...attention })
   const [buildingLoadProgress, setBuildingLoadProgress] = useState<BuildingLoadProgress | null>(null)
-  const [showSecondaryDetails, setShowSecondaryDetails] = useState(false)
+  // Labels, agents and the photographer wait until every building stands in its place
+  const [settled, setSettled] = useState(false)
   const labelChannel = useMemo(() => createLabelChannel(), [])
   const waypointChannel = useMemo(() => createAgentWaypointChannel(), [])
   const [canvasKey, setCanvasKey] = useState(0)
@@ -250,7 +266,11 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
   const containerRef = useRef<HTMLDivElement>(null)
   const handleContextLost = useCallback(() => setCanvasKey((k) => k + 1), [])
   const cityBounds = useMemo(() => getCityBounds(snapshot.files), [snapshot.files])
-  const isProgressivelyLoading = !!buildingLoadProgress && !buildingLoadProgress.complete
+  const showSecondaryDetails = settled && (!buildingLoadProgress || buildingLoadProgress.complete)
+  const layout = useMemo(
+    () => snapshot.districts.map(({ bounds: b }) => `${Math.round(b.x)},${Math.round(b.z)},${Math.round(b.width)}`).join(),
+    [snapshot.districts]
+  )
   // While districts stream in, only outline the ones whose buildings are all placed
   const groundDistricts = useMemo(() => {
     if (!buildingLoadProgress || buildingLoadProgress.complete) return snapshot.districts
@@ -266,21 +286,11 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
     [onBuildingLoadProgress]
   )
 
-  useEffect(() => {
-    if (isProgressivelyLoading) {
-      setShowSecondaryDetails(false)
-      return
-    }
-
-    const timeoutId = setTimeout(() => setShowSecondaryDetails(true), buildingLoadProgress?.complete ? 900 : 0)
-    return () => clearTimeout(timeoutId)
-  }, [buildingLoadProgress?.complete, isProgressivelyLoading])
-
   // Fog scales with city size so far districts fade into the horizon at any scale
   const cityMetrics = useMemo(() => {
     const spread = Math.max(cityBounds.spread, 20)
     return {
-      fogDensity: Math.max(0.0002, Math.min(0.006, 0.12 / spread)),
+      fogDensity: Math.min(0.006, 0.12 / spread),
       spread,
     }
   }, [cityBounds])
@@ -319,19 +329,21 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, onBuildingLoadProgress,
       <color attach="background" args={[look.fog]} />
       <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr([1, 1.5])} flipflops={3} onFallback={() => setDpr(1)} />
       <Suspense fallback={null}>
+        <FirstFrame onDrawn={onDrawn} />
         <MemoLighting snapshot={snapshot} cityBounds={cityBounds} />
-        <MemoGround snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} />
-        <MemoSceneEnvironment intensity={look.envIntensity} />
+        <MemoGround snapshot={snapshot} cityBounds={cityBounds} farPlane={farPlane} layout={layout} />
         <ClickCatcher />
 
-        <MemoDistrictGround districts={groundDistricts} files={snapshot.files} />
-
-        <MemoInstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} />
+        <RisingGroup version={layout}>
+          <MemoDistrictGround snapshot={snapshot} cityBounds={cityBounds} outlined={groundDistricts} />
+        </RisingGroup>
+        <MemoInstancedBuildings snapshot={snapshot} onLoadProgress={handleBuildingLoadProgress} onSettled={setSettled} />
         {showSecondaryDetails && (
           <>
             <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} channel={labelChannel} />
             <SelectionMarker snapshot={snapshot} />
             <DependencyPipes snapshot={snapshot} />
+            {projectId && <CityPhotographer snapshot={snapshot} cityBounds={cityBounds} projectId={projectId} />}
             {agentMode && (
               <>
                 <AgentWorkers

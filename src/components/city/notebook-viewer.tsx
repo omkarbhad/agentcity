@@ -12,23 +12,19 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CopyIcon,
-  EyeIcon,
-  EyeOffIcon,
-  ListIcon,
-  NotebookIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-  XIcon,
 } from "@/components/ui/icons"
+import { DropdownMenu } from "radix-ui"
+import { EmptyState } from "@/components/ui/empty-state"
+import { MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { Button as BuiButton } from "@/components/base/buttons/button"
-import { Chip } from "@/components/base/badges/chip"
+import { Counter } from "@/components/base/badges/counter"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { JsonViewer } from "./json-viewer"
 import { MarkdownPreview } from "./markdown-preview"
-import { ViewerBarProvider, ViewerBarSlot, ViewerSearch } from "./viewer-bar"
+import { ViewerBarProvider, ViewerToolbar, ViewerSearch } from "./viewer-bar"
 
 export interface NotebookViewerProps {
   source: string
@@ -501,10 +497,10 @@ function RichDataOutput({
   output: NotebookOutput
 }) {
   const data = output.data ?? {}
-  const execBadge =
+  const execLabel =
     output.outputType === "execute_result" ? (
-      <span className="shrink-0 text-[10.5px] text-(--muted)">
-        Out [{output.executionCount ?? " "}]:
+      <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)">
+        Out [{output.executionCount ?? " "}]
       </span>
     ) : null
 
@@ -514,9 +510,9 @@ function RichDataOutput({
       const b64 = joinText(raw).replace(/\s+/g, "")
       if (b64) {
         return (
-          <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-3">
-            {execBadge && <div className="mb-1.5">{execBadge}</div>}
-            <div className="inline-block max-w-full overflow-hidden rounded-[8px] border border-(--border-pixel) bg-white p-2">
+          <div className="border-t border-(--border-pixel) px-3.5 py-3">
+            {execLabel && <div className="mb-1.5">{execLabel}</div>}
+            <div className="inline-block max-w-full overflow-hidden rounded-[8px] bg-white p-2">
               <img
                 src={`data:${mime};base64,${b64}`}
                 alt="Notebook output plot"
@@ -533,9 +529,9 @@ function RichDataOutput({
     const svgUri = sanitizeNotebookSvg(joinText(data["image/svg+xml"]))
     if (svgUri) {
       return (
-        <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-3">
-          {execBadge && <div className="mb-1.5">{execBadge}</div>}
-          <div className="inline-block max-w-full overflow-hidden rounded-[8px] border border-(--border-pixel) bg-white p-2">
+        <div className="border-t border-(--border-pixel) px-3.5 py-3">
+          {execLabel && <div className="mb-1.5">{execLabel}</div>}
+          <div className="inline-block max-w-full overflow-hidden rounded-[8px] bg-white p-2">
             <img
               src={svgUri}
               alt="Notebook SVG output"
@@ -551,8 +547,8 @@ function RichDataOutput({
     const html = joinText(data["text/html"]).trim()
     if (html) {
       return (
-        <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-2.5">
-          {execBadge && <div className="mb-1.5">{execBadge}</div>}
+        <div className="border-t border-(--border-pixel) px-3.5 py-2.5">
+          {execLabel && <div className="mb-1.5">{execLabel}</div>}
           <div className="cc-nb-html overflow-x-auto scroll-thin text-[12.5px] text-(--cream)">
             <ReactMarkdown
               remarkPlugins={HTML_REMARK_PLUGINS}
@@ -572,9 +568,9 @@ function RichDataOutput({
         ? data["application/json"]
         : JSON.stringify(data["application/json"], null, 2)
     return (
-      <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-2.5">
-        {execBadge && <div className="mb-1.5">{execBadge}</div>}
-        <div className="h-[260px] overflow-hidden rounded-[8px] border border-(--border-pixel)">
+      <div className="border-t border-(--border-pixel) px-3.5 py-2.5">
+        {execLabel && <div className="mb-1.5">{execLabel}</div>}
+        <div className="h-[260px] overflow-hidden">
           <ViewerBarProvider target={null}>
             <JsonViewer source={jsonText} />
           </ViewerBarProvider>
@@ -587,8 +583,8 @@ function RichDataOutput({
     const md = joinText(data["text/markdown"]).trim()
     if (md) {
       return (
-        <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-2.5">
-          {execBadge && <div className="mb-1.5">{execBadge}</div>}
+        <div className="border-t border-(--border-pixel) px-3.5 py-2.5">
+          {execLabel && <div className="mb-1.5">{execLabel}</div>}
           <MarkdownPreview source={md} compact />
         </div>
       )
@@ -599,8 +595,8 @@ function RichDataOutput({
     const latex = joinText(data["text/latex"]).trim()
     if (latex) {
       return (
-        <div className="border-t border-(--border-pixel) bg-(--bg-deep)/40 px-3.5 py-2.5">
-          {execBadge && <div className="mb-1.5">{execBadge}</div>}
+        <div className="border-t border-(--border-pixel) px-3.5 py-2.5">
+          {execLabel && <div className="mb-1.5">{execLabel}</div>}
           <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[12px] text-(--cream-dark)">
             {latex}
           </pre>
@@ -613,8 +609,8 @@ function RichDataOutput({
   if (plain) {
     return (
       <div className="border-t border-(--border-pixel) bg-(--bg-deep)/60">
-        {execBadge && (
-          <div className="px-3.5 pt-2">{execBadge}</div>
+        {execLabel && (
+          <div className="px-3.5 pt-2">{execLabel}</div>
         )}
         <AnsiBlock text={plain} />
       </div>
@@ -713,7 +709,7 @@ const MarkdownCellView = memo(function MarkdownCellView({
         seg.kind === "img" ? (
           <div
             key={i}
-            className="my-2 inline-block max-w-full overflow-hidden rounded-[8px] border border-(--border-pixel) bg-white p-2"
+            className="my-2 inline-block max-w-full overflow-hidden rounded-[8px] bg-white p-2"
           >
             <img
               src={seg.src}
@@ -761,17 +757,12 @@ const CodeCellView = memo(function CodeCellView({
   return (
     <section
       id={`nb-cell-${cell.index}`}
-      className="scroll-mt-14 overflow-hidden rounded-[12px] border border-(--border-pixel) bg-(--bg)"
+      className="glass-pane scroll-mt-14 overflow-hidden rounded-[10px]"
     >
-      <header className="flex h-8 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card)/60 px-3">
+      <header className="flex h-8 items-center justify-between gap-2 pl-3.5 pr-1.5 text-[11.5px] text-(--muted)">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-[11px] font-medium tabular-nums text-primary">
-            In [{cell.executionCount ?? " "}]:
-          </span>
-          <span className="text-[10.5px] text-(--muted)">{language}</span>
-          <span className="text-[10.5px] tabular-nums text-(--dim)">
-            {lineCount} {lineCount === 1 ? "line" : "lines"}
-          </span>
+          <span className="tabular-nums">In [{cell.executionCount ?? " "}]</span>
+          <span>{language}</span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -780,7 +771,6 @@ const CodeCellView = memo(function CodeCellView({
               variant="quiet"
               size="xs"
               onClick={() => setCollapsed((v) => !v)}
-              className="text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
             >
               <AppIcon icon={collapsed ? ChevronRightIcon : ChevronDownIcon} className="size-3" />
               <span>{collapsed ? "Expand" : "Collapse"}</span>
@@ -793,7 +783,6 @@ const CodeCellView = memo(function CodeCellView({
               void navigator.clipboard?.writeText(cell.source).then(() => setCopied(true))
             }}
             aria-label="Copy cell code"
-            className="text-[11px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
           >
             <AppIcon
               icon={copied ? CheckIcon : CopyIcon}
@@ -810,7 +799,7 @@ const CodeCellView = memo(function CodeCellView({
             rehypePlugins={CODE_HIGHLIGHT_PLUGINS}
             components={{
               pre: ({ children }) => (
-                <pre className="cc-md-pre overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6] text-(--cream) scroll-thin">
+                <pre className="cc-md-pre overflow-x-auto px-3.5 pt-1 pb-3 font-mono text-[12.5px] leading-[1.6] text-(--cream) scroll-thin">
                   {children}
                 </pre>
               ),
@@ -825,7 +814,7 @@ const CodeCellView = memo(function CodeCellView({
           variant="quiet"
           size="xs"
           onClick={() => setCollapsed(false)}
-          className="h-auto w-full rounded-none border-b border-(--border-pixel) bg-(--bg-deep)/30 py-2 text-[11.5px] font-normal text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)"
+          className="h-auto w-full rounded-none py-2"
         >
           Show {lineCount} lines of {language} code
         </BuiButton>
@@ -848,25 +837,11 @@ export function NotebookViewer({
   const [filterType, setFilterType] = useState<"all" | "code" | "markdown">("all")
   const [query, setQuery] = useState("")
   const [showOutputs, setShowOutputs] = useState(true)
-  const [outlineOpen, setOutlineOpen] = useState(false)
-  const [copiedPath, setCopiedPath] = useState(false)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!copiedPath) return
-    const id = window.setTimeout(() => setCopiedPath(false), 1500)
-    return () => window.clearTimeout(id)
-  }, [copiedPath])
-
-  const copyPath = useCallback(() => {
-    if (!displayPath) return
-    void navigator.clipboard?.writeText(displayPath).then(() => setCopiedPath(true))
-  }, [displayPath])
 
   const jumpToCell = useCallback((cellIndex: number) => {
     setFilterType("all")
     setQuery("")
-    setOutlineOpen(false)
     requestAnimationFrame(() => {
       const container = scrollContainerRef.current
       const el = container?.querySelector<HTMLElement>(`#nb-cell-${cellIndex}`)
@@ -876,17 +851,12 @@ export function NotebookViewer({
 
   if ("error" in parsed) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <div className="flex max-w-md items-start gap-2.5 rounded-[12px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-4 py-3 text-left text-[13px] text-(--sev-high)">
-          <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-          <div>
-            <p className="font-medium">Could not render notebook preview</p>
-            <p className="mt-1 text-[12px] text-(--cream-dark)">{parsed.error}</p>
-            <p className="mt-1.5 text-[11.5px] text-(--muted)">
-              Switch to <strong>Source</strong> in the top bar to inspect the raw file.
-            </p>
-          </div>
-        </div>
+      <div className="flex h-full items-center justify-center">
+        <EmptyState
+          tone="danger"
+          title="This notebook cannot be shown"
+          description={`${parsed.error} Switch to Source to see the file as it is.`}
+        />
       </div>
     )
   }
@@ -905,24 +875,16 @@ export function NotebookViewer({
 
   const toolbarControls = (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Chip variant="caption" color="orange" className="gap-1.5 py-0.5 text-[11px]">
-          <AppIcon icon={NotebookIcon} className="size-3.5" />
-          <span>{kernelLabel}</span>
-        </Chip>
-        <span className="hidden text-[11px] tabular-nums text-(--muted) lg:inline">
+      <div className="flex min-w-0 items-center gap-3">
+        <Counter>{kernelLabel}</Counter>
+        <Counter className="hidden lg:inline">
           {parsed.cells.length} {parsed.cells.length === 1 ? "cell" : "cells"}
-          {" · "}
-          {parsed.codeCount} code
-          {" · "}
-          {parsed.markdownCount} md
-        </span>
+        </Counter>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
         <SegmentedControl
           aria-label="Filter notebook cells"
-          variant="solid"
           selectedKeys={new Set([filterType])}
           onSelectionChange={(keys) => {
             const first = [...keys][0]
@@ -938,7 +900,7 @@ export function NotebookViewer({
             Code
           </SegmentedControlItem>
           <SegmentedControlItem id="markdown" className="h-6 px-2 text-[11.5px]">
-            Md
+            Text
           </SegmentedControlItem>
         </SegmentedControl>
 
@@ -952,47 +914,37 @@ export function NotebookViewer({
 
         <BuiButton
           type="button"
-          variant={showOutputs ? "secondary" : "quiet"}
+          variant="quiet"
           size="xs"
+          aria-pressed={showOutputs}
           onClick={() => setShowOutputs((v) => !v)}
           title={showOutputs ? "Hide cell outputs" : "Show cell outputs"}
         >
-          <AppIcon icon={showOutputs ? EyeIcon : EyeOffIcon} className="size-3" />
           Outputs
         </BuiButton>
 
         {parsed.outline.length > 0 && (
-          <div className="relative">
-            <BuiButton
-              type="button"
-              variant="secondary"
-              size="xs"
-              onClick={() => setOutlineOpen((v) => !v)}
-              aria-expanded={outlineOpen}
-            >
-              <AppIcon icon={ListIcon} className="size-3" />
-              Outline
-            </BuiButton>
-            {outlineOpen && (
-              <div className="absolute right-0 top-full z-30 mt-1.5 max-h-72 w-64 overflow-y-auto rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1.5 shadow-(--shadow-lg) scroll-thin">
-                <div className="px-2 py-1 text-[11px] font-medium text-(--muted)">
-                  Sections ({parsed.outline.length})
-                </div>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <BuiButton type="button" variant="quiet" size="xs" className="data-[state=open]:bg-(--selected)">
+                Outline
+              </BuiButton>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={6} className={`${MENU_PANEL} max-h-80 w-72`}>
                 {parsed.outline.map((h, i) => (
-                  <BuiButton
+                  <DropdownMenu.Item
                     key={`${h.cellIndex}-${i}`}
-                    variant="quiet"
-                    size="xs"
-                    onClick={() => jumpToCell(h.cellIndex)}
-                    style={{ paddingLeft: `${8 + (h.level - 1) * 10}px` }}
-                    className="h-auto w-full justify-start rounded-[7px] py-1.5 pr-2 text-left text-[12px] font-normal text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
+                    onSelect={() => jumpToCell(h.cellIndex)}
+                    style={{ paddingLeft: 10 + (h.level - 1) * 12 }}
+                    className={MENU_ROW}
                   >
                     <span className="truncate">{h.text}</span>
-                  </BuiButton>
+                  </DropdownMenu.Item>
                 ))}
-              </div>
-            )}
-          </div>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         )}
       </div>
     </div>
@@ -1000,24 +952,7 @@ export function NotebookViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="relative flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/50 px-3">
-            {toolbarControls}
-            {displayPath && (
-              <BuiButton type="button" variant="secondary" size="xs" onClick={copyPath} title={displayPath}>
-                <AppIcon
-                  icon={copiedPath ? CheckIcon : CopyIcon}
-                  className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"}
-                />
-                {copiedPath ? "Copied" : "Copy path"}
-              </BuiButton>
-            )}
-          </div>
-        }
-      >
-        {toolbarControls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{toolbarControls}</ViewerToolbar>
 
       {/* Scrollable cells canvas */}
       <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
@@ -1047,14 +982,10 @@ export function NotebookViewer({
                   <section
                     key={cell.id}
                     id={`nb-cell-${cell.index}`}
-                    className="scroll-mt-14 overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-deep)/40"
+                    className="glass-pane scroll-mt-14 overflow-hidden rounded-[10px]"
                   >
-                    <header className="flex h-7 items-center border-b border-(--border-pixel) bg-(--bg-card)/50 px-3">
-                      <span className="text-[10.5px] uppercase tracking-wider text-(--muted)">
-                        Raw
-                      </span>
-                    </header>
-                    <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-(--cream-dark) scroll-thin">
+                    <p className="px-3.5 pt-2 text-[11.5px] text-(--muted)">Raw</p>
+                    <pre className="overflow-x-auto px-3.5 pt-1 pb-3 font-mono text-[12px] leading-relaxed text-(--cream-dark) scroll-thin">
                       {cell.source}
                     </pre>
                   </section>

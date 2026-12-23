@@ -4,24 +4,41 @@ import type { CitySnapshot } from "@/lib/types/city"
 import { getBuildingHeight, getBuildingWidth } from "@/lib/visualization/building-dimensions"
 import { getProjectThumbnailData, type ThumbnailData } from "@/lib/tauri"
 
-const CACHE_PREFIX = "codecity:thumb:v1:"
+const CACHE_FAMILY = "codecity:thumb:"
+/** Raise the number when the drawing changes, so old pictures are dropped. */
+const CACHE_PREFIX = `${CACHE_FAMILY}v3:`
 const MAX_LOCAL_CACHE_ENTRIES = 40
 const MAX_DRAW_BUILDINGS = 2400
 
+const PHOTO_PREFIX = "agentcity:photo:"
+/** The names of the kept photos, newest first. */
+const PHOTO_NAMES = "agentcity:photos"
+/** About 100 KB each, and the browser keeps 5 MB in all. */
+const MAX_PHOTOS = 12
+
+type PictureTheme = "light" | "dark"
+
+/** A picture of a city, and whether it shows the city by day or by night. */
+export interface CityPicture {
+  src: string
+  theme: PictureTheme
+}
+
+const photos = new Map<string, string>()
 const memoryCache = new Map<string, string>()
 const inflight = new Map<string, Promise<string | null>>()
 
 // Serialized queue so cold dashboard loads never stream 10 huge snapshots over IPC at once.
 let queueTail: Promise<void> = Promise.resolve()
 
-function cacheKey(projectId: string, version: string, theme: "light" | "dark"): string {
+function cacheKey(projectId: string, version: string, theme: PictureTheme): string {
   return `${CACHE_PREFIX}${projectId}:${version}:${theme}`
 }
 
-export function getCachedCityThumbnail(
+function getCachedCityThumbnail(
   projectId: string,
   version: string,
-  theme: "light" | "dark",
+  theme: PictureTheme,
 ): string | null {
   const key = cacheKey(projectId, version, theme)
   const mem = memoryCache.get(key)
@@ -43,12 +60,15 @@ function saveCachedThumbnail(key: string, dataUrl: string) {
   memoryCache.set(key, dataUrl)
   if (typeof window === "undefined") return
   try {
-    // Evict older thumbnails if we've cached too many
+    // Drop pictures of an older drawing, and the oldest of this one when there are too many.
     const thumbKeys: string[] = []
+    const outdated: string[] = []
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i)
-      if (k && k.startsWith(CACHE_PREFIX)) thumbKeys.push(k)
+      if (k?.startsWith(CACHE_PREFIX)) thumbKeys.push(k)
+      else if (k?.startsWith(CACHE_FAMILY)) outdated.push(k)
     }
+    for (const k of outdated) window.localStorage.removeItem(k)
     if (thumbKeys.length >= MAX_LOCAL_CACHE_ENTRIES) {
       for (const k of thumbKeys.slice(0, thumbKeys.length - MAX_LOCAL_CACHE_ENTRIES + 5)) {
         window.localStorage.removeItem(k)
@@ -60,7 +80,60 @@ function saveCachedThumbnail(key: string, dataUrl: string) {
   }
 }
 
-export function invalidateCityThumbnail(projectId: string) {
+function photoNames(): string[] {
+  try {
+    return JSON.parse(window.localStorage.getItem(PHOTO_NAMES) ?? "[]") as string[]
+  } catch {
+    return []
+  }
+}
+
+/** Keeps the picture taken in the 3D view. The oldest go when there are too many. */
+export function saveCityPhoto(projectId: string, theme: PictureTheme, src: string) {
+  const name = `${projectId}:${theme}`
+  photos.set(name, src)
+  try {
+    const names = [name, ...photoNames().filter((other) => other !== name)]
+    for (const old of names.splice(MAX_PHOTOS)) window.localStorage.removeItem(PHOTO_PREFIX + old)
+    window.localStorage.setItem(PHOTO_PREFIX + name, src)
+    window.localStorage.setItem(PHOTO_NAMES, JSON.stringify(names))
+  } catch {
+    // Storage full or closed: the picture is there until the app is
+  }
+}
+
+function cityPhoto(projectId: string, theme: PictureTheme): CityPicture | null {
+  const name = `${projectId}:${theme}`
+  let src = photos.get(name) ?? null
+  if (!src) {
+    try {
+      src = window.localStorage.getItem(PHOTO_PREFIX + name)
+    } catch {
+      return null
+    }
+    if (src) photos.set(name, src)
+  }
+  return src ? { src, theme } : null
+}
+
+/** The picture of a city that is at hand: its photo, by this light or the other one, or its drawing. */
+export function getCityPicture(projectId: string, version: string, theme: PictureTheme): CityPicture | null {
+  const photo = cityPhoto(projectId, theme) ?? cityPhoto(projectId, theme === "dark" ? "light" : "dark")
+  if (photo) return photo
+  const src = getCachedCityThumbnail(projectId, version, theme)
+  return src ? { src, theme } : null
+}
+
+/** Forgets every picture of a city that is gone or built anew. */
+export function forgetCityPictures(projectId: string) {
+  for (const theme of ["light", "dark"] as const) photos.delete(`${projectId}:${theme}`)
+  try {
+    const mine = (name: string) => name.startsWith(`${projectId}:`)
+    for (const name of photoNames().filter(mine)) window.localStorage.removeItem(PHOTO_PREFIX + name)
+    window.localStorage.setItem(PHOTO_NAMES, JSON.stringify(photoNames().filter((name) => !mine(name))))
+  } catch {
+    // Nothing is kept there then
+  }
   const prefix = `${CACHE_PREFIX}${projectId}:`
   for (const key of Array.from(memoryCache.keys())) {
     if (key.startsWith(prefix)) memoryCache.delete(key)
@@ -86,7 +159,7 @@ export function invalidateCityThumbnail(projectId: string) {
 export function loadCityThumbnail(
   projectId: string,
   version: string,
-  theme: "light" | "dark",
+  theme: PictureTheme,
 ): Promise<string | null> {
   const cached = getCachedCityThumbnail(projectId, version, theme)
   if (cached) return Promise.resolve(cached)
@@ -156,9 +229,9 @@ type ThumbnailInputFile = ThumbnailInput["files"][number]
 
 export function renderIsometricCityThumbnail(
   snapshot: ThumbnailInput,
-  theme: "light" | "dark",
-  width = 512,
-  height = 320,
+  theme: PictureTheme,
+  width = 640,
+  height = 400,
 ): string | null {
   if (typeof document === "undefined") return null
   const allFiles = snapshot.files ?? []
@@ -169,10 +242,6 @@ export function renderIsometricCityThumbnail(
   canvas.height = height
   const ctx = canvas.getContext("2d")
   if (!ctx) return null
-
-  // Background matches the 3D scene fog colour
-  ctx.fillStyle = theme === "light" ? "#eff1f5" : "#0e1017"
-  ctx.fillRect(0, 0, width, height)
 
   const districtColors = new Map<string, string>()
   collectDistrictColorMap(snapshot.districts ?? [], districtColors)
@@ -250,12 +319,14 @@ export function renderIsometricCityThumbnail(
 
   if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null
 
-  const pad = 22
+  const pad = 28
+  // The name of the city stands below the drawing
+  const room = height - pad - 84
   const spanX = maxX - minX
   const spanY = maxY - minY
-  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY)
+  const scale = Math.min((width - pad * 2) / spanX, room / spanY)
   const offsetX = (width - spanX * scale) / 2 - minX * scale
-  const offsetY = (height - spanY * scale) / 2 - minY * scale
+  const offsetY = pad + (room - spanY * scale) / 2 - minY * scale
 
   const toScreen = (x: number, y: number, z: number): [number, number] => {
     const [px, py] = project(x, y, z)

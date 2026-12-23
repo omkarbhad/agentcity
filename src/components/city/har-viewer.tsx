@@ -7,7 +7,6 @@ import {
   XIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Chip, type ChipColor } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import {
@@ -116,35 +115,19 @@ function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`
 }
 
-function methodChipColor(method: string): ChipColor {
-  switch (method.toUpperCase()) {
-    case "GET":
-      return "blue"
-    case "POST":
-      return "lime"
-    case "PUT":
-    case "PATCH":
-      return "orange"
-    case "DELETE":
-      return "rose"
-    default:
-      return "neutral"
-  }
-}
-
-function statusChipColor(status: number): ChipColor {
-  if (status >= 200 && status < 300) return "lime"
-  if (status >= 300 && status < 400) return "blue"
-  if (status >= 400 && status < 500) return "orange"
-  if (status >= 500) return "rose"
-  return "neutral"
+function statusColor(status: number): string {
+  if (status >= 500) return "text-(--sev-high)"
+  if (status >= 400) return "text-(--sev-med)"
+  if (status >= 300) return "text-(--sev-low)"
+  if (status >= 200) return "text-(--sev-ok)"
+  return "text-(--muted)"
 }
 
 function waterfallBarColor(status: number): string {
-  if (status >= 500) return "bg-status-rose-text"
-  if (status >= 400) return "bg-status-orange-text"
-  if (status >= 300) return "bg-status-blue-text"
-  if (status >= 200) return "bg-status-lime-text"
+  if (status >= 500) return "bg-(--sev-high)"
+  if (status >= 400) return "bg-(--sev-med)"
+  if (status >= 300) return "bg-(--sev-low)"
+  if (status >= 200) return "bg-(--sev-ok)"
   return "bg-text-tertiary"
 }
 
@@ -313,12 +296,12 @@ export function HarViewer({ source, fileName }: { source: string; fileName: stri
     if (!entry) return undefined
     switch (COLUMNS[column].id) {
       case "method":
-        return <Chip variant="caption" color={methodChipColor(entry.method)} className="py-0 text-[10.5px]">{entry.method}</Chip>
+        return <span className="text-(--cream)">{entry.method}</span>
       case "status":
         return (
-          <Chip variant="caption" color={statusChipColor(entry.status)} className="py-0 text-[10.5px] tabular-nums" title={entry.statusText || undefined}>
+          <span className={`tabular-nums ${statusColor(entry.status)}`} title={entry.statusText || undefined}>
             {entry.status || "-"}
-          </Chip>
+          </span>
         )
       case "path":
         return <span className="truncate text-(--cream)" title={entry.url}>{entry.path}</span>
@@ -361,7 +344,6 @@ export function HarViewer({ source, fileName }: { source: string; fileName: stri
         />
         <SegmentedControl
           aria-label="Filter by HTTP status"
-          variant="solid"
           selectedKeys={new Set([statusFilter])}
           onSelectionChange={(keys) => setStatusFilter([...keys][0] as StatusFilter)}
         >
@@ -371,14 +353,13 @@ export function HarViewer({ source, fileName }: { source: string; fileName: stri
             </SegmentedControlItem>
           ))}
         </SegmentedControl>
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {shown.length === entries.length ? "" : `${shown.length.toLocaleString()} / `}
           {entries.length.toLocaleString()} requests
         </Counter>
         <span className="flex-1" />
-        <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)">
-          {formatBytes(timeline.size)} · {formatDuration(timeline.span)}
-        </span>
+        <Counter>{formatBytes(timeline.size)}</Counter>
+        <Counter>{formatDuration(timeline.span)}</Counter>
       </ViewerToolbar>
 
       {shown.length === 0 ? (
@@ -442,18 +423,12 @@ function HarDetailInspector({
 
   return (
     <div className="flex h-[44%] min-h-[210px] max-h-[55%] shrink-0 flex-col border-t border-separator-border bg-background-primary-default">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-separator-border bg-background-secondary-default/60 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Chip variant="caption" color={methodChipColor(entry.method)} className="py-0 text-[10.5px]">
-            {entry.method}
-          </Chip>
-          <Chip
-            variant="caption"
-            color={statusChipColor(entry.status)}
-            className="py-0 text-[10.5px] tabular-nums"
-          >
+      <div className="flex shrink-0 items-center justify-between gap-3 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2.5 text-[12px]">
+          <span className="shrink-0 text-(--cream)">{entry.method}</span>
+          <span className={`shrink-0 tabular-nums ${statusColor(entry.status)}`}>
             {entry.status || "-"} {entry.statusText}
-          </Chip>
+          </span>
           <span className="truncate text-[12px] font-medium text-text-primary" title={entry.url}>
             {entry.url}
           </span>
@@ -462,7 +437,6 @@ function HarDetailInspector({
         <div className="flex shrink-0 items-center gap-2">
           <SegmentedControl
             aria-label="Request inspector section"
-            variant="solid"
             selectedKeys={new Set([tab])}
             onSelectionChange={(keys) => {
               const first = [...keys][0]
@@ -509,15 +483,14 @@ function HarDetailInspector({
               <>
                 <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-tertiary">
                   <span>
-                    {entry.mimeType || "text/plain"} · {formatBytes(entry.size)}
-                    {entry.responseEncoding ? ` · ${entry.responseEncoding}` : ""}
+                    {entry.mimeType || "text/plain"}, {formatBytes(entry.size)}
+                    {entry.responseEncoding ? `, ${entry.responseEncoding}` : ""}
                   </span>
                   <BuiButton
                     type="button"
                     variant="quiet"
                     size="xs"
                     onClick={() => onCopy(formattedResponse)}
-                    className="h-6 gap-1 rounded-md px-2 text-[11.5px] text-text-secondary hover:text-text-primary"
                   >
                     <AppIcon
                       icon={copied ? CheckIcon : CopyIcon}
@@ -526,7 +499,7 @@ function HarDetailInspector({
                     {copied ? "Copied" : "Copy body"}
                   </BuiButton>
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-separator-border bg-background-secondary-default/50 p-3 font-mono text-[12px] leading-[1.55] text-text-primary whitespace-pre-wrap break-all scroll-thin">
+                <pre className="glass-pane rounded-[10px] p-3 font-mono text-[12px] leading-[1.55] text-text-primary whitespace-pre-wrap break-all">
                   {formattedResponse}
                 </pre>
               </>
@@ -547,13 +520,12 @@ function HarDetailInspector({
             {entry.postData?.text ? (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-tertiary">
-                  <span>Payload · {entry.postData.mimeType || "text/plain"}</span>
+                  <span>Payload ({entry.postData.mimeType || "text/plain"})</span>
                   <BuiButton
                     type="button"
                     variant="quiet"
                     size="xs"
                     onClick={() => onCopy(formattedRequest)}
-                    className="h-6 gap-1 rounded-md px-2 text-[11.5px] text-text-secondary hover:text-text-primary"
                   >
                     <AppIcon
                       icon={copied ? CheckIcon : CopyIcon}
@@ -562,7 +534,7 @@ function HarDetailInspector({
                     {copied ? "Copied" : "Copy payload"}
                   </BuiButton>
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-separator-border bg-background-secondary-default/50 p-3 font-mono text-[12px] leading-[1.55] text-text-primary whitespace-pre-wrap break-all scroll-thin">
+                <pre className="glass-pane rounded-[10px] p-3 font-mono text-[12px] leading-[1.55] text-text-primary whitespace-pre-wrap break-all">
                   {formattedRequest}
                 </pre>
               </div>
@@ -585,29 +557,27 @@ function HeaderTable({ title, items }: { title: string; items: HarNameValue[] })
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
         <span className="text-[12px] font-medium text-text-primary">{title}</span>
-        <Counter color="neutral" className="tabular-nums">
+        <Counter className="tabular-nums">
           {items.length}
         </Counter>
       </div>
       {items.length === 0 ? (
         <p className="text-[12px] text-text-tertiary">None</p>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-separator-border">
-          <table className="w-full border-collapse text-[12px]">
-            <tbody className="divide-y divide-separator-border/60">
+        <table className="w-full border-collapse text-[12px]">
+            <tbody className="divide-y divide-(--border-pixel)">
               {items.map((item, idx) => (
                 <tr key={`${item.name}-${idx}`}>
-                  <td className="w-44 align-top bg-background-secondary-default/40 px-2.5 py-1.5 font-medium text-text-secondary break-all">
+                  <td className="w-44 align-top py-1.5 pr-3 text-(--muted) break-all">
                     {item.name}
                   </td>
-                  <td className="align-top px-2.5 py-1.5 font-mono text-[11.5px] text-text-primary break-all">
+                  <td className="align-top py-1.5 font-mono text-[11.5px] text-text-primary break-all">
                     {item.value}
                   </td>
                 </tr>
               ))}
             </tbody>
-          </table>
-        </div>
+        </table>
       )}
     </div>
   )

@@ -1,68 +1,63 @@
 "use client"
 
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
-import { Kbd } from "@/components/base/kbd/kbd"
+import { Dialog, DialogContent, DialogTitle } from "@codecity/ui/components/dialog"
 
-// Legend swatches use theme colours (see src/lib/theme.ts).
-const LEGEND_ITEMS = [
-  { icon: "\u25AE", label: "Height = Lines of code", color: "var(--sev-low)" },
-  { icon: "\u25AC", label: "Width = Functions", color: "var(--lime)" },
-  { icon: "\u25AD", label: "Wide base = 200+ lines", color: "var(--cream-dark)" },
-  { icon: "\u2502", label: "Mast + red beacon = High complexity", color: "var(--sev-high)" },
-  { icon: "\u2312", label: "Glass dome = React component", color: "var(--sev-low)" },
-  { icon: "\u25A4", label: "Rooftop units = Rich types", color: "var(--sev-med)" },
-  { icon: "\u25A3", label: "City block = Directory", color: "var(--muted)" },
+const SHAPES: [shape: string, meaning: string][] = [
+  ["Height", "Lines of code"],
+  ["Width", "Number of functions"],
+  ["Plot of ground", "Folder"],
+  ["Colour", "Part of the project"],
+  ["Round tower", "UI component"],
+  ["Mast with a red light", "High complexity"],
 ]
 
-const SHORTCUTS = [
-  ["Click", "Select building"],
-  ["L-Drag", "Pan camera"],
-  ["R-Drag", "Orbit"],
-  ["Scroll", "Zoom"],
-  ["WASD", "Pan"],
-  ["R", "Reset camera"],
-  ["1-5", "Colour mode"],
-  ["B", "Toggle labels"],
-  ["/", "Search files"],
-  ["⌘E", "Explorer"],
-  ["L", "Toggle sidebar"],
-  ["⌘,", "Settings"],
-  ["Tab", "Next file"],
-  ["Esc", "Deselect"],
+const MOUSE: [action: string, keys: string][] = [
+  ["Select a building", "Click"],
+  ["Move over the city", "Drag"],
+  ["Turn around it", "Right drag"],
+  ["Zoom", "Scroll"],
 ]
 
-/** What the city's shapes mean, and the keyboard shortcuts. Opened from the sidebar or with "?". */
+const KEYS: [action: string, keys: string][] = [
+  ["Search", "⌘K or /"],
+  ["Chat about the project", "⌘J"],
+  ["Explorer", "⌘B or L"],
+  ["Settings", "⌘,"],
+  ["Move over the city", "W A S D"],
+  ["See all of it", "R"],
+  ["Next file", "Tab"],
+  ["Deselect", "Esc"],
+  ["Names on or off", "B"],
+  ["Colours", "1 to 5"],
+]
+
+function Rows({ title, rows }: { title: string; rows: [name: string, value: string][] }) {
+  return (
+    <section>
+      <h3 className="px-4 pb-1 text-[13px] text-(--dim)">{title}</h3>
+      <dl className="text-[13px]">
+        {rows.map(([name, value]) => (
+          <div key={name} className="flex min-h-8 items-center justify-between gap-6 px-4 py-1">
+            <dt className="text-(--cream)">{name}</dt>
+            <dd className="text-right text-(--muted)">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
+/** What the city's shapes mean, and how to move around it. Opened with "?". */
 export function HelpDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) p-0 shadow-(--shadow-lg) sm:max-w-[420px]">
-        <DialogHeader className="border-b border-(--border-pixel) px-5 py-4">
-          <DialogTitle className="text-[15px] font-semibold leading-none text-(--cream)">Help</DialogTitle>
-          <DialogDescription className="mt-1.5 text-[13px] leading-none text-(--muted)">How to read the city, and the shortcuts</DialogDescription>
-        </DialogHeader>
-        <div className="max-h-[65vh] overflow-y-auto scroll-thin">
-          <section className="px-5 pb-3 pt-4">
-            <p className="mb-2 text-[12px] font-medium text-(--muted)">Reading the city</p>
-            <div className="space-y-1.5">
-              {LEGEND_ITEMS.map((item) => (
-                <div key={item.label} className="flex items-center gap-2.5">
-                  <span className="w-4 shrink-0 text-center text-sm" style={{ color: item.color }}>{item.icon}</span>
-                  <span className="text-[13px] text-(--cream-dark)">{item.label}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="border-t border-(--border-pixel) px-5 pb-5 pt-4">
-            <p className="mb-2 text-[12px] font-medium text-(--muted)">Shortcuts</p>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
-              {SHORTCUTS.map(([key, desc]) => (
-                <div key={key} className="flex items-center gap-2">
-                  <Kbd className="min-w-[46px] justify-center text-[11px]">{key}</Kbd>
-                  <span className="text-[12px] text-(--cream-dark)">{desc}</span>
-                </div>
-              ))}
-            </div>
-          </section>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-[760px]" bar={<DialogTitle className="text-[16px]">Help</DialogTitle>}>
+        <div className="scroll-thin grid min-h-0 gap-x-4 gap-y-6 overflow-y-auto px-3 py-5 sm:grid-cols-2">
+          <div className="flex flex-col gap-6">
+            <Rows title="Buildings" rows={SHAPES} />
+            <Rows title="Mouse" rows={MOUSE} />
+          </div>
+          <Rows title="Keys" rows={KEYS} />
         </div>
       </DialogContent>
     </Dialog>

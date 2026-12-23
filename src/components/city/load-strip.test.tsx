@@ -5,37 +5,29 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }),
 }))
 
-vi.mock("@/components/window-frame", () => ({
-  FrameNav: () => <div data-testid="frame-nav" />,
-  ThemeToggle: () => <button type="button" data-testid="theme-toggle" />,
-  useReserveTrafficLights: () => false,
-}))
-
 import { LoadStrip } from "./load-strip"
 import { CityLoadingSkeleton, Loader } from "@/components/ui/loader"
 
 describe("LoadStrip", () => {
-  it("uses rounded-[18px] frosted chrome and GPU-composited transition-[transform,opacity] duration-150 without transition-all", () => {
+  it("announces itself, shows how far it is, and moves only what the GPU can move", () => {
     const html = renderToStaticMarkup(
-      <LoadStrip label="Loading city geometry" percent={42} detail="420 / 1,000" />,
+      <LoadStrip label="Loading buildings" percent={42} detail="420 / 1,000" />,
     )
 
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-live="polite"')
-    expect(html).toContain("rounded-[18px]")
     expect(html).toContain("transition-[transform,opacity]")
-    expect(html).toContain("duration-150")
     expect(html).not.toContain("transition-all")
     expect(html).toContain("42%")
     expect(html).toContain("420 / 1,000")
   })
 
-  it("clamps out-of-range percent values to 0% and 100%", () => {
+  it("moves without a number until there is one, and stops at 100%", () => {
     const lowHtml = renderToStaticMarkup(
       <LoadStrip label="Starting" percent={-15} />,
     )
-    expect(lowHtml).toContain("0%")
-    expect(lowHtml).not.toContain("-15%")
+    expect(lowHtml).toContain("bui-progress-sweep")
+    expect(lowHtml).not.toMatch(/\d%</)
 
     const highHtml = renderToStaticMarkup(
       <LoadStrip label="Finishing" percent={180} />,
@@ -44,37 +36,33 @@ describe("LoadStrip", () => {
     expect(highHtml).not.toContain("180%")
   })
 
-  it("applies translate-y-2 and opacity-0 when leaving is true", () => {
+  it("fades down when leaving", () => {
     const html = renderToStaticMarkup(
       <LoadStrip label="Stabilizing network" percent={100} leaving />,
     )
 
     expect(html).toContain("translate-y-2")
-    expect(html).toContain("scale-[0.98]")
     expect(html).toContain("opacity-0")
     expect(html).not.toContain("transition-all")
   })
 })
 
 describe("Loader", () => {
-  it("renders rounded-[18px] frosted capsule card chrome by default (variant='card')", () => {
+  it("floats on a pane by default", () => {
     const html = renderToStaticMarkup(<Loader size="md" text="Constructing city..." />)
 
     expect(html).toContain('role="status"')
     expect(html).toContain('aria-live="polite"')
-    expect(html).toContain("rounded-[18px]")
-    expect(html).toContain("bg-(--bg)/92")
-    expect(html).toContain("backdrop-blur-md")
+    expect(html).toContain("glass-float")
     expect(html).toContain("Constructing city...")
   })
 
-  it("supports variant='inline' without card chrome", () => {
+  it("has no pane of its own inline", () => {
     const html = renderToStaticMarkup(
       <Loader size="sm" variant="inline" text="Syncing..." />,
     )
 
-    expect(html).not.toContain("rounded-[18px]")
-    expect(html).not.toContain("backdrop-blur-md")
+    expect(html).not.toContain("glass-float")
     expect(html).toContain("Syncing...")
   })
 })

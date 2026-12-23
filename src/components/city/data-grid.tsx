@@ -132,7 +132,7 @@ export function DataGrid({
               <button
                 type="button"
                 onClick={() => onSort(nextSort(sort, column.id))}
-                className={cn(inner, "cursor-pointer outline-none hover:text-(--cream) focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:ring-inset")}
+                className={cn(inner, "cursor-pointer hover:text-(--cream)")}
               >
                 {content}
               </button>

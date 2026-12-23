@@ -10,13 +10,11 @@ import {
   MinusIcon,
   PlusIcon,
   RotateCcwIcon,
-  TriangleAlertIcon,
 } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { AgentThinking } from "@/components/application/agent-thinking/agent-thinking"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
-import { useReserveTrafficLights } from "@/components/window-frame"
+import { WindowBar, WindowDragArea } from "@/components/window-frame"
 import { useResolvedTheme } from "@/lib/settings"
 import { UI_FONT } from "@/lib/theme"
 import { cx } from "@/utils/cx"
@@ -341,7 +339,6 @@ function MermaidFullscreenModal({
   svgDims: SvgDimensions | null
   onClose: () => void
 }) {
-  const reserveLights = useReserveTrafficLights()
   const [zoom, setZoom] = useState(1)
   const [fitZoom, setFitZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -428,20 +425,10 @@ function MermaidFullscreenModal({
       aria-label={title ? `${title}: Mermaid fullscreen` : "Mermaid fullscreen viewer"}
       className="fixed inset-0 z-[150] flex flex-col bg-background-primary-default text-text-primary"
     >
-      {/* Top toolbar: respects macOS traffic lights and window drag region */}
-      <header
-        data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-separator-border bg-background-secondary-default pr-3"
-        style={{ paddingLeft: reserveLights ? 84 : 16 }}
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="truncate text-[13px] font-semibold text-text-primary">
-            {title || "Mermaid Diagram"}
-          </span>
-          <span className="hidden text-[11.5px] text-text-tertiary sm:inline">
-            Drag to pan · ⌘+scroll to zoom · Esc to close
-          </span>
-        </div>
+      <WindowBar>
+        <span className="min-w-0 truncate text-[13px] font-medium text-(--cream)">{title || "Diagram"}</span>
+        <span className="hidden shrink-0 pl-2 text-[12px] text-(--dim) sm:inline">Drag to move, ⌘ and scroll to zoom</span>
+        <WindowDragArea />
 
         <div className="flex shrink-0 items-center gap-1">
           {!showSource && (
@@ -487,7 +474,7 @@ function MermaidFullscreenModal({
             leadingIcon={CodeXmlIcon}
             onClick={() => setShowSource((v) => !v)}
             aria-pressed={showSource}
-            className={showSource ? "bg-background-tertiary-default text-text-primary" : undefined}
+            className={showSource ? "bg-(--selected) text-(--cream)" : undefined}
           >
             {showSource ? "Chart" : "Source"}
           </Button>
@@ -517,12 +504,12 @@ function MermaidFullscreenModal({
             title="Close (Esc)"
           />
         </div>
-      </header>
+      </WindowBar>
 
       {/* Canvas or source */}
       {showSource ? (
         <div className="min-h-0 flex-1 overflow-auto p-6 scroll-thin">
-          <pre className="mx-auto max-w-[900px] overflow-x-auto rounded-[12px] border border-separator-border bg-background-secondary-default p-5 font-mono text-[13px] leading-[1.65] text-text-secondary">
+          <pre className="glass-pane mx-auto max-w-[900px] overflow-x-auto rounded-[10px] p-5 font-mono text-[13px] leading-[1.65] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>
@@ -728,14 +715,11 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
     if (error && !svg) {
       return (
         <div className={cx("mx-auto max-w-[860px] space-y-4 px-8 py-6", className)}>
-          <div className="flex items-start gap-2.5 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-high)_30%,transparent)] bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] px-4 py-3 text-[13px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-            <div className="min-w-0 space-y-1">
-              <div className="font-medium">Could not render Mermaid diagram</div>
-              <pre className="whitespace-pre-wrap break-words font-mono text-[12px] opacity-90">{error}</pre>
-            </div>
+          <div role="alert" className="text-[13px] text-(--sev-high)">
+            <p>Could not draw this diagram.</p>
+            <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-[12px]">{error}</pre>
           </div>
-          <pre className="overflow-x-auto rounded-[10px] border border-separator-border bg-background-secondary-default p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
+          <pre className="glass-pane overflow-x-auto rounded-[10px] p-4 font-mono text-[12.5px] leading-[1.65] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>
@@ -781,7 +765,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
         </div>
 
         {/* Floating zoom, fullscreen & copy controls */}
-        <div className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-[10px] border border-border-button-default bg-background-primary-default p-1 shadow-lg">
+        <div className="absolute right-4 bottom-4 flex items-center gap-0.5 glass-float rounded-full p-1">
           <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
           <span className="min-w-[42px] text-center text-[11.5px] tabular-nums text-text-secondary">
             {Math.round(zoom * 100)}%
@@ -821,7 +805,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
 
   // Inline card for ```mermaid blocks inside Markdown and Assistant
   return (
-    <div className={cx("mb-4 overflow-hidden rounded-[10px] border border-separator-border bg-background-secondary-default", className)}>
+    <div className={cx("glass-pane mb-4 overflow-hidden rounded-[18px]", className)}>
       {fullscreen && svg && safeSvg && (
         <MermaidFullscreenModal
           title={title}
@@ -832,15 +816,15 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
           onClose={() => setFullscreen(false)}
         />
       )}
-      <div className="flex h-9 items-center justify-between gap-2 border-b border-separator-border bg-background-tertiary-default/60 px-3">
-        <span className="truncate text-[11.5px] font-medium tracking-[0.02em] text-text-secondary">
-          {title || "Mermaid"}
+      <div className="flex h-10 items-center justify-between gap-2 pl-4 pr-1.5">
+        <span className="truncate text-[12px] text-(--muted)">
+          {title || "Diagram"}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
           {!showSource && svg && (
             <>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={MinusIcon} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
-              <span className="min-w-[38px] text-center text-[11px] tabular-nums text-text-secondary">
+              <span className="min-w-[38px] text-center text-[11.5px] tabular-nums text-text-secondary">
                 {Math.round(zoom * 100)}%
               </span>
               <Button variant="quiet" size="xs" iconOnly leadingIcon={PlusIcon} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
@@ -866,7 +850,7 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
             onClick={() => setShowSource((s) => !s)}
             aria-pressed={showSource}
             title={showSource ? "Show diagram" : "Show source"}
-            className={showSource ? "bg-background-tertiary-default text-text-primary" : undefined}
+            className={showSource ? "bg-(--selected) text-(--cream)" : undefined}
           >
             {showSource ? "Chart" : "Source"}
           </Button>
@@ -889,15 +873,14 @@ export function MermaidDiagram({ code, variant = "inline", title, className }: M
         </pre>
       ) : isStreaming && !safeSvg ? (
         <div className="flex items-center justify-center p-6">
-          <AgentThinking variant="wave" label="Generating diagram…" showTimer={false} />
+          <span className="flex items-center gap-2 text-[13px] text-(--muted)"><SpinnerGlyph size="sm" /> Drawing the diagram…</span>
         </div>
       ) : error && !svg ? (
         <div className="space-y-3 p-4">
-          <div className="flex items-start gap-2 rounded-[8px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[12.5px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 break-words text-[12px]">{error}</span>
-          </div>
-          <pre className="overflow-x-auto rounded-[8px] border border-separator-border bg-background-primary-default p-3 font-mono text-[12px] leading-[1.6] text-text-secondary">
+          <p role="alert" className="break-words text-[12.5px] text-(--sev-high)">
+            Could not draw this diagram: {error}
+          </p>
+          <pre className="overflow-x-auto font-mono text-[12px] leading-[1.6] text-text-secondary">
             <code>{code}</code>
           </pre>
         </div>

@@ -5,7 +5,7 @@ import { useFrame } from "@react-three/fiber"
 import * as THREE from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import { getBuildingWidth, getRooftopY, ISLAND_PLAZA_Y } from "@/lib/visualization/building-dimensions"
-import { buildIslandFolderColorMap, getInternalFolderKey } from "@/lib/district-colors"
+import { getFileColor } from "@/lib/district-colors"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { useCityStore } from "./use-city-store"
 import { THEME } from "@/lib/theme"
@@ -24,16 +24,7 @@ export const SelectionMarker = memo(function SelectionMarker({ snapshot }: Selec
     return snapshot.files.find((f) => f.path === selectedFile) ?? null
   }, [selectedFile, snapshot.files])
 
-  const islandFolderColorMap = useMemo(() => buildIslandFolderColorMap(snapshot), [snapshot])
-
-  const districtColor = useMemo(() => {
-    if (!fileData) return THEME.cream
-    if (terrainStyle !== "plain") {
-      const folderColor = islandFolderColorMap.get(`${fileData.district}::${getInternalFolderKey(fileData)}`)
-      if (folderColor) return folderColor
-    }
-    return snapshot.districts.find((d) => d.name === fileData.district)?.color ?? THEME.cream
-  }, [fileData, terrainStyle, islandFolderColorMap, snapshot.districts])
+  const folderColor = fileData ? getFileColor(snapshot, fileData) : THEME.cream
 
   const beamMaterial = useMemo(
     () =>
@@ -137,14 +128,14 @@ export const SelectionMarker = memo(function SelectionMarker({ snapshot }: Selec
   useEffect(() => {
     const nextBlending = isLight ? THREE.NormalBlending : THREE.AdditiveBlending
     for (const mat of [beamMaterial, poolMaterial]) {
-      mat.uniforms.uColor.value.set(districtColor)
+      mat.uniforms.uColor.value.set(folderColor)
       mat.uniforms.uIsLight.value = isLight ? 1 : 0
       if (mat.blending !== nextBlending) {
         mat.blending = nextBlending
         mat.needsUpdate = true
       }
     }
-  }, [beamMaterial, poolMaterial, districtColor, isLight])
+  }, [beamMaterial, poolMaterial, folderColor, isLight])
 
   useFrame(({ clock }) => {
     if (!fileData) return

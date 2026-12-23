@@ -186,7 +186,6 @@ export interface FileData {
   functions: FunctionData[]
   types: TypeData[]
   classes: ClassData[]
-  symbols: SymbolData[]
   imports: string[]
   importedBy: string[]
   externalImports: string[]
@@ -194,7 +193,6 @@ export interface FileData {
   complexity: number
   frontendFrameworks: string[]
   isReactComponent: boolean
-  hasUnusedExports: boolean
   fileType: FileType
   position: { x: number; z: number }
   /** Footprint side the layout sized the lot for; absent on older snapshots. */
@@ -232,14 +230,6 @@ export interface ClassData {
   endLine: number
 }
 
-export interface SymbolData {
-  name: string
-  kind: string
-  exported: boolean
-  startLine: number
-  endLine: number
-}
-
 export interface SubDistrictData {
   name: string
   color: string
@@ -263,7 +253,6 @@ export interface CityStats {
   totalTypes: number
   totalImports: number
   externalImports: number
-  unusedExports: number
   totalComplexity: number
   averageComplexity: number
   maxComplexity: number

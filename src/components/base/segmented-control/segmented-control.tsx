@@ -16,37 +16,18 @@ import { cx } from "@/utils/cx";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 /**
- * Figma source: Board UI → dashboard 1 Weekly/Monthly/Yearly switch
- * (node 3731:3096).
- *
- * Single-select segmented control.
- *   track    bg background/tertiary/default, p 4, radius 10 (radius/2lg), gap 2
- *   segment  px 10, py 4, radius/md (6px)
- *     selected    bg segmented-control/selected (white in light), shadow/2xs, Body 1/Medium,
- *                 text/primary
- *     unselected  transparent, Body 1/Regular, text/secondary
- *
- * Built on react-aria ToggleButtonGroup with single selection that can't be
- * emptied: arrow keys move focus, Space/Enter selects.
+ * One choice out of a few, always one selected: a well with a lighter pane behind the chosen
+ * segment. Arrow keys move the focus, Space and Enter select.
  */
-
-/**
- * `solid` (default) is the Figma design, tertiary track, white thumb behind
- * the selected segment. `plain` drops the track background and the thumb; the
- * selected segment reads only through its text weight/color.
- */
-export type SegmentedControlVariant = "solid" | "plain";
-
 export interface SegmentedControlProps
   extends Omit<AriaToggleButtonGroupProps, "selectionMode" | "disallowEmptySelection"> {
   children?: ReactNode;
-  variant?: SegmentedControlVariant;
   ref?: Ref<HTMLDivElement>;
 }
 
 type Thumb = { left: number; top: number; width: number; height: number };
 
-export function SegmentedControl({ className, children, variant = "solid", ref, ...props }: SegmentedControlProps) {
+export function SegmentedControl({ className, children, ref, ...props }: SegmentedControlProps) {
   const direction = useDirection();
   const innerRef = useRef<HTMLDivElement>(null);
   const [thumb, setThumb] = useState<Thumb | null>(null);
@@ -92,16 +73,15 @@ export function SegmentedControl({ className, children, variant = "solid", ref, 
       {...props}
       className={(state) =>
         cx(
-          "relative inline-flex items-start gap-0.5 rounded-2lg",
-          variant === "solid" && "bg-segmented-control-background p-1",
+          "glass-well relative inline-flex items-center gap-0.5 rounded-full p-0.5",
           typeof className === "function" ? className(state) : className,
         )
       }
     >
-      {variant === "solid" && thumb && (
+      {thumb && (
         <span
           aria-hidden
-          className="pointer-events-none absolute left-0 top-0 rounded-md bg-segmented-control-selected-background shadow-2xs transition-[transform,width,height] duration-200 ease"
+          className="pointer-events-none absolute left-0 top-0 rounded-full glass transition-[transform,width,height] duration-200 ease"
           style={{
             transform: `translate(${thumb.left}px, ${thumb.top}px)`,
             width: thumb.width,
@@ -131,12 +111,11 @@ export function SegmentedControlItem({
       {...props}
       className={(state) =>
         cx(
-          "relative z-10 inline-flex cursor-pointer items-center justify-center rounded-md px-2.5 py-1 text-center whitespace-nowrap",
-          "transition-colors duration-200 ease",
-          "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+          "relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 rounded-full px-3 py-1 text-center whitespace-nowrap",
+          "text-body-medium transition-colors duration-200 ease",
           state.isSelected
-            ? "text-body-medium text-text-primary"
-            : "text-body-regular text-text-secondary hover:text-text-primary",
+            ? "text-text-primary"
+            : "text-text-secondary hover:text-text-primary",
           state.isDisabled && "cursor-not-allowed opacity-50",
           typeof className === "function" ? className(state) : className,
         )

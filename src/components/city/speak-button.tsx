@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { CircleStopIcon, SpeakerIcon } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { Button } from "@/components/base/buttons/button"
 
 function cleanForSpeech(text: string): string {
   return text
@@ -54,21 +53,18 @@ export function SpeakButton({ text, fileKey }: { text: string; fileKey: string }
 
   if (!supported || !text.trim()) return null
 
+  const label = speaking ? "Stop reading aloud" : "Read aloud"
   return (
-    <BuiButton
-      variant={speaking ? "primary" : "quiet"}
+    <Button
+      variant="quiet"
       size="xs"
+      iconOnly
+      leadingIcon={speaking ? CircleStopIcon : SpeakerIcon}
       onClick={toggle}
-      title={speaking ? "Stop reading aloud" : "Read file aloud"}
-      aria-label={speaking ? "Stop reading aloud" : "Read file aloud"}
-      className={
-        speaking
-          ? "h-7 shrink-0 gap-1.5 rounded-2lg px-2.5 text-[12px]"
-          : "h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
-      }
-    >
-      <AppIcon icon={speaking ? CircleStopIcon : SpeakerIcon} className="size-3.5" />
-      <span className="hidden @[740px]/vbar:inline">{speaking ? "Stop" : "Speak"}</span>
-    </BuiButton>
+      aria-pressed={speaking}
+      title={label}
+      aria-label={label}
+      className="size-7"
+    />
   )
 }

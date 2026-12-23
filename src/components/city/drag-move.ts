@@ -128,6 +128,5 @@ export function useDragMove(onMove?: (paths: string[], destDir: string) => void)
   return { source, target, over, activePaths, isDragging, isAnyDragging: activePaths.length > 0 }
 }
 
-/** Animated highlight for the folder under the pointer during drag-and-drop. */
-export const DROP_HIGHLIGHT =
-  "bg-primary/10 ring-2 ring-inset ring-primary/60 scale-[1.01] transition-[transform,background-color,box-shadow] duration-150 ease-out"
+/** The folder under the pointer while something is dragged. */
+export const DROP_HIGHLIGHT = "bg-(--selected) ring-1 ring-inset ring-(--cream-dark)"

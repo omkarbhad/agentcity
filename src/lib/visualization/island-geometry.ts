@@ -1,7 +1,9 @@
 import * as THREE from "three"
-import type { CitySnapshot, DistrictData, SubDistrictData } from "@/lib/types/city"
+import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import type { IslandLayout } from "@/lib/settings"
+import { getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { getBuildingWidth } from "@/lib/visualization/building-dimensions"
 
 export interface Point2D {
   x: number
@@ -59,7 +61,7 @@ export interface IslandPlan {
 }
 
 /** Deterministic pseudo-random in [0, 1) from integer seed. */
-function seeded(n: number): number {
+export function seeded(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123
   return s - Math.floor(s)
 }
@@ -280,188 +282,24 @@ function clusterGap(a: Rect2D[], b: Rect2D[]): number {
   return best
 }
 
-export function getMaxIslandsForDistrictNames(names: (string | undefined)[]): number {
-  let maxSlashDepth = 0
-  for (const name of names) {
-    if (!name) continue
-    let count = 0
-    for (let i = 0; i < name.length; i++) {
-      if (name.charCodeAt(i) === 47) count++
-    }
-    if (count > maxSlashDepth) maxSlashDepth = count
-  }
-  return maxSlashDepth >= 2 ? 20 : maxSlashDepth === 1 ? 16 : 12
-}
+/** More islands than this are too many to tell apart. */
+export const MAX_ISLANDS = 40
 
 /**
- * Group district rects into 1 cluster (single island) or 2..N clusters (archipelago).
+ * The districts of each island: one island for all, or one each. With too many
+ * districts only the largest get their own and the rest join the nearest of those.
  */
 function clusterDistricts(rects: Rect2D[], layout: IslandLayout): Rect2D[][] {
   if (rects.length === 0) return []
   if (layout === "single" || rects.length === 1) return [rects]
 
-  const MAX_ISLANDS = getMaxIslandsForDistrictNames(rects.map((r) => r.name))
-  const clusters: Rect2D[][] = rects.map((r) => [r])
-
-  while (clusters.length > MAX_ISLANDS) {
-    let bestI = 0
-    let bestJ = 1
-    let bestScore = Infinity
-
-    for (let i = 0; i < clusters.length; i++) {
-      for (let j = i + 1; j < clusters.length; j++) {
-        let minGap = Infinity
-        for (const a of clusters[i]) {
-          for (const b of clusters[j]) {
-            const g = rectGap(a, b)
-            if (g < minGap) minGap = g
-          }
-        }
-        const sizePenalty = (clusters[i].length + clusters[j].length) * 0.4
-        const score = minGap + sizePenalty
-        if (score < bestScore) {
-          bestScore = score
-          bestI = i
-          bestJ = j
-        }
-      }
-    }
-
-    clusters[bestI] = [...clusters[bestI], ...clusters[bestJ]]
-    clusters.splice(bestJ, 1)
+  const bySize = [...rects].sort((a, b) => b.width * b.depth - a.width * a.depth)
+  const clusters = bySize.slice(0, MAX_ISLANDS).map((rect) => [rect])
+  for (const rect of bySize.slice(MAX_ISLANDS)) {
+    const gaps = clusters.map(([largest]) => rectGap(largest, rect))
+    clusters[gaps.indexOf(Math.min(...gaps))].push(rect)
   }
-
   return clusters
-}
-
-function shiftSubDistricts(subs: SubDistrictData[] | undefined, dx: number, dz: number): SubDistrictData[] | undefined {
-  if (!subs?.length) return subs
-  return subs.map((s) => ({
-    ...s,
-    bounds: { ...s.bounds, x: s.bounds.x + dx, z: s.bounds.z + dz },
-    subDistricts: shiftSubDistricts(s.subDistricts, dx, dz),
-  }))
-}
-
-/**
- * Non-destructively spread archipelago island clusters apart so real navigable
- * ocean channels and architectural bridges separate each module of the codebase.
- * Keeps every building, sub-district, label, and dependency pipe 100% aligned.
- */
-export function applyArchipelagoLayout(snapshot: CitySnapshot): CitySnapshot {
-  const validDistricts = snapshot.districts.filter((d) => d.bounds.width > 0 && d.bounds.depth > 0)
-  if (validDistricts.length <= 1) return snapshot
-
-  const rects: Rect2D[] = validDistricts.map((d) => ({ ...d.bounds, name: d.name }))
-  const clusters = clusterDistricts(rects, "archipelago")
-  if (clusters.length <= 1) return snapshot
-
-  // Compute global city center
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-  for (const r of rects) {
-    minX = Math.min(minX, r.x)
-    maxX = Math.max(maxX, r.x + r.width)
-    minZ = Math.min(minZ, r.z)
-    maxZ = Math.max(maxZ, r.z + r.depth)
-  }
-  const cityCX = (minX + maxX) * 0.5
-  const cityCZ = (minZ + maxZ) * 0.5
-  const citySpread = Math.max(maxX - minX, maxZ - minZ, 30)
-
-  // Desired clear water channel between archipelago islands
-  const channelWidth = Math.max(8, Math.min(18, citySpread * 0.11))
-
-  // Compute bounding box of each cluster
-  const boxes = clusters.map((cluster) => {
-    let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity
-    for (const r of cluster) {
-      bx0 = Math.min(bx0, r.x)
-      bx1 = Math.max(bx1, r.x + r.width)
-      bz0 = Math.min(bz0, r.z)
-      bz1 = Math.max(bz1, r.z + r.depth)
-    }
-    return {
-      x0: bx0,
-      x1: bx1,
-      z0: bz0,
-      z1: bz1,
-      cx: (bx0 + bx1) * 0.5,
-      cz: (bz0 + bz1) * 0.5,
-      dx: 0,
-      dz: 0,
-    }
-  })
-
-  // Step 1: gentle radial expansion around city center to open water channels
-  const radialScale = 0.24
-  for (const b of boxes) {
-    b.dx = (b.cx - cityCX) * radialScale
-    b.dz = (b.cz - cityCZ) * radialScale
-  }
-
-  // Step 2: iterative AABB separation so every pair of islands has at least `channelWidth` clear water
-  for (let iter = 0; iter < 14; iter++) {
-    let moved = false
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i]
-        const b = boxes[j]
-        const ax0 = a.x0 + a.dx, ax1 = a.x1 + a.dx
-        const az0 = a.z0 + a.dz, az1 = a.z1 + a.dz
-        const bx0 = b.x0 + b.dx, bx1 = b.x1 + b.dx
-        const bz0 = b.z0 + b.dz, bz1 = b.z1 + b.dz
-
-        const overlapX = Math.min(ax1, bx1) - Math.max(ax0, bx0) + channelWidth
-        const overlapZ = Math.min(az1, bz1) - Math.max(az0, bz0) + channelWidth
-
-        if (overlapX > 0 && overlapZ > 0) {
-          moved = true
-          if (overlapX < overlapZ) {
-            const push = overlapX * 0.52
-            const dir = (a.cx + a.dx) <= (b.cx + b.dx) ? -1 : 1
-            a.dx += dir * push
-            b.dx -= dir * push
-          } else {
-            const push = overlapZ * 0.52
-            const dir = (a.cz + a.dz) <= (b.cz + b.dz) ? -1 : 1
-            a.dz += dir * push
-            b.dz -= dir * push
-          }
-        }
-      }
-    }
-    if (!moved) break
-  }
-
-  // Map each district name -> (dx, dz) offset
-  const offsetByDistrict = new Map<string, { dx: number; dz: number }>()
-  clusters.forEach((cluster, idx) => {
-    const { dx, dz } = boxes[idx]
-    for (const r of cluster) {
-      if (r.name) offsetByDistrict.set(r.name, { dx, dz })
-    }
-  })
-
-  const districts: DistrictData[] = snapshot.districts.map((d) => {
-    const off = offsetByDistrict.get(d.name)
-    if (!off) return d
-    return {
-      ...d,
-      bounds: { ...d.bounds, x: d.bounds.x + off.dx, z: d.bounds.z + off.dz },
-      subDistricts: shiftSubDistricts(d.subDistricts, off.dx, off.dz),
-    }
-  })
-
-  const files = snapshot.files.map((f) => {
-    const off = offsetByDistrict.get(f.district)
-    if (!off) return f
-    return {
-      ...f,
-      position: { ...f.position, x: f.position.x + off.dx, z: f.position.z + off.dz },
-    }
-  })
-
-  return { ...snapshot, districts, files }
 }
 
 /** Find the point on a polygon closest to a target point. */
@@ -672,7 +510,8 @@ function sculptHarborSilhouette(
     return { x: pt.x + nx * push, z: pt.z + nz * push }
   })
 
-  return roundPolygon(ensureCCWFromAbove(sculpted), 1.1, 3)
+  // Points this far apart skip the corners of a large island, so its deck goes back in
+  return roundPolygon(convexHull([...sculpted, ...offsetConvexPolygon(deckContour, baseExtra)]), 1.1, 3)
 }
 
 const ISLAND_PLAN_CACHE = new WeakMap<CitySnapshot, Partial<Record<IslandLayout, IslandPlan>>>()
@@ -707,6 +546,22 @@ export function buildIslandPlan(
     rawRects.push({ x: cx - half, z: cz - half, width: half * 2, depth: half * 2, name: "city" })
   }
 
+  // The shore follows the parts of a district, so one that fills only some of its block leaves no bare ground
+  const partsOf = new Map<string, Map<string, { x0: number; x1: number; z0: number; z1: number }>>()
+  const areaOf = snapshot && getFolderAreas(snapshot)
+  for (const f of snapshot?.files ?? []) {
+    const parts = partsOf.get(f.district) ?? new Map()
+    partsOf.set(f.district, parts)
+    const area = areaOf!.get(getInternalFolderKey(f))!
+    const part = parts.get(area) ?? { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }
+    parts.set(area, part)
+    const half = getBuildingWidth(f) / 2
+    part.x0 = Math.min(part.x0, f.position.x - half)
+    part.x1 = Math.max(part.x1, f.position.x + half)
+    part.z0 = Math.min(part.z0, f.position.z - half)
+    part.z1 = Math.max(part.z1, f.position.z + half)
+  }
+
   const clusters = clusterDistricts(rawRects, layout)
   const isArchipelago = clusters.length > 1
   const baseDeckMargin = isArchipelago
@@ -732,12 +587,15 @@ export function buildIslandPlan(
     const corners: Point2D[] = []
     for (const r of cluster) {
       const pad = 0.35
-      corners.push(
-        { x: r.x - pad, z: r.z - pad },
-        { x: r.x + r.width + pad, z: r.z - pad },
-        { x: r.x + r.width + pad, z: r.z + r.depth + pad },
-        { x: r.x - pad, z: r.z + r.depth + pad }
-      )
+      const parts = [...(partsOf.get(r.name ?? "")?.values() ?? [{ x0: r.x, x1: r.x + r.width, z0: r.z, z1: r.z + r.depth }])]
+      for (const { x0, x1, z0, z1 } of parts) {
+        corners.push(
+          { x: x0 - pad, z: z0 - pad },
+          { x: x1 + pad, z: z0 - pad },
+          { x: x1 + pad, z: z1 + pad },
+          { x: x0 - pad, z: z1 + pad }
+        )
+      }
     }
 
     const hull = convexHull(corners)
@@ -759,7 +617,11 @@ export function buildIslandPlan(
       : Math.max(1.1, Math.min(3.2, spread * 0.024))
     const outerContour = sculptHarborSilhouette(deckContour, center, outerExtra, margin, idx + 1, isArchipelago)
 
-    const resampled = resamplePolygon(deckContour, isArchipelago ? 56 : 88)
+    const around = deckContour.reduce((sum, p, i) => {
+      const next = deckContour[(i + 1) % deckContour.length]
+      return sum + Math.hypot(next.x - p.x, next.z - p.z)
+    }, 0)
+    const resampled = resamplePolygon(deckContour, Math.max(isArchipelago ? 56 : 88, Math.ceil(around / 2)))
     const turfBase = isArchipelago
       ? Math.max(0.45, Math.min(1.0, margin * 0.45))
       : Math.max(1.2, Math.min(3.2, spread * 0.024))
@@ -835,7 +697,7 @@ export function buildIslandPlan(
   return plan
 }
 
-function pointInPolygon(px: number, pz: number, poly: Point2D[]): boolean {
+export function pointInPolygon(px: number, pz: number, poly: Point2D[]): boolean {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const xi = poly[i].x
@@ -848,7 +710,7 @@ function pointInPolygon(px: number, pz: number, poly: Point2D[]): boolean {
   return inside
 }
 
-function distToSegmentSq(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+export function distToSegmentSq(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
   const abx = bx - ax
   const abz = bz - az
   const len2 = abx * abx + abz * abz
@@ -929,30 +791,6 @@ export function buildShorelineSdfTexture(
   tex.generateMipmaps = false
   tex.needsUpdate = true
   return tex
-}
-
-/**
- * Build a flat top-cap BufferGeometry for a CCW-from-above XZ polygon at `y`.
- */
-export function buildCapGeometry(contour: Point2D[], y: number): THREE.BufferGeometry {
-  const poly = ensureCCWFromAbove(contour)
-  const pts2D = poly.map((p) => new THREE.Vector2(p.x, -p.z))
-  const faces = THREE.ShapeUtils.triangulateShape(pts2D, [])
-  const positions: number[] = []
-  const normals: number[] = []
-
-  for (const [a, b, c] of faces) {
-    const pa = poly[a]
-    const pb = poly[b]
-    const pc = poly[c]
-    positions.push(pa.x, y, pa.z, pb.x, y, pb.z, pc.x, y, pc.z)
-    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0)
-  }
-
-  const geom = new THREE.BufferGeometry()
-  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
-  geom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3))
-  return geom
 }
 
 /**

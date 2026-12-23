@@ -7,30 +7,29 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CollapseIcon,
-  CopyIcon,
   ExpandIcon,
   EyeOffIcon,
-  FileSearchIcon,
   FolderOpenIcon,
-  FolderPlusIcon,
   MultiSelectIcon,
   PinIcon,
   Trash2Icon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
+import { MENU_DIVIDER, MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { FileIcon } from "./file-icons"
-import { compareTreeEntries, getExpandCollapseState, getHiddenItemsSummary, getRootHeaderModel, getRootToggleAction, type FileTreeSortMode, type HiddenItemEntry, type HiddenItemsSummary, type RootHeaderModel, type RootToggleAction } from "./file-tree-helpers"
+import { compareTreeEntries, getExpandCollapseState, getRootHeaderModel, getRootToggleAction, type FileTreeSortMode, type RootHeaderModel, type RootToggleAction } from "./file-tree-helpers"
 import { FileContextMenu, FileRowActionsMenu, NewFileButton, NewFolderButton, useFileCapabilities } from "./editor-pane"
 import { useEditorStore, type FileGroup } from "./use-editor-store"
+import { getFileColor } from "@/lib/district-colors"
 import { listProjectDir, type OpenedTreeEntry } from "@/lib/opened-files"
 import { useSettings } from "@/lib/settings"
 import type { CitySnapshot } from "@/lib/types/city"
 import { isPathHidden as isStorePathHidden, useCityStore } from "./use-city-store"
-import { getExtension } from "./extension-filter"
 import { DROP_HIGHLIGHT, useDragMove } from "./drag-move"
+import { ROW_TOOL, RowCheckbox, SelectionBar, SIDEBAR_LABEL, treeRow } from "./tree-row"
+import { cx } from "@/utils/cx"
 
 interface FileTreeProps {
   snapshot: CitySnapshot
@@ -51,13 +50,12 @@ interface TreeNode {
   isFile: boolean
   parsed: boolean
   children: TreeNode[]
-  districtColor?: string
+  color?: string
   fileCount: number
 }
 
 function buildTree(
   snapshot: CitySnapshot,
-  hiddenExtensions: Set<string>,
   filterQuery = "",
   lazyEntries: OpenedTreeEntry[] = [],
   sortMode: FileTreeSortMode = "name-asc"
@@ -66,13 +64,11 @@ function buildTree(
   const needle = tokens.join(" ")
   const root: TreeNode = { name: "root", path: "", isFile: false, parsed: false, children: [], fileCount: 0 }
 
-  const colorByDistrict = new Map(snapshot.districts.map((d) => [d.name, d.color]))
-  const districtColorMap = new Map<string, string>()
+  const colors = new Map<string, string>()
   const symbolIndex = new Map<string, string>()
   const parsedPaths = new Set(snapshot.files.map((file) => file.path))
   for (const file of snapshot.files) {
-    const color = colorByDistrict.get(file.district)
-    if (color) districtColorMap.set(file.path, color)
+    colors.set(file.path, getFileColor(snapshot, file))
     if (tokens.length > 0) {
       const syms = [
         ...file.functions.map((f) => f.name),
@@ -99,9 +95,6 @@ function buildTree(
       : baseEntries
 
   for (const entry of entries) {
-    if (entry.isFile && hiddenExtensions.has(getExtension(entry.path))) {
-      continue
-    }
     if (tokens.length > 0) {
       if (!entry.isFile) continue
       const haystack = `${entry.path.toLowerCase()} ${symbolIndex.get(entry.path) ?? ""}`
@@ -128,7 +121,7 @@ function buildTree(
           isFile,
           parsed: isFile ? parsedPaths.has(currentPath) || entry.parsed : false,
           children: [],
-          districtColor: isFile ? districtColorMap.get(currentPath) : undefined,
+          color: isFile ? colors.get(currentPath) : undefined,
           fileCount: 0,
         }
         current.children.push(child)
@@ -158,9 +151,9 @@ function buildTree(
   }
   sortAndCount(root)
 
-  // Only prune empty folders when filtering by search query or hidden extensions;
+  // Only prune empty folders when filtering by a query;
   // otherwise keep every folder (including lazy-loaded folders like node_modules/.git) visible.
-  if (needle || hiddenExtensions.size > 0) {
+  if (needle) {
     function pruneEmptyFolders(node: TreeNode): boolean {
       if (node.isFile) return true
       node.children = node.children.filter(pruneEmptyFolders)
@@ -252,7 +245,6 @@ const TreeNodeItem = memo(function TreeNodeItem({
   showCheckbox,
   hasOpenTab,
   multiSelectMode,
-  isMatch,
   showIndentGuides,
   toggleFolder,
   selectFile,
@@ -274,7 +266,6 @@ const TreeNodeItem = memo(function TreeNodeItem({
   showCheckbox: boolean
   hasOpenTab: boolean
   multiSelectMode: boolean
-  isMatch: boolean
   showIndentGuides: boolean
   toggleFolder: (path: string) => void
   selectFile: (path: string | null, index?: number | null) => void
@@ -292,39 +283,14 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 
   const checkbox = showCheckbox && (
-    <button
-      type="button"
-      aria-label={isMultiChecked ? `Deselect ${node.name}` : `Select ${node.name}`}
-      aria-pressed={isMultiChecked}
-      onClick={(e) => {
-        e.stopPropagation()
-        onMultiSelectClick(node.path, e.shiftKey)
-      }}
-      className={`flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
-        isMultiChecked
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-(--border-light) bg-transparent text-transparent hover:border-(--cream-dark)"
-      }`}
-    >
-      <AppIcon icon={CheckIcon} className="size-2.5" />
-    </button>
+    <RowCheckbox name={node.name} checked={isMultiChecked} onClick={(e) => onMultiSelectClick(node.path, e.shiftKey)} />
   )
 
   if (node.isFile) {
     return (
       <FileContextMenu path={node.path} isFile>
       <div
-        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] outline-none transition-colors duration-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring ${isCut ? "opacity-50 " : ""}${
-          isMultiChecked
-            ? "bg-primary/12 text-(--cream)"
-            : isRowActive
-              ? "bg-(--bg-raised) font-medium text-(--cream)"
-              : isHidden
-                ? "text-(--muted)"
-                : isMatch
-                  ? "bg-[color-mix(in_srgb,var(--lime)_6%,transparent)] text-primary"
-                  : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-        }`}
+        className={cx(treeRow(isRowActive), "gap-1 pr-1.5", isCut && "opacity-50", isHidden && "text-(--muted)")}
         style={{ paddingLeft: indent }}
         role="treeitem"
         tabIndex={0}
@@ -365,12 +331,12 @@ const TreeNodeItem = memo(function TreeNodeItem({
         {checkbox}
         <FileIcon
           name={node.name}
-          color={node.districtColor}
+          color={node.color}
           className={`shrink-0 ${isHidden ? "opacity-30" : ""}`}
         />
         <span className={`min-w-0 flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
         {isPinned && (
-          <AppIcon icon={PinIcon} className="size-3 shrink-0 text-primary" active />
+          <AppIcon icon={PinIcon} className="size-3 shrink-0 text-(--dim)" active />
         )}
         <FileRowActionsMenu
           path={node.path}
@@ -387,15 +353,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
   return (
     <FileContextMenu path={node.path} isFile={false}>
       <div
-        className={`group relative mx-1.5 flex h-7 cursor-pointer select-none items-center gap-1 rounded-[7px] pr-1.5 text-[12px] outline-none transition-colors duration-100 focus:bg-(--bg-raised) focus:text-(--cream) focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring ${
-          isMultiChecked
-            ? "bg-primary/12 text-(--cream)"
-            : isHidden
-              ? "text-(--muted)"
-              : isMatch
-                ? "text-primary"
-                : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-        } ${drag.over === node.path ? DROP_HIGHLIGHT : ""}`}
+        className={cx(treeRow(isMultiChecked), "gap-1 pr-1.5", isHidden && "text-(--muted)", drag.over === node.path && DROP_HIGHLIGHT)}
         style={{ paddingLeft: indent }}
         role="treeitem"
         tabIndex={0}
@@ -433,9 +391,9 @@ const TreeNodeItem = memo(function TreeNodeItem({
           expanded={isExpanded}
           className={`shrink-0 ${isHidden ? "opacity-30" : ""}`}
         />
-        <span className={`min-w-0 flex-1 truncate font-medium ${isHidden ? "line-through" : ""}`}>{node.name}</span>
+        <span className={`min-w-0 flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
         {node.fileCount > 0 && (
-          <span className="pointer-events-none absolute right-2.5 text-[11px] tabular-nums text-(--muted) transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+          <span className="pointer-events-none absolute right-2.5 text-[12px] tabular-nums text-(--dim) transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
             {node.fileCount}
           </span>
         )}
@@ -451,64 +409,72 @@ const TreeNodeItem = memo(function TreeNodeItem({
   )
 })
 
-const rootMenuItem = "flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream) data-[disabled]:pointer-events-none data-[disabled]:opacity-40"
+const SORT_MODES: [FileTreeSortMode, string][] = [["name-asc", "Name, A to Z"], ["name-desc", "Name, Z to A"], ["type", "Type"]]
 
 export function FileTreeRootHeader(props: {
-  rootName: string; rootExpanded: boolean; hiddenSummary: HiddenItemsSummary; headerModel: RootHeaderModel; toggleAction: RootToggleAction
+  rootName: string; rootExpanded: boolean; hiddenItems: string[]; headerModel: RootHeaderModel; toggleAction: RootToggleAction
   multiSelectMode: boolean; multiSelectedCount: number; sortMode?: FileTreeSortMode; onSortModeChange?: (mode: FileTreeSortMode) => void
   hiddenMenuOpen?: boolean; onHiddenMenuOpenChange?: (open: boolean) => void
   onToggleRoot: () => void; onToggleExpandCollapse: () => void; onExpandAll: () => void; onCollapseAll: () => void
-  onToggleMultiSelect: () => void; onUnhideItem: (item: HiddenItemEntry) => void; onShowAll: () => void
+  onToggleMultiSelect: () => void; onUnhideItem: (path: string) => void; onShowAll: () => void
 }) {
-  const { rootName, rootExpanded, hiddenSummary, headerModel, toggleAction, multiSelectMode, multiSelectedCount, sortMode = "name-asc", onSortModeChange, hiddenMenuOpen, onHiddenMenuOpenChange, onToggleRoot, onToggleExpandCollapse, onExpandAll, onCollapseAll, onToggleMultiSelect, onUnhideItem, onShowAll } = props
-  const toolbarVisibility = headerModel.toolbarSticky ? "opacity-100" : "opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100"
+  const { rootName, rootExpanded, hiddenItems, headerModel, toggleAction, multiSelectMode, multiSelectedCount, sortMode = "name-asc", onSortModeChange, hiddenMenuOpen, onHiddenMenuOpenChange, onToggleRoot, onToggleExpandCollapse, onExpandAll, onCollapseAll, onToggleMultiSelect, onUnhideItem, onShowAll } = props
+  const toolbarVisibility = headerModel.toolbarSticky ? "" : ROW_TOOL
   return (
-    <div role="treeitem" aria-expanded={rootExpanded} data-root-folder="true" tabIndex={0} onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onToggleRoot() }} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onToggleRoot() } }} className="group flex h-8 shrink-0 cursor-pointer select-none items-center gap-0.5 border-b border-(--border-pixel) px-2.5 text-[12px] text-(--cream) outline-none transition-colors hover:bg-(--bg-raised)/70 focus:bg-(--bg-raised)/70 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-border-focus-ring">
+    <div role="treeitem" aria-expanded={rootExpanded} data-root-folder="true" tabIndex={0} onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); onToggleRoot() }} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onToggleRoot() } }} className={cx(treeRow(), "h-8 shrink-0 gap-0.5 pr-1.5 text-(--cream)")}>
       <span className="flex w-4 shrink-0 items-center justify-center text-(--muted)"><AppIcon icon={rootExpanded ? ChevronDownIcon : ChevronRightIcon} className="size-3.5" /></span>
       <FileIcon name={rootName} folder expanded={rootExpanded} className="mr-1 shrink-0" />
-      <span className="min-w-0 flex-1 truncate font-semibold">{rootName}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">{rootName}</span>
       {headerModel.showHiddenBadge && (
         <DropdownMenu.Root open={hiddenMenuOpen} onOpenChange={onHiddenMenuOpenChange}>
           <DropdownMenu.Trigger asChild>
-            <Button variant="quiet" size="xs" leadingIcon={EyeOffIcon} aria-label={`Inspect ${hiddenSummary.totalCount} hidden items`} title={`${hiddenSummary.totalCount} hidden`} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className="h-5 shrink-0 gap-1 rounded-full bg-(--bg-raised) px-1.5 text-[10.5px] font-medium text-(--cream-dark) opacity-100 hover:text-(--cream)">
-              <span className="tabular-nums">{hiddenSummary.totalCount}</span>
+            <Button variant="quiet" size="xs" leadingIcon={EyeOffIcon} aria-label={`Inspect ${hiddenItems.length} hidden items`} title={`${hiddenItems.length} hidden`} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} className="shrink-0 text-[12px]">
+              <span className="tabular-nums">{hiddenItems.length}</span>
             </Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" sideOffset={4} aria-label="Hidden files and extensions" onClick={(e) => e.stopPropagation()} className="z-50 max-h-64 w-64 overflow-y-auto rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none">
-              {hiddenSummary.items.map((item) => (
-                <DropdownMenu.Item key={`${item.kind}:${item.value}`} className={rootMenuItem} onSelect={() => onUnhideItem(item)}>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{item.label}</span>
-                  <span className="shrink-0 text-[11px] text-(--muted)">Unhide</span>
+            <DropdownMenu.Content align="end" sideOffset={4} aria-label="Hidden files" onClick={(e) => e.stopPropagation()} className={cx(MENU_PANEL, "max-h-64 w-64")}>
+              {hiddenItems.map((path) => (
+                <DropdownMenu.Item key={path} className={MENU_ROW} onSelect={() => onUnhideItem(path)}>
+                  <span className="min-w-0 flex-1 truncate">{path}</span>
+                  <span className="shrink-0 text-[12px] text-(--dim)">Show</span>
                 </DropdownMenu.Item>
               ))}
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-              <DropdownMenu.Item className={rootMenuItem} onSelect={onShowAll}><span className="flex-1 font-medium text-(--cream)">Show all</span><span className="tabular-nums text-(--muted)">{hiddenSummary.totalCount}</span></DropdownMenu.Item>
+              <DropdownMenu.Separator className={MENU_DIVIDER} />
+              <DropdownMenu.Item className={MENU_ROW} onSelect={onShowAll}>Show all</DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       )}
-      <div className={`flex shrink-0 items-center gap-0.5 transition-opacity ${toolbarVisibility}`} onClick={(e) => e.stopPropagation()}>
+      <div className={cx("flex shrink-0 items-center gap-0.5", toolbarVisibility)} onClick={(e) => e.stopPropagation()}>
         <NewFileButton className="size-5" />
         <NewFolderButton className="size-5" />
-        <Button variant="quiet" size="xs" iconOnly leadingIcon={toggleAction.action === "collapse" ? CollapseIcon : ExpandIcon} disabled={toggleAction.disabled} title={toggleAction.title} aria-label={toggleAction.title} onClick={onToggleExpandCollapse} className="size-5 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)" />
-        <Button variant="quiet" size="xs" iconOnly leadingIcon={MultiSelectIcon} onClick={onToggleMultiSelect} title={multiSelectMode ? "Exit multi-select (Esc)" : "Multi-select files (or ⌘/Shift+Click)"} aria-label={multiSelectMode ? "Exit multi-select" : "Multi-select files"} aria-pressed={multiSelectMode} className={`size-5 p-0 ${multiSelectMode || multiSelectedCount > 0 ? "bg-primary/15 text-primary opacity-100" : "text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"}`} />
+        <Button variant="quiet" size="xs" iconOnly leadingIcon={toggleAction.action === "collapse" ? CollapseIcon : ExpandIcon} disabled={toggleAction.disabled} title={toggleAction.title} aria-label={toggleAction.title} onClick={onToggleExpandCollapse} className="size-5" />
+        <Button variant="quiet" size="xs" iconOnly leadingIcon={MultiSelectIcon} onClick={onToggleMultiSelect} title={multiSelectMode ? "Exit multi-select (Esc)" : "Multi-select files (or ⌘/Shift+Click)"} aria-label={multiSelectMode ? "Exit multi-select" : "Multi-select files"} aria-pressed={multiSelectMode || multiSelectedCount > 0} className="size-5" />
       </div>
       <FileRowActionsMenu path="" name={rootName} isFile={false} isHidden={false} onToggleVisibility={onShowAll} extraItems={
         <>
-          <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-          <DropdownMenu.Item className={rootMenuItem} disabled={toggleAction.disabled && toggleAction.action === "expand"} onSelect={onExpandAll}>Expand all folders</DropdownMenu.Item>
-          <DropdownMenu.Item className={rootMenuItem} onSelect={onCollapseAll}>Collapse all folders</DropdownMenu.Item>
+          <DropdownMenu.Separator className={MENU_DIVIDER} />
+          <DropdownMenu.Item className={MENU_ROW} disabled={toggleAction.disabled && toggleAction.action === "expand"} onSelect={onExpandAll}>Expand all folders</DropdownMenu.Item>
+          <DropdownMenu.Item className={MENU_ROW} onSelect={onCollapseAll}>Collapse all folders</DropdownMenu.Item>
           {onSortModeChange && (
             <>
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-              <DropdownMenu.Item className={rootMenuItem} onSelect={() => onSortModeChange("name-asc")}><span className="flex-1">Sort: Name A–Z</span>{sortMode === "name-asc" && <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />}</DropdownMenu.Item>
-              <DropdownMenu.Item className={rootMenuItem} onSelect={() => onSortModeChange("name-desc")}><span className="flex-1">Sort: Name Z–A</span>{sortMode === "name-desc" && <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />}</DropdownMenu.Item>
-              <DropdownMenu.Item className={rootMenuItem} onSelect={() => onSortModeChange("type")}><span className="flex-1">Sort: Type</span>{sortMode === "type" && <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />}</DropdownMenu.Item>
+              <DropdownMenu.Separator className={MENU_DIVIDER} />
+              <DropdownMenu.RadioGroup value={sortMode} onValueChange={(mode) => onSortModeChange(mode as FileTreeSortMode)}>
+                <DropdownMenu.Label className={MENU_LABEL}>Sort by</DropdownMenu.Label>
+                {SORT_MODES.map(([mode, label]) => (
+                  <DropdownMenu.RadioItem key={mode} value={mode} className={MENU_ROW}>
+                    <span className="flex-1">{label}</span>
+                    <DropdownMenu.ItemIndicator>
+                      <AppIcon icon={CheckIcon} className="size-3.5" />
+                    </DropdownMenu.ItemIndicator>
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
             </>
           )}
-          {hiddenSummary.totalCount > 0 && <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />}
-          {hiddenSummary.totalCount > 0 && <DropdownMenu.Item className={rootMenuItem} onSelect={onShowAll}>Show all hidden ({hiddenSummary.totalCount})</DropdownMenu.Item>}
+          {hiddenItems.length > 0 && <DropdownMenu.Separator className={MENU_DIVIDER} />}
+          {hiddenItems.length > 0 && <DropdownMenu.Item className={MENU_ROW} onSelect={onShowAll}>Show all hidden ({hiddenItems.length})</DropdownMenu.Item>}
         </>
       } />
     </div>
@@ -522,13 +488,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const clipboard = useEditorStore((s) => s.clipboard)
   const setClipboard = useEditorStore((s) => s.setClipboard)
   const selectedFile = useCityStore((s) => s.selectedFile)
-  const searchQuery = useCityStore((s) => s.searchQuery)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const showAllPaths = useCityStore((s) => s.showAllPaths)
   const togglePathVisibility = useCityStore((s) => s.togglePathVisibility)
-  const showAllExtensions = useCityStore((s) => s.showAllExtensions)
-  const toggleExtension = useCityStore((s) => s.toggleExtension)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const openTab = useEditorStore((s) => s.open)
@@ -558,7 +520,6 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const hasOpenTab = activeTab !== null
   const activeHighlightPath = activeTab ?? selectedFile
   const showCheckboxes = multiSelectMode || multiSelected.size > 0
-  const searchLower = searchQuery.toLowerCase()
 
   useEffect(() => {
     setLazyEntries([])
@@ -569,8 +530,8 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   }, [snapshot, repoUrl])
 
   const tree = useMemo(
-    () => buildTree(snapshot, hiddenExtensions, filterQuery, lazyEntries, sortMode),
-    [hiddenExtensions, snapshot, filterQuery, lazyEntries, sortMode]
+    () => buildTree(snapshot, filterQuery, lazyEntries, sortMode),
+    [snapshot, filterQuery, lazyEntries, sortMode]
   )
   const isFiltering = !!filterQuery?.trim()
   const selectableFiles = useMemo(() => {
@@ -739,7 +700,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   }, [scrollToFlatIndex])
 
   // Auto-expand all folders when searching, and report the first matching file for Enter-to-open
-  const activeQuery = (filterQuery ?? searchQuery).trim()
+  const activeQuery = (filterQuery ?? "").trim()
   useEffect(() => {
     if (activeQuery) {
       setExpandedFolders(new Set(allFolderPaths))
@@ -850,17 +811,19 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
     [flatIndexByPath, flatTreeRows]
   )
 
+  const leaveMultiSelect = useCallback(() => {
+    setMultiSelected(new Set())
+    setMultiSelectMode(false)
+  }, [])
+
   useEffect(() => {
     if (!multiSelectMode && multiSelected.size === 0) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMultiSelected(new Set())
-        setMultiSelectMode(false)
-      }
+      if (e.key === "Escape") leaveMultiSelect()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [multiSelectMode, multiSelected.size])
+  }, [multiSelectMode, multiSelected.size, leaveMultiSelect])
 
   const selectedFilePaths = useMemo(() => {
     const fileSet = new Set(flatTreeRows.filter((r) => r.node.isFile).map((r) => r.node.path))
@@ -1054,40 +1017,33 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
   const topSpacerPx = visibleStart * ROW_HEIGHT_PX
   const bottomSpacerPx = Math.max(0, (flatTreeRows.length - visibleEnd) * ROW_HEIGHT_PX)
 
-  const hiddenSummary = useMemo(
-    () => getHiddenItemsSummary(hiddenPaths, hiddenExtensions),
-    [hiddenPaths, hiddenExtensions]
-  )
+  const hiddenItems = useMemo(() => [...hiddenPaths].sort((a, b) => a.localeCompare(b)), [hiddenPaths])
   const expandCollapseState = useMemo(
     () => getExpandCollapseState(allFolderPaths, expandedFolders, rootExpanded),
     [allFolderPaths, expandedFolders, rootExpanded]
   )
   const toggleAction = useMemo(() => getRootToggleAction(expandCollapseState), [expandCollapseState])
-  const headerModel = useMemo(() => getRootHeaderModel({ hiddenCount: hiddenSummary.totalCount, multiSelectMode, multiSelectedCount: multiSelected.size, hiddenMenuOpen }), [hiddenSummary.totalCount, multiSelectMode, multiSelected.size, hiddenMenuOpen])
+  const headerModel = useMemo(() => getRootHeaderModel({ hiddenCount: hiddenItems.length, multiSelectMode, multiSelectedCount: multiSelected.size, hiddenMenuOpen }), [hiddenItems.length, multiSelectMode, multiSelected.size, hiddenMenuOpen])
   const expandAll = () => { setRootExpanded(true); setExpandedFolders(new Set(allFolderPaths)) }
   const collapseAll = () => { setRootExpanded(false); setExpandedFolders(new Set()) }
 
   return (
     <div role="tree" aria-label="Project files" aria-multiselectable="true" onKeyDown={handleTreeKeyDown} {...rootDrag.target("")} className={`flex h-full min-h-0 select-none flex-1 flex-col overflow-hidden ${rootDrag.over === "" ? DROP_HIGHLIGHT : ""}`}>
       {rootName && !isFiltering && (
-        <FileTreeRootHeader rootName={rootName} rootExpanded={rootExpanded} hiddenSummary={hiddenSummary} headerModel={headerModel} toggleAction={toggleAction} multiSelectMode={multiSelectMode} multiSelectedCount={multiSelected.size} sortMode={sortMode} onSortModeChange={setSortMode} hiddenMenuOpen={hiddenMenuOpen} onHiddenMenuOpenChange={setHiddenMenuOpen} onToggleRoot={() => setRootExpanded((v) => !v)} onToggleExpandCollapse={() => (toggleAction.action === "collapse" ? collapseAll() : expandAll())} onExpandAll={expandAll} onCollapseAll={collapseAll} onToggleMultiSelect={() => setMultiSelectMode((v) => { if (v) setMultiSelected(new Set()); return !v })} onUnhideItem={(item) => (item.kind === "extension" ? toggleExtension(item.value) : togglePathVisibility(item.value))} onShowAll={() => { showAllPaths(); showAllExtensions(); setHiddenMenuOpen(false) }} />
+        <FileTreeRootHeader rootName={rootName} rootExpanded={rootExpanded} hiddenItems={hiddenItems} headerModel={headerModel} toggleAction={toggleAction} multiSelectMode={multiSelectMode} multiSelectedCount={multiSelected.size} sortMode={sortMode} onSortModeChange={setSortMode} hiddenMenuOpen={hiddenMenuOpen} onHiddenMenuOpenChange={setHiddenMenuOpen} onToggleRoot={() => setRootExpanded((v) => !v)} onToggleExpandCollapse={() => (toggleAction.action === "collapse" ? collapseAll() : expandAll())} onExpandAll={expandAll} onCollapseAll={collapseAll} onToggleMultiSelect={() => setMultiSelectMode((v) => { if (v) setMultiSelected(new Set()); return !v })} onUnhideItem={togglePathVisibility} onShowAll={() => { showAllPaths(); setHiddenMenuOpen(false) }} />
       )}
       {isFiltering && tree.children.length > 0 && (
         <div className="shrink-0 px-3.5 pb-1.5 text-[12px] text-(--muted)">
           <span className="tabular-nums text-(--cream-dark)">{tree.fileCount}</span> {tree.fileCount === 1 ? "match" : "matches"}
         </div>
       )}
-      {hiddenSummary.totalCount > 0 && (!rootName || isFiltering) && (
-        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card) px-2.5 text-[11px] text-(--cream-dark)">
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AppIcon icon={EyeOffIcon} className="size-3 shrink-0 text-(--muted)" />
-            <span className="tabular-nums">{hiddenSummary.totalCount}</span> hidden
-          </span>
+      {hiddenItems.length > 0 && (!rootName || isFiltering) && (
+        <div className="flex h-7 shrink-0 items-center justify-between gap-2 pl-3 pr-1.5 text-[12px] text-(--muted)">
+          <span className="min-w-0 truncate tabular-nums">{hiddenItems.length} hidden</span>
           <Button
             variant="quiet"
             size="xs"
-            onClick={() => { showAllPaths(); showAllExtensions(); setHiddenMenuOpen(false) }}
-            className="h-5 rounded-full px-2 text-[11px]"
+            onClick={() => { showAllPaths(); setHiddenMenuOpen(false) }}
           >
             Show all
           </Button>
@@ -1098,34 +1054,30 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
           <button
             type="button"
             onClick={() => setMoveError(null)}
-            className="mx-3 mb-1.5 block w-[calc(100%-1.5rem)] rounded-md bg-(--sev-high)/10 px-2.5 py-1.5 text-left text-[11.5px] text-(--sev-high)"
+            className="mb-1.5 block w-full px-3 py-1 text-left text-[12px] text-(--sev-high)"
             title="Dismiss"
           >
             {moveError}
           </button>
         )}
         {isFiltering && tree.children.length === 0 && (
-          <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
-            <AppIcon icon={FileSearchIcon} className="size-5 text-(--dim)" />
-            <p className="text-[12px] text-(--muted)">No files match</p>
-          </div>
+          <p className="px-4 py-10 text-center text-[13px] text-(--muted)">No files match</p>
         )}
 
         {/* Pinned files section */}
         {!isFiltering && pinnedPaths.length > 0 && (
-          <div className="mb-1.5 border-b border-(--border-pixel)/70 pb-1.5">
+          <div className="pb-3">
             <button
               type="button"
+              aria-expanded={pinnedOpen}
               onClick={() => setPinnedOpen((v) => !v)}
-              className="mx-1.5 flex h-6 w-[calc(100%-12px)] items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
+              className={cx(SIDEBAR_LABEL, "flex w-full items-center gap-1 text-left hover:text-(--cream)")}
             >
-              <AppIcon icon={pinnedOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3 shrink-0" />
-              <AppIcon icon={PinIcon} className="size-3 shrink-0 text-primary" active />
-              <span className="flex-1 text-left">Pinned</span>
-              <Counter color="neutral">{pinnedPaths.length}</Counter>
+              Pinned
+              <AppIcon icon={pinnedOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3" />
             </button>
             {pinnedOpen && (
-              <div className="mt-0.5 space-y-0.5">
+              <div>
                 {pinnedPaths.map((p) => {
                   const name = p.split("/").pop() ?? p
                   return (
@@ -1133,7 +1085,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                       key={p}
                       onClick={() => openTab(p)}
                       title={p}
-                      className="group mx-1.5 flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md pl-5 pr-1.5 text-[12px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+                      className={treeRow(activeHighlightPath === p)}
                     >
                       <FileIcon name={name} className="!size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -1145,7 +1097,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                         }}
                         title="Unpin"
                         aria-label={`Unpin ${name}`}
-                        className="opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100"
+                        className={ROW_TOOL}
                       />
                     </div>
                   )
@@ -1157,13 +1109,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
 
         {/* File groups section */}
         {!isFiltering && fileGroups.length > 0 && (
-          <div className="mb-1.5 border-b border-(--border-pixel)/70 pb-1.5">
-            <div className="mx-1.5 flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-(--muted)">
-              <AppIcon icon={FolderPlusIcon} className="size-3 shrink-0" />
-              <span className="flex-1">Groups</span>
-              <Counter color="neutral">{fileGroups.length}</Counter>
-            </div>
-            <div className="mt-0.5 space-y-0.5">
+          <div className="pb-3">
+            <div className={SIDEBAR_LABEL}>Groups</div>
+            <div>
               {fileGroups.map((g) => {
                 const isOpen = openGroups.has(g.id)
                 return (
@@ -1177,12 +1125,12 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                           return next
                         })
                       }
-                      className="group mx-1.5 flex h-6.5 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+                      className={treeRow()}
                     >
                       <AppIcon icon={isOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3 shrink-0 text-(--muted)" />
                       <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
-                      <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
-                      <Counter color="neutral">{g.paths.length}</Counter>
+                      <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                      <span className="text-[12px] tabular-nums text-(--dim)">{g.paths.length}</span>
                       {g.paths.length > 0 && (
                         <Button
                           variant="quiet"
@@ -1195,7 +1143,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                           }}
                           title="Open all files in group"
                           aria-label={`Open all files in ${g.name}`}
-                          className="size-5 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100"
+                          className={cx("size-5", ROW_TOOL)}
                         />
                       )}
                       <Button
@@ -1209,11 +1157,11 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                         }}
                         title="Delete group"
                         aria-label={`Delete group ${g.name}`}
-                        className="size-5 opacity-0 transition-opacity duration-150 ease-out hover:text-(--sev-high) group-hover:opacity-100 group-focus-within:opacity-100"
+                        className={cx("size-5 hover:text-(--sev-high)", ROW_TOOL)}
                       />
                     </div>
                     {isOpen && (
-                      <div className="space-y-0.5 pl-4">
+                      <div className="pl-4">
                         {g.paths.map((p) => {
                           const name = p.split("/").pop() ?? p
                           return (
@@ -1221,9 +1169,9 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                               key={p}
                               onClick={() => openTab(p)}
                               title={p}
-                              className="group mx-1.5 flex h-6 cursor-pointer items-center gap-1.5 rounded-md pl-3 pr-1.5 text-[11.5px] text-(--cream-dark) transition-colors hover:bg-(--bg-raised) hover:text-(--cream)"
+                              className={treeRow(activeHighlightPath === p)}
                             >
-                              <FileIcon name={name} className="!size-3 shrink-0" />
+                              <FileIcon name={name} className="!size-3.5 shrink-0" />
                               <span className="min-w-0 flex-1 truncate">{name}</span>
                               <CloseButton
                                 size="2xs"
@@ -1233,7 +1181,7 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                                 }}
                                 title="Remove from group"
                                 aria-label={`Remove ${name} from ${g.name}`}
-                                className="opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100"
+                                className={ROW_TOOL}
                               />
                             </div>
                           )
@@ -1256,7 +1204,6 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                 const isMultiChecked = multiSelected.has(node.path)
                 const isRowActive = (node.isFile && activeHighlightPath === node.path) || isMultiChecked
                 const isPinned = node.isFile && pinnedSet.has(node.path)
-                const isMatch = Boolean(searchLower && node.name.toLowerCase().includes(searchLower))
 
                 return (
                   <TreeNodeItem
@@ -1273,7 +1220,6 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
                     showCheckbox={showCheckboxes}
                     hasOpenTab={hasOpenTab}
                     multiSelectMode={multiSelectMode}
-                    isMatch={isMatch}
                     showIndentGuides={showIndentGuides}
                     toggleFolder={toggleFolder}
                     selectFile={selectFile}
@@ -1290,113 +1236,89 @@ export function FileTree({ snapshot, selectionSnapshot = snapshot, rootName, rep
         </div>
       </div>
       {multiSelected.size > 0 && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-(--border-pixel) bg-(--bg-card)/80 px-2.5 py-2">
-          <span className="text-[11.5px] font-medium tabular-nums text-(--cream)">
-            {multiSelected.size} selected
-          </span>
-          <div className="flex items-center gap-1">
+        <SelectionBar count={multiSelected.size} onClear={leaveMultiSelect}>
+          <Button
+            variant="quiet"
+            size="xs"
+            onClick={() => {
+              void navigator.clipboard.writeText([...multiSelected].join("\n")).then(() => {
+                setCopiedMulti(true)
+                window.setTimeout(() => setCopiedMulti(false), 1500)
+              })
+            }}
+            title="Copy the selected paths"
+          >
+            {copiedMulti ? "Copied" : "Copy"}
+          </Button>
+          {selectedFilePaths.length > 0 && (
+            <>
+              <Button
+                variant="quiet"
+                size="xs"
+                onClick={() => {
+                  pinPaths(selectedFilePaths)
+                  leaveMultiSelect()
+                }}
+                title="Pin the selected files"
+              >
+                Pin
+              </Button>
+              <Button
+                variant="quiet"
+                size="xs"
+                onClick={() => {
+                  requestDialog({ kind: "group", paths: selectedFilePaths })
+                  leaveMultiSelect()
+                }}
+                title="Add the selected files to a group"
+              >
+                Group
+              </Button>
+              <Button
+                variant="quiet"
+                size="xs"
+                onClick={() => {
+                  for (const p of selectedFilePaths.slice(0, 12)) openTab(p)
+                }}
+                title={selectedFilePaths.length > 12 ? "Open the first 12 selected files" : "Open the selected files"}
+              >
+                Open
+              </Button>
+            </>
+          )}
+          <Button
+            variant="quiet"
+            size="xs"
+            iconOnly
+            leadingIcon={EyeOffIcon}
+            onClick={() => {
+              for (const p of multiSelected) togglePathVisibility(p)
+            }}
+            title="Show in or hide from the city"
+            aria-label="Show in or hide from the city"
+          />
+          {selectedFilePaths.length > 0 && editable && (
             <Button
-              variant="secondary"
-              size="xs"
-              leadingIcon={copiedMulti ? CheckIcon : CopyIcon}
-              onClick={() => {
-                const paths = [...multiSelected].join("\n")
-                void navigator.clipboard.writeText(paths).then(() => {
-                  setCopiedMulti(true)
-                  window.setTimeout(() => setCopiedMulti(false), 1500)
-                })
-              }}
-              title="Copy selected paths"
-            >
-              {copiedMulti ? "Copied" : "Copy"}
-            </Button>
-            {selectedFilePaths.length > 0 && (
-              <>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  leadingIcon={PinIcon}
-                  onClick={() => {
-                    pinPaths(selectedFilePaths)
-                    setMultiSelected(new Set())
-                    setMultiSelectMode(false)
-                  }}
-                  title={`Pin ${selectedFilePaths.length} selected file(s) & tabs`}
-                >
-                  Pin
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  leadingIcon={FolderPlusIcon}
-                  onClick={() => {
-                    requestDialog({ kind: "group", paths: selectedFilePaths })
-                    setMultiSelected(new Set())
-                    setMultiSelectMode(false)
-                  }}
-                  title={`Group ${selectedFilePaths.length} selected file(s)`}
-                >
-                  Group
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  leadingIcon={FolderOpenIcon}
-                  onClick={() => {
-                    for (const p of selectedFilePaths.slice(0, 12)) openTab(p)
-                  }}
-                  title={`Open ${Math.min(selectedFilePaths.length, 12)} selected file(s)`}
-                >
-                  Open
-                </Button>
-                {editable && (
-                  <Button
-                    variant="danger"
-                    size="xs"
-                    iconOnly
-                    leadingIcon={Trash2Icon}
-                    onClick={() => {
-                      if (selectedFilePaths.length === 1) {
-                        requestDialog({ kind: "delete", path: selectedFilePaths[0] })
-                      } else {
-                        requestDialog({ kind: "deleteMany", paths: selectedFilePaths })
-                      }
-                      setMultiSelected(new Set())
-                      setMultiSelectMode(false)
-                    }}
-                    title={`Move ${selectedFilePaths.length} selected ${selectedFilePaths.length === 1 ? "file" : "files"} to Trash`}
-                    aria-label="Move selected files to Trash"
-                  />
-                )}
-              </>
-            )}
-            <Button
-              variant="secondary"
+              variant="quiet"
               size="xs"
               iconOnly
-              leadingIcon={EyeOffIcon}
+              leadingIcon={Trash2Icon}
               onClick={() => {
-                for (const p of multiSelected) togglePathVisibility(p)
+                if (selectedFilePaths.length === 1) requestDialog({ kind: "delete", path: selectedFilePaths[0] })
+                else requestDialog({ kind: "deleteMany", paths: selectedFilePaths })
+                leaveMultiSelect()
               }}
-              title="Toggle visibility in 3D city"
-              aria-label="Toggle visibility in 3D city"
+              className="hover:text-(--sev-high)"
+              title="Move the selected files to the Trash"
+              aria-label="Move the selected files to the Trash"
             />
-            <CloseButton
-              size="sm"
-              onClick={() => {
-                setMultiSelected(new Set())
-                setMultiSelectMode(false)
-              }}
-              title="Clear selection (Esc)"
-              aria-label="Clear selection"
-            />
-          </div>
-        </div>
+          )}
+        </SelectionBar>
       )}
       {clipboard && clipboard.paths.length > 0 && multiSelected.size === 0 && (
-        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-(--border-pixel) bg-(--bg-card) px-2.5 text-[11px] text-(--cream-dark)">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-(--border-pixel) pl-3 pr-1.5 text-[12px] text-(--muted)">
           <span className="min-w-0 truncate tabular-nums">
-            {clipboard.mode === "cut" ? "Cutting" : "Copied"}{" "}
+            {clipboard.mode === "cut" ? "Cut" : "Copied"}{" "}
             {clipboard.paths.length} {clipboard.paths.length === 1 ? "item" : "items"}
           </span>
           <CloseButton

@@ -1,136 +1,50 @@
-import type { ComponentProps } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import type { ComponentProps, ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("radix-ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("radix-ui")>()
-  const Pass = ({ children, ...props }: ComponentProps<"div">) => <div {...props}>{children}</div>
+  const Pass = ({ children, asChild: _, ...props }: ComponentProps<"div"> & { asChild?: boolean }) => <div {...props}>{children}</div>
   return {
     ...actual,
-    Dialog: {
-      Root: Pass,
-      Trigger: Pass,
-      Portal: Pass,
-      Close: Pass,
-      Overlay: Pass,
-      Content: Pass,
-      Title: Pass,
-      Description: Pass,
-    },
+    Dialog: { Root: Pass, Trigger: Pass, Portal: Pass, Close: Pass, Overlay: Pass, Content: Pass, Title: Pass, Description: Pass },
   }
 })
+vi.mock("@/components/logo", () => ({ AssistantMascot: () => <span data-mascot /> }))
 
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: undefined, isLoading: false }),
-  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-}))
-
-vi.mock("@/lib/settings", () => ({
-  APPEARANCES: [{ key: "system", label: "System" }],
-  TERRAIN_STYLES: [{ key: "seawall", label: "Seawall", hint: "Harbor wall" }],
-  ISLAND_LAYOUTS: [{ key: "archipelago", label: "Archipelago" }],
-  UI_FONTS: [{ key: "sans", label: "Sans", family: "sans-serif" }],
-  MONO_FONTS: [{ key: "mono", label: "Mono", family: "monospace" }],
-  FILE_ICON_THEMES: [{ key: "material", label: "Material", description: "Default icons" }],
-  useSettings: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector({
-      appearance: "system",
-      setAppearance: vi.fn(),
-      terrainStyle: "seawall",
-      setTerrainStyle: vi.fn(),
-      islandLayout: "archipelago",
-      setIslandLayout: vi.fn(),
-      islandFolderDepth: 1,
-      setIslandFolderDepth: vi.fn(),
-      showTrees: true,
-      setShowTrees: vi.fn(),
-      uiFont: "sans",
-      setUiFont: vi.fn(),
-      monoFont: "mono",
-      setMonoFont: vi.fn(),
-      fileIconTheme: "material",
-      setFileIconTheme: vi.fn(),
-      indentGuides: true,
-      setIndentGuides: vi.fn(),
-      textHighlight: true,
-      setTextHighlight: vi.fn(),
-      autoOpenPreview: true,
-      setAutoOpenPreview: vi.fn(),
-      defaultReadVoice: "",
-      setDefaultReadVoice: vi.fn(),
-    }),
-}))
-
-vi.mock("@/lib/tauri", () => ({
-  getAgentProfiles: vi.fn(async () => []),
-  upsertAgentProfile: vi.fn(),
-  deleteAgentProfile: vi.fn(),
-  getIngestConfig: vi.fn(async () => null),
-  setIngestEnabled: vi.fn(),
-  regenerateIngestToken: vi.fn(),
-  getGithubTokenStatus: vi.fn(async () => ({ configured: false })),
-  setGithubToken: vi.fn(),
-  clearGithubToken: vi.fn(),
-  getOpenUiConfig: vi.fn(async () => null),
-  saveOpenUiConfig: vi.fn(),
-  testOpenUiConnection: vi.fn(),
-  listOpenUiModels: vi.fn(),
-  listOpenUiSkills: vi.fn(),
-  isTauri: () => false,
-}))
-
-vi.mock("@/components/logo", () => ({
-  AssistantMascot: () => <span data-mascot />,
-  LogoMark: () => <span data-logo />,
-}))
-
-import { DialogContent } from "@codecity/ui/components/dialog"
+import { useSettings } from "@/lib/settings"
 import { SettingsDialog, SettingsPanel } from "./settings-panel"
 
-describe("SettingsPanel layout", () => {
-  it("renders wider w-[208px] rail, h-[min(72vh,560px)] landscape height, --border-pixel divider, and px-7 py-5 padding", () => {
-    const html = renderToStaticMarkup(<SettingsPanel initialTab="appearance" />)
-    expect(html).toContain("w-[208px]")
-    expect(html).toContain("h-[min(72vh,560px)]")
-    expect(html).toContain("min-h-0 overflow-hidden")
-    expect(html).toContain("border-(--border-pixel)")
-    expect(html).toContain("px-7 py-5")
-    expect(html).not.toContain("h-[min(76vh,680px)]")
-    expect(html).not.toContain("w-[168px]")
-    expect(html).not.toContain("h-[520px]")
+const render = (node: ReactNode) =>
+  renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>)
+// Static markup is rendered from the store's initial state
+const initial = useSettings.getInitialState()
+const defaults = { ...initial }
+
+describe("SettingsPanel", () => {
+  afterEach(() => void Object.assign(initial, defaults))
+
+  it("offers islands and their depth only while the city has islands", () => {
+    const rows = () => [...render(<SettingsPanel tab="appearance" />).matchAll(/block text-\[13px\][^>]*>([^<]+)</g)].map((m) => m[1])
+    expect(rows()).toEqual(expect.arrayContaining(["Ground", "Islands", "Folder depth"]))
+
+    Object.assign(initial, { islandLayout: "single" })
+    expect(rows()).toContain("Islands")
+    expect(rows()).not.toContain("Folder depth")
+
+    Object.assign(initial, { terrainStyle: "plain" })
+    expect(rows()).not.toContain("Islands")
   })
 
-  it("renders Theme as a compact side-by-side row with justify-between", () => {
-    const html = renderToStaticMarkup(<SettingsPanel initialTab="appearance" />)
-    const themeIdx = html.indexOf(">Theme</h3>")
-    expect(themeIdx).toBeGreaterThan(-1)
-    const sectionStart = html.lastIndexOf("<section", themeIdx)
-    const sectionEnd = html.indexOf("</section>", themeIdx)
-    const themeSection = html.slice(sectionStart, sectionEnd)
-    expect(themeSection).toContain("justify-between")
-    expect(themeSection).not.toContain('class="w-full"')
+  it("opens on the tab it was asked for", () => {
+    const current = (html: string) => html.match(/aria-current="page"[^>]*>.*?<\/button>/)?.[0]
+    expect(current(render(<SettingsDialog initialTab="ai" />))).toContain("Cody")
+    expect(current(render(<SettingsDialog />))).toContain("Appearance")
   })
 
-  it("caps Explorer tab content width at max-w-[640px]", () => {
-    const html = renderToStaticMarkup(<SettingsPanel initialTab="explorer" />)
-    expect(html).toContain("max-w-[640px]")
-  })
-
-  it("opens wider than an ordinary dialog", () => {
-    const html = renderToStaticMarkup(<SettingsDialog open onOpenChange={() => {}} />)
-    expect(html).toContain(">Settings<")
-    expect(html).toContain("sm:max-w-[920px]")
-    expect(html).not.toContain("sm:max-w-lg")
-  })
-
-  it("retains sm:max-w-lg when given unprefixed max-w-[920px] (negative regression control)", () => {
-    const html = renderToStaticMarkup(
-      <DialogContent className="max-w-[920px]">
-        <span>content</span>
-      </DialogContent>,
-    )
-    expect(html).toContain("sm:max-w-lg")
-    expect(html).toContain("max-w-[920px]")
+  it("calls the assistant what the user calls it", () => {
+    Object.assign(initial, { cody: { ...initial.cody, name: "Ada" } })
+    expect(render(<SettingsDialog />)).toContain("Ada")
   })
 })

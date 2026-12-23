@@ -1,31 +1,25 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
 import { useQuery } from "@tanstack/react-query"
 import { ContextMenu, DropdownMenu } from "radix-ui"
-import { PlusIcon, TriangleAlertIcon, Building2Icon, CopyIcon, Trash2Icon, PencilIcon, GithubIcon, LockIcon, CheckIcon, MoreIcon, PinIcon, FolderOpenIcon, FolderPlusIcon } from "@/components/ui/icons"
+import { FolderPlusIcon, MoreIcon, PlusIcon } from "@/components/ui/icons"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@codecity/ui/components/dialog"
 import { Button } from "@/components/base/buttons/button"
+import { MENU_DIVIDER, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { Input } from "@/components/base/input/input"
-import { AppIcon } from "@/components/ui/app-icon"
 import { Loader } from "@/components/ui/loader"
-import { useHorizontalWheel } from "@/lib/use-horizontal-wheel"
-import { ChromeTabs, type ChromeTabItem } from "./chrome-tabs"
-import { PathBar } from "./path-bar"
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@/components/base/segmented-control/segmented-control"
 import { LogoMark } from "@/components/logo"
+import { WindowDragArea } from "@/components/window-frame"
 import { fileCapabilities, revealInOS } from "@/lib/tauri"
 import { cn } from "@codecity/ui/lib/utils"
-import { FileIcon } from "./file-icons"
+import { ChromeTabs, type ChromeTabItem } from "./chrome-tabs"
+import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode } from "./editor-utils"
+import { FileFrame } from "./file-frame"
 import { FileView } from "./file-view"
 import { isEditableText } from "./load-file"
-import { SpeakButton } from "./speak-button"
-import { ViewerBarProvider } from "./viewer-bar"
-import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode } from "./editor-utils"
+import { PathBar } from "./path-bar"
 import { useCityStore } from "./use-city-store"
 import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
 import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
@@ -76,7 +70,8 @@ export function useFileCapabilities() {
 
 // ── Tab strip ───────────────────────────────────────────────────────────────
 
-export function EditorTabStrip({ embedded = false }: { embedded?: boolean }) {
+/** The open files in the title bar. Without any, the title bar is there to move the window. */
+export function EditorTabStrip() {
   const tabs = useEditorStore((s) => s.tabs)
   const active = useEditorStore((s) => s.active)
   const repoUrl = useEditorStore((s) => s.repoUrl)
@@ -101,41 +96,19 @@ export function EditorTabStrip({ embedded = false }: { embedded?: boolean }) {
     [tabs, repoUrl, pinnedSet],
   )
 
-  if (tabs.length === 0) return null
+  if (tabs.length === 0) return <WindowDragArea />
 
   return (
-    <div className={cn("flex min-w-0 items-center", embedded ? "flex-1" : "shrink-0 border-b border-(--border-pixel) px-1")}>
-      <ChromeTabs
-        items={items}
-        activeId={active}
-        onActivate={(id) => activate(id)}
-        onClose={(id) => requestClose(id)}
-        onCloseOthers={(id) => closeOthers(id)}
-        onCloseAll={() => closeAll()}
-        onTogglePin={repoUrl ? (id) => togglePin(id) : undefined}
-        leading={
-          <>
-            <Button
-              variant="quiet"
-              size="xs"
-              role="tab"
-              aria-selected={active === null}
-              onClick={() => activate(null)}
-              className={cn(
-                "h-8 shrink-0 gap-1.5 rounded-[10px] pl-2 pr-2.5 text-[12.5px]",
-                active === null
-                  ? "bg-(--bg) font-medium text-(--cream) shadow-[0_0_0_1px_var(--border-pixel)]"
-                  : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)",
-              )}
-            >
-              <LogoMark className="size-4 rounded-[4px]" />
-              City
-            </Button>
-            <span className="mx-0.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
-          </>
-        }
-      />
-    </div>
+    <ChromeTabs
+      home={{ label: "City", icon: LogoMark, onActivate: () => activate(null) }}
+      items={items}
+      activeId={active}
+      onActivate={activate}
+      onClose={requestClose}
+      onCloseOthers={closeOthers}
+      onCloseAll={closeAll}
+      onTogglePin={repoUrl ? togglePin : undefined}
+    />
   )
 }
 
@@ -161,42 +134,8 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   const isText = isEditableText(kind, tab.stat)
   const hasPreview = isText && hasPreviewMode(kind)
   const [preview, setPreview] = useState(hasPreview)
-  const [saving, setSaving] = useState(false)
-  const [copiedPath, setCopiedPath] = useState(false)
-  const savingRef = useRef(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
-  useHorizontalWheel(viewerBarTarget)
   const openTab = useEditorStore((s) => s.open)
-  const dirty = isDirty(tab)
-
-  const doSave = useCallback(async () => {
-    // One write at a time, so an older save can't land after a newer one.
-    if (!editable || !dirty || savingRef.current) return
-    savingRef.current = true
-    setSaving(true)
-    setSaveError(null)
-    try {
-      await save(tab.path)
-    } catch (e) {
-      setSaveError(errorText(e))
-    } finally {
-      savingRef.current = false
-      setSaving(false)
-    }
-  }, [editable, dirty, save, tab.path])
-
-  // ⌘S / Ctrl+S saves the front tab.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault()
-        void doSave()
-      }
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [doSave])
+  const saveTab = useCallback(() => save(tab.path), [save, tab.path])
 
   // "View source" on a function or search match (`#L<1-based line>`): jump once loaded.
   // A Markdown tab in preview switches to the source first; the jump waits for the editor.
@@ -224,19 +163,28 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
   }, [clearReveal, tab.path])
 
   const githubUrl = getGitHubFileUrl(repoUrl, tab.path, null)
-  const menuItem =
-    "flex h-8 cursor-pointer items-center gap-2.5 rounded-[9px] px-2 text-[13px] text-(--cream-dark) outline-none transition-colors data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
   const folders = tab.path.split("/").slice(0, -1)
+  const name = baseName(tab.path)
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-(--bg)">
-      {/* Single unified viewer bar: container-query collapses secondary labels cleanly */}
-      <div className="@container/vbar flex h-9.5 shrink-0 items-center gap-1.5 border-b border-(--border-pixel) bg-(--bg) pl-3 pr-2.5">
-        <div className="min-w-0 max-w-[34%] shrink" title={tab.path}>
+      <FileFrame
+        name={name}
+        path={tab.path}
+        kind={kind}
+        loading={tab.loading}
+        error={tab.error}
+        text={isText ? tab.content : undefined}
+        dirty={isDirty(tab)}
+        onSave={editable ? saveTab : undefined}
+        readOnly={editable ? undefined : reason ?? "Read-only"}
+        preview={hasPreview ? preview : undefined}
+        onPreviewChange={setPreview}
+        trail={
           <PathBar
             rootLabel={projectName}
             folders={folders}
-            fileName={baseName(tab.path)}
+            fileName={name}
             fullPath={tab.path}
             onFolderClick={(index) => {
               const target = index < 0 ? "" : folders.slice(0, index + 1).join("/")
@@ -254,152 +202,63 @@ function FileEditor({ tab, projectName }: { tab: EditorTab; projectName?: string
               return null
             }}
           />
-        </div>
-
-        <div ref={setViewerBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
-
-        <Button
-          type="button"
-          variant="quiet"
-          size="xs"
-          onClick={() => {
-            void navigator.clipboard.writeText(tab.path).then(() => {
-              setCopiedPath(true)
-              window.setTimeout(() => setCopiedPath(false), 1500)
-            })
-          }}
-          title={`Copy path (${tab.path})`}
-          aria-label="Copy file path"
-          className="h-7 shrink-0 gap-1.5 rounded-2lg px-2 text-[12px] font-medium text-text-secondary hover:text-text-primary"
+        }
+        menu={(githubUrl || editable) && (
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button
+                variant="quiet"
+                size="xs"
+                iconOnly
+                leadingIcon={MoreIcon}
+                aria-label="File actions"
+                title="File actions"
+                className="size-7 data-[state=open]:bg-(--selected) data-[state=open]:text-text-primary"
+              />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={6} className={MENU_PANEL}>
+                {githubUrl && (
+                  <DropdownMenu.Item asChild className={MENU_ROW}>
+                    <a href={githubUrl} target="_blank" rel="noopener noreferrer">Open on GitHub</a>
+                  </DropdownMenu.Item>
+                )}
+                {githubUrl && editable && <DropdownMenu.Separator className={MENU_DIVIDER} />}
+                {editable && (
+                  <>
+                    <DropdownMenu.Item className={MENU_ROW} onSelect={() => requestDialog({ kind: "rename", path: tab.path })}>
+                      Rename…
+                    </DropdownMenu.Item>
+                    <DropdownMenu.Item className={MENU_ROW_DANGER} onSelect={() => requestDialog({ kind: "delete", path: tab.path })}>
+                      Move to Trash…
+                    </DropdownMenu.Item>
+                  </>
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
+      >
+        <FileView
+          name={name}
+          file={{ repoUrl, filePath: tab.path }}
+          displayPath={tab.path}
+          stat={tab.stat}
+          text={tab.content}
+          preview={preview}
+          onChange={editable ? (value) => edit(tab.path, value) : undefined}
+          onOpenRelativeFile={(path) => useEditorStore.getState().open(path)}
         >
-          <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-          <span className="hidden @[680px]/vbar:inline">{copiedPath ? "Copied" : "Copy path"}</span>
-        </Button>
-
-        {saveError && (
-          <span className="flex max-w-[220px] items-center gap-1.5 truncate rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11.5px] text-(--sev-high)" title={saveError}>
-            <AppIcon icon={TriangleAlertIcon} className="size-3.5 shrink-0" />
-            {saveError}
-          </span>
-        )}
-        {!editable && (
-          <span className="hidden shrink-0 items-center gap-1 rounded-[6px] border border-(--border-pixel) bg-(--bg-card) px-2 py-0.5 text-[11px] text-(--muted) lg:flex" title={reason ?? "Read-only"}>
-            <AppIcon icon={LockIcon} className="size-3" />
-            Read-only
-          </span>
-        )}
-        {/* Saved is a quiet note; only unsaved changes get a button */}
-        {editable && isText && (dirty || saving ? (
-          <Button variant="primary" size="xs" disabled={saving} onClick={() => void doSave()} title="Save (⌘S)">
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        ) : (
-          <span className="flex shrink-0 items-center gap-1 text-[12px] text-(--muted)">
-            <AppIcon icon={CheckIcon} className="size-3.5" />
-            Saved
-          </span>
-        ))}
-
-        {!tab.loading && !tab.error && isText && tab.content.trim().length > 0 && (
-          <SpeakButton text={tab.content} fileKey={tab.path} />
-        )}
-
-        {hasPreview && (
-          <SegmentedControl
-            aria-label="File view mode"
-            variant="solid"
-            selectedKeys={new Set([preview ? "preview" : "source"])}
-            onSelectionChange={(keys) => {
-              const first = [...keys][0]
-              if (first === "preview") {
-                setPreview(true)
-              } else if (first === "source") {
-                setPreview(false)
-              }
-            }}
-          >
-            <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-              {kind === "notebook" ? "Notebook" : kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
-            </SegmentedControlItem>
-            <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-              {kind === "table" || kind === "json" || kind === "jsonl" ? "Text" : editable ? "Edit" : "Source"}
-            </SegmentedControlItem>
-          </SegmentedControl>
-        )}
-
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <Button
-              variant="quiet"
-              size="xs"
-              iconOnly
-              leadingIcon={MoreIcon}
-              aria-label="File actions"
-              title="File actions"
-              className="size-7 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream) data-[state=open]:bg-(--bg-raised) data-[state=open]:text-(--cream)"
-            />
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-[190px] rounded-[14px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg) outline-none">
-              <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(tab.path)}>
-                <AppIcon icon={CopyIcon} className="text-(--muted)" /> Copy path
-              </DropdownMenu.Item>
-              {githubUrl && (
-                <DropdownMenu.Item asChild className={menuItem}>
-                  <a href={githubUrl} target="_blank" rel="noopener noreferrer">
-                    <AppIcon icon={GithubIcon} className="text-(--muted)" /> Open on GitHub
-                  </a>
-                </DropdownMenu.Item>
-              )}
-              {editable && (
-                <>
-                  <DropdownMenu.Separator className="mx-2 my-1 h-px bg-(--border-pixel)" />
-                  <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "rename", path: tab.path })}>
-                    <AppIcon icon={PencilIcon} className="text-(--muted)" /> Rename
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} onSelect={() => requestDialog({ kind: "delete", path: tab.path })}>
-                    <AppIcon icon={Trash2Icon} className="text-(--muted)" /> Move to Trash
-                  </DropdownMenu.Item>
-                </>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-      </div>
-
-      {/* Body */}
-      <ViewerBarProvider target={viewerBarTarget}>
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        {tab.loading && <p className="p-6 text-[13px] text-(--muted)">Loading {baseName(tab.path)}…</p>}
-        {tab.error && (
-          <div className="m-6 flex max-w-lg items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-4 py-3 text-[13px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-            {tab.error}
-          </div>
-        )}
-        {!tab.loading && !tab.error && (
-          <FileView
-            name={baseName(tab.path)}
-            file={{ repoUrl, filePath: tab.path }}
-            displayPath={tab.path}
-            stat={tab.stat}
-            text={tab.content}
-            preview={preview}
-            onChange={editable ? (value) => edit(tab.path, value) : undefined}
-            onOpenRelativeFile={(path) => useEditorStore.getState().open(path)}
-          >
-            <CodeEditorView
-              path={tab.path}
-              value={tab.content}
-              editable={editable}
-              revealLine={preview ? null : revealLine}
-              onRevealHandled={handleRevealHandled}
-              onChange={(value) => edit(tab.path, value)}
-            />
-          </FileView>
-        )}
-      </div>
-      </ViewerBarProvider>
+          <CodeEditorView
+            path={tab.path}
+            value={tab.content}
+            editable={editable}
+            revealLine={preview ? null : revealLine}
+            onRevealHandled={handleRevealHandled}
+            onChange={(value) => edit(tab.path, value)}
+          />
+        </FileView>
+      </FileFrame>
     </div>
   )
 }
@@ -448,34 +307,31 @@ export function FileDialogs() {
   if (dialog.kind === "group") {
     return (
       <Dialog open onOpenChange={(open) => !open && dismiss()}>
-        <DialogContent className="overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) p-5 shadow-(--shadow-lg) sm:max-w-[400px]">
+        <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle className="text-[15px] font-medium text-(--cream)">Group files</DialogTitle>
-            <DialogDescription className="text-[12.5px] text-(--muted)">
-              Add {dialog.paths.length} {dialog.paths.length === 1 ? "file" : "files"} to an existing group or create a new one.
+            <DialogTitle>Add to a group</DialogTitle>
+            <DialogDescription>
+              {dialog.paths.length === 1 ? baseName(dialog.paths[0]) : `${dialog.paths.length} files`}
             </DialogDescription>
           </DialogHeader>
           {groups.length > 0 && (
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium text-(--muted)">Existing groups</div>
-              <div className="max-h-36 space-y-1 overflow-y-auto scroll-thin">
-                {groups.map((g) => (
-                  <Button
-                    key={g.id}
-                    variant="secondary"
-                    size="small"
-                    onClick={() => {
-                      addPathsToGroup(g.id, dialog.paths)
-                      dismiss()
-                    }}
-                    className="w-full justify-start gap-2 px-2.5 text-left text-[12.5px] font-normal text-(--cream)"
-                  >
-                    <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: g.color }} />
-                    <span className="min-w-0 flex-1 truncate font-medium">{g.name}</span>
-                    <span className="text-[11px] text-(--muted)">{g.paths.length}</span>
-                  </Button>
-                ))}
-              </div>
+            <div className="scroll-thin -mx-2 max-h-44 overflow-y-auto">
+              {groups.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    addPathsToGroup(g.id, dialog.paths)
+                    dismiss()
+                  }}
+                  className="flex h-9 w-full items-center gap-2 rounded-[10px] px-2 text-[13px] text-(--cream) transition-colors hover:bg-(--hover)"
+                >
+                  <span className="min-w-0 flex-1 truncate text-left">{g.name}</span>
+                  <span className="shrink-0 text-[12px] tabular-nums text-(--dim)">
+                    {g.paths.length} {g.paths.length === 1 ? "file" : "files"}
+                  </span>
+                </button>
+              ))}
             </div>
           )}
           <form
@@ -485,21 +341,12 @@ export function FileDialogs() {
               createGroup(value.trim(), dialog.paths)
               dismiss()
             }}
-            className="space-y-3"
+            className="space-y-4"
           >
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-(--muted)">New group</div>
-              <Input
-                autoFocus
-                value={value}
-                onChange={setValue}
-                aria-label="Group name"
-                placeholder="e.g. Auth Flow, Core API, UI Shell…"
-              />
-            </div>
-            <DialogFooter className="gap-2">
-              <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
-              <Button type="submit" disabled={!value.trim()}>Create group</Button>
+            <Input autoFocus size="small" label="New group" value={value} onChange={setValue} placeholder="Sign-in" />
+            <DialogFooter>
+              <Button type="button" variant="secondary" size="small" onClick={dismiss}>Cancel</Button>
+              <Button type="submit" size="small" disabled={!value.trim()}>Create group</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -507,6 +354,7 @@ export function FileDialogs() {
     )
   }
 
+  const asksPath = dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename"
   const copy =
     dialog.kind === "deleteMany"
       ? {
@@ -523,10 +371,10 @@ export function FileDialogs() {
 
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent className="overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) p-5 shadow-(--shadow-lg) sm:max-w-[420px]">
+      <DialogContent className="sm:max-w-[420px]">
         <DialogHeader>
-          <DialogTitle className="text-[15px] font-medium text-(--cream)">{copy.title}</DialogTitle>
-          <DialogDescription className="text-[13px] text-(--muted)">{copy.description}</DialogDescription>
+          <DialogTitle>{copy.title}</DialogTitle>
+          <DialogDescription>{copy.description}</DialogDescription>
         </DialogHeader>
         <form
           onSubmit={(e) => {
@@ -544,27 +392,30 @@ export function FileDialogs() {
           }}
           className="space-y-4"
         >
-          {(dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename") && (
+          {asksPath && (
             <Input
               autoFocus
+              size="small"
               value={value}
               onChange={setValue}
+              isInvalid={Boolean(error)}
+              hint={error ?? undefined}
               aria-label={dialog.kind === "createDir" ? "Folder path" : "File path"}
               placeholder={dialog.kind === "createDir" ? "src/new-folder" : "src/new-file.ts"}
             />
           )}
-          {error && <p className="rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[13px] text-(--sev-high)">{error}</p>}
-          <DialogFooter className="gap-2">
+          {error && !asksPath && <p role="alert" className="text-[13px] text-(--sev-high)">{error}</p>}
+          <DialogFooter>
             {dialog.kind === "unsaved" ? (
               <>
-                <Button type="button" variant="quiet" disabled={busy} onClick={() => { close(dialog.path); dismiss() }}>Don&apos;t save</Button>
-                <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
-                <Button type="submit" disabled={busy}>Save</Button>
+                <Button type="button" variant="quiet" size="small" disabled={busy} onClick={() => { close(dialog.path); dismiss() }}>Don&apos;t save</Button>
+                <Button type="button" variant="secondary" size="small" onClick={dismiss}>Cancel</Button>
+                <Button type="submit" size="small" disabled={busy}>Save</Button>
               </>
             ) : (
               <>
-                <Button type="button" variant="secondary" onClick={dismiss}>Cancel</Button>
-                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} disabled={busy || ((dialog.kind === "create" || dialog.kind === "createDir" || dialog.kind === "rename") && !cleanPath)}>
+                <Button type="button" variant="secondary" size="small" onClick={dismiss}>Cancel</Button>
+                <Button type="submit" variant={dialog.kind === "delete" || dialog.kind === "deleteMany" ? "danger" : "primary"} size="small" disabled={busy || (asksPath && !cleanPath)}>
                   {dialog.kind === "create" || dialog.kind === "createDir" ? "Create" : dialog.kind === "rename" ? "Rename" : "Move to Trash"}
                 </Button>
               </>
@@ -576,28 +427,27 @@ export function FileDialogs() {
   )
 }
 
-// ── Right-click menu for Explorer rows ──────────────────────────────────────
+// ── What can be done with a file or folder of the tree ──────────────────────
 
+const MENU_ROW_DANGER = cn(MENU_ROW, "data-[highlighted]:text-(--sev-high)")
 
-const menuItem =
-  "flex h-8 cursor-pointer select-none items-center gap-2 rounded-[6px] px-2.5 text-[13px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream) data-[disabled]:pointer-events-none data-[disabled]:opacity-40"
-
-/** Wraps a file-tree row with Open / New file / Rename / Move to Trash / Copy path. */
-export function FileContextMenu({ path, isFile, children }: { path: string; isFile: boolean; children: React.ReactNode }) {
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[200] min-w-[200px] rounded-[10px] border border-(--border-pixel) bg-(--bg-card) p-1 shadow-(--shadow-lg)">
-          <FileMenuItems path={path} isFile={isFile} />
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  )
+interface FileAction {
+  label: string
+  run: () => void
+  danger?: boolean
 }
 
-// Mounted only while a menu is open, so tree rows don't each hold store and query subscriptions.
-function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
+/**
+ * The rows of a file's or folder's menu, the same for the right-click menu and the row's own button.
+ * Mounted only while a menu is open, so tree rows don't each hold store and query subscriptions.
+ */
+export function FileMenuItems({ menu: Menu, path, isFile, visibility }: {
+  menu: typeof ContextMenu | typeof DropdownMenu
+  path: string
+  isFile: boolean
+  /** Whether the item is hidden from the city, for a menu that can change that. */
+  visibility?: { hidden: boolean; onToggle: () => void }
+}) {
   const { editable } = useFileCapabilities()
   const requestDialog = useEditorStore((s) => s.requestDialog)
   const open = useEditorStore((s) => s.open)
@@ -608,95 +458,69 @@ function FileMenuItems({ path, isFile }: { path: string; isFile: boolean }) {
   const duplicate = useEditorStore((s) => s.duplicate)
   const pasteInto = useEditorStore((s) => s.pasteInto)
   const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
-  const showPathActions = shouldShowPathActions(path)
+  const inProject = shouldShowPathActions(path)
   const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
   const isLocalRepo = Boolean(repoUrl && !repoUrl.startsWith("http://") && !repoUrl.startsWith("https://") && !repoUrl.startsWith("git@"))
-  const absPath = isLocalRepo ? (path ? `${repoUrl.replace(/[\\/]+$/, "")}/${path}` : repoUrl) : ""
+  const copyText = (text: string) => void navigator.clipboard.writeText(text)
+  const orLog = (what: string, task: Promise<unknown>) => void task.catch((err) => console.error(`${what} failed:`, err))
 
+  const when = (shown: boolean, ...actions: FileAction[]) => (shown ? actions : [])
+  const groups = [
+    when(
+      isFile,
+      { label: "Open", run: () => open(path) },
+      { label: isPinned ? "Unpin tab" : "Pin file and tab", run: () => togglePin(path) },
+      { label: "Add to a group…", run: () => requestDialog({ kind: "group", paths: [path] }) },
+    ),
+    when(
+      editable,
+      { label: "New file…", run: () => requestDialog({ kind: "create", path: folder }) },
+      { label: "New folder…", run: () => requestDialog({ kind: "createDir", path: folder }) },
+    ),
+    [
+      ...when(
+        inProject && editable,
+        { label: "Rename…", run: () => requestDialog({ kind: "rename", path }) },
+        { label: "Duplicate", run: () => orLog("Duplicate", duplicate(path)) },
+        { label: "Cut", run: () => setClipboard({ mode: "cut", paths: [path] }) },
+      ),
+      ...when(inProject, { label: "Copy", run: () => setClipboard({ mode: "copy", paths: [path] }) }),
+      ...when(editable && Boolean(clipboard?.paths.length), { label: "Paste", run: () => orLog("Paste", pasteInto(folder)) }),
+    ],
+    [
+      ...when(inProject, { label: "Copy path", run: () => copyText(path) }),
+      ...when(inProject && isLocalRepo, { label: "Copy absolute path", run: () => copyText(`${repoUrl.replace(/[\\/]+$/, "")}/${path}`) }),
+      ...when(isLocalRepo, { label: getRevealLabel(), run: () => orLog("Reveal", revealInOS(repoUrl, path)) }),
+      ...(inProject && visibility
+        ? [{ label: visibility.hidden ? "Show in the city" : "Hide from the city", run: visibility.onToggle }]
+        : []),
+    ],
+    when(isFile && editable, { label: "Move to Trash…", run: () => requestDialog({ kind: "delete", path }), danger: true }),
+  ].filter((group) => group.length > 0)
+
+  return groups.map((group, i) => (
+    <Fragment key={group[0].label}>
+      {i > 0 && <Menu.Separator className={MENU_DIVIDER} />}
+      {group.map((action) => (
+        <Menu.Item key={action.label} className={action.danger ? MENU_ROW_DANGER : MENU_ROW} onSelect={action.run}>
+          {action.label}
+        </Menu.Item>
+      ))}
+    </Fragment>
+  ))
+}
+
+/** The right-click menu of a row in the file tree. */
+export function FileContextMenu({ path, isFile, children }: { path: string; isFile: boolean; children: React.ReactNode }) {
   return (
-    <>
-      {isFile && (
-        <>
-          <ContextMenu.Item className={menuItem} onSelect={() => open(path)}>
-            Open
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItem} onSelect={() => togglePin(path)}>
-            <AppIcon icon={PinIcon} className={isPinned ? "size-3.5 text-primary" : "size-3.5 text-(--muted)"} active={isPinned} />
-            {isPinned ? "Unpin tab" : "Pin file & tab"}
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "group", paths: [path] })}>
-            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
-            Add to group…
-          </ContextMenu.Item>
-          <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-        </>
-      )}
-      {editable && (
-        <>
-          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "create", path: folder })}>
-            <AppIcon icon={PlusIcon} className="size-3.5 text-(--muted)" />
-            New file{folder ? " here" : ""}…
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "createDir", path: folder })}>
-            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
-            New folder{folder ? " here" : ""}…
-          </ContextMenu.Item>
-        </>
-      )}
-      {showPathActions && editable && (
-        <>
-          <ContextMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "rename", path })}>
-            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
-            Rename…
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItem} onSelect={() => void duplicate(path).catch((err) => console.error("Duplicate failed:", err))}>
-            <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-            Duplicate
-          </ContextMenu.Item>
-          <ContextMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "cut", paths: [path] })}>
-            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
-            Cut
-          </ContextMenu.Item>
-        </>
-      )}
-      {showPathActions && (
-        <ContextMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "copy", paths: [path] })}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy
-        </ContextMenu.Item>
-      )}
-      {editable && clipboard && clipboard.paths.length > 0 && (
-        <ContextMenu.Item className={menuItem} onSelect={() => void pasteInto(folder).catch((err) => console.error("Paste failed:", err))}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Paste
-        </ContextMenu.Item>
-      )}
-      {isFile && editable && (
-        <ContextMenu.Item className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")} onSelect={() => requestDialog({ kind: "delete", path })}>
-          <AppIcon icon={Trash2Icon} className="size-3.5 text-(--muted)" />
-          Move to Trash…
-        </ContextMenu.Item>
-      )}
-      <ContextMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-      {isLocalRepo && (
-        <ContextMenu.Item className={menuItem} onSelect={() => void revealInOS(repoUrl, path).catch((err) => console.error("Reveal failed:", err))}>
-          <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
-          {getRevealLabel()}
-        </ContextMenu.Item>
-      )}
-      {showPathActions && (
-        <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy path
-        </ContextMenu.Item>
-      )}
-      {showPathActions && isLocalRepo && (
-        <ContextMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(absPath)}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy absolute path
-        </ContextMenu.Item>
-      )}
-    </>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className={MENU_PANEL}>
+          <FileMenuItems menu={ContextMenu} path={path} isFile={isFile} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   )
 }
 
@@ -714,7 +538,7 @@ export function NewFileButton({ className }: { className?: string } = {}) {
       title="New file"
       aria-label="New file"
       onClick={() => requestDialog({ kind: "create", path: "" })}
-      className={cn("size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)", className)}
+      className={className}
     />
   )
 }
@@ -732,132 +556,8 @@ export function NewFolderButton({ className }: { className?: string } = {}) {
       title="New folder"
       aria-label="New folder"
       onClick={() => requestDialog({ kind: "createDir", path: "" })}
-      className={cn("size-6 p-0 text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)", className)}
+      className={className}
     />
-  )
-}
-
-export function FileRowDropdownItems({
-  path,
-  isFile,
-  isHidden,
-  onToggleVisibility,
-}: {
-  path: string
-  isFile: boolean
-  isHidden: boolean
-  onToggleVisibility: () => void
-}) {
-  const { editable } = useFileCapabilities()
-  const requestDialog = useEditorStore((s) => s.requestDialog)
-  const open = useEditorStore((s) => s.open)
-  const togglePin = useEditorStore((s) => s.togglePin)
-  const repoUrl = useEditorStore((s) => s.repoUrl)
-  const clipboard = useEditorStore((s) => s.clipboard)
-  const setClipboard = useEditorStore((s) => s.setClipboard)
-  const duplicate = useEditorStore((s) => s.duplicate)
-  const pasteInto = useEditorStore((s) => s.pasteInto)
-  const isPinned = useEditorStore((s) => (s.pinnedByRepo[s.repoUrl] ?? EMPTY_STRINGS).includes(path))
-  const showPathActions = shouldShowPathActions(path)
-  const folder = isFile ? path.split("/").slice(0, -1).join("/") : path
-  const isLocalRepo = Boolean(repoUrl && !repoUrl.startsWith("http://") && !repoUrl.startsWith("https://") && !repoUrl.startsWith("git@"))
-  const absPath = isLocalRepo ? (path ? `${repoUrl.replace(/[\\/]+$/, "")}/${path}` : repoUrl) : ""
-
-  return (
-    <>
-      {isFile && (
-        <>
-          <DropdownMenu.Item className={menuItem} onSelect={() => open(path)}>
-            Open
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={menuItem} onSelect={() => togglePin(path)}>
-            <AppIcon icon={PinIcon} className={isPinned ? "size-3.5 text-primary" : "size-3.5 text-(--muted)"} active={isPinned} />
-            {isPinned ? "Unpin tab" : "Pin file & tab"}
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "group", paths: [path] })}>
-            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
-            Add to group…
-          </DropdownMenu.Item>
-          <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-        </>
-      )}
-      {editable && (
-        <>
-          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "create", path: folder })}>
-            <AppIcon icon={PlusIcon} className="size-3.5 text-(--muted)" />
-            New file{folder ? " here" : ""}…
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "createDir", path: folder })}>
-            <AppIcon icon={FolderPlusIcon} className="size-3.5 text-(--muted)" />
-            New folder{folder ? " here" : ""}…
-          </DropdownMenu.Item>
-        </>
-      )}
-      {showPathActions && editable && (
-        <>
-          <DropdownMenu.Item className={menuItem} onSelect={() => requestDialog({ kind: "rename", path })}>
-            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
-            Rename…
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={menuItem} onSelect={() => void duplicate(path).catch((err) => console.error("Duplicate failed:", err))}>
-            <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-            Duplicate
-          </DropdownMenu.Item>
-          <DropdownMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "cut", paths: [path] })}>
-            <AppIcon icon={PencilIcon} className="size-3.5 text-(--muted)" />
-            Cut
-          </DropdownMenu.Item>
-        </>
-      )}
-      {showPathActions && (
-        <DropdownMenu.Item className={menuItem} onSelect={() => setClipboard({ mode: "copy", paths: [path] })}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy
-        </DropdownMenu.Item>
-      )}
-      {editable && clipboard && clipboard.paths.length > 0 && (
-        <DropdownMenu.Item className={menuItem} onSelect={() => void pasteInto(folder).catch((err) => console.error("Paste failed:", err))}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Paste
-        </DropdownMenu.Item>
-      )}
-      {showPathActions && <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />}
-      {showPathActions && (
-        <DropdownMenu.Item className={menuItem} onSelect={onToggleVisibility}>
-          {isHidden ? "Show in city" : "Hide from city"}
-        </DropdownMenu.Item>
-      )}
-      {isLocalRepo && (
-        <DropdownMenu.Item className={menuItem} onSelect={() => void revealInOS(repoUrl, path).catch((err) => console.error("Reveal failed:", err))}>
-          <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
-          {getRevealLabel()}
-        </DropdownMenu.Item>
-      )}
-      {showPathActions && (
-        <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(path)}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy path
-        </DropdownMenu.Item>
-      )}
-      {showPathActions && isLocalRepo && (
-        <DropdownMenu.Item className={menuItem} onSelect={() => void navigator.clipboard.writeText(absPath)}>
-          <AppIcon icon={CopyIcon} className="size-3.5 text-(--muted)" />
-          Copy absolute path
-        </DropdownMenu.Item>
-      )}
-      {isFile && editable && (
-        <>
-          <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-          <DropdownMenu.Item
-            className={cn(menuItem, "data-[highlighted]:text-(--sev-high)")}
-            onSelect={() => requestDialog({ kind: "delete", path })}
-          >
-            <AppIcon icon={Trash2Icon} className="size-3.5 text-(--muted)" />
-            Move to Trash…
-          </DropdownMenu.Item>
-        </>
-      )}
-    </>
   )
 }
 
@@ -879,7 +579,7 @@ export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisib
           title={`Actions for ${name}`}
           aria-label={`Actions for ${name}`}
           className={cn(
-            "ml-1 size-5 p-0 text-(--muted) transition-opacity hover:bg-(--bg-raised) hover:text-(--cream) focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100",
+            "ml-1 size-5 focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100",
             open || isHidden ? "opacity-100" : "opacity-0"
           )}
         />
@@ -889,9 +589,11 @@ export function FileRowActionsMenu({ path, name, isFile, isHidden, onToggleVisib
           align="end"
           sideOffset={4}
           onClick={(e) => e.stopPropagation()}
-          className="z-50 min-w-[170px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
+          className={MENU_PANEL}
         >
-          {open && <FileRowDropdownItems path={path} isFile={isFile} isHidden={isHidden} onToggleVisibility={onToggleVisibility} />}
+          {open && (
+            <FileMenuItems menu={DropdownMenu} path={path} isFile={isFile} visibility={{ hidden: isHidden, onToggle: onToggleVisibility }} />
+          )}
           {open && extraItems}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { open } from "@tauri-apps/plugin-shell"
 import { Button } from "@/components/base/buttons/button"
-import { ArrowUpRightIcon, CopyIcon, GithubIcon, LogOutIcon, RefreshCwIcon } from "@/components/ui/icons"
+import { GithubIcon } from "@/components/ui/icons"
 import type { Project } from "@/lib/projects"
 import {
   getGithubProfile,
@@ -93,55 +93,50 @@ function SignIn({ onDone }: { onDone: () => Promise<void> }) {
   }
 
   return (
-    <>
-      <div className="min-w-0 flex-1">
-        <h2 className="text-[14px] font-semibold text-text-primary">
-          {device ? "Enter this code on GitHub" : "Connect GitHub"}
-        </h2>
-        {device ? (
-          <p className="mt-0.5 font-mono text-[18px] font-semibold tracking-wider text-text-primary select-all">
-            {device.user_code}
-          </p>
-        ) : (
-          <p className="mt-0.5 text-[12.5px] text-text-secondary">
-            See your repositories here and turn private ones into cities. Your token stays in the system keychain.
-          </p>
+    <section aria-label="GitHub account" className="flex min-h-80 flex-col items-center justify-center text-center">
+      <h2 className="text-[15px] font-medium text-text-primary">{device ? "Enter this code on GitHub" : "Connect GitHub"}</h2>
+      {device ? (
+        <p className="mt-3 font-mono text-[26px] tracking-[0.08em] text-text-primary select-all">{device.user_code}</p>
+      ) : (
+        <p className="mt-1.5 max-w-sm text-[13px] leading-normal text-text-secondary">
+          See your repositories here and turn private ones into cities. Your token stays in the system keychain.
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-3 text-[13px] text-text-error-primary">
+          {error}
+        </p>
+      )}
+      <div className="mt-5 flex items-center gap-2">
+        {device && (
+          <>
+            <Button size="small" onClick={() => void open(device.verification_uri)}>
+              Open GitHub
+            </Button>
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => void navigator.clipboard?.writeText(device.user_code).catch(() => {})}
+            >
+              Copy code
+            </Button>
+          </>
         )}
-        {error && (
-          <p role="alert" className="mt-1 text-[12px] text-text-error-primary">
-            {error}
-          </p>
+        {busy ? (
+          <Button variant="quiet" size="small" onClick={cancel}>
+            Cancel
+          </Button>
+        ) : (
+          <Button size="medium" leadingIcon={GithubIcon} onClick={() => void signIn()}>
+            Sign in with GitHub
+          </Button>
         )}
       </div>
-      {device && (
-        <>
-          <Button
-            variant="secondary"
-            size="small"
-            leadingIcon={CopyIcon}
-            onClick={() => void navigator.clipboard?.writeText(device.user_code).catch(() => {})}
-          >
-            Copy code
-          </Button>
-          <Button variant="secondary" size="small" onClick={() => void open(device.verification_uri)}>
-            Open GitHub
-          </Button>
-        </>
-      )}
-      {busy ? (
-        <Button variant="quiet" size="small" onClick={cancel}>
-          Cancel
-        </Button>
-      ) : (
-        <Button size="small" leadingIcon={GithubIcon} onClick={() => void signIn()}>
-          Sign in
-        </Button>
-      )}
-    </>
+    </section>
   )
 }
 
-/** GitHub account bar above the repository list: sign in, or who is signed in and what they have. */
+/** Above the repository list: sign in, or who is signed in and what they have. */
 export function GitHubAccount({
   user,
   repos,
@@ -174,45 +169,35 @@ export function GitHubAccount({
     await reloadAccount()
   }
 
+  if (!user) return <SignIn onDone={reloadAccount} />
+
   return (
-    <section
-      aria-label="GitHub account"
-      className="flex flex-wrap items-center gap-3 rounded-lg border border-separator-border bg-background-secondary-default px-4 py-3"
-    >
-      {user ? (
-        <>
-          {user.avatar_url ? (
-            <img src={user.avatar_url} alt="" className="size-10 rounded-full" />
-          ) : (
-            <GithubIcon className="size-8 text-text-tertiary" aria-hidden />
-          )}
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[14px] font-semibold text-text-primary">
-              {user.name || user.login}
-              {user.name && <span className="ml-1.5 font-normal text-text-tertiary">{user.login}</span>}
-            </h2>
-            <p className="truncate text-[12.5px] tabular-nums text-text-secondary">
-              {accountFacts(repos, projects, profile?.followers).join(", ")}
-            </p>
-          </div>
-          <Button variant="quiet" size="small" leadingIcon={RefreshCwIcon} disabled={refreshing} onClick={onRefresh}>
-            {refreshing ? "Refreshing" : "Refresh"}
-          </Button>
-          <Button
-            variant="quiet"
-            size="small"
-            leadingIcon={ArrowUpRightIcon}
-            onClick={() => void open(profile?.htmlUrl ?? `https://github.com/${user.login}`)}
-          >
-            Profile
-          </Button>
-          <Button variant="quiet" size="small" leadingIcon={LogOutIcon} onClick={() => void signOut()}>
-            Sign out
-          </Button>
-        </>
+    <section aria-label="GitHub account" className="mb-7 flex flex-wrap items-center gap-3">
+      {user.avatar_url ? (
+        <img src={user.avatar_url} alt="" className="size-10 rounded-full" />
       ) : (
-        <SignIn onDone={reloadAccount} />
+        <GithubIcon className="size-8 text-text-tertiary" aria-hidden />
       )}
+      <div className="min-w-0 flex-1">
+        <h2 className="truncate text-[14px] font-medium text-text-primary">
+          {user.name || user.login}
+          {user.name && <span className="ml-2 font-normal text-text-tertiary">{user.login}</span>}
+        </h2>
+        <p className="truncate text-[13px] tabular-nums text-text-tertiary">
+          {accountFacts(repos, projects, profile?.followers).join(", ")}
+        </p>
+      </div>
+      <div className="flex items-center gap-1">
+        <Button variant="quiet" size="small" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? "Refreshing" : "Refresh"}
+        </Button>
+        <Button variant="quiet" size="small" onClick={() => void open(profile?.htmlUrl ?? `https://github.com/${user.login}`)}>
+          Profile
+        </Button>
+        <Button variant="quiet" size="small" onClick={() => void signOut()}>
+          Sign out
+        </Button>
+      </div>
     </section>
   )
 }

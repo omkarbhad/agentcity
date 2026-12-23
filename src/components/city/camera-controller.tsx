@@ -43,7 +43,7 @@ export function getCityBox(snapshot: CitySnapshot, bounds: CityBounds, maxHeight
 }
 
 /**
- * Camera position + target that put the whole city on screen: every corner of the
+ * Camera position + target on the ground that put the whole city on screen: every corner of the
  * city's box is projected and the camera backs off until all of them clear the
  * side margins and the toolbar.
  */
@@ -95,7 +95,10 @@ export function getOverview(
     target.addScaledVector(up, ((minY + maxY) / 2 - (top - bottom) / 2) * distance * tanV)
   }
 
-  return { position: target.clone().addScaledVector(toCamera, distance), target }
+  const position = target.clone().addScaledVector(toCamera, distance)
+  // Zooming goes towards the target, so it has to be the spot on the ground this view looks at, not one below it
+  target.addScaledVector(toCamera, -target.y / toCamera.y)
+  return { position, target }
 }
 
 interface CameraControllerProps {
@@ -264,8 +267,16 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     }
   }, []) // Empty deps: listeners registered once, read from refs
 
-  // Per-frame: fly animation + WASD panning
+  // Per-frame: depth range, fly animation + WASD panning
   useFrame((_, delta) => {
+    // Nothing stands between the camera and the tallest roof. Starting the depth range there
+    // keeps the ground of a huge city from flickering when it is seen from far away.
+    const near = Math.max(1, (camera.position.y - maxHeight * SKYLINE_HEADROOM) * 0.5)
+    if (Math.abs(near - camera.near) > camera.near * 0.1) {
+      camera.near = near
+      camera.updateProjectionMatrix()
+    }
+
     const fly = flyState.current
 
     if (fly.active) {

@@ -139,24 +139,24 @@ function JsonTree({
           className="w-[180px]"
         />
         {found && (
-          <Counter color="neutral" className="shrink-0 tabular-nums">
+          <Counter className="shrink-0 tabular-nums">
             {found.truncated ? "First " : ""}
             {(count - 1).toLocaleString()} rows
           </Counter>
         )}
-        <Button variant="secondary" size="xs" disabled={found !== null} onClick={() => setOpenNodes(openOneLevel(root))}>
+        <Button variant="quiet" size="xs" disabled={found !== null} onClick={() => setOpenNodes(openOneLevel(root))}>
           Expand
         </Button>
-        <Button variant="secondary" size="xs" disabled={found !== null} onClick={() => setOpenNodes(setOpen(null, [], true))}>
+        <Button variant="quiet" size="xs" disabled={found !== null} onClick={() => setOpenNodes(setOpen(null, [], true))}>
           Collapse
         </Button>
         <span className="flex-1" />
         {onChange && (
           <>
-            <Button variant="secondary" size="xs" title="Indent with 2 spaces" onClick={() => onChange(JSON.stringify(root, null, 2))}>
+            <Button variant="quiet" size="xs" title="Indent with 2 spaces" onClick={() => onChange(JSON.stringify(root, null, 2))}>
               Format
             </Button>
-            <Button variant="secondary" size="xs" title="Put on one line" onClick={() => onChange(JSON.stringify(root))}>
+            <Button variant="quiet" size="xs" title="Put on one line" onClick={() => onChange(JSON.stringify(root))}>
               Minify
             </Button>
           </>

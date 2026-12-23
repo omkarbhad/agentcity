@@ -9,8 +9,7 @@ import { getCityBounds } from "@/lib/visualization/city-bounds"
 import { useCityStore } from "./use-city-store"
 import { useSceneLook } from "@/lib/theme"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
-import { ISLAND_PLAZA_Y } from "./district-ground"
-import { CLASSIC_MIN_BUILDING_HEIGHT, getBuildingHeight } from "@/lib/visualization/building-dimensions"
+import { CLASSIC_MIN_BUILDING_HEIGHT, getBuildingHeight, ISLAND_PLAZA_Y } from "@/lib/visualization/building-dimensions"
 
 /**
  * Scene lighting with adaptive shadow coverage and dynamic selection spotlight.

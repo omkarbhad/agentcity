@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { canDropInto, DROP_HIGHLIGHT, parentPath } from "./drag-move"
+import { canDropInto, parentPath } from "./drag-move"
 
 describe("drag-move helpers", () => {
   it("resolves parentPath across nested, root, trailing-slash, and relative paths", () => {
@@ -21,11 +21,5 @@ describe("drag-move helpers", () => {
     expect(canDropInto(["/a/dir"], "/a/dir")).toBe(false)
     expect(canDropInto(["/a/dir"], "/a/dir/sub")).toBe(false)
     expect(canDropInto(["/a/file.ts"], "/a")).toBe(false)
-  })
-
-  it("defines an animated primary ring highlight for drop targets", () => {
-    expect(DROP_HIGHLIGHT).toContain("ring-2")
-    expect(DROP_HIGHLIGHT).toContain("ring-primary")
-    expect(DROP_HIGHLIGHT).toContain("scale-")
   })
 })

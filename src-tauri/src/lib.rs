@@ -1538,7 +1538,10 @@ async fn dispatch_rpc(
             } else if provider == "gateway" {
                 has_gateway_key
             } else {
-                direct_saved && (openui::is_localhost_url(&base_url) || has_direct_key)
+                direct_saved
+                    && (openui::is_localhost_url(&base_url)
+                        || has_direct_key
+                        || openui::hermes_env_key(&base_url).is_some())
             };
             Ok(json!({
                 "configured": configured,

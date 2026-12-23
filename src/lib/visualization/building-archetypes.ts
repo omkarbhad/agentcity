@@ -1,77 +1,83 @@
 import * as THREE from "three"
+import { createMoveAttribute } from "./building-motion"
 
 export type BuildingArchetype = 0 | 1 | 2 | 3 | 4
 export const ARCHETYPE_COUNT = 5
+
+type Point = [number, number, number]
+
+/**
+ * Which side of the building a wall runs along, so the shader can turn unit
+ * lengths into world lengths: along X, along Z, or both (corners and drums).
+ */
+const ALONG_X = 0
+const ALONG_Z = 1
+const ALONG_BOTH = 2
 
 /**
  * Shared procedural mesh builder for normalized unit buildings (x,z in [-0.5, 0.5], y in [-0.5, 0.5]).
  * Per-vertex attributes:
  *   - `aPart`: 0 = main facade/cladding, 1 = structural cornice/trim/accent, 2 = recessed lobby, 3 = roof deck
- *   - `aCurved`: 1 on cylindrical/curved facades (shader wraps windows cylindrically), 0 on planar walls
+ *   - `aFace`: where the vertex sits on its own face, so the fragment shader draws
+ *     windows, corners and roof rims without working the layout out per pixel.
+ *     Walls: [distance along the wall from its middle, half its width, ALONG_*, 0 at its foot … 1 at its top].
+ *     Roofs: [0 in the middle … 1 on the rim, distance from middle to rim, ALONG_BOTH, 1].
  */
 class ArchMeshBuilder {
   positions: number[] = []
   normals: number[] = []
   parts: number[] = []
-  curved: number[] = []
+  faces: number[] = []
 
-  pushTri(
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    nx: number, ny: number, nz: number,
-    part: number,
-    isCurved = 0
-  ) {
-    this.positions.push(ax, ay, az, bx, by, bz, cx, cy, cz)
-    this.normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz)
-    this.parts.push(part, part, part)
-    this.curved.push(isCurved, isCurved, isCurved)
+  private pushVertex(p: Point, n: Point, part: number, face: readonly number[]) {
+    this.positions.push(...p)
+    this.normals.push(...n)
+    this.parts.push(part)
+    this.faces.push(...face)
   }
 
-  pushQuad(
-    p0: [number, number, number],
-    p1: [number, number, number],
-    p2: [number, number, number],
-    p3: [number, number, number],
-    part: number,
-    isCurved = 0
-  ) {
-    const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2]
+  /** A wall from its foot (`p0` to `p1`) up to its top (`p2` above `p1`, `p3` above `p0`). */
+  private pushWall(p0: Point, p1: Point, p2: Point, p3: Point, part: number) {
+    const ux = p1[0] - p0[0], uz = p1[2] - p0[2]
     const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2]
-    let nx = uy * vz - uz * vy
-    let ny = uz * vx - ux * vz
-    let nz = ux * vy - uy * vx
+    const nx = -uz * vy, ny = uz * vx - ux * vz, nz = ux * vy
     const len = Math.hypot(nx, ny, nz) || 1
-    nx /= len; ny /= len; nz /= len
-    this.pushTri(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], nx, ny, nz, part, isCurved)
-    this.pushTri(p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2], nx, ny, nz, part, isCurved)
+    const n: Point = [nx / len, ny / len, nz / len]
+    const width = Math.hypot(ux, uz)
+    const along = Math.abs(ux) > width * 0.99 ? ALONG_X : Math.abs(uz) > width * 0.99 ? ALONG_Z : ALONG_BOTH
+    const h = width / 2
+    const corners: [Point, number[]][] = [
+      [p0, [-h, h, along, 0]], [p1, [h, h, along, 0]], [p2, [h, h, along, 1]], [p3, [-h, h, along, 1]],
+    ]
+    for (const i of [0, 1, 2, 0, 2, 3]) this.pushVertex(corners[i][0], n, part, corners[i][1])
   }
 
-  /** Axis-aligned box spanning [x0..x1, y0..y1, z0..z1]. */
+  /** A flat or tilted roof: a fan from its middle, so the distance to the rim comes for free. */
+  private pushRoof(ring: Point[], n: Point, part: number) {
+    const count = ring.length
+    const middle: Point = [0, 0, 0]
+    for (const p of ring) for (let k = 0; k < 3; k++) middle[k] += p[k] / count
+    for (let i = 0; i < count; i++) {
+      const a = ring[i]
+      const b = ring[(i + 1) % count]
+      const reach = Math.hypot((a[0] + b[0]) / 2 - middle[0], (a[2] + b[2]) / 2 - middle[2])
+      this.pushVertex(middle, n, part, [0, reach, ALONG_BOTH, 1])
+      this.pushVertex(a, n, part, [1, reach, ALONG_BOTH, 1])
+      this.pushVertex(b, n, part, [1, reach, ALONG_BOTH, 1])
+    }
+  }
+
+  /** Axis-aligned box spanning [x0..x1, y0..y1, z0..z1], open at the bottom. */
   addBox(
     x0: number, x1: number,
     y0: number, y1: number,
     z0: number, z1: number,
     sidePart: number,
     topPart = 3,
-    withTop = true,
-    withBottom = false
+    withTop = true
   ) {
-    // +X
-    this.pushQuad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], sidePart)
-    // -X
-    this.pushQuad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], sidePart)
-    // +Z
-    this.pushQuad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], sidePart)
-    // -Z
-    this.pushQuad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], sidePart)
-    if (withTop) {
-      this.pushQuad([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], topPart)
-    }
-    if (withBottom) {
-      this.pushQuad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], sidePart)
-    }
+    const ring: [number, number][] = [[x0, z1], [x1, z1], [x1, z0], [x0, z0]]
+    this.addPrism(ring, ring, y0, y1, sidePart, topPart, false, withTop)
   }
 
   /**
@@ -85,61 +91,36 @@ class ArchMeshBuilder {
     y1: number,
     sidePart: number,
     topPart = 3,
-    isCurved = 0,
+    curved = false,
     withTop = true,
     slantX = 0
   ) {
     const n = ringBottom.length
-    const topY = (x: number) => y1 - (x + 0.5) * slantX
+    const top = ringTop.map(([x, z]): Point => [x, y1 - (x + 0.5) * slantX, z])
 
     for (let i = 0; i < n; i++) {
       const next = (i + 1) % n
       const b0 = ringBottom[i]
       const b1 = ringBottom[next]
-      const t0 = ringTop[i]
-      const t1 = ringTop[next]
-
-      const p0: [number, number, number] = [b0[0], y0, b0[1]]
-      const p1: [number, number, number] = [b1[0], y0, b1[1]]
-      const p2: [number, number, number] = [t1[0], topY(t1[0]), t1[1]]
-      const p3: [number, number, number] = [t0[0], topY(t0[0]), t0[1]]
-
-      if (isCurved) {
-        // Smooth radial normals for curved glass drums
-        const n0l = Math.hypot(b0[0], b0[1]) || 1
-        const n1l = Math.hypot(b1[0], b1[1]) || 1
-        const nx0 = b0[0] / n0l, nz0 = b0[1] / n0l
-        const nx1 = b1[0] / n1l, nz1 = b1[1] / n1l
-        this.positions.push(
-          p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2],
-          p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]
-        )
-        this.normals.push(
-          nx0, 0, nz0, nx1, 0, nz1, nx1, 0, nz1,
-          nx0, 0, nz0, nx1, 0, nz1, nx0, 0, nz0
-        )
-        this.parts.push(sidePart, sidePart, sidePart, sidePart, sidePart, sidePart)
-        this.curved.push(1, 1, 1, 1, 1, 1)
+      if (curved) {
+        // One wall that runs right round the drum: smooth radial normals, windows that meet at the seam
+        const r = Math.hypot(b0[0], b0[1])
+        const half = Math.PI * r
+        const corner = (k: number, high: boolean) => {
+          const [x, z] = ringBottom[k % n]
+          const point: Point = high ? top[k % n] : [x, y0, z]
+          this.pushVertex(point, [x / r, 0, z / r], sidePart, [(k / n) * 2 * half - half, half, ALONG_BOTH, high ? 1 : 0])
+        }
+        corner(i, false); corner(i + 1, false); corner(i + 1, true)
+        corner(i, false); corner(i + 1, true); corner(i, true)
       } else {
-        this.pushQuad(p0, p1, p2, p3, sidePart, 0)
+        this.pushWall([b0[0], y0, b0[1]], [b1[0], y0, b1[1]], top[next], top[i], sidePart)
       }
     }
 
-    if (withTop && n >= 3) {
-      // Fan from centroid (all our prism cross-sections are convex)
-      let cx = 0, cz = 0
-      for (const [x, z] of ringTop) { cx += x; cz += z }
-      cx /= n; cz /= n
-      const cy = topY(cx)
-      // Compute normal of top plane (0, 1, 0) tilted by slantX
-      const nl = Math.hypot(slantX, 1)
-      const tnx = slantX / nl
-      const tny = 1 / nl
-      for (let i = 0; i < n; i++) {
-        const a = ringTop[i]
-        const b = ringTop[(i + 1) % n]
-        this.pushTri(cx, cy, cz, a[0], topY(a[0]), a[1], b[0], topY(b[0]), b[1], tnx, tny, 0, topPart, 0)
-      }
+    if (withTop) {
+      const len = Math.hypot(slantX, 1)
+      this.pushRoof(top, [slantX / len, 1 / len, 0], topPart)
     }
   }
 
@@ -148,9 +129,10 @@ class ArchMeshBuilder {
     geom.setAttribute("position", new THREE.Float32BufferAttribute(this.positions, 3))
     geom.setAttribute("normal", new THREE.Float32BufferAttribute(this.normals, 3))
     geom.setAttribute("aPart", new THREE.Float32BufferAttribute(this.parts, 1))
-    geom.setAttribute("aCurved", new THREE.Float32BufferAttribute(this.curved, 1))
+    geom.setAttribute("aFace", new THREE.Float32BufferAttribute(this.faces, 4))
     const safe = Math.max(1, maxInstances)
     geom.setAttribute("aLit", new THREE.InstancedBufferAttribute(new Float32Array(safe).fill(1), 1))
+    geom.setAttribute("aMove", createMoveAttribute(safe))
     geom.computeBoundingBox()
     geom.computeBoundingSphere()
     return geom
@@ -188,7 +170,7 @@ function buildBeveledSkyscraper(maxInstances: number): THREE.BufferGeometry {
   const b = new ArchMeshBuilder()
   // Recessed dark glass ground-floor lobby
   const lobbyRing = chamferedRing(0.42, 0.08)
-  b.addPrism(lobbyRing, lobbyRing, -0.5, -0.37, 2, 1, 0, false)
+  b.addPrism(lobbyRing, lobbyRing, -0.5, -0.37, 2, 1, false, false)
   // 4 corner structural columns framing the lobby
   const col = 0.085
   for (const sx of [-1, 1]) {
@@ -200,26 +182,26 @@ function buildBeveledSkyscraper(maxInstances: number): THREE.BufferGeometry {
   }
   // Podium cornice slab
   const cornice0 = chamferedRing(0.49, 0.11)
-  b.addPrism(cornice0, cornice0, -0.37, -0.34, 1, 1, 0, true)
+  b.addPrism(cornice0, cornice0, -0.37, -0.34, 1, 1, false, true)
 
   // Main chamfered tower shaft
   const shaft = chamferedRing(0.46, 0.11)
-  b.addPrism(shaft, shaft, -0.34, 0.22, 0, 3, 0, true)
+  b.addPrism(shaft, shaft, -0.34, 0.22, 0, 3, false, true)
 
   // Protruding mid-shaft & upper architectural cornice bands
   const band = chamferedRing(0.485, 0.115)
-  b.addPrism(band, band, -0.06, -0.04, 1, 1, 0, true)
-  b.addPrism(band, band, 0.21, 0.24, 1, 1, 0, true)
+  b.addPrism(band, band, -0.06, -0.04, 1, 1, false, true)
+  b.addPrism(band, band, 0.21, 0.24, 1, 1, false, true)
 
   // Stepped narrower octagonal upper crown
   const crown = chamferedRing(0.35, 0.09)
-  b.addPrism(crown, crown, 0.24, 0.46, 0, 3, 0, true)
+  b.addPrism(crown, crown, 0.24, 0.46, 0, 3, false, true)
   // Crown accent parapet collar
   const crownCap = chamferedRing(0.37, 0.095)
-  b.addPrism(crownCap, crownCap, 0.455, 0.485, 1, 3, 0, true)
+  b.addPrism(crownCap, crownCap, 0.455, 0.485, 1, 3, false, true)
   // Subtle recessed rooftop mechanical penthouse
   const pent = chamferedRing(0.21, 0.05)
-  b.addPrism(pent, pent, 0.485, 0.5, 1, 3, 0, true)
+  b.addPrism(pent, pent, 0.485, 0.5, 1, 3, false, true)
 
   return b.toGeometry(maxInstances)
 }
@@ -232,27 +214,27 @@ function buildCylinderTower(maxInstances: number): THREE.BufferGeometry {
   const b = new ArchMeshBuilder()
   // Recessed cylindrical ground lobby
   const lobby = circleRing(0.40, 16)
-  b.addPrism(lobby, lobby, -0.5, -0.38, 2, 1, 1, false)
+  b.addPrism(lobby, lobby, -0.5, -0.38, 2, 1, true, false)
   // Base podium ring
   const baseRing = circleRing(0.47, 16)
-  b.addPrism(baseRing, baseRing, -0.38, -0.35, 1, 1, 1, true)
+  b.addPrism(baseRing, baseRing, -0.38, -0.35, 1, 1, true, true)
 
   // Main curved glass drum
   const mainDrum = circleRing(0.44, 16)
-  b.addPrism(mainDrum, mainDrum, -0.35, 0.27, 0, 3, 1, true)
+  b.addPrism(mainDrum, mainDrum, -0.35, 0.27, 0, 3, true, true)
 
   // Protruding aluminum spandrel accent rings
   const spandrel = circleRing(0.465, 16)
-  b.addPrism(spandrel, spandrel, -0.14, -0.122, 1, 1, 1, true)
-  b.addPrism(spandrel, spandrel, 0.07, 0.088, 1, 1, 1, true)
-  b.addPrism(spandrel, spandrel, 0.26, 0.285, 1, 1, 1, true)
+  b.addPrism(spandrel, spandrel, -0.14, -0.122, 1, 1, true, true)
+  b.addPrism(spandrel, spandrel, 0.07, 0.088, 1, 1, true, true)
+  b.addPrism(spandrel, spandrel, 0.26, 0.285, 1, 1, true, true)
 
   // Stepped upper glass crown drum
   const topDrum = circleRing(0.32, 16)
-  b.addPrism(topDrum, topDrum, 0.285, 0.47, 0, 3, 1, true)
+  b.addPrism(topDrum, topDrum, 0.285, 0.47, 0, 3, true, true)
   // Top crown rim
   const topRim = circleRing(0.34, 16)
-  b.addPrism(topRim, topRim, 0.465, 0.5, 1, 3, 1, true)
+  b.addPrism(topRim, topRim, 0.465, 0.5, 1, 3, true, true)
 
   return b.toGeometry(maxInstances)
 }
@@ -265,17 +247,17 @@ function buildSlantedTower(maxInstances: number): THREE.BufferGeometry {
   const b = new ArchMeshBuilder()
   // Recessed dark lobby
   const lobby = chamferedRing(0.41, 0.06)
-  b.addPrism(lobby, lobby, -0.5, -0.38, 2, 1, 0, false)
+  b.addPrism(lobby, lobby, -0.5, -0.38, 2, 1, false, false)
   const collar = chamferedRing(0.47, 0.07)
-  b.addPrism(collar, collar, -0.38, -0.35, 1, 1, 0, true)
+  b.addPrism(collar, collar, -0.38, -0.35, 1, 1, false, true)
 
   // Main tower rising into a dramatic architectural diagonal crown cut
   const shaft = chamferedRing(0.45, 0.07)
-  b.addPrism(shaft, shaft, -0.35, 0.5, 0, 3, 0, true, 0.2)
+  b.addPrism(shaft, shaft, -0.35, 0.5, 0, 3, false, true, 0.2)
 
   // Subtle protruding mid-tower architectural fascia ring
   const midBand = chamferedRing(0.472, 0.075)
-  b.addPrism(midBand, midBand, 0.04, 0.065, 1, 1, 0, true)
+  b.addPrism(midBand, midBand, 0.04, 0.065, 1, 1, false, true)
 
   return b.toGeometry(maxInstances)
 }
@@ -313,19 +295,28 @@ function buildPavilion(maxInstances: number): THREE.BufferGeometry {
   const b = new ArchMeshBuilder()
   // Ground plinth
   const plinth = chamferedRing(0.47, 0.065)
-  b.addPrism(plinth, plinth, -0.5, -0.42, 1, 1, 0, true)
+  b.addPrism(plinth, plinth, -0.5, -0.42, 1, 1, false, true)
   // Main pavilion walls (74% of building height so small 1-story studios show crisp facades & windows)
   const body = chamferedRing(0.44, 0.065)
-  b.addPrism(body, body, -0.42, 0.32, 0, 3, 0, true)
+  b.addPrism(body, body, -0.42, 0.32, 0, 3, false, true)
   // Sleek overhanging eaves
   const eaves = chamferedRing(0.465, 0.065)
-  b.addPrism(eaves, eaves, 0.31, 0.36, 1, 3, 0, true)
+  b.addPrism(eaves, eaves, 0.31, 0.36, 1, 3, false, true)
   // Clean low-profile skylight roof rising to a flat ridge
   const roofBase = chamferedRing(0.42, 0.06)
   const roofTop = chamferedRing(0.28, 0.045)
-  b.addPrism(roofBase, roofTop, 0.36, 0.5, 3, 1, 0, true)
+  b.addPrism(roofBase, roofTop, 0.36, 0.5, 3, 1, false, true)
 
   return b.toGeometry(maxInstances)
+}
+
+/** A box in two parts, meeting at `ledge`: first the body's vertices, then as many for the crown. */
+export function createTwoTierGeometry(maxInstances: number): { geometry: THREE.BufferGeometry; ledge: number } {
+  const ledge = 0.35
+  const b = new ArchMeshBuilder()
+  b.addBox(-0.5, 0.5, -0.5, ledge, -0.5, 0.5, 0)
+  b.addBox(-0.5, 0.5, ledge, 0.5, -0.5, 0.5, 0)
+  return { geometry: b.toGeometry(maxInstances), ledge }
 }
 
 export function createArchetypeGeometries(maxInstances: number | readonly number[]): THREE.BufferGeometry[] {
@@ -338,6 +329,34 @@ export function createArchetypeGeometries(maxInstances: number | readonly number
     buildTerracedBlock(countFor(3)),
     buildPavilion(countFor(4)),
   ]
+}
+
+/** The same five shapes from far away: only their main volumes. */
+export function createFarGeometries(): THREE.BufferGeometry[] {
+  const volumes: ((b: ArchMeshBuilder) => void)[] = [
+    (b) => {
+      b.addBox(-0.46, 0.46, -0.5, 0.24, -0.46, 0.46, 0)
+      b.addBox(-0.35, 0.35, 0.24, 0.5, -0.35, 0.35, 0)
+    },
+    (b) => {
+      const drum = circleRing(0.44, 8)
+      b.addPrism(drum, drum, -0.5, 0.5, 0, 3, true)
+    },
+    (b) => {
+      const ring: [number, number][] = [[-0.46, 0.46], [0.46, 0.46], [0.46, -0.46], [-0.46, -0.46]]
+      b.addPrism(ring, ring, -0.5, 0.5, 0, 3, false, true, 0.2)
+    },
+    (b) => {
+      b.addBox(-0.46, 0.46, -0.5, 0.05, -0.46, 0.46, 0)
+      b.addBox(-0.45, 0.14, 0.05, 0.5, -0.45, 0.34, 0)
+    },
+    (b) => b.addBox(-0.44, 0.44, -0.5, 0.46, -0.44, 0.44, 0),
+  ]
+  return volumes.map((build) => {
+    const b = new ArchMeshBuilder()
+    build(b)
+    return b.toGeometry(1)
+  })
 }
 
 /**

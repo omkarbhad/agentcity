@@ -1,13 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Network, type Data, type Options } from "vis-network/standalone"
 import { DataSet } from "vis-data/standalone"
 
 import type { CitySnapshot, NetworkAnalysis } from "@/lib/types/city"
 import { getProjectNetwork } from "@/lib/tauri"
 import { isPathHidden, useCityStore } from "./use-city-store"
-import { getExtension } from "./extension-filter"
 import { DISTRICT_PALETTE, INCOMING_COLOR, UI_FONT, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons"
 import { FileIcon } from "./file-icons"
@@ -17,13 +16,13 @@ import { CloseButton } from "@/components/base/buttons/close-button"
 import { cx } from "@/utils/cx"
 import { memberOffset, packClusters } from "@/lib/visualization/cluster-layout"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
+import { AgentMarkers } from "./agent-markers"
+import { showsStepNumbers } from "@/lib/visualization/agent-hops"
 import {
-  buildActiveAgentNodes,
   buildAgentHops,
   buildAgentTrailKey,
   DEFAULT_MAX_AGENT_HOPS,
   groupTrailHops,
-  type ActiveAgentNode,
   type TrailSegment,
 } from "@/lib/visualization/agent-2d-trails"
 
@@ -119,16 +118,16 @@ function commonFolder(paths: string[], taken: Set<string>): string | undefined {
 }
 
 interface NetworkAgentOverlay {
+  numbered: boolean
   enabled: boolean
   segments: TrailSegment[]
-  activeNodes: ActiveAgentNode[]
   nodeIds: string[]
 }
 
 const EMPTY_AGENT_OVERLAY: NetworkAgentOverlay = {
+  numbered: false,
   enabled: false,
   segments: [],
-  activeNodes: [],
   nodeIds: [],
 }
 
@@ -153,7 +152,7 @@ function drawRoundedPill(
 export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress }: Props) {
   // Colours for the current scheme; the accent marks selection and traces.
   const palette = usePalette()
-  const ACCENT = palette.lime
+  const ACCENT = palette.cream
   const containerRef = useRef<HTMLDivElement | null>(null)
   const networkRef = useRef<Network | null>(null)
   const nodesDsRef = useRef<DataSet<NodeRecord> | null>(null)
@@ -235,11 +234,10 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
 
   const selectedFile = useCityStore((s) => s.selectedFile)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
-  const searchQuery = useCityStore((s) => s.searchQuery)
+  const highlightedFiles = useCityStore((s) => s.highlightedFiles)
   const agentMode = useCityStore((s) => s.agentMode)
   const showAgentTrails = useCityStore((s) => s.showAgentTrails)
   const agentTrailIncludeReads = useCityStore((s) => s.agentTrailIncludeReads)
@@ -264,7 +262,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     const visiblePaths = new Set<string>()
     for (const f of snapshot.files) {
       if (isPathHidden(f.path, hiddenPaths)) continue
-      if (hiddenExtensions.has(getExtension(f.path))) continue
       visiblePaths.add(f.path)
     }
 
@@ -568,7 +565,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       visibleIds,
       nodeSizeById,
     }
-  }, [snapshot, effectiveNetwork, hiddenPaths, hiddenExtensions])
+  }, [snapshot, effectiveNetwork, hiddenPaths])
 
   const agentTrailActive = agentMode && showAgentTrails
   const trailKey = agentTrailActive
@@ -579,13 +576,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         cursor: agentTrailCursor,
         maxHops: DEFAULT_MAX_AGENT_HOPS,
       })
-    : ""
-  const activeAgentsKey = agentTrailActive
-    ? sessions
-        .filter((s) => s.active && s.currentFile && !hiddenAgentIds.has(s.agent))
-        .map((s) => `${s.id}:${s.agent}:${s.parentSessionId ?? ""}:${s.currentFile}`)
-        .sort()
-        .join(";") + `|sel=${selectedAgentSessionId ?? ""}`
     : ""
   const profilesKey = agentTrailActive
     ? profiles.map((p) => `${p.id}:${p.name}:${p.color}`).join("|")
@@ -620,7 +610,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     } = latestAgentInputsRef.current
 
     const colorForAgent = (agentId: string) => resolveAgentMeta(agentId, curProfiles).color
-    const nameForAgent = (agentId: string) => resolveAgentMeta(agentId, curProfiles).name
 
     const { hops } = buildAgentHops(curSessions, {
       selectedSessionId: curSelected,
@@ -631,36 +620,14 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     })
 
     const segments = groupTrailHops(hops, dataset.visibleIds, colorForAgent)
-    const activeNodes = buildActiveAgentNodes(
-      curSessions,
-      dataset.visibleIds,
-      curHidden,
-      colorForAgent,
-      nameForAgent,
-      curSelected,
-    )
-
-    if (segments.length === 0 && activeNodes.length === 0) {
-      return { enabled: true, segments: [], activeNodes: [], nodeIds: [] }
-    }
-
-    const idSet = new Set<string>()
-    for (const seg of segments) {
-      idSet.add(seg.fromPath)
-      idSet.add(seg.toPath)
-    }
-    for (const node of activeNodes) {
-      idSet.add(node.path)
-    }
-
     return {
       enabled: true,
+      numbered: showsStepNumbers({ cursor: curCursor, selectedSessionId: curSelected }),
       segments,
-      activeNodes,
-      nodeIds: [...idSet],
+      nodeIds: [...new Set(segments.flatMap((seg) => [seg.fromPath, seg.toPath]))],
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentTrailActive, trailKey, activeAgentsKey, profilesKey, dataset.visibleIds])
+  }, [agentTrailActive, trailKey, profilesKey, dataset.visibleIds])
 
   const agentOverlayRef = useRef<NetworkAgentOverlay>(agentOverlay)
   agentOverlayRef.current = agentOverlay
@@ -670,17 +637,11 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     networkRef.current?.redraw()
   }, [agentOverlay])
 
-  // Subtle pulsing ring animation only when agent trails are active and an agent is live
-  useEffect(() => {
-    if (phase !== "ready" || !agentOverlay.enabled || agentOverlay.activeNodes.length === 0) {
-      return
-    }
-    const timer = setInterval(() => {
-      if (document.hidden) return
-      networkRef.current?.redraw()
-    }, 50)
-    return () => clearInterval(timer)
-  }, [phase, agentOverlay.enabled, agentOverlay.activeNodes.length])
+  const locateNode = useCallback((path: string) => {
+    const network = networkRef.current
+    const at = network?.getPositions([path])[path]
+    return network && at ? network.canvasToDOM(at) : null
+  }, [])
 
   const pathIndex = useMemo(() => {
     const m = new Map<string, number>()
@@ -688,24 +649,9 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     return m
   }, [snapshot.files])
 
-  // Files the search matches, by the 3D buildings' rule (path, function or type
-  // name). Non-matches are dimmed rather than removed: removing them would
-  // rebuild the graph .
-  const searchMatches = useMemo(() => {
-    const q = searchQuery.toLowerCase()
-    if (!q) return null
-    const matches = new Set<string>()
-    for (const f of snapshot.files) {
-      if (
-        f.path.toLowerCase().includes(q) ||
-        f.functions.some((fn) => fn.name.toLowerCase().includes(q)) ||
-        f.types.some((t) => t.name.toLowerCase().includes(q))
-      ) {
-        matches.add(f.path)
-      }
-    }
-    return matches
-  }, [searchQuery, snapshot.files])
+  // The files picked in the Git sidebar. The others are dimmed rather than removed: removing them
+  // would rebuild the graph.
+  const pickedFiles = highlightedFiles.size > 0 ? highlightedFiles : null
 
   // Mount the network when we have data + container.
   // This effect re-runs on every dataset change (filter toggle, snapshot swap).
@@ -915,7 +861,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       }
 
       // 2. Numbered step badges (#1, #1, #3), newest first so recent steps win collisions
-      if (badgeAnchors.length > 0) {
+      if (overlay.numbered && badgeAnchors.length > 0) {
         const badgeFontSize = 10 * invScale
         const badgeFontKey = badgeFontSize.toFixed(2)
         ctx.font = `600 ${badgeFontSize}px ${UI_FONT}`
@@ -954,35 +900,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
           ctx.stroke()
           ctx.fillStyle = palette.cream
           ctx.fillText(seg.label, mx, my + 0.5 * invScale)
-          ctx.restore()
-        }
-      }
-
-      // 3. Subtle pulsing ring around each active agent's currentFile node
-      if (overlay.activeNodes.length > 0) {
-        const pulse = (performance.now() % 1800) / 1800
-        for (const active of overlay.activeNodes) {
-          const pos = positions[active.path]
-          if (!pos) continue
-          const baseR = dataset.nodeSizeById.get(active.path) ?? 12
-
-          ctx.save()
-          ctx.setLineDash([])
-          // Inner crisp focus ring
-          ctx.beginPath()
-          ctx.arc(pos.x, pos.y, baseR + 3.5 * invScale, 0, Math.PI * 2)
-          ctx.strokeStyle = active.color
-          ctx.lineWidth = 2 * invScale
-          ctx.globalAlpha = 0.9
-          ctx.stroke()
-
-          // Expanding outer pulse ring
-          ctx.beginPath()
-          ctx.arc(pos.x, pos.y, baseR + (3.5 + pulse * 14) * invScale, 0, Math.PI * 2)
-          ctx.strokeStyle = active.color
-          ctx.lineWidth = 1.6 * invScale
-          ctx.globalAlpha = (1 - pulse) * 0.65
-          ctx.stroke()
           ctx.restore()
         }
       }
@@ -1112,13 +1029,13 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
 
     // No selection: paint everything at rest state, with search non-matches dimmed.
     if (!selectedFile) {
-      const nextMode = searchMatches ? "search" : "rest"
+      const nextMode = pickedFiles ? "search" : "rest"
       const prev = paintedModeRef.current
       if (nextMode === "rest" && prev.mode === "rest" && prev.palette === palette && prev.nodesDs === nodes) {
         return
       }
       const idToPath = dataset.nodeIdToPath
-      const matches = (id: string) => !searchMatches || searchMatches.has(idToPath.get(id) ?? id)
+      const matches = (id: string) => !pickedFiles || pickedFiles.has(idToPath.get(id) ?? id)
       const nodeRestore: Partial<NodeRecord>[] = []
       nodes.forEach((n) => {
         const c = matches(n.id) ? n.baseColor : `${n.baseColor}26`
@@ -1200,7 +1117,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     })
     if (edgeUpdates.length > 0) edges.update(edgeUpdates)
     paintedModeRef.current = { mode: "selection", palette, nodesDs: nodes }
-  }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath, searchMatches, palette, ACCENT])
+  }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath, pickedFiles, palette, ACCENT])
 
   // Real clusters only: groups of one or two files are not worth a row
   const clusters = useMemo(() => dataset.communitySummaries.filter((c) => c.size >= MIN_COLOURED_COMMUNITY), [dataset.communitySummaries])
@@ -1223,6 +1140,9 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
   return (
     <div className="absolute inset-0 bg-(--bg-deep)">
       <div ref={containerRef} className="absolute inset-0" />
+      {agentMode && phase === "ready" && (
+        <AgentMarkers sessions={sessions} profiles={profiles} places={dataset.visibleIds} locate={locateNode} />
+      )}
 
       {networkLoading && (
         <div
@@ -1230,7 +1150,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
           aria-live="polite"
           className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg-deep)_75%,transparent)]"
         >
-          <span className="rounded-full bg-(--bg-card) px-4 py-2 text-[13px] text-(--cream) ring-1 ring-white/[0.08]">
+          <span className="text-[13px] text-(--cream)">
             Loading network graph…
           </span>
         </div>
@@ -1241,17 +1161,21 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
           role="alert"
           className="absolute inset-0 z-20 flex items-center justify-center bg-[color-mix(in_srgb,var(--bg-deep)_85%,transparent)] p-6"
         >
-          <div className="max-w-sm rounded-[12px] bg-(--bg-card) p-4 text-center ring-1 ring-white/[0.08]">
-            <p className="text-[13px] font-medium text-(--cream)">Could not load network graph</p>
+          <div className="max-w-sm text-center">
+            <p className="text-[13px] font-medium text-(--cream)">The network could not be loaded</p>
             <p className="mt-1 text-[12px] text-(--muted)">{networkError}</p>
           </div>
         </div>
       )}
 
       {phase === "ready" && dataset.communityCount > 0 && (
-        <div className="pointer-events-none absolute bottom-4 left-4 rounded-full bg-[color-mix(in_srgb,var(--bg-deep)_80%,transparent)] px-3 py-1.5 ring-1 ring-white/[0.06]">
+        <div className="pointer-events-none absolute bottom-4 left-4">
           <span className="flex items-center gap-3 text-[12px] text-(--cream-dark)">
-            <span>{dataset.landmarkFileCount.toLocaleString()} files</span>
+            <span>
+              {dataset.landmarkFileCount < snapshot.files.length
+                ? `${dataset.landmarkFileCount.toLocaleString()} ${dataset.landmarkFileCount >= MAX_NETWORK_NODES ? "best-linked " : ""}of ${snapshot.files.length.toLocaleString()} files`
+                : `${dataset.landmarkFileCount.toLocaleString()} files`}
+            </span>
             <span>{dataset.edges.length.toLocaleString()} links</span>
             <span>{clusters.length} clusters</span>
           </span>
@@ -1259,26 +1183,25 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       )}
 
       {phase === "ready" && traceFrom && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-full bg-(--bg-card) px-3.5 py-1.5 shadow-(--shadow-lg) ring-1 ring-[color-mix(in_srgb,var(--sev-low)_45%,transparent)]">
-          <span className="size-1.5 rounded-full bg-(--sev-low)" />
-          <span className="text-[12px] font-medium text-(--cream)">
-            Tracing from <span className="text-(--sev-low)">{traceFrom.split("/").pop()}</span>
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-full glass-float py-1.5 pl-4 pr-2">
+          <span className="text-[13px] text-(--cream)">
+            Links from <span className="text-(--sev-low)">{traceFrom.split("/").pop()}</span>
           </span>
-          <span className="text-[11px] text-(--muted)">
-            {traceSet ? `${traceSet.nodes.size - 1} reached` : ""}
-          </span>
-          <div className="ml-1 flex items-center gap-1 border-l border-(--border-pixel) pl-2">
-            <span className="text-[11px] text-(--muted)">depth</span>
+          {traceSet && (
+            <span className="text-[12px] tabular-nums text-(--muted)">
+              {(traceSet.nodes.size - 1).toLocaleString()} {traceSet.nodes.size === 2 ? "file" : "files"}
+            </span>
+          )}
+          <div role="group" aria-label="Steps to follow" className="flex items-center gap-0.5">
+            <span aria-hidden className="pr-1 text-[12px] text-(--muted)">Steps</span>
             {[1, 2, 3, Infinity].map((d) => (
               <Button
                 key={String(d)}
-                variant={traceDepth === d ? "primary" : "quiet"}
+                variant="quiet"
+                aria-pressed={traceDepth === d}
                 size="xs"
                 onClick={() => setTraceDepth(d)}
-                className={cx(
-                  "h-5 px-1.5 text-[11px]",
-                  traceDepth === d && "bg-(--sev-low) text-(--bg)",
-                )}
+                className={cx("tabular-nums", traceDepth === d && "bg-(--selected) text-(--cream)")}
               >
                 {d === Infinity ? "All" : d}
               </Button>
@@ -1287,16 +1210,15 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
           <CloseButton
             size="sm"
             onClick={() => setTraceFrom(null)}
-            className="ml-1"
-            aria-label="Clear trace"
-            title="Clear trace"
+            aria-label="Stop following links"
+            title="Stop following links"
           />
         </div>
       )}
 
       {phase === "ready" && dataset.nodes.length > 0 && (
         <div
-          className={`absolute right-3 top-16 flex max-h-[calc(100%-5rem)] w-[300px] flex-col overflow-hidden rounded-[16px] border border-(--border-pixel) bg-(--bg) shadow-(--shadow-lg) transition-transform ${panelOpen ? "translate-x-0" : "translate-x-[316px]"}`}
+          className={`absolute right-3 top-16 flex max-h-[calc(100%-5rem)] w-[300px] flex-col overflow-hidden glass-float rounded-[18px] transition-transform ${panelOpen ? "translate-x-0" : "translate-x-[316px]"}`}
         >
           {/* Header: the panel's name, or the way back from a list */}
           <div className="flex h-10 shrink-0 items-center gap-1 pl-1.5 pr-1.5">
@@ -1422,7 +1344,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
           variant="secondary"
           size="small"
           onClick={() => setPanelOpen(true)}
-          className="absolute right-3 top-16 rounded-full bg-(--bg-card) px-3.5 text-(--cream-dark) shadow-(--shadow-lg)"
+          className="glass-float absolute right-3 top-16"
         >
           Insights
         </Button>

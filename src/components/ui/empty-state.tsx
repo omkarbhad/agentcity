@@ -1,34 +1,22 @@
 import type { ReactNode } from "react"
 
-/** Pixel-theme empty / blocked state: icon tile, title, one line of help, optional action. */
+/** Nothing to show here, or something in the way: a title, one line of help and at most one action. */
 export function EmptyState({
-  icon,
   title,
   description,
   action,
   tone = "default",
 }: {
-  icon: ReactNode
   title: string
-  description: ReactNode
+  description?: ReactNode
   action?: ReactNode
   tone?: "default" | "danger"
 }) {
   return (
-    <div className="flex min-h-72 items-center justify-center border border-(--border-light) bg-card rounded-[16px]">
-      <div className="flex flex-col items-center px-6 py-10 text-center">
-        <div
-          aria-hidden="true"
-          className={`mb-4 flex size-12 items-center justify-center rounded-[12px] border bg-(--bg-raised) [&_svg]:size-6 ${
-            tone === "danger" ? "border-(--sev-high) text-(--sev-high)" : "border-(--border-light) text-primary"
-          }`}
-        >
-          {icon}
-        </div>
-        <p className="text-[14px] font-semibold leading-[1.25] text-(--cream)">{title}</p>
-        <p className="mt-2 max-w-sm text-[12px] leading-[1.5] text-(--cream-dark)">{description}</p>
-        {action && <div className="mt-5">{action}</div>}
-      </div>
+    <div className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
+      <p className={`text-[15px] font-medium ${tone === "danger" ? "text-(--sev-high)" : "text-(--cream)"}`}>{title}</p>
+      {description && <p className="mt-1.5 max-w-sm text-[13px] leading-normal break-words text-(--muted)">{description}</p>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   )
 }

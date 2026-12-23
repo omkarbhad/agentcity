@@ -68,88 +68,49 @@ const baseProps: ControlProps = {
 }
 
 describe("ProjectRefreshControl", () => {
-  it("renders Auto as a matching h-6 rounded-full active pill with live dot when enabled and on", () => {
-    const html = renderToStaticMarkup(<ProjectRefreshControl {...baseProps} autoRefresh />)
-    expect(html).toContain('aria-pressed="true"')
-    expect(html).toContain("h-6")
-    expect(html).toContain("rounded-full")
-    expect(html).toContain("bg-primary/12")
-    expect(html).toContain("text-text-primary")
-    expect(html).toContain("bg-primary")
-    expect(html).not.toContain("h-7 ")
-    expect(html).not.toContain("h-3.5 w-px")
-    expect(html).toContain('aria-hidden="true"')
+  const auto = (props: Partial<ControlProps>) =>
+    renderToStaticMarkup(<ProjectRefreshControl {...baseProps} {...props} />).match(/<button[^>]*>(?=<span[^>]*>Auto)/)?.[0] ?? ""
+
+  it("shows Auto pressed only while the folder is watched", () => {
+    expect(auto({ autoRefresh: true })).toContain('aria-pressed="true"')
+    expect(auto({ autoRefresh: false })).toContain('aria-pressed="false"')
+    const remote = auto({ autoRefresh: true, autoRefreshDisabled: true })
+    expect(remote).toContain('aria-pressed="false"')
+    expect(remote).toContain("disabled")
   })
 
-  it("omits active tint and live dot when Auto is off", () => {
-    const html = renderToStaticMarkup(<ProjectRefreshControl {...baseProps} autoRefresh={false} />)
-    expect(html).toContain('aria-pressed="false"')
-    expect(html).toContain("h-6")
-    expect(html).toContain("rounded-full")
-    expect(html).not.toContain("bg-primary/12")
-    expect(html).not.toContain("size-1.5 rounded-full bg-primary")
-  })
-
-  it("forces disabled and inactive state when autoRefreshDisabled is true even if autoRefresh is true", () => {
+  it("says what a running refresh is doing and how far it is", () => {
     const html = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} autoRefresh autoRefreshDisabled />
+      <ProjectRefreshControl {...baseProps} state={{ status: "running", progress: 42.6, message: "Parsing" }} />
     )
-    expect(html).toContain('aria-pressed="false"')
-    expect(html).toContain("disabled")
-    expect(html).not.toContain("bg-primary/12")
-    expect(html).not.toContain("size-1.5 rounded-full bg-primary")
-  })
-
-  it("renders running progress pill at h-6 rounded-full with tabular-nums and size-6 spinner", () => {
-    const html = renderToStaticMarkup(
-      <ProjectRefreshControl
-        {...baseProps}
-        state={{ status: "running", progress: 42.6, message: "Parsing" }}
-      />
-    )
-    expect(html).toContain("h-6")
-    expect(html).toContain("rounded-full")
-    expect(html).toContain("tabular-nums")
+    expect(html).toContain("Parsing")
     expect(html).toContain("43%")
-    expect(html).toContain("size-6")
-    expect(html).not.toContain("h-7")
+    expect(html).toContain('aria-label="Refreshing city"')
   })
 
-  it("renders failed fallback message inside h-6 rounded-full", () => {
+  it("always says something when a refresh failed", () => {
     const html = renderToStaticMarkup(
       <ProjectRefreshControl {...baseProps} state={{ status: "failed", progress: 0, message: "" }} />
     )
     expect(html).toContain("Refresh failed")
-    expect(html).toContain("h-6")
-    expect(html).toContain("rounded-full")
-    expect(html).not.toContain("h-7")
   })
 
-  it("renders Path missing and Stale pills at h-6 rounded-full", () => {
+  it("says on a line of its own when the folder is gone or the city is out of date", () => {
     const missingHtml = renderToStaticMarkup(
       <ProjectRefreshControl {...baseProps} repoStatus={{ ...okRepoStatus, exists: false }} />
     )
-    expect(missingHtml).toContain("Path missing")
-    expect(missingHtml).toContain("h-6")
-    expect(missingHtml).not.toContain("h-7")
+    expect(missingHtml).toMatch(/<button[^>]*order-first col-span-full[^>]*>.*Folder not found.*Find it/)
 
     const staleHtml = renderToStaticMarkup(
       <ProjectRefreshControl {...baseProps} repoStatus={{ ...okRepoStatus, stale: true, reason: "Changed" }} />
     )
-    expect(staleHtml).toContain("Stale")
-    expect(staleHtml).toContain("h-6")
-    expect(staleHtml).not.toContain("h-7")
+    expect(staleHtml).toMatch(/<button[^>]*order-first col-span-full[^>]*>.*City is out of date.*Refresh/)
   })
 
-  it("omits status and path-change controls when repoStatus is null and preserves disabled manual refresh", () => {
-    const html = renderToStaticMarkup(
-      <ProjectRefreshControl {...baseProps} repoStatus={null} disabled />
-    )
-    expect(html).not.toContain("Path missing")
-    expect(html).not.toContain("Stale")
-    expect(html).not.toContain('aria-label="Change repository path"')
-    expect(html).toContain('aria-label="City is up to date · Click to refresh"')
-    expect(html).toContain("size-6")
-    expect(html).not.toContain("h-3.5 w-px")
+  it("keeps to a refresh button, disabled when there is nothing to refresh from", () => {
+    const html = renderToStaticMarkup(<ProjectRefreshControl {...baseProps} repoStatus={null} disabled />)
+    expect(html).not.toContain("order-first")
+    expect(html).not.toContain('aria-label="Change folder"')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*aria-label="City is up to date\. Click to refresh"/)
   })
 })

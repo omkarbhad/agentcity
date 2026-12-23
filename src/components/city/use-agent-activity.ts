@@ -29,12 +29,14 @@ import { useCityStore } from "./use-city-store"
 export interface AgentMeta {
   name: string
   color: string
+  /** The character it wears, if it is one of ours. */
+  icon?: string
 }
 
 /** Built-in agent display names and colors, used as fallback when backend profiles are absent. */
 export const AGENTS: Record<string, AgentMeta> = {
   claude: { name: "Claude Code", color: "#e0875f" },
-  codex: { name: "Codex", color: "#4fc3a1" },
+  codex: { name: "Codex", color: "#5b7cfa" },
   cursor: { name: "Cursor", color: "#38bdf8" },
   opencode: { name: "OpenCode", color: "#6ea8fe" },
   antigravity: { name: "Antigravity", color: "#a78bfa" },
@@ -90,13 +92,13 @@ function formatAgentId(agentId: string): string {
 }
 
 /**
- * Resolve an agent's display name and hex color from backend profiles, built-in
- * fallbacks, or a deterministic HSL color derived from the agent ID.
+ * An agent's name and look: from its profile, which the settings change, from the
+ * built-in list, or a colour made from its id.
  */
 export function resolveAgentMeta(agentId: string, profiles?: AgentProfile[]): AgentMeta {
   const profile = profiles?.find((p) => p.id === agentId)
   if (profile) {
-    return { name: profile.name, color: profile.color }
+    return { name: profile.name, color: profile.color, icon: profile.icon }
   }
   const builtin = AGENTS[agentId]
   if (builtin) {
@@ -384,12 +386,4 @@ export function useIngestServer() {
       configureMutation.isPending,
     ]
   )
-}
-
-/** "now", "5m ago", "3h ago" from a number of seconds. */
-export function idleLabel(seconds: number): string {
-  if (seconds < 90) return "now"
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  return `${Math.round(minutes / 60)}h ago`
 }

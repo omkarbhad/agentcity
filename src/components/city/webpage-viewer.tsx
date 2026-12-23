@@ -9,7 +9,7 @@ import {
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
 import { cn } from "@codecity/ui/lib/utils"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerToolbar } from "./viewer-bar"
 
 type ViewportPreset = "full" | "tablet" | "mobile"
 
@@ -60,7 +60,6 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <SegmentedControl
         aria-label="Preview viewport"
-        variant="solid"
         selectedKeys={new Set([viewport])}
         onSelectionChange={(keys) => {
           const first = [...keys][0]
@@ -105,16 +104,8 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
   )
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-(--bg-deep)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       {/* Sandboxed iframe stage */}
       <div className="flex min-h-0 flex-1 justify-center overflow-auto p-3">
@@ -125,7 +116,7 @@ export function WebpageViewer({ source, isSvg = false }: WebpageViewerProps) {
           srcDoc={srcDoc}
           style={{ width: currentWidth }}
           className={cn(
-            "h-full rounded-[8px] border border-(--border-pixel) transition-[width] duration-150",
+            "h-full rounded-[10px] border border-(--border-pixel) transition-[width] duration-150",
             lightBackdrop ? "bg-white" : "bg-[#121212]"
           )}
         />

@@ -16,6 +16,7 @@ import {
 } from "@/components/base/segmented-control/segmented-control"
 import { cn } from "@codecity/ui/lib/utils"
 import { FileIcon } from "./file-icons"
+import { LineCounts } from "./line-counts"
 import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
 import { VirtualList } from "./virtual-list"
 
@@ -391,7 +392,6 @@ export function DiffViewer({ source, fileName }: { source: string; fileName: str
       <ViewerToolbar>
         <SegmentedControl
           aria-label="Diff layout"
-          variant="solid"
           selectedKeys={new Set([split ? "split" : "unified"])}
           onSelectionChange={(keys) => setSplit([...keys][0] === "split")}
         >
@@ -402,8 +402,8 @@ export function DiffViewer({ source, fileName }: { source: string; fileName: str
             Split
           </SegmentedControlItem>
         </SegmentedControl>
-        <Changes additions={totals.additions} deletions={totals.deletions} />
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <LineCounts additions={totals.additions} deletions={totals.deletions} />
+        <Counter className="shrink-0 tabular-nums">
           {files.length.toLocaleString()} {files.length === 1 ? "file" : "files"}
         </Counter>
         <span className="flex-1" />
@@ -470,7 +470,7 @@ function DiffRowView({
             type="button"
             aria-expanded={isOpen}
             onClick={() => onToggle(file.id)}
-            className="sticky left-0 flex h-full cursor-pointer items-center gap-2 pl-3 pr-4 font-sans text-[12.5px] font-medium text-(--cream) hover:text-primary"
+            className="sticky left-0 flex h-full cursor-pointer items-center gap-2 pl-3 pr-4 font-sans text-[12.5px] font-medium text-(--cream)"
           >
             <AppIcon icon={isOpen ? ChevronDownIcon : ChevronRightIcon} className="size-3.5 shrink-0 text-(--muted)" />
             <FileIcon name={fileBasename(label)} className="size-3.5 shrink-0" />
@@ -478,7 +478,7 @@ function DiffRowView({
             {file.isNew && <span className="font-normal text-status-lime-text">added</span>}
             {file.isDeleted && <span className="font-normal text-status-rose-text">deleted</span>}
             {file.isRenamed && <span className="font-normal text-status-blue-text">renamed</span>}
-            <Changes additions={file.additions} deletions={file.deletions} />
+            <LineCounts additions={file.additions} deletions={file.deletions} />
           </button>
         </div>
       )
@@ -531,14 +531,5 @@ function LineText({ line }: { line: DiffLine }) {
       </span>
       <span className="whitespace-pre text-(--cream)">{line.content.slice(0, MAX_LINE_CHARS)}</span>
     </>
-  )
-}
-
-function Changes({ additions, deletions }: { additions: number; deletions: number }) {
-  return (
-    <span className="flex shrink-0 gap-1.5 text-[11.5px] font-normal tabular-nums">
-      <span className="text-status-lime-text">+{additions.toLocaleString()}</span>
-      <span className="text-status-rose-text">-{deletions.toLocaleString()}</span>
-    </span>
   )
 }

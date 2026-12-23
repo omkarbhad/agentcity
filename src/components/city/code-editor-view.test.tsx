@@ -43,12 +43,12 @@ const baseProps = {
   onChange: vi.fn(),
 }
 
-describe("CodeEditorView lightweight mode", () => {
-  it("omits lightweight status strip for small files", () => {
+describe("CodeEditorView with large files", () => {
+  it("says nothing about size for small files", () => {
     const html = renderToStaticMarkup(
       <CodeEditorView {...baseProps} value="export const x = 1\n" />
     )
-    expect(html).not.toContain("Lightweight mode")
+    expect(html).not.toContain("line wrapping and colours are off")
     expect(html).toContain("data-codemirror-mock")
     expect(captured.basicSetup.foldGutter).toBe(true)
     expect(captured.basicSetup.highlightActiveLine).toBe(true)
@@ -59,12 +59,12 @@ describe("CodeEditorView lightweight mode", () => {
     ).toBe(true)
   })
 
-  it("shows lightweight mode strip with size reason for >= 200 KB files", () => {
+  it("says why wrapping and colours are off for files of 200 KB and more", () => {
     const big = "const line = 1;\n".repeat(15_000) // 240 KB
     const html = renderToStaticMarkup(
       <CodeEditorView {...baseProps} value={big} />
     )
-    expect(html).toContain("Lightweight mode")
+    expect(html).toContain("This file is large (")
     expect(html).toContain("KB")
     expect(captured.basicSetup.foldGutter).toBe(false)
     expect(captured.basicSetup.highlightActiveLine).toBe(false)
@@ -75,12 +75,11 @@ describe("CodeEditorView lightweight mode", () => {
     ).toBe(false)
   })
 
-  it("shows lightweight mode strip with long line reason for minified single-line input", () => {
+  it("says why wrapping and colours are off for a minified single line", () => {
     const minified = "a".repeat(10_000)
     const html = renderToStaticMarkup(
       <CodeEditorView {...baseProps} value={minified} />
     )
-    expect(html).toContain("Lightweight mode")
-    expect(html).toContain("long line")
+    expect(html).toContain("This file has a very long line")
   })
 })

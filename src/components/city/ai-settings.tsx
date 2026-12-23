@@ -1,0 +1,272 @@
+"use client"
+
+import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { open as openExternal } from "@tauri-apps/plugin-shell"
+import { Button } from "@/components/base/buttons/button"
+import { InputBase } from "@/components/base/input/input"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { ChoiceMenu } from "@/components/ui/choice-menu"
+import { ChevronDownIcon } from "@/components/ui/icons"
+import {
+  clearOpenUiApiKey,
+  discoverOpenUiModels,
+  getOpenUiStatus,
+  isTauri,
+  setOpenUiConfig,
+  type OpenUiStatus,
+} from "@/lib/tauri"
+import { useCodyName, useSettings } from "@/lib/settings"
+import { PROVIDERS, providerInUse, type AiProvider } from "./ai-providers"
+import { LookEditor } from "./look-editor"
+import { LiveMascot } from "./mascot-sprite"
+import { ChoiceRow, ProblemText, SettingGroup } from "./setting-rows"
+
+const KEYS_PAGE = "https://console.thesys.dev/keys"
+const OWN_KEYS_PAGE = "https://console.thesys.dev/byok"
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-12 items-center gap-4 px-4 py-1.5">
+      <span className="w-16 shrink-0 text-[13px] text-text-primary">{label}</span>
+      {children}
+    </div>
+  )
+}
+
+/** Who answers: its name, its face and its colour, which is also the light in its message box. */
+function CodyLookSettings() {
+  const cody = useSettings((s) => s.cody)
+  const setCody = useSettings((s) => s.setCody)
+  return (
+    <section className="pb-4">
+      <div className="flex items-center gap-4 px-4 pt-3 pb-4">
+        <LiveMascot agentId="cody" color={cody.color} icon={cody.icon} size={64} />
+        <InputBase
+          aria-label="Name"
+          value={cody.name}
+          placeholder="Cody"
+          maxLength={24}
+          spellCheck={false}
+          onChange={(e) => setCody({ name: e.target.value })}
+          fieldClassName="max-w-[260px]"
+        />
+      </div>
+      <LookEditor agentId="cody" look={cody} onChange={setCody} />
+    </section>
+  )
+}
+
+/** How the assistant looks and where it gets its answers from. */
+export function AiSettings() {
+  return (
+    <>
+      <CodyLookSettings />
+      <ModelSettings />
+    </>
+  )
+}
+
+function ModelSettings() {
+  const name = useCodyName()
+  const desktop = isTauri()
+  const [status, setStatus] = useState<OpenUiStatus | null>(null)
+  const [provider, setProvider] = useState(PROVIDERS[0])
+  const [baseUrl, setBaseUrl] = useState(PROVIDERS[0].baseUrl ?? "")
+  const [model, setModel] = useState(PROVIDERS[0].model ?? "")
+  const [apiKey, setApiKey] = useState("")
+  const [models, setModels] = useState<string[]>([])
+  const [busy, setBusy] = useState<"models" | "save" | null>(null)
+  const [saved, setSaved] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const show = useCallback((s: OpenUiStatus) => {
+    setStatus(s)
+    setProvider(providerInUse(s))
+    if (s.baseUrl) setBaseUrl(s.baseUrl)
+    if (s.model) setModel(s.model)
+  }, [])
+
+  useEffect(() => {
+    if (desktop) getOpenUiStatus().then(show, () => {})
+  }, [desktop, show])
+
+  if (!desktop) {
+    return <p className="px-4 text-[13px] text-text-tertiary">{name} runs in the desktop app, where your addresses and keys stay on this computer.</p>
+  }
+
+  const choose = (next: AiProvider) => {
+    setProvider(next)
+    setProblem(null)
+    setModels([])
+    setApiKey("")
+    if (next.baseUrl) setBaseUrl(next.baseUrl)
+    if (next.model) setModel(next.model)
+  }
+
+  const run = async (what: "models" | "save", work: () => Promise<void>) => {
+    setBusy(what)
+    setProblem(null)
+    try {
+      await work()
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const findModels = () =>
+    run("models", async () => {
+      const found = (await discoverOpenUiModels(baseUrl.trim(), apiKey.trim() || undefined)).models
+      setModels(found)
+      if (found.length === 0) setProblem("The server answered but named no models. Type the name yourself.")
+      else if (!found.includes(model.trim())) setModel(found[0])
+    })
+
+  const reload = async () => {
+    const now = await getOpenUiStatus()
+    show(now)
+    window.dispatchEvent(new CustomEvent("codecity:ai-config-changed"))
+    return now
+  }
+
+  const save = () =>
+    run("save", async () => {
+      if (provider.provider === "direct" && !(baseUrl.trim() && model.trim())) {
+        setProblem("Enter the address of the server and the name of a model.")
+        return
+      }
+      await setOpenUiConfig({
+        provider: provider.provider,
+        baseUrl: provider.provider === "direct" ? baseUrl.trim() : undefined,
+        model: provider.provider === "direct" ? model.trim() : undefined,
+        apiKey: apiKey.trim() || undefined,
+      })
+      setApiKey("")
+      if ((await reload()).configured) {
+        setSaved(true)
+        window.setTimeout(() => setSaved(false), 1800)
+      } else {
+        setProblem(`Saved, but this provider needs a key before ${name} can use it.`)
+      }
+    })
+
+  const unchanged =
+    !!status?.configured &&
+    !apiKey.trim() &&
+    provider.id === providerInUse(status).id &&
+    (provider.provider !== "direct" || (baseUrl.trim() === status.baseUrl && model.trim() === status.model))
+  const hasKey = provider.provider === "gateway" ? status?.hasGatewayKey : status?.hasDirectKey
+
+  return (
+    <div className="space-y-7">
+      <SettingGroup title={`${name} answers with`}>
+        <div role="radiogroup" aria-label="Provider">
+          {PROVIDERS.map((p) => (
+            <ChoiceRow
+              key={p.id}
+              title={p.label}
+              description={p.description}
+              selected={p.id === provider.id}
+              onSelect={() => choose(p)}
+            />
+          ))}
+        </div>
+      </SettingGroup>
+
+      {provider.provider !== "demo" && (
+        <SettingGroup title="Connection" note={provider.note}>
+          {provider.provider === "direct" && (
+            <Field label="Address">
+              <InputBase
+                size="small"
+                aria-label="Address"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="http://127.0.0.1:8080/v1"
+                spellCheck={false}
+              />
+            </Field>
+          )}
+          {provider.provider === "direct" && (
+            <Field label="Model">
+              <InputBase
+                size="small"
+                aria-label="Model"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder={provider.model}
+                spellCheck={false}
+              />
+              {models.length > 0 ? (
+                <ChoiceMenu
+                  label="Models on this server"
+                  value={model}
+                  groups={[{ items: models.map((m) => ({ key: m, label: m })) }]}
+                  align="end"
+                  onChange={setModel}
+                >
+                  <Button variant="secondary" size="small" trailingIcon={ChevronDownIcon}>
+                    Choose
+                  </Button>
+                </ChoiceMenu>
+              ) : (
+                <Button variant="secondary" size="small" disabled={busy !== null || !baseUrl.trim()} onClick={() => void findModels()}>
+                  {busy === "models" && <SpinnerGlyph size="xs" />}
+                  Find models
+                </Button>
+              )}
+            </Field>
+          )}
+          <Field label="Key">
+            <InputBase
+              size="small"
+              type="password"
+              aria-label="Key"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void save()
+              }}
+              placeholder={hasKey ? "Saved in your keychain. Paste to replace it" : "Only if the server asks for one"}
+            />
+            {provider.provider === "gateway" && (
+              <>
+                <Button variant="secondary" size="small" onClick={() => void openExternal(KEYS_PAGE)}>
+                  Get a key
+                </Button>
+                <Button variant="quiet" size="small" onClick={() => void openExternal(OWN_KEYS_PAGE)}>
+                  Use my own keys
+                </Button>
+              </>
+            )}
+            {hasKey && (
+              <Button
+                variant="danger"
+                size="small"
+                disabled={busy !== null}
+                onClick={() =>
+                  void run("save", async () => {
+                    await clearOpenUiApiKey()
+                    await reload()
+                  })
+                }
+              >
+                Remove
+              </Button>
+            )}
+          </Field>
+        </SettingGroup>
+      )}
+
+      <div className="flex items-center justify-between gap-4 pr-4">
+        {problem ? <ProblemText>{problem}</ProblemText> : <span />}
+        <Button disabled={busy !== null || unchanged} onClick={() => void save()}>
+          {busy === "save" && <SpinnerGlyph size="xs" />}
+          {saved ? "Saved" : "Save"}
+        </Button>
+      </div>
+    </div>
+  )
+}

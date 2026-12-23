@@ -1,7 +1,6 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -62,12 +61,10 @@ export function HexViewer({ fileName, ...file }: FileTarget & { fileName?: strin
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       <ViewerToolbar>
         {info?.label && (
-          <Chip variant="caption" color="cyan" className="shrink-0 py-0 text-[10.5px]">
-            {info.label}
-          </Chip>
+          <Counter>{info.label}</Counter>
         )}
         {info && (
-          <Counter color="neutral" className="shrink-0 tabular-nums" title={`${info.size.toLocaleString()} bytes`}>
+          <Counter className="shrink-0 tabular-nums" title={`${info.size.toLocaleString()} bytes`}>
             {formatBytes(info.size)}
           </Counter>
         )}

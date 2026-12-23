@@ -4,18 +4,13 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { cn } from "@codecity/ui/lib/utils"
 import { findProjectIcon, isTauri } from "@/lib/tauri"
+import { INK, MASCOT_COLORS } from "@/lib/visualization/mascot-characters"
 
-// Deterministic BoardUI-harmonized tint pairs (light + dark) for fallback per-project monograms.
-const PALETTES = [
-  "bg-blue-500/15 text-blue-600 ring-blue-500/20 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-400/25",
-  "bg-emerald-500/15 text-emerald-700 ring-emerald-500/20 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-400/25",
-  "bg-violet-500/15 text-violet-700 ring-violet-500/20 dark:bg-violet-500/20 dark:text-violet-300 dark:ring-violet-400/25",
-  "bg-amber-500/15 text-amber-700 ring-amber-500/20 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-400/25",
-  "bg-rose-500/15 text-rose-700 ring-rose-500/20 dark:bg-rose-500/20 dark:text-rose-300 dark:ring-rose-400/25",
-  "bg-cyan-500/15 text-cyan-700 ring-cyan-500/20 dark:bg-cyan-500/20 dark:text-cyan-300 dark:ring-cyan-400/25",
-  "bg-indigo-500/15 text-indigo-700 ring-indigo-500/20 dark:bg-indigo-500/20 dark:text-indigo-300 dark:ring-indigo-400/25",
-  "bg-orange-500/15 text-orange-700 ring-orange-500/20 dark:bg-orange-500/20 dark:text-orange-300 dark:ring-orange-400/25",
-] as const
+// Colours of the tile shown for a project without an icon. Its name picks one, so it stays the same.
+const TILES = MASCOT_COLORS.filter(({ id }) => id !== "white").map(({ id, shades }) => ({
+  background: `radial-gradient(120% 120% at 20% 0%, ${shades[1]}, ${shades[3]} 55%, ${shades[4]})`,
+  color: id === "yellow" || id === "green" ? INK : "#fff",
+}))
 
 function hashName(name: string): number {
   let h = 2166136261
@@ -58,7 +53,7 @@ export function ProjectIcon({
   repoUrl?: string
   /** Optional direct image URL (e.g. GitHub owner avatar for Trending/Org repos). */
   imageUrl?: string
-  /** When false, skip falling back to the GitHub owner avatar and use the colored monogram placeholder instead. */
+  /** When false, skip falling back to the GitHub owner avatar and show the letter tile instead. */
   allowGithubAvatar?: boolean
   className?: string
 }) {
@@ -79,7 +74,7 @@ export function ProjectIcon({
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-(--bg-card) ring-1 ring-inset ring-(--border-pixel) select-none",
+          "inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-[27%] bg-(--bg-card) ring-1 ring-inset ring-(--border-pixel) select-none",
           className
         )}
       >
@@ -95,19 +90,18 @@ export function ProjectIcon({
     )
   }
 
-  const palette = PALETTES[hashName(name.toLowerCase()) % PALETTES.length]
-  const letter = getInitial(name)
-
+  // Drawn as a picture, so the letter keeps its share of the tile at every size.
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-[10px] font-bold leading-none ring-1 ring-inset select-none",
-        palette,
-        className
-      )}
+      style={TILES[hashName(name.toLowerCase()) % TILES.length]}
+      className={cn("inline-flex size-4 shrink-0 overflow-hidden rounded-[27%] select-none", className)}
     >
-      {letter}
+      <svg viewBox="0 0 24 24" className="size-full" fill="currentColor">
+        <text x="12" y="12.4" fontSize="14" fontWeight="650" textAnchor="middle" dominantBaseline="central">
+          {getInitial(name)}
+        </text>
+      </svg>
     </span>
   )
 }

@@ -25,8 +25,6 @@ interface CityState {
   visualizationMode: VisualizationMode
   viewDimension: ViewDimension
   layoutMode: LayoutMode
-  searchQuery: string
-  hiddenExtensions: Set<string>
   hiddenPaths: Set<string>
   showBuildingLabels: boolean
   /** Agent mode: show which coding agents are working in the project, and on what. */
@@ -51,10 +49,6 @@ interface CityState {
   setMode: (mode: VisualizationMode) => void
   setViewDimension: (dim: ViewDimension) => void
   setLayoutMode: (mode: LayoutMode) => void
-  setSearch: (query: string) => void
-  toggleExtension: (ext: string) => void
-  showAllExtensions: () => void
-  hideAllExtensions: (allExts: string[]) => void
   togglePathVisibility: (path: string) => void
   showAllPaths: () => void
   toggleBuildingLabels: () => void
@@ -77,8 +71,6 @@ export const useCityStore = create<CityState>((set) => ({
   visualizationMode: "dependencies",
   viewDimension: "3d",
   layoutMode: "folder",
-  searchQuery: "",
-  hiddenExtensions: new Set<string>(),
   hiddenPaths: new Set<string>(),
   showBuildingLabels: true,
   agentMode: false,
@@ -107,16 +99,6 @@ export const useCityStore = create<CityState>((set) => ({
   setMode: (mode) => set({ visualizationMode: mode }),
   setViewDimension: (dim) => set({ viewDimension: dim }),
   setLayoutMode: (mode) => set({ layoutMode: mode }),
-  setSearch: (query) => set({ searchQuery: query }),
-  toggleExtension: (ext) =>
-    set((state) => {
-      const next = new Set(state.hiddenExtensions)
-      if (next.has(ext)) next.delete(ext)
-      else next.add(ext)
-      return { hiddenExtensions: next }
-    }),
-  showAllExtensions: () => set({ hiddenExtensions: new Set<string>() }),
-  hideAllExtensions: (allExts) => set({ hiddenExtensions: new Set(allExts) }),
   togglePathVisibility: (path) =>
     set((state) => {
       const next = new Set(state.hiddenPaths)
@@ -148,8 +130,6 @@ export const useCityStore = create<CityState>((set) => ({
       selectedIndex: null,
       hoveredFile: null,
       hoveredIndex: null,
-      searchQuery: "",
-      hiddenExtensions: new Set<string>(),
       hiddenPaths: new Set<string>(),
       highlightedFiles: new Set<string>(),
       selectedAgentSessionId: null,

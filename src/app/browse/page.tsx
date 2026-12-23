@@ -1,28 +1,15 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
 import { languages } from "@codemirror/language-data"
 import { LanguageDescription } from "@codemirror/language"
-import { DropdownMenu } from "radix-ui"
 import {
-  ArrowUpIcon,
-  Building2Icon,
-  CheckIcon,
-  ChevronDownIcon,
-  CopyIcon,
-  EyeIcon,
-  EyeOffIcon,
   FolderOpenIcon,
-  PanelLeftIcon,
   SearchIcon,
-  SettingsIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
 } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
 import {
   Dialog,
   DialogContent,
@@ -33,28 +20,26 @@ import {
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
 import { getFileKind, hasPreviewMode, languageFilenameFor } from "@/components/city/editor-utils"
-import { SpeakButton } from "@/components/city/speak-button"
-import { ViewerBarProvider } from "@/components/city/viewer-bar"
+import { FileFrame } from "@/components/city/file-frame"
 import { FileView } from "@/components/city/file-view"
 import { isEditableText, loadFile } from "@/components/city/load-file"
+import { RenameDialog } from "@/components/city/rename-dialog"
 import { SearchModal } from "@/components/city/search-modal"
-import { SettingsDialog } from "@/components/city/settings-panel"
-import { ProjectIcon } from "@/components/project-icon"
-import { Button as BuiButton } from "@/components/base/buttons/button"
+import { ResizeHandle, SidebarFooter } from "@/components/city/shell-parts"
+import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
-import { Input } from "@/components/base/input/input"
 import { BrowseFileTree } from "@/components/city/browse-file-tree"
 import { BrowsePlacesSidebar } from "@/components/city/browse-places-sidebar"
 import { ChromeTabs } from "@/components/city/chrome-tabs"
 import { FolderExplorer } from "@/components/city/folder-explorer"
 import { PathBar } from "@/components/city/path-bar"
-import { useHorizontalWheel } from "@/lib/use-horizontal-wheel"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { FrameNav, shellIconButton, ThemeToggle, useReserveTrafficLights } from "@/components/window-frame"
+import { FrameNav, SidebarToggle, WindowBar, WindowDragArea } from "@/components/window-frame"
 import { isTypingTarget } from "@/lib/keyboard"
+import { useSettings } from "@/lib/settings"
 import {
   readOpenedFile,
   statOpenedFile,
@@ -73,7 +58,7 @@ import {
   type BrowseShortcut,
   type FolderEstimate,
 } from "@/lib/tauri"
-import { cn } from "@codecity/ui/lib/utils"
+import { cx } from "@/utils/cx"
 
 const viewerTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
@@ -90,9 +75,10 @@ interface OpenFileTab {
   error: string | null
   content: string
   savedContent: string
-  saving?: boolean
   stat: FileStat | null
 }
+
+const isUnsaved = (tab: OpenFileTab) => !tab.loading && !tab.error && tab.content !== tab.savedContent
 
 function baseName(p: string) {
   return p.split("/").filter(Boolean).pop() ?? p
@@ -127,23 +113,21 @@ function useCodeLanguage(path: string | null) {
 export default function BrowseWorkspacePage() {
   const router = useRouter()
   const queryClient = useQueryClient()
-  const reserveLights = useReserveTrafficLights()
 
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const sidebarOpen = useSettings((s) => s.sidebarOpen)
+  const setSidebarOpen = useSettings((s) => s.setSidebarOpen)
   const [sidebarMode, setSidebarMode] = useState<"places" | "tree">("places")
   const [sidebarWidth, setSidebarWidth] = useState(232)
   const [pinnedFolders, setPinnedFolders] = useState<string[]>([])
   const [recentFolders, setRecentFolders] = useState<string[]>([])
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [unsavedPath, setUnsavedPath] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
-  const [viewerBarTarget, setViewerBarTarget] = useState<HTMLDivElement | null>(null)
-  useHorizontalWheel(viewerBarTarget)
 
   // Local directory state + lazy children map
   const [rootPath, setRootPath] = useState<string>("")
   const [homePath, setHomePath] = useState<string>("")
-  const [parentPath, setParentPath] = useState<string | null>(null)
   const [shortcuts, setShortcuts] = useState<BrowseShortcut[]>([])
   const [childrenByDir, setChildrenByDir] = useState<Record<string, BrowseEntry[]>>({})
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set())
@@ -205,7 +189,7 @@ export default function BrowseWorkspacePage() {
     })
   }, [])
 
-  // Create City + large-folder warning state
+  // Building a city from a folder, and the question before a large one
   const [checkingPath, setCheckingPath] = useState<string | null>(null)
   const [pendingWarning, setPendingWarning] = useState<FolderEstimate | null>(null)
   const [enqueueing, setEnqueueing] = useState(false)
@@ -226,7 +210,6 @@ export default function BrowseWorkspacePage() {
       }
       setRootPath(res.path)
       setHomePath(res.home)
-      setParentPath(res.parent)
       setShortcuts(res.shortcuts)
       setActiveFolder(res.path)
       setChildrenByDir({ [res.path]: res.entries })
@@ -274,7 +257,6 @@ export default function BrowseWorkspacePage() {
   )
 
   const openFile = useCallback(async (filePath: string) => {
-    setSidebarOpen(true)
     setSidebarMode("tree")
     setActiveTabPath(filePath)
     const name = baseName(filePath)
@@ -323,7 +305,6 @@ export default function BrowseWorkspacePage() {
 
   const switchFile = useCallback(
     async (filePath: string) => {
-      setSidebarOpen(true)
       setSidebarMode("tree")
       const prevActive = activeTabPath
       setActiveTabPath(filePath)
@@ -348,8 +329,7 @@ export default function BrowseWorkspacePage() {
           stat: null,
         }
         const prevTab = prevActive ? prev.find((t) => t.path === prevActive) : null
-        const prevDirty = Boolean(prevTab && !prevTab.loading && !prevTab.error && prevTab.content !== prevTab.savedContent)
-        const canReplace = Boolean(prevActive && !pinnedPaths.includes(prevActive) && !prevDirty)
+        const canReplace = Boolean(prevActive && !pinnedPaths.includes(prevActive) && !(prevTab && isUnsaved(prevTab)))
         if (canReplace) {
           const idx = prev.findIndex((t) => t.path === prevActive)
           if (idx >= 0) {
@@ -395,22 +375,9 @@ export default function BrowseWorkspacePage() {
 
   const saveTab = useCallback(async (filePath: string) => {
     const target = tabs.find((t) => t.path === filePath)
-    if (!target || target.loading || target.error || target.saving) return
-    if (target.content === target.savedContent) return
-    const diskPath = target.stat?.absolutePath ?? target.path
-    setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, saving: true } : t)))
-    setActionError(null)
-    try {
-      await writeLocalFile(diskPath, target.content)
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.path === filePath ? { ...t, savedContent: target.content, saving: false } : t
-        )
-      )
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Could not save file")
-      setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, saving: false } : t)))
-    }
+    if (!target || target.content === target.savedContent) return
+    await writeLocalFile(target.stat?.absolutePath ?? target.path, target.content)
+    setTabs((prev) => prev.map((t) => (t.path === filePath ? { ...t, savedContent: target.content } : t)))
   }, [tabs])
 
   const activateTab = useCallback((path: string) => {
@@ -432,9 +399,9 @@ export default function BrowseWorkspacePage() {
   const closeAllTabs = useCallback(() => {
     setTabs((prev) => {
       const pinned = new Set(pinnedPaths)
-      const kept = prev.filter((t) => pinned.has(t.path))
-      // If only pinned tabs remain, close them all; otherwise keep pinned tabs open.
-      const next = kept.length === prev.length ? [] : kept
+      const kept = prev.filter((t) => pinned.has(t.path) || isUnsaved(t))
+      // If only pinned tabs remain, close them too. Tabs with unsaved changes always stay.
+      const next = kept.length === prev.length ? prev.filter(isUnsaved) : kept
       setActiveTabPath((curr) => (curr && next.some((t) => t.path === curr) ? curr : next[0]?.path ?? null))
       return next
     })
@@ -443,7 +410,7 @@ export default function BrowseWorkspacePage() {
   const closeOtherTabs = useCallback(
     (path: string) => {
       const pinned = new Set(pinnedPaths)
-      setTabs((prev) => prev.filter((t) => t.path === path || pinned.has(t.path)))
+      setTabs((prev) => prev.filter((t) => t.path === path || pinned.has(t.path) || isUnsaved(t)))
       setActiveTabPath(path)
     },
     [pinnedPaths],
@@ -524,6 +491,24 @@ export default function BrowseWorkspacePage() {
     })
   }, [])
 
+  function requestCloseTab(path: string) {
+    const tab = tabs.find((t) => t.path === path)
+    if (tab && isUnsaved(tab)) {
+      setSaveError(null)
+      setUnsavedPath(path)
+    } else closeTab(path)
+  }
+
+  async function saveAndClose(path: string) {
+    try {
+      await saveTab(path)
+      closeTab(path)
+      setUnsavedPath(null)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Could not save the file")
+    }
+  }
+
   const startCityAnalysis = useCallback(
     async (folderPath: string) => {
       setEnqueueing(true)
@@ -538,7 +523,7 @@ export default function BrowseWorkspacePage() {
         setPendingWarning(null)
         router.push(`/analyze?id=${encodeURIComponent(res.projectId)}`)
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : "Could not create city")
+        setActionError(err instanceof Error ? err.message : "Could not build the city")
       } finally {
         setEnqueueing(false)
       }
@@ -588,15 +573,9 @@ export default function BrowseWorkspacePage() {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
         const key = e.key.toLowerCase()
-        if (key === "s" && activeTabPath) {
-          e.preventDefault()
-          void saveTab(activeTabPath)
-          return
-        }
-        if (key === "b") { e.preventDefault(); setSidebarOpen((v) => !v); return }
+        if (key === "b") { e.preventDefault(); setSidebarOpen(!sidebarOpen); return }
         if (key === "p") { e.preventDefault(); openSearch(); return }
         if (key === "f" && !(e.target instanceof Element && e.target.closest(".cm-editor"))) { e.preventDefault(); openSearch(); return }
-        if (key === ",") { e.preventDefault(); setSettingsOpen((v) => !v); return }
       }
       if (isTypingTarget(e)) return
       if (e.key === "/") {
@@ -606,7 +585,7 @@ export default function BrowseWorkspacePage() {
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [openSearch, activeTabPath, saveTab])
+  }, [openSearch, sidebarOpen, setSidebarOpen])
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activeTabPath) ?? null,
@@ -631,7 +610,6 @@ export default function BrowseWorkspacePage() {
   }, [activeTab, rootPath])
 
   const cityTargetFolder = activeFolder || rootPath
-  const cityTargetName = baseName(cityTargetFolder || "Folder")
   const rootLabel = rootPath === homePath ? "Home" : baseName(rootPath || "Files")
   const recentSearchPaths = useMemo(() => {
     if (!rootPath) return []
@@ -651,15 +629,6 @@ export default function BrowseWorkspacePage() {
   )
 
   const [pendingRename, setPendingRename] = useState<string | null>(null)
-  const [renameValue, setRenameValue] = useState("")
-  const [renaming, setRenaming] = useState(false)
-  const [renameError, setRenameError] = useState<string | null>(null)
-
-  const requestRename = useCallback((targetPath: string) => {
-    setPendingRename(targetPath)
-    setRenameValue(baseName(targetPath))
-    setRenameError(null)
-  }, [])
 
   /** After a rename or move: point open tabs, pins, recents and cached listings at the new paths. */
   const applyPathMoves = useCallback(
@@ -731,25 +700,10 @@ export default function BrowseWorkspacePage() {
     [],
   )
 
-  const handleConfirmRename = useCallback(async () => {
-    if (!pendingRename || renaming) return
-    const nextName = renameValue.trim()
-    if (!nextName) return
-    const oldPath = pendingRename
-    setRenaming(true)
-    setRenameError(null)
-    try {
-      const newPath = await renameLocalPath(oldPath, nextName)
-      if (newPath.replace(/\/+$/, "") !== oldPath.replace(/\/+$/, "")) {
-        await applyPathMoves([[oldPath, newPath]])
-      }
-      setPendingRename(null)
-    } catch (err) {
-      setRenameError(err instanceof Error ? err.message : "Could not rename item")
-    } finally {
-      setRenaming(false)
-    }
-  }, [pendingRename, renameValue, renaming, applyPathMoves])
+  const renameItem = useCallback(async (oldPath: string, name: string) => {
+    const newPath = await renameLocalPath(oldPath, name)
+    if (newPath.replace(/\/+$/, "") !== oldPath.replace(/\/+$/, "")) await applyPathMoves([[oldPath, newPath]])
+  }, [applyPathMoves])
 
   /** Drag and drop: move items into a folder. */
   const handleMovePaths = useCallback(
@@ -822,538 +776,273 @@ export default function BrowseWorkspacePage() {
     }
   }, [pendingTrash, trashing, activeFolder, rootPath])
 
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startW = sidebarWidth
-    const onMove = (ev: PointerEvent) => {
-      setSidebarWidth(Math.max(200, Math.min(440, startW + (ev.clientX - startX))))
-    }
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove)
-      window.removeEventListener("pointerup", onUp)
-    }
-    window.addEventListener("pointermove", onMove)
-    window.addEventListener("pointerup", onUp)
-  }
-
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-(--bg-deep) text-(--cream)">
-      {/* Rename dialog */}
-      <Dialog
-        open={pendingRename !== null}
-        onOpenChange={(open) => {
-          if (!open && !renaming) setPendingRename(null)
-        }}
-      >
-        <DialogContent className="max-w-[420px]">
-          <DialogHeader>
-            <DialogTitle className="text-[15px]">Rename</DialogTitle>
-            <DialogDescription className="pt-0.5 text-[12.5px] text-(--muted)">
-              Enter a new name for <span className="text-(--cream-dark)">{pendingRename ? baseName(pendingRename) :""}</span>.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              void handleConfirmRename()
-            }}
-            className="space-y-3"
-          >
-            <Input
-              autoFocus
-              value={renameValue}
-              onChange={setRenameValue}
-              aria-label="New name"
+      {pendingRename && (
+        <RenameDialog
+          key={pendingRename}
+          name={baseName(pendingRename)}
+          onRename={(name) => renameItem(pendingRename, name)}
+          onClose={() => setPendingRename(null)}
+        />
+      )}
 
-              placeholder="new-name"
-            />
-            {renameError && (
-              <p className="rounded-lg bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-3 py-2 text-[12.5px] text-(--sev-high)">
-                {renameError}
-              </p>
-            )}
-            <DialogFooter className="gap-2 pt-1">
-              <BuiButton type="button" variant="secondary" size="small" disabled={renaming} onClick={() => setPendingRename(null)}>
-                Cancel
-              </BuiButton>
-              <BuiButton type="submit" variant="primary" size="small" disabled={renaming || !renameValue.trim()}>
-                {renaming ? "Renaming…" : "Rename"}
-              </BuiButton>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Move to Trash confirmation dialog */}
-      <Dialog
-        open={pendingTrash !== null}
-        onOpenChange={(open) => {
-          if (!open && !trashing) setPendingTrash(null)
-        }}
-      >
-        <DialogContent className="max-w-[420px]">
+      <Dialog open={pendingTrash !== null} onOpenChange={(open) => !open && !trashing && setPendingTrash(null)}>
+        <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-[15px]">
-              <AppIcon icon={Trash2Icon} className="size-4 text-(--sev-high)" />
-              {pendingTrash && pendingTrash.length === 1
+            <DialogTitle>
+              {pendingTrash?.length === 1
                 ? `Move ${baseName(pendingTrash[0])} to the Trash?`
                 : `Move ${pendingTrash?.length ?? 0} items to the Trash?`}
             </DialogTitle>
-            <DialogDescription className="pt-1 text-[13px] leading-relaxed">
-              You can restore {pendingTrash && pendingTrash.length === 1 ? "it" : "them"} from the Trash.
+            <DialogDescription>
+              You can restore {pendingTrash?.length === 1 ? "it" : "them"} from the Trash.
             </DialogDescription>
           </DialogHeader>
-          {pendingTrash && pendingTrash.length > 0 && (
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[11.5px] text-(--cream-dark)">
-              {pendingTrash.slice(0, 8).map((p) => (
-                <div key={p} className="truncate" title={p}>
-                  {p}
-                </div>
+          {pendingTrash && pendingTrash.length > 1 && (
+            <ul className="scroll-thin max-h-40 overflow-y-auto text-[13px] leading-6 text-(--cream-dark)">
+              {pendingTrash.map((p) => (
+                <li key={p} className="truncate" title={p}>{baseName(p)}</li>
               ))}
-              {pendingTrash.length > 8 && (
-                <div className="text-(--muted)">+{pendingTrash.length - 8} more</div>
-              )}
-            </div>
+            </ul>
           )}
-          <DialogFooter className="gap-2 pt-2">
-            <BuiButton variant="secondary" size="small" disabled={trashing} onClick={() => setPendingTrash(null)}>
+          <DialogFooter>
+            <Button variant="secondary" size="small" disabled={trashing} onClick={() => setPendingTrash(null)}>
               Cancel
-            </BuiButton>
-            <BuiButton
-              variant="danger"
-              size="small"
-              disabled={trashing}
-              onClick={() => void handleConfirmTrash()}
-            >
+            </Button>
+            <Button variant="danger" size="small" disabled={trashing} onClick={() => void handleConfirmTrash()}>
               {trashing ? "Moving…" : "Move to Trash"}
-            </BuiButton>
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      {unsavedPath && (
+        <Dialog open onOpenChange={(open) => !open && setUnsavedPath(null)}>
+          <DialogContent className="sm:max-w-[420px]">
+            <DialogHeader>
+              <DialogTitle>Save changes to {baseName(unsavedPath)}?</DialogTitle>
+              <DialogDescription>Your changes will be lost if you don&apos;t save them.</DialogDescription>
+            </DialogHeader>
+            {saveError && <p role="alert" className="text-[13px] text-(--sev-high)">{saveError}</p>}
+            <DialogFooter>
+              <Button variant="quiet" size="small" onClick={() => { closeTab(unsavedPath); setUnsavedPath(null) }}>
+                Don&apos;t save
+              </Button>
+              <Button variant="secondary" size="small" onClick={() => setUnsavedPath(null)}>
+                Cancel
+              </Button>
+              <Button size="small" onClick={() => void saveAndClose(unsavedPath)}>
+                Save
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
-      {/* Large-folder warning dialog */}
-      <Dialog open={pendingWarning !== null} onOpenChange={(open) => { if (!open && !enqueueing) setPendingWarning(null) }}>
-        <DialogContent className="max-w-[440px]">
+      <Dialog open={pendingWarning !== null} onOpenChange={(open) => !open && !enqueueing && setPendingWarning(null)}>
+        <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-[15px]">
-              <AppIcon icon={TriangleAlertIcon} className="size-4.5 text-(--sev-med)" />
-              Large folder warning
-            </DialogTitle>
-            <DialogDescription className="pt-1 text-[13px] leading-relaxed">
-              {pendingWarning?.reason ??
-                "This folder is large and may take extra time and memory to build as a 3D City."}
+            <DialogTitle>{pendingWarning ? `${baseName(pendingWarning.path)} is large` : ""}</DialogTitle>
+            <DialogDescription>
+              {pendingWarning?.reason ?? "Building a city from it can take a while and needs more memory."}
             </DialogDescription>
           </DialogHeader>
           {pendingWarning && (
-            <div className="rounded-lg border border-(--border-pixel) bg-(--bg-card) px-3 py-2.5 text-[12px]">
-              <div className="truncate text-(--cream)" title={pendingWarning.path}>
-                {pendingWarning.path}
-              </div>
-              <div className="mt-1 flex items-center gap-3 text-(--muted)">
-                <span>
-                  {pendingWarning.fileCount.toLocaleString()}
-                  {pendingWarning.capped ? "+" : ""} files
-                </span>
-                <span>·</span>
-                <span>{formatSize(pendingWarning.totalBytes)}</span>
-              </div>
-            </div>
+            <p className="flex gap-4 text-[13px] tabular-nums text-(--cream-dark)">
+              <span>{pendingWarning.fileCount.toLocaleString()}{pendingWarning.capped ? "+" : ""} files</span>
+              <span>{formatSize(pendingWarning.totalBytes)}</span>
+            </p>
           )}
-          <DialogFooter className="gap-2 pt-2">
-            <BuiButton variant="secondary" size="small" disabled={enqueueing} onClick={() => setPendingWarning(null)}>
+          <DialogFooter>
+            <Button variant="secondary" size="small" disabled={enqueueing} onClick={() => setPendingWarning(null)}>
               Cancel
-            </BuiButton>
-            <BuiButton
-              variant="primary"
-              size="small"
-              disabled={enqueueing}
-              onClick={() => pendingWarning && void startCityAnalysis(pendingWarning.path)}
-            >
-              {enqueueing ? "Creating…" : "Create City anyway"}
-            </BuiButton>
+            </Button>
+            <Button size="small" disabled={enqueueing} onClick={() => pendingWarning && void startCityAnalysis(pendingWarning.path)}>
+              {enqueueing ? "Starting…" : "Build it anyway"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Unified macOS titlebar matching ProjectShell */}
-      <header
-        data-tauri-drag-region
-        className="flex h-11 shrink-0 items-center gap-1.5 bg-(--bg-deep) py-1.5 pr-2.5"
-        style={{ paddingLeft: reserveLights ? 80 : 12 }}
-      >
+      <WindowBar>
         <div className="flex shrink-0 items-center gap-0.5">
-          <BuiButton
-            variant="quiet"
-            size="small"
-            iconOnly
-            leadingIcon={PanelLeftIcon}
-            className={shellIconButton}
-            title={sidebarOpen ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)"}
-            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-            aria-pressed={sidebarOpen}
-            onClick={() => setSidebarOpen((v) => !v)}
-          />
+          <SidebarToggle shortcut="⌘B" />
           <FrameNav />
-          <BuiButton
+          <Button
             variant="quiet"
             size="small"
             iconOnly
             leadingIcon={SearchIcon}
-            className={cn(shellIconButton, "aria-pressed:bg-(--bg-raised) aria-pressed:text-(--cream)")}
-            title="Search files & code (⌘K)"
+            title="Search files and code (⌘K)"
             aria-label="Search files and code"
             aria-pressed={searchOpen}
             onClick={() => (searchOpen ? closeSearch() : openSearch())}
           />
         </div>
 
-        <span className="mx-1 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
+        {tabs.length > 0 ? (
+          <ChromeTabs
+            home={{ label: "Files", icon: FolderOpenIcon, onActivate: () => setActiveTabPath(null) }}
+            items={tabs.map((t) => ({
+              id: t.path,
+              name: t.name,
+              title: t.path,
+              pinned: pinnedPaths.includes(t.path),
+              dirty: isUnsaved(t),
+              loading: t.loading,
+            }))}
+            activeId={activeTabPath}
+            onActivate={activateTab}
+            onClose={requestCloseTab}
+            onCloseOthers={closeOtherTabs}
+            onCloseAll={closeAllTabs}
+            onTogglePin={togglePinTab}
+          />
+        ) : (
+          <WindowDragArea />
+        )}
+      </WindowBar>
 
-        {/* Folder root switcher */}
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger asChild>
-            <BuiButton
-              variant="quiet"
-              size="xs"
-              title={rootPath || "Switch folder"}
-              className="h-7 shrink-0 gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-(--cream) hover:bg-(--bg-raised) data-[state=open]:bg-(--bg-raised)"
-            >
-              <ProjectIcon name={rootLabel} repoUrl={rootPath || undefined} className="size-[18px]" />
-              <span className="max-w-[150px] truncate">{rootLabel}</span>
-              <AppIcon icon={ChevronDownIcon} className="size-3 text-(--muted)" />
-            </BuiButton>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content
-              align="start"
-              sideOffset={6}
-              className="z-50 min-w-[210px] rounded-[12px] border border-(--border-pixel) bg-(--bg) p-1 shadow-(--shadow-lg) outline-none"
-            >
-              {parentPath && (
-                <>
-                  <DropdownMenu.Item
-                    onSelect={() => void loadRoot(parentPath)}
-                    className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                  >
-                    <AppIcon icon={ArrowUpIcon} className="size-3.5 text-(--muted)" />
-                    <span>Up to {baseName(parentPath)}</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-                </>
-              )}
-              {shortcuts.map((s) => (
-                <DropdownMenu.Item
-                  key={s.path}
-                  onSelect={() => void loadRoot(s.path)}
-                  className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-                >
-                  <AppIcon icon={FolderOpenIcon} className="size-3.5 text-(--muted)" />
-                  <span className="flex-1 truncate">{s.label}</span>
-                  {rootPath === s.path && <AppIcon icon={CheckIcon} className="size-3.5 text-primary" />}
-                </DropdownMenu.Item>
-              ))}
-              <DropdownMenu.Separator className="my-1 h-px bg-(--border-pixel)" />
-              <DropdownMenu.Item
-                onSelect={() => setShowHidden((v) => !v)}
-                className="flex h-8 cursor-pointer items-center gap-2 rounded-[8px] px-2 text-[12.5px] text-(--cream-dark) outline-none data-[highlighted]:bg-(--bg-raised) data-[highlighted]:text-(--cream)"
-              >
-                {showHidden ? <AppIcon icon={EyeOffIcon} className="size-3.5 text-(--muted)" /> : <AppIcon icon={EyeIcon} className="size-3.5 text-(--muted)" />}
-                <span>{showHidden ? "Hide dotfiles" : "Show dotfiles"}</span>
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
-        </DropdownMenu.Root>
-
-        {/* Open file tabs in the titlebar */}
-        <ChromeTabs
-          items={tabs.map((t) => ({
-            id: t.path,
-            name: t.name,
-            title: t.path,
-            pinned: pinnedPaths.includes(t.path),
-            dirty: !t.loading && !t.error && t.content !== t.savedContent,
-            loading: t.loading,
-          }))}
-          activeId={activeTabPath}
-          onActivate={activateTab}
-          onClose={closeTab}
-          onCloseOthers={closeOtherTabs}
-          onCloseAll={closeAllTabs}
-          onTogglePin={togglePinTab}
-          leading={
-            tabs.length > 0 ? (
-              <>
-                <BuiButton
-                  variant="quiet"
-                  size="xs"
-                  role="tab"
-                  aria-selected={activeTabPath === null}
-                  onClick={() => setActiveTabPath(null)}
-                  className={cn(
-                    "h-8 shrink-0 gap-1.5 rounded-[10px] pl-2 pr-2.5 text-[12.5px]",
-                    activeTabPath === null
-                      ? "bg-(--bg) font-medium text-(--cream) shadow-[0_0_0_1px_var(--border-pixel)]"
-                      : "text-(--muted) hover:bg-(--bg-card) hover:text-(--cream)",
-                  )}
-                >
-                  <AppIcon icon={FolderOpenIcon} className="size-3.5" />
-                  Files
-                </BuiButton>
-                <span className="mx-0.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
-              </>
-            ) : undefined
-          }
-        />
-
-        {/* Compact right pill dock: Create City CTA + Theme toggle */}
-        <div className="flex h-7.5 shrink-0 items-center gap-0.5 rounded-full border border-(--border-pixel) bg-(--bg) p-0.5">
-          <BuiButton
-            variant="primary"
-            size="xs"
-            disabled={!cityTargetFolder || checkingPath !== null || enqueueing}
-            onClick={() => void handleCreateCity(cityTargetFolder)}
-            title={`Create a 3D City from ${cityTargetFolder}`}
-            className="h-6 rounded-full px-2.5"
-          >
-            <AppIcon icon={Building2Icon} className="size-3.5" />
-            {checkingPath ? "Checking…" : "Create City"}
-          </BuiButton>
-          <ThemeToggle size="xs" className="rounded-full" />
-        </div>
-      </header>
-
-      {/* Main sculpted bento workspace: Left tree capsule + Center universal viewer stage */}
       <div className="flex min-h-0 flex-1 px-2 pb-2">
         {sidebarOpen && (
           <>
-            <div style={{ width: sidebarWidth }} className="flex shrink-0 flex-col gap-2 overflow-hidden">
-              <aside className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
-                <div className="flex shrink-0 items-center justify-center border-b border-(--border-pixel) p-1.5">
-                  <SegmentedControl
-                    aria-label="Sidebar view"
-                    variant="solid"
-                    selectedKeys={new Set([sidebarMode])}
-                    onSelectionChange={(keys) => {
-                      const first = [...keys][0]
-                      if (first === "places" || first === "tree") setSidebarMode(first)
-                    }}
-                    className="w-full"
-                  >
-                    <SegmentedControlItem id="places" className="h-6 flex-1 justify-center text-[11.5px]">
-                      Places
-                    </SegmentedControlItem>
-                    <SegmentedControlItem id="tree" className="h-6 flex-1 justify-center text-[11.5px]">
-                      Files
-                    </SegmentedControlItem>
-                  </SegmentedControl>
-                </div>
+            <aside style={{ width: sidebarWidth }} className="flex shrink-0 flex-col overflow-hidden">
+              <SegmentedControl
+                aria-label="Sidebar view"
+                selectedKeys={new Set([sidebarMode])}
+                onSelectionChange={(keys) => setSidebarMode([...keys][0] === "tree" ? "tree" : "places")}
+                className="mb-1.5 w-full shrink-0"
+              >
+                <SegmentedControlItem id="places" className="h-7 flex-1 text-[13px]">
+                  Places
+                </SegmentedControlItem>
+                <SegmentedControlItem id="tree" className="h-7 flex-1 text-[13px]">
+                  Files
+                </SegmentedControlItem>
+              </SegmentedControl>
 
-                {sidebarMode === "places" ? (
-                  <BrowsePlacesSidebar
-                    currentPath={cityTargetFolder}
-                    shortcuts={shortcuts}
-                    pinnedFolders={pinnedFolders}
-                    recentFolders={recentFolders}
-                    onOpenFolder={(dirPath) => {
-                      setActiveTabPath(null)
-                      void loadRoot(dirPath)
-                    }}
-                    onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
-                    onTogglePinFolder={togglePinFolder}
-                  />
-                ) : (
-                  <BrowseFileTree
-                    rootPath={rootPath}
-                    rootLabel={rootLabel}
-                    loading={rootLoading}
-                    error={rootError}
-                    childrenByDir={childrenByDir}
-                    expandedDirs={expandedDirs}
-                    loadingDirs={loadingDirs}
-                    activeFolder={activeFolder}
-                    activeTabPath={activeTabPath}
-                    showHidden={showHidden}
-                    onToggleFolder={(dirPath) => void toggleFolder(dirPath)}
-                    onOpenFile={(filePath) => void openFile(filePath)}
-                    onSwitchFile={(filePath) => void switchFile(filePath)}
-                    onOpenRoot={(dirPath) => void loadRoot(dirPath)}
-                    onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
-                    onRequestRename={requestRename}
-                    onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
-                    onRequestTrash={(paths) => setPendingTrash(paths)}
-                  />
-                )}
-              </aside>
-
-              {/* Separate bottom Settings capsule */}
-              <div className="shrink-0 rounded-[18px] border border-(--border-pixel) bg-(--bg) p-1.5">
-                <BuiButton
-                  variant="quiet"
-                  size="small"
-                  onClick={() => setSettingsOpen(true)}
-                  className="w-full justify-start gap-2 rounded-[12px] px-2.5 text-[12px] font-medium text-(--cream-dark) hover:bg-(--bg-raised) hover:text-(--cream)"
-                >
-                  <AppIcon icon={SettingsIcon} className="size-3.5 text-(--muted)" />
-                  Settings
-                </BuiButton>
-              </div>
-            </div>
-
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              onPointerDown={startResize}
-              className="group relative flex w-2 shrink-0 cursor-col-resize items-center justify-center"
-            >
-              <span className="h-8 w-[3px] rounded-full bg-transparent transition-colors group-hover:bg-(--border-light)" />
-            </div>
+              {sidebarMode === "places" ? (
+                <BrowsePlacesSidebar
+                  currentPath={cityTargetFolder}
+                  shortcuts={shortcuts}
+                  pinnedFolders={pinnedFolders}
+                  recentFolders={recentFolders}
+                  onOpenFolder={(dirPath) => {
+                    setActiveTabPath(null)
+                    void loadRoot(dirPath)
+                  }}
+                  onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+                  onTogglePinFolder={togglePinFolder}
+                />
+              ) : (
+                <BrowseFileTree
+                  rootPath={rootPath}
+                  rootLabel={rootLabel}
+                  loading={rootLoading}
+                  error={rootError}
+                  childrenByDir={childrenByDir}
+                  expandedDirs={expandedDirs}
+                  loadingDirs={loadingDirs}
+                  activeFolder={activeFolder}
+                  activeTabPath={activeTabPath}
+                  showHidden={showHidden}
+                  onToggleFolder={(dirPath) => void toggleFolder(dirPath)}
+                  onOpenFile={(filePath) => void openFile(filePath)}
+                  onSwitchFile={(filePath) => void switchFile(filePath)}
+                  onOpenRoot={(dirPath) => void loadRoot(dirPath)}
+                  onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
+                  onRequestRename={setPendingRename}
+                  onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
+                  onRequestTrash={(paths) => setPendingTrash(paths)}
+                />
+              )}
+              <SidebarFooter />
+            </aside>
+            <ResizeHandle
+              side="left"
+              width={sidebarWidth}
+              onWidthChange={(width) => setSidebarWidth(Math.max(200, Math.min(440, width)))}
+              label="Resize sidebar"
+            />
           </>
         )}
 
-        {/* Center universal file viewer stage */}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg)">
+        {/* A file lies on a sheet of its own; a folder is part of the window, like the other pages. */}
+        <main className={cx("relative flex min-w-0 flex-1 flex-col overflow-hidden", activeTab && "rounded-[18px] border border-(--border-pixel) bg-(--bg)")}>
           {actionError && (
-            <div className="mx-4 mt-3 flex items-center gap-2 rounded-lg border border-(--sev-high)/30 bg-(--sev-high)/10 px-3 py-2 text-[12px] text-(--sev-high)">
-              <AppIcon icon={TriangleAlertIcon} className="size-4 shrink-0" />
-              <span className="flex-1">{actionError}</span>
-              <CloseButton
-                size="xs"
-                aria-label="Dismiss error"
-                onClick={() => setActionError(null)}
-                className="bg-transparent text-(--sev-high)/80 hover:bg-(--sev-high)/15 hover:text-(--sev-high)"
-              />
+            <div role="alert" className="m-2 flex shrink-0 items-center gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_10%,transparent)] py-1 pr-1 pl-3.5 text-[13px] text-(--sev-high)">
+              <span className="min-w-0 flex-1">{actionError}</span>
+              <CloseButton size="sm" aria-label="Dismiss" onClick={() => setActionError(null)} />
             </div>
           )}
 
           {activeTab ? (
-            <>
-              {/* Single unified viewer bar */}
-              <div className="@container/vbar flex h-9.5 shrink-0 items-center gap-1.5 border-b border-(--border-pixel) px-3">
-                <div className="min-w-0 max-w-[34%] shrink" title={activeTab.path}>
-                  <PathBar
-                    rootLabel={activeTab.path.startsWith(`${rootPath}/`) ? rootLabel : undefined}
-                    folders={activeBreadcrumbs.slice(0, -1)}
-                    fileName={activeTab.name}
-                    fullPath={activeTab.path}
-                    onFolderClick={(index) => {
-                      const inRoot = rootPath && activeTab.path.startsWith(`${rootPath}/`)
-                      const base = inRoot ? rootPath.replace(/\/$/, "") : ""
-                      const segs = activeBreadcrumbs.slice(0, -1).slice(0, index + 1)
-                      const target = index < 0 ? base : `${base}/${segs.join("/")}`
-                      if (target) {
-                        setSidebarOpen(true)
-                        setActiveTabPath(null)
-                        void revealFolder(target)
-                      }
-                    }}
-                    onFileClick={() => {
+            <FileFrame
+              key={activeTab.path}
+              name={activeTab.name}
+              path={activeTab.path}
+              kind={activeKind}
+              loading={activeTab.loading}
+              error={activeTab.error}
+              text={activeIsText ? activeTab.content : undefined}
+              dirty={activeTab.content !== activeTab.savedContent}
+              onSave={activeIsText ? () => saveTab(activeTab.path) : undefined}
+              preview={activeHasPreview ? activePreview : undefined}
+              onPreviewChange={(preview) => setPreviewByPath((prev) => ({ ...prev, [activeTab.path]: preview }))}
+              trail={
+                <PathBar
+                  rootLabel={activeTab.path.startsWith(`${rootPath}/`) ? rootLabel : undefined}
+                  folders={activeBreadcrumbs.slice(0, -1)}
+                  fileName={activeTab.name}
+                  fullPath={activeTab.path}
+                  onFolderClick={(index) => {
+                    const inRoot = rootPath && activeTab.path.startsWith(`${rootPath}/`)
+                    const base = inRoot ? rootPath.replace(/\/$/, "") : ""
+                    const segs = activeBreadcrumbs.slice(0, -1).slice(0, index + 1)
+                    const target = index < 0 ? base : `${base}/${segs.join("/")}`
+                    if (target) {
                       setSidebarOpen(true)
-                      const parent = activeTab.path.slice(0, activeTab.path.lastIndexOf("/")) || "/"
-                      void revealFolder(parent).then(() => {
-                        window.setTimeout(() => {
-                          const row = document.querySelector<HTMLElement>(
-                            `[data-file-path="${CSS.escape(activeTab.path)}"]`
-                          )
-                          row?.scrollIntoView({ block: "center", behavior: "smooth" })
-                          row?.focus({ preventScroll: true })
-                        }, 90)
-                      })
-                    }}
-                    onSubmitPath={goToTypedPath}
-                  />
-                </div>
-
-                <div ref={setViewerBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
-
-                <CopyPathButton path={activeTab.path} />
-
-                {!activeTab.loading && !activeTab.error && activeIsText && (
-                  activeTab.content !== activeTab.savedContent ? (
-                    <BuiButton
-                      variant="primary"
-                      size="xs"
-                      disabled={activeTab.saving}
-                      onClick={() => void saveTab(activeTab.path)}
-                      title="Save file (⌘S)"
-                      className="h-6.5 shrink-0 px-2.5 text-[11.5px]"
-                    >
-                      {activeTab.saving ? "Saving…" : "Save"}
-                    </BuiButton>
-                  ) : (
-                    <span className="hidden shrink-0 items-center gap-1 px-1 text-[11px] text-(--muted) @[760px]/vbar:inline-flex">
-                      <AppIcon icon={CheckIcon} className="size-3 text-(--sev-ok)" />
-                      Saved
-                    </span>
-                  )
-                )}
-
-                {!activeTab.loading && !activeTab.error && activeIsText && activeTab.content.trim().length > 0 && (
-                  <SpeakButton text={activeTab.content} fileKey={activeTab.path} />
-                )}
-
-                {activeHasPreview && (
-                  <SegmentedControl
-                    aria-label="File view mode"
-                    variant="solid"
-                    selectedKeys={new Set([activePreview ? "preview" : "source"])}
-                    onSelectionChange={(keys) => {
-                      const first = [...keys][0]
-                      if (first === "preview" || first === "source") {
-                        setPreviewByPath((prev) => ({ ...prev, [activeTab.path]: first === "preview" }))
-                      }
-                    }}
-                  >
-                    <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-                      {activeKind === "notebook" ? "Notebook" : activeKind === "table" ? "Table" : activeKind === "json" || activeKind === "jsonl" ? "Viewer" : "Preview"}
-                    </SegmentedControlItem>
-                    <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-                      {activeKind === "table" || activeKind === "json" || activeKind === "jsonl" ? "Text" : "Source"}
-                    </SegmentedControlItem>
-                  </SegmentedControl>
-                )}
-              </div>
-
-              {/* Universal viewer body */}
-              <ViewerBarProvider target={viewerBarTarget}>
-              <div className="relative min-h-0 flex-1 overflow-hidden">
-                {activeTab.loading && (
-                  <p className="p-6 text-[13px] text-(--muted)">Loading {activeTab.name}…</p>
-                )}
-                {activeTab.error && (
-                  <div className="m-6 flex max-w-lg items-start gap-2 rounded-[10px] bg-[color-mix(in_srgb,var(--sev-high)_12%,transparent)] px-4 py-3 text-[13px] text-(--sev-high)">
-                    <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-                    {activeTab.error}
-                  </div>
-                )}
-                {!activeTab.loading && !activeTab.error && (
-                  <FileView
-                    key={activeTab.path}
-                    name={activeTab.name}
-                    file={{ path: activeTab.stat?.absolutePath ?? activeTab.path }}
-                    displayPath={activeTab.path}
-                    stat={activeTab.stat}
-                    text={activeTab.content}
-                    preview={activePreview}
-                    onChange={(text) => editTabContent(activeTab.path, text)}
-                  >
-                    <CodeMirror
-                      value={activeTab.content}
-                      height="100%"
-                      className="h-full"
-                      theme="none"
-                      editable
-                      extensions={cmExtensions}
-                      basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
-                      onChange={(val) => editTabContent(activeTab.path, val)}
-                    />
-                  </FileView>
-                )}
-              </div>
-              </ViewerBarProvider>
-            </>
+                      setActiveTabPath(null)
+                      void revealFolder(target)
+                    }
+                  }}
+                  onFileClick={() => {
+                    setSidebarOpen(true)
+                    const parent = activeTab.path.slice(0, activeTab.path.lastIndexOf("/")) || "/"
+                    void revealFolder(parent).then(() => {
+                      window.setTimeout(() => {
+                        const row = document.querySelector<HTMLElement>(`[data-file-path="${CSS.escape(activeTab.path)}"]`)
+                        row?.scrollIntoView({ block: "center", behavior: "smooth" })
+                        row?.focus({ preventScroll: true })
+                      }, 90)
+                    })
+                  }}
+                  onSubmitPath={goToTypedPath}
+                />
+              }
+            >
+              <FileView
+                name={activeTab.name}
+                file={{ path: activeTab.stat?.absolutePath ?? activeTab.path }}
+                displayPath={activeTab.path}
+                stat={activeTab.stat}
+                text={activeTab.content}
+                preview={activePreview}
+                onChange={(text) => editTabContent(activeTab.path, text)}
+              >
+                <CodeMirror
+                  value={activeTab.content}
+                  height="100%"
+                  className="h-full"
+                  theme="none"
+                  editable
+                  extensions={cmExtensions}
+                  basicSetup={{ foldGutter: true, highlightActiveLine: true, autocompletion: false }}
+                  onChange={(val) => editTabContent(activeTab.path, val)}
+                />
+              </FileView>
+            </FileFrame>
           ) : (
             <FolderExplorer
               folderPath={cityTargetFolder}
@@ -1369,13 +1058,13 @@ export default function BrowseWorkspacePage() {
               }}
               onOpenFile={(filePath) => void openFile(filePath)}
               onCreateCity={(dirPath) => void handleCreateCity(dirPath)}
-              onRequestRename={requestRename}
+              onRequestRename={setPendingRename}
               onMovePaths={(paths, dest) => void handleMovePaths(paths, dest)}
               onRequestTrash={(paths) => setPendingTrash(paths)}
               onTogglePinFolder={togglePinFolder}
               pinnedFolders={pinnedFolders}
               onSubmitPath={goToTypedPath}
-              checkingCityPath={checkingPath}
+              checkingCityPath={checkingPath ?? (enqueueing ? cityTargetFolder : null)}
             />
           )}
         </main>
@@ -1397,27 +1086,5 @@ export default function BrowseWorkspacePage() {
         }}
       />
     </div>
-  )
-}
-
-function CopyPathButton({ path }: { path: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <BuiButton
-      variant="quiet"
-      size="xs"
-      onClick={() => {
-        void navigator.clipboard.writeText(path).then(() => {
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1500)
-        })
-      }}
-      title={`Copy path (${path})`}
-      aria-label="Copy file path"
-      className="shrink-0 px-1.5 text-[11.5px] font-normal text-(--muted) hover:bg-(--bg-raised) hover:text-(--cream)"
-    >
-      <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3.5 text-(--sev-ok)" : "size-3.5"} />
-      <span className="hidden @[680px]/vbar:inline">{copied ? "Copied" : "Copy path"}</span>
-    </BuiButton>
   )
 }

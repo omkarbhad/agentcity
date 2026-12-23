@@ -1,19 +1,23 @@
 "use client"
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
-import { usePathname, useRouter } from "next/navigation"
-import { HomeIcon, MoonIcon, SunIcon } from "@/components/ui/icons"
-import { SidebarProvider, SidebarTrigger } from "@codecity/ui/components/sidebar"
-import { cn } from "@codecity/ui/lib/utils"
+import { useEffect, useState, type ReactNode } from "react"
+import { useRouter } from "next/navigation"
+import { HomeIcon, MoonIcon, PanelLeftIcon, SunIcon } from "@/components/ui/icons"
+import { SidebarInset, SidebarProvider } from "@codecity/ui/components/sidebar"
 import { Button, ButtonLink } from "@/components/base/buttons/button"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 
-/** Space the macOS window buttons take at the top of the sidebar (titleBarStyle "Overlay"). */
-export const TRAFFIC_LIGHTS_HEIGHT = 38
+/**
+ * The window has no title bar of its own (titleBarStyle "Overlay"), so macOS draws its three buttons
+ * over the page's top-left corner. Where a bar's content starts beside them, and where a column's
+ * content starts below them.
+ */
+export const BESIDE_WINDOW_BUTTONS = 92
+export const BELOW_WINDOW_BUTTONS = 44
 
 export const shellIconButton =
-  "flex size-7 shrink-0 items-center justify-center rounded-[6px] text-(--muted) transition-[color,background-color,transform] duration-150 hover:bg-(--bg-raised) hover:text-(--cream) active:translate-y-px aria-pressed:text-(--cream) disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4"
+  "flex size-7 shrink-0 items-center justify-center rounded-full text-(--muted) transition-colors duration-150 hover:bg-(--hover) hover:text-(--cream) aria-pressed:bg-(--selected) aria-pressed:text-(--cream) disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4"
 
 /** True in the desktop app on macOS, where the window buttons overlay the window's top-left corner. */
 export function useReserveTrafficLights() {
@@ -24,57 +28,107 @@ export function useReserveTrafficLights() {
   return reserve
 }
 
-/** Home button for the start of a page card's top bar. */
-export function FrameNav({ children }: { children?: ReactNode }) {
-  const pathname = usePathname()
-  const router = useRouter()
-  const isHome = pathname === "/dashboard" || pathname === "/"
+/**
+ * The title bar of a page without the app sidebar. It keeps clear of the window buttons. The bar itself
+ * does not move the window, so a click that just misses a tab does nothing: put a `WindowDragArea` in it.
+ */
+export function WindowBar({ children }: { children?: ReactNode }) {
+  const reserveLights = useReserveTrafficLights()
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <header
+      className="flex h-11 shrink-0 items-center gap-1.5 pr-2.5"
+      style={{ paddingLeft: reserveLights ? BESIDE_WINDOW_BUTTONS : 12 }}
+    >
       {children}
-      <ButtonLink
-        href="/dashboard"
-        onClick={(e) => {
-          e.preventDefault()
-          router.push("/dashboard")
-        }}
-        variant="quiet"
-        size="small"
-        iconOnly
-        leadingIcon={HomeIcon}
-        title="Home (My cities)"
-        aria-label="Home"
-        aria-current={isHome ? "page" : undefined}
-              />
-    </div>
+    </header>
   )
 }
 
-/** FrameNav with the sidebar toggle, for pages inside WindowFrame. */
-export function SidebarFrameNav() {
-  return (
-    <FrameNav>
-      <SidebarTrigger className={shellIconButton} title="Toggle sidebar" />
-    </FrameNav>
-  )
+/** The empty part of a title bar, by which the window is moved. */
+export function WindowDragArea() {
+  return <div data-tauri-drag-region className="h-full min-h-8 min-w-4 flex-1 self-stretch" />
 }
 
 /**
- * Workspace frame for the sidebar pages: the sidebar runs to the top of the
- * window on the deep frame (the macOS window buttons sit over its top), and
- * the page is a rounded inset card beside it.
+ * The look of a button that shows or hides a panel: brighter while the panel is open.
+ * Next to the window buttons a disc would read as a fourth one.
  */
+export const PANEL_TOGGLE = "aria-pressed:bg-transparent aria-pressed:hover:bg-(--hover)"
+
+/** Shows and hides the sidebar. Every page remembers the same choice. */
+export function SidebarToggle({ shortcut }: { shortcut?: string }) {
+  const open = useSettings((s) => s.sidebarOpen)
+  const setOpen = useSettings((s) => s.setSidebarOpen)
+  const label = open ? "Hide sidebar" : "Show sidebar"
+  return (
+    <Button
+      variant="quiet"
+      size="small"
+      iconOnly
+      leadingIcon={PanelLeftIcon}
+      title={shortcut ? `${label} (${shortcut})` : label}
+      aria-label={label}
+      aria-pressed={open}
+      onClick={() => setOpen(!open)}
+      className={PANEL_TOGGLE}
+    />
+  )
+}
+
+/** Home button for the start of a top bar. */
+export function FrameNav() {
+  const router = useRouter()
+  return (
+    <ButtonLink
+      href="/dashboard"
+      onClick={(e) => {
+        e.preventDefault()
+        router.push("/dashboard")
+      }}
+      variant="quiet"
+      size="small"
+      iconOnly
+      leadingIcon={HomeIcon}
+      title="My cities"
+      aria-label="My cities"
+    />
+  )
+}
+
+/** The sidebar pages: My cities, trending and repositories. The sidebar stays as you left it. */
 export function WindowFrame({ children }: { children: ReactNode }) {
-  // Collapsed rail width: the inset variant adds 16px, giving 92px on macOS
-  // (room for the window buttons) and 64px elsewhere, matching the project page.
   const reserveLights = useReserveTrafficLights()
+  const sidebarOpen = useSettings((s) => s.sidebarOpen)
+  const setSidebarOpen = useSettings((s) => s.setSidebarOpen)
   return (
     <SidebarProvider
+      open={sidebarOpen}
+      onOpenChange={setSidebarOpen}
+      // Closed, the rail still has room for the macOS window buttons.
+      collapsedWidth={reserveLights ? `${BESIDE_WINDOW_BUTTONS}px` : "56px"}
       className="h-svh overflow-hidden bg-(--bg-deep)"
-      style={{ "--sidebar-width-icon": reserveLights ? "76px" : "48px" } as CSSProperties}
     >
       {children}
     </SidebarProvider>
+  )
+}
+
+/** The page beside the sidebar: its title, a few facts, its tools, then a scrolling body. */
+export function SidebarPage({ title, facts, tools, children }: {
+  title: string
+  facts?: ReactNode
+  tools?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <SidebarInset>
+      <header data-tauri-drag-region className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-8 pt-3">
+        <h1 className="text-[22px] font-medium tracking-[-0.02em] text-(--cream)">{title}</h1>
+        {facts && <p className="flex min-w-0 items-center gap-4 truncate pt-1 text-[13px] tabular-nums text-(--dim)">{facts}</p>}
+        {tools && <div className="ml-auto flex flex-wrap items-center gap-2">{tools}</div>}
+      </header>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-8 pb-10 pt-3">{children}</div>
+    </SidebarInset>
   )
 }
 

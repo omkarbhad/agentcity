@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import type { ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import type { Project } from "@/lib/projects"
@@ -18,7 +19,7 @@ vi.mock("@/components/project-icon", () => ({
   ProjectIcon: ({ name }: { name: string }) => <div data-testid="project-icon">{name}</div>,
 }))
 
-import { AnalyzeLoaderCard } from "./page"
+import { BuildProgress } from "./page"
 
 const baseProject: Project = {
   id: "proj-1",
@@ -36,85 +37,57 @@ const baseProject: Project = {
   updatedAt: "2026-01-01T00:00:00Z",
 } as Project
 
-describe("AnalyzeLoaderCard", () => {
-  it("renders running state with rounded-[18px], single percent readout, Running chip, and SpinnerGlyph", () => {
-    const html = renderToStaticMarkup(
-      <AnalyzeLoaderCard
-        project={baseProject}
-        percent={42}
-        error={null}
-        cancelling={false}
-        onCancel={vi.fn()}
-      />
-    )
-    expect(html).toContain("rounded-[18px]")
-    expect(html).not.toContain("rounded-[20px]")
-    expect(html.match(/>42%</g)?.length ?? 0).toBe(1)
-    expect(html).toContain("Running")
-    expect(html).toContain("animate-spin")
-    expect(html).not.toContain("size-1.5 rounded-full bg-primary")
+const render = (props: Partial<ComponentProps<typeof BuildProgress>> = {}) =>
+  renderToStaticMarkup(
+    <BuildProgress project={baseProject} error={null} cancelling={false} onCancel={vi.fn()} {...props} />,
+  )
+
+/** The steps, in order, with how far each one is. */
+const steps = (html: string) =>
+  [...html.matchAll(/<li[^>]*data-state="(\w+)"[^>]*>([\s\S]*?)<\/li>/g)].map(([, state, inner]) => [
+    inner.replace(/<[^>]*>/g, ""),
+    state,
+  ])
+
+describe("BuildProgress", () => {
+  it("says what is built, how far it is and which step is running", () => {
+    const html = render()
+    expect(html).toContain("Building agentcity")
+    expect(html).toContain("Parsing files…")
+    expect(html).toContain("50 of 120 files read")
+    expect(html.match(/>42%</g)).toHaveLength(1)
     expect(html).toContain('aria-label="Analysis progress"')
+    expect(steps(html).map(([, state]) => state)).toEqual(["done", "done", "current", "pending", "pending", "pending"])
+    expect(html).toContain('aria-current="step"')
   })
 
-  it("renders error state with Stopped, error message, Back to dashboard, and no ProgressBar or percent", () => {
-    const html = renderToStaticMarkup(
-      <AnalyzeLoaderCard
-        project={baseProject}
-        percent={42}
-        error="Network failed"
-        cancelling={false}
-        onCancel={vi.fn()}
-      />
-    )
-    expect(html).toContain("Stopped")
+  it("marks no step while the stage is not one it knows", () => {
+    const html = render({ project: { ...baseProject, progressStage: "unknown-xyz" } })
+    expect(steps(html).every(([, state]) => state === "pending")).toBe(true)
+  })
+
+  it("shows the reason and the way back instead of progress once it has stopped", () => {
+    const html = render({ error: "Network failed" })
     expect(html).toContain("Network failed")
-    expect(html).toContain("Back to dashboard")
+    expect(html).toContain("My cities")
     expect(html).not.toContain('aria-label="Analysis progress"')
     expect(html).not.toContain("%")
   })
 
-  it("keeps all stages pending with zero active spinner when progressStage is unknown", () => {
-    const html = renderToStaticMarkup(
-      <AnalyzeLoaderCard
-        project={{ ...baseProject, progressStage: "unknown-xyz" }}
-        percent={42}
-        error={null}
-        cancelling={false}
-        onCancel={vi.fn()}
-      />
-    )
-    expect(html).not.toContain("animate-spin")
-    expect(html).toContain("Pipeline stages")
+  it("cannot be cancelled before the project is known", () => {
+    expect(render({ project: null })).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Cancel/)
+    expect(render()).not.toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Cancel/)
   })
 
-  it("disables Cancel when project is null and sets indeterminate progress for non-finite or <= 0 percent", () => {
-    const startupHtml = renderToStaticMarkup(
-      <AnalyzeLoaderCard
-        project={null}
-        percent={0}
-        error={null}
-        cancelling={false}
-        onCancel={vi.fn()}
-      />
-    )
-    expect(startupHtml).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Cancel/)
-    expect(startupHtml).toContain("bui-progress-sweep")
-
-    const nanHtml = renderToStaticMarkup(
-      <AnalyzeLoaderCard
-        project={baseProject}
-        percent={Number.NaN}
-        error={null}
-        cancelling={false}
-        onCancel={vi.fn()}
-      />
-    )
-    expect(nanHtml).toContain("bui-progress-sweep")
-    expect(nanHtml).toContain("0%")
+  it.each([0, -3, Number.NaN])("keeps moving, without a number, while progress is %s", (progress) => {
+    const html = render({ project: { ...baseProject, progress } })
+    expect(html).toContain("bui-progress-sweep")
+    expect(html).not.toContain("%<")
   })
 
-  it("contains zero data-tauri-drag-region in src/app/analyze/page.tsx", () => {
+  it("leaves moving the window to the shared title bar", () => {
     const source = readFileSync(resolve(process.cwd(), "src/app/analyze/page.tsx"), "utf8")
     expect(source).not.toContain("data-tauri-drag-region")
+    expect(source).toContain("<WindowDragArea />")
   })
 })

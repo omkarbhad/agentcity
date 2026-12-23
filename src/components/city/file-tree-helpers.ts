@@ -1,45 +1,5 @@
 export const EXPAND_ALL_LIMIT = 1500
 
-export interface HiddenItemEntry {
-  kind: "extension" | "path"
-  value: string
-  label: string
-}
-
-export interface HiddenItemsSummary {
-  totalCount: number
-  pathCount: number
-  extensionCount: number
-  items: HiddenItemEntry[]
-}
-
-export function getHiddenItemsSummary(
-  hiddenPaths: ReadonlySet<string>,
-  hiddenExtensions: ReadonlySet<string>
-): HiddenItemsSummary {
-  const extItems: HiddenItemEntry[] = [...hiddenExtensions]
-    .sort((a, b) => a.localeCompare(b))
-    .map((ext) => ({
-      kind: "extension",
-      value: ext,
-      label: ext.startsWith(".") ? `*${ext}` : `*.${ext}`,
-    }))
-  const pathItems: HiddenItemEntry[] = [...hiddenPaths]
-    .sort((a, b) => a.localeCompare(b))
-    .map((p) => ({
-      kind: "path",
-      value: p,
-      label: p,
-    }))
-  const items = [...extItems, ...pathItems]
-  return {
-    totalCount: items.length,
-    pathCount: pathItems.length,
-    extensionCount: extItems.length,
-    items,
-  }
-}
-
 export interface ExpandCollapseState {
   canExpandAll: boolean
   canCollapseAll: boolean

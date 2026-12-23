@@ -7,20 +7,7 @@ import type {
 import { cx, sortCx } from "@/utils/cx";
 import { directionalIconClass } from "@/utils/directional-icon";
 
-/**
- * Figma source: Board UI → dashboard 1 icon-only buttons (notification button
- * node 3731:3035, table row actions nodes 3731:3284/3287/3290).
- *
- * Square icon-only button. Unlike `Button` (whose small size is radius/lg with
- * an 18px icon), the icon button keeps radius/2lg (10px) at both sizes:
- *
- *            container   padding   icon
- *   medium   36×36       8         20×20
- *   small    32×32       8         16×16
- *
- * One variant in the designs: secondary (white fill, border/button/default,
- * shadow/xs). Hover/active/disabled states reuse the secondary Button tokens.
- */
+/** Round icon-only button on a plain pane: 36px or 32px, with a 16px icon. */
 
 type IconButtonSize = "medium" | "small";
 
@@ -49,24 +36,15 @@ export interface IconLinkButtonProps
 
 const styles = sortCx({
   base: [
-    "relative inline-flex shrink-0 items-center justify-center overflow-visible rounded-2lg",
-    "bg-background-primary-default text-foreground-icon-primary",
-    "border border-border-button-default shadow-xs",
-    "select-none cursor-pointer",
-    "transition-[background-color,border-color,box-shadow,color] duration-150 ease",
-    "outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-border-focus-ring",
-    "hover:bg-background-primary-hover hover:border-border-button-hover",
-    "active:bg-background-primary-active active:border-border-button-active",
-    "disabled:cursor-not-allowed disabled:bg-background-primary-disabled disabled:border-border-button-default disabled:text-icon-button-disabled-foreground disabled:opacity-60 disabled:shadow-none",
+    "relative inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full select-none",
+    "glass text-foreground-icon-primary",
+    "disabled:cursor-not-allowed disabled:text-text-disabled",
   ].join(" "),
   size: {
     medium: "size-9",
     small: "size-8",
   },
-  icon: {
-    medium: "size-5 shrink-0",
-    small: "size-4 shrink-0",
-  },
+  icon: "size-4 shrink-0",
 });
 
 export function IconButton({
@@ -84,7 +62,7 @@ export function IconButton({
       className={cx(styles.base, styles.size[size], className)}
       {...props}
     >
-      <Icon className={cx(styles.icon[size], directionalIconClass(Icon))} aria-hidden />
+      <Icon className={cx(styles.icon, directionalIconClass(Icon))} aria-hidden />
     </button>
   );
 }
@@ -103,7 +81,7 @@ export function IconLinkButton({
       className={cx(styles.base, styles.size[size], className)}
       {...props}
     >
-      <Icon className={cx(styles.icon[size], directionalIconClass(Icon))} aria-hidden />
+      <Icon className={cx(styles.icon, directionalIconClass(Icon))} aria-hidden />
     </a>
   );
 }

@@ -14,6 +14,7 @@ describe("ChromeTabs drag-region isolation", () => {
   it("omits data-tauri-drag-region from role=tablist and every role=tab, keeping it only on an empty trailing spacer", () => {
     const html = renderToStaticMarkup(
       <ChromeTabs
+        home={{ label: "City", icon: () => null, onActivate: vi.fn() }}
         items={SAMPLE_TABS}
         activeId="normal"
         onActivate={vi.fn()}
@@ -26,7 +27,7 @@ describe("ChromeTabs drag-region isolation", () => {
     expect(tablistTag).not.toContain("data-tauri-drag-region")
 
     const tabTags = [...html.matchAll(/<div[^>]*role="tab"[^>]*>/g)].map((m) => m[0])
-    expect(tabTags).toHaveLength(SAMPLE_TABS.length)
+    expect(tabTags).toHaveLength(SAMPLE_TABS.length + 1)
     for (const tag of tabTags) {
       expect(tag).not.toContain("data-tauri-drag-region")
     }

@@ -1,18 +1,11 @@
 import Link from "next/link";
 import { Children, Fragment, isValidElement } from "react";
-import type { ComponentType, ReactNode, Ref } from "react";
+import type { ComponentType, ReactNode, Ref, UIEventHandler } from "react";
 import { ChevronRightSmall } from "@/components/foundations/icons/chevrons";
 import { cx } from "@/utils/cx";
 
 /**
- * Figma source: Board UI → dashboard 1 breadcrumb (node 3731:3011).
- *
- * Trail of ancestor pages separated by chevrons.
- *   item      Caption 1/Medium, text/tertiary, gap 6 (icon/avatar ↔ label)
- *   hover     interactive items darken to text/secondary with a soft
- *             background/primary/hover pill
- *   current   aria-current="page", neutral/700, not interactive
- *   separator ChevronRightSmall, text/tertiary, gap 10 between items
+ * Where something is: its folders, separated by chevrons.
  *
  * Compose <BreadcrumbItem>s inside <Breadcrumb>; separators are inserted
  * automatically. An item becomes a link when given `href`, a button when given
@@ -28,6 +21,7 @@ export interface BreadcrumbProps {
   children: ReactNode;
   "aria-label"?: string;
   className?: string;
+  onScroll?: UIEventHandler<HTMLElement>;
   ref?: Ref<HTMLElement>;
 }
 
@@ -35,6 +29,7 @@ export function Breadcrumb({
   children,
   "aria-label": ariaLabel = "Breadcrumb",
   className,
+  onScroll,
   ref,
 }: BreadcrumbProps) {
   const items = Children.toArray(children).filter(isValidElement);
@@ -43,6 +38,7 @@ export function Breadcrumb({
     <nav
       ref={ref}
       aria-label={ariaLabel}
+      onScroll={onScroll}
       className={cx(
         "flex w-full items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         className,
@@ -96,7 +92,7 @@ export function BreadcrumbItem({
             type="button"
             onClick={onClick}
             className={cx(
-              "flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption-1-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-background-primary-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              "flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption-1-medium whitespace-nowrap text-text-secondary transition-colors hover:bg-background-primary-hover hover:text-text-primary   ",
               className,
             )}
           >
@@ -118,9 +114,8 @@ export function BreadcrumbItem({
 
   const interactiveClass = cx(
     "-mx-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-caption-1-medium whitespace-nowrap text-text-tertiary",
-    "transition-colors duration-150 ease outline-none",
+    "transition-colors duration-150 ease",
     "hover:bg-background-primary-hover hover:text-text-secondary",
-    "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
     className,
   );
 

@@ -7,7 +7,7 @@
  */
 import { recolorSnapshot } from "@/lib/district-colors"
 import { invoke } from "@tauri-apps/api/core"
-import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
+import type { CitySnapshot, FileData, LayoutMode } from "@/lib/types/city"
 
 export function isTauri(): boolean {
   if (typeof window === "undefined") return false
@@ -169,14 +169,6 @@ export interface GitHubRepoSummary {
   default_branch: string
 }
 
-export interface CommitSummary {
-  sha: string
-  message: string
-  author: string
-  date: string
-  files: string[]
-}
-
 // ── Analysis ──
 
 export async function enqueueAnalysis(
@@ -217,18 +209,17 @@ export async function refreshAnalysis(
   }
 }
 
-export async function recomputeSnapshot(
-  snapshot: CitySnapshot,
-  hiddenPaths: string[],
-  hiddenExtensions: string[],
-  layoutMode: LayoutMode
-): Promise<CitySnapshot> {
-  return rpc<CitySnapshot>("analysis.recomputeSnapshot", {
-    snapshot,
-    hiddenPaths,
-    hiddenExtensions,
-    layoutMode,
-  })
+/** The same city with its files grouped another way. Only what changes comes from Rust. */
+export async function regroupProject(projectId: string, snapshot: CitySnapshot, mode: LayoutMode): Promise<CitySnapshot> {
+  type Regrouped = Pick<CitySnapshot, "districts"> & { places: Pick<FileData, "path" | "district" | "subFolder" | "position">[] }
+  const regrouped = await invoke<Regrouped | null>("regroup_project", { projectId, mode })
+  if (!regrouped) throw new Error("This project has no stored city")
+  const places = new Map(regrouped.places.map((place) => [place.path, place]))
+  return {
+    ...snapshot,
+    districts: regrouped.districts,
+    files: snapshot.files.map((file) => ({ ...file, subFolder: undefined, ...places.get(file.path) })),
+  }
 }
 
 export async function getSourceFile(repoUrl: string, filePath: string): Promise<string> {
@@ -523,14 +514,14 @@ export async function getProjectSnapshot(projectId: string): Promise<Record<stri
   if (!isTauri()) {
     return null
   }
-  const raw = await invoke<string | null>("get_project_snapshot_slim", { projectId })
-  if (!raw) return null
-  return recolorSnapshot(JSON.parse(raw) as Record<string, unknown>)
+  return recolorSnapshot(await invoke<Record<string, unknown> | null>("get_project_snapshot", { projectId }))
 }
 
 export async function getProjectNetwork(projectId: string): Promise<Record<string, unknown> | null> {
-  return rpc<Record<string, unknown> | null>("projects.getNetwork", { projectId })
-    .catch(emptyWhenBackendUnavailable(null))
+  if (!isTauri()) {
+    return null
+  }
+  return invoke<Record<string, unknown> | null>("get_project_network", { projectId })
 }
 
 export async function getProjectThumbnailData(
@@ -550,16 +541,6 @@ export async function deleteProject(id: string): Promise<void> {
 
 export async function cancelProject(id: string): Promise<void> {
   await rpc<null>("projects.cancel", { id })
-}
-
-// ── Git ──
-
-export async function getCommits(repoUrl: string, page: number): Promise<CommitSummary[]> {
-  return rpc<CommitSummary[]>("git.getCommits", { repoUrl, page })
-}
-
-export async function getCommitFiles(repoUrl: string, sha: string): Promise<string[]> {
-  return rpc<string[]>("git.getCommitFiles", { repoUrl, sha })
 }
 
 // ── GitHub Auth ──
@@ -1381,10 +1362,6 @@ export async function discoverOpenUiModels(
   return rpc<{ models: string[] }>("openui.discoverModels", { baseUrl, apiKey })
 }
 
-export async function setOpenUiApiKey(apiKey: string): Promise<{ configured: boolean; keySource: string }> {
-  return rpc<{ configured: boolean; keySource: string }>("openui.setKey", { apiKey })
-}
-
 export async function clearOpenUiApiKey(): Promise<{ configured: boolean; keySource: string }> {
   return rpc<{ configured: boolean; keySource: string }>("openui.clearKey")
 }
@@ -1397,10 +1374,6 @@ export async function listOpenUiThreads(projectId: string): Promise<OpenUiThread
 
 export async function createOpenUiThread(projectId: string, title: string): Promise<OpenUiThreadRecord> {
   return rpc<OpenUiThreadRecord>("openui.threads.create", { projectId, title })
-}
-
-export async function updateOpenUiThread(threadId: string, title: string): Promise<OpenUiThreadRecord> {
-  return rpc<OpenUiThreadRecord>("openui.threads.update", { threadId, title })
 }
 
 export async function deleteOpenUiThread(threadId: string): Promise<void> {
@@ -1419,6 +1392,7 @@ export async function startOpenUiChat(params: {
   threadId: string
   model: string
   userMessage: unknown
+  assistantName?: string
 }): Promise<{ started: boolean }> {
   return rpc<{ started: boolean }>("openui.chat", params)
 }

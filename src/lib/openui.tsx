@@ -6,7 +6,6 @@ import { z } from "zod"
 import { MermaidDiagram } from "@/components/city/mermaid-diagram"
 import { JsonViewer } from "@/components/city/json-viewer"
 import { FileIcon } from "@/components/city/file-icons"
-import { Chip } from "@/components/base/badges/chip"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 
 const OpenFileAction = defineAction({
@@ -26,16 +25,13 @@ const FocusBuildingAction = defineAction({
   }),
 })
 
-const RunSecurityScanAction = defineAction({
-  name: "RunSecurityScan",
-  description: "Trigger or open the security scan panel for the active project.",
-  params: z.object({}),
-})
+/** A part of an answer: one pane, no panes inside it. */
+const PANE = "glass-pane min-w-0 overflow-hidden rounded-[18px]"
 
 const CodeCityFileCard = defineComponent({
   name: "CodeCityFileCard",
   description:
-    "A clickable BoardUI card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building.",
+    "A clickable card referencing a file in the current repository. Shows file icon, path, language/metrics, and buttons to open the file in the editor or focus its 3D building.",
   props: z.object({
     path: z.string(),
     summary: z.string(),
@@ -49,43 +45,22 @@ const CodeCityFileCard = defineComponent({
     const slashIdx = props.path.lastIndexOf("/")
     const fileName = slashIdx >= 0 ? props.path.slice(slashIdx + 1) : props.path
     const dirName = slashIdx >= 0 ? props.path.slice(0, slashIdx) : ""
+    const facts = [
+      props.language,
+      typeof props.lines === "number" && `${props.lines.toLocaleString()} lines`,
+      typeof props.complexity === "number" && `complexity ${props.complexity}`,
+    ].filter(Boolean)
     return (
-      <div className="min-w-0 rounded-xl border border-separator-border bg-background-secondary-default/70 p-3 text-left">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <FileIcon name={fileName} className="mt-0.5 !size-4 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-              <span className="truncate text-[12.5px] font-semibold text-text-primary">{fileName}</span>
-              {dirName ? (
-                <span className="truncate font-mono text-[11px] text-text-tertiary">{dirName}</span>
-              ) : null}
-            </div>
-            {(props.language || typeof props.lines === "number" || typeof props.complexity === "number") && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                {props.language ? (
-                  <Chip variant="caption" color="neutral" className="py-0 text-[10.5px]">
-                    {props.language}
-                  </Chip>
-                ) : null}
-                {typeof props.lines === "number" ? (
-                  <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] tabular-nums">
-                    {props.lines} LOC
-                  </Chip>
-                ) : null}
-                {typeof props.complexity === "number" ? (
-                  <Chip
-                    variant="caption"
-                    color={props.complexity >= 25 ? "rose" : props.complexity >= 10 ? "yellow" : "neutral"}
-                    className="py-0 text-[10.5px] tabular-nums"
-                  >
-                    CC {props.complexity}
-                  </Chip>
-                ) : null}
-              </div>
-            )}
-          </div>
+      <div className={`${PANE} px-3.5 py-3 text-left`}>
+        <div className="flex min-w-0 items-center gap-2">
+          <FileIcon name={fileName} className="!size-4 shrink-0" />
+          <span className="shrink-0 text-[13px] font-medium text-text-primary">{fileName}</span>
+          <span title={props.path} className="min-w-0 truncate text-[12px] text-text-tertiary">
+            {dirName}
+          </span>
         </div>
-        <p className="mt-2 break-words text-[12.5px] leading-relaxed text-text-secondary">{props.summary}</p>
+        <p className="mt-1.5 text-[13px] leading-normal break-words text-text-secondary">{props.summary}</p>
+        {facts.length > 0 && <p className="mt-1 text-[12px] tabular-nums text-text-tertiary">{facts.join(", ")}</p>}
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <BuiButton
             type="button"
@@ -98,20 +73,20 @@ const CodeCityFileCard = defineComponent({
               })
             }
           >
-            {props.line ? `Open :${props.line}` : "Open file"}
+            {props.line ? `Open at line ${props.line}` : "Open file"}
           </BuiButton>
           <BuiButton
             type="button"
             variant="quiet"
             size="xs"
             onClick={() =>
-              triggerAction(`Focus ${props.path} in 3D city`, undefined, {
+              triggerAction(`Show ${props.path} in the city`, undefined, {
                 type: "FocusBuilding",
                 params: { path: props.path },
               })
             }
           >
-            Focus in 3D
+            Show in the city
           </BuiButton>
         </div>
       </div>
@@ -128,9 +103,7 @@ const CodeCityMermaid = defineComponent({
     title: z.string().nullish(),
   }),
   component: ({ props }) => (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
-      <MermaidDiagram code={props.code} title={props.title ?? undefined} variant="inline" className="mb-0 border-0 bg-transparent" />
-    </div>
+    <MermaidDiagram code={props.code} title={props.title ?? undefined} variant="inline" className="mb-0" />
   ),
 })
 
@@ -143,23 +116,27 @@ const CodeCityJsonView = defineComponent({
     title: z.string().nullish(),
   }),
   component: ({ props }) => (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
-      {props.title ? (
-        <div className="border-b border-separator-border px-3 py-2 text-[12px] font-semibold text-text-primary">
-          {props.title}
-        </div>
-      ) : null}
-      <div className="h-[320px] min-h-[220px] bg-background-primary-default">
+    <div className={PANE}>
+      {props.title && <h3 className="px-3.5 pt-3 pb-1 text-[13px] font-medium text-text-primary">{props.title}</h3>}
+      <div className="h-[320px]">
         <JsonViewer source={props.json} />
       </div>
     </div>
   ),
 })
 
+const SEVERITY = {
+  critical: { label: "Critical", color: "text-(--sev-high)" },
+  high: { label: "High", color: "text-(--sev-high)" },
+  medium: { label: "Medium", color: "text-(--sev-med)" },
+  low: { label: "Low", color: "text-(--sev-low)" },
+  info: { label: "Info", color: "text-text-tertiary" },
+}
+
 const CodeCitySecurityList = defineComponent({
   name: "CodeCitySecurityList",
   description:
-    "Render a compact BoardUI list of security or code-quality findings with severity badges (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation.",
+    "Render a compact list of security or code-quality findings with their severity (critical, high, medium, low, info), file path, optional line number, and click-to-open navigation.",
   props: z.object({
     title: z.string().nullish(),
     findings: z.array(
@@ -174,63 +151,35 @@ const CodeCitySecurityList = defineComponent({
   }),
   component: ({ props }) => {
     const triggerAction = useTriggerAction()
-    const chipColor = (sev: string): "rose" | "yellow" | "blue" | "neutral" => {
-      switch (sev) {
-        case "critical":
-        case "high":
-          return "rose"
-        case "medium":
-          return "yellow"
-        case "low":
-          return "blue"
-        default:
-          return "neutral"
-      }
-    }
-
     return (
-      <div className="min-w-0 overflow-hidden rounded-xl border border-separator-border bg-background-secondary-default/70">
-        {props.title ? (
-          <div className="flex items-center justify-between gap-2 border-b border-separator-border px-3 py-2">
-            <span className="truncate text-[12px] font-semibold text-text-primary">{props.title}</span>
-            <Chip variant="caption" color="neutral" className="shrink-0 py-0 text-[10.5px] tabular-nums">
-              {props.findings.length}
-            </Chip>
-          </div>
-        ) : null}
-        <div className="divide-y divide-separator-border bg-background-primary-default/60">
+      <div className={PANE}>
+        {props.title && <h3 className="px-3.5 pt-3 pb-1 text-[13px] font-medium text-text-primary">{props.title}</h3>}
+        <ul className="p-1.5">
           {props.findings.map((f, idx) => (
-            <button
-              key={`${f.path}-${f.line ?? 0}-${idx}`}
-              type="button"
-              onClick={() =>
-                triggerAction(`Open ${f.path}`, undefined, {
-                  type: "OpenFile",
-                  params: { path: f.path, line: f.line ?? undefined },
-                })
-              }
-              className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-background-primary-hover"
-            >
-              <Chip
-                variant="caption"
-                color={chipColor(f.severity)}
-                className="mt-0.5 shrink-0 py-0 text-[10px] font-medium uppercase"
+            <li key={`${f.path}-${f.line ?? 0}-${idx}`}>
+              <button
+                type="button"
+                onClick={() =>
+                  triggerAction(`Open ${f.path}`, undefined, {
+                    type: "OpenFile",
+                    params: { path: f.path, line: f.line ?? undefined },
+                  })
+                }
+                className="w-full cursor-pointer rounded-xl px-2 py-1.5 text-left hover:bg-(--hover)"
               >
-                {f.severity}
-              </Chip>
-              <div className="min-w-0 flex-1">
-                <div className="break-words text-[12.5px] font-medium text-text-primary">{f.title}</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] text-text-tertiary tabular-nums">
+                <span className="flex items-baseline gap-3 text-[13px]">
+                  <span className="min-w-0 flex-1 break-words text-text-primary">{f.title}</span>
+                  <span className={`shrink-0 text-[12px] ${SEVERITY[f.severity].color}`}>{SEVERITY[f.severity].label}</span>
+                </span>
+                <span title={f.path} className="block truncate text-[12px] tabular-nums text-text-tertiary">
                   {f.path}
                   {typeof f.line === "number" ? `:${f.line}` : ""}
-                </div>
-                {f.detail ? (
-                  <p className="mt-1 break-words text-[12px] leading-relaxed text-text-secondary">{f.detail}</p>
-                ) : null}
-              </div>
-            </button>
+                </span>
+                {f.detail && <span className="mt-0.5 block text-[12px] leading-normal break-words text-text-secondary">{f.detail}</span>}
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     )
   },
@@ -246,6 +195,6 @@ export const library = openuiLibrary.extend({
     ],
   },
   actions: {
-    add: [OpenFileAction, FocusBuildingAction, RunSecurityScanAction],
+    add: [OpenFileAction, FocusBuildingAction],
   },
 })

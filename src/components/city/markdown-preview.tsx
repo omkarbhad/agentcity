@@ -10,7 +10,6 @@ import { useSettings } from "@/lib/settings"
 import { highlightPlainText, isPlainTextLang } from "./plain-text-highlight"
 import { getMarkdownPreviewMode } from "./editor-utils"
 import { Button } from "@/components/base/buttons/button"
-import { CloseButton } from "@/components/base/buttons/close-button"
 import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { mediaFileUrl } from "@/lib/media-url"
@@ -139,26 +138,17 @@ function extractFrontmatter(source: string): { entries: FrontmatterEntry[]; body
 function FrontmatterCard({ entries }: { entries: FrontmatterEntry[] }) {
   if (entries.length === 0) return null
   return (
-    <div className="mb-5 overflow-hidden rounded-[10px] border border-separator-border bg-background-secondary-default/60">
+    <div className="glass-pane mb-6 rounded-[10px] px-3.5 py-1">
       <table className="w-full border-collapse text-[12px]">
-        <tbody className="divide-y divide-separator-border/70">
+        <tbody className="divide-y divide-(--border-pixel)">
           {entries.map((entry) => (
             <tr key={entry.key}>
-              <th className="w-[120px] whitespace-nowrap border-r border-separator-border/70 bg-background-secondary-default px-3 py-1.5 text-left align-top text-[11.5px] font-medium text-text-secondary">
+              <th className="w-[120px] whitespace-nowrap py-1.5 pr-3 text-left align-top font-normal text-(--muted)">
                 {entry.key}
               </th>
-              <td className="px-3 py-1.5 align-top leading-[1.55] text-text-secondary">
+              <td className="py-1.5 align-top leading-[1.55] text-text-primary">
                 {Array.isArray(entry.value) ? (
-                  <div className="flex flex-wrap gap-1">
-                    {entry.value.map((item, idx) => (
-                      <span
-                        key={`${item}-${idx}`}
-                        className="rounded-md border border-border-button-default bg-background-primary-default px-1.5 py-px text-[11px] text-text-primary"
-                      >
-                        {item}
-                      </span>
-                    ))}
-                  </div>
+                  <span className="break-words">{entry.value.join(", ")}</span>
                 ) : (
                   <span className="whitespace-pre-wrap break-words">{entry.value}</span>
                 )}
@@ -297,37 +287,12 @@ function getCodeBlockLang(children: ReactNode): string | null {
 
 type AlertKind = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION"
 
-const ALERT_STYLES: Record<AlertKind, { label: string; border: string; title: string; bg: string }> = {
-  NOTE: {
-    label: "Note",
-    border: "border-(--sev-low)/35",
-    title: "text-(--sev-low)",
-    bg: "bg-(--sev-low)/6",
-  },
-  TIP: {
-    label: "Tip",
-    border: "border-(--sev-ok)/35",
-    title: "text-(--sev-ok)",
-    bg: "bg-(--sev-ok)/6",
-  },
-  IMPORTANT: {
-    label: "Important",
-    border: "border-(--syn-keyword)/35",
-    title: "text-(--syn-keyword)",
-    bg: "bg-(--syn-keyword)/6",
-  },
-  WARNING: {
-    label: "Warning",
-    border: "border-(--sev-med)/35",
-    title: "text-(--sev-med)",
-    bg: "bg-(--sev-med)/6",
-  },
-  CAUTION: {
-    label: "Caution",
-    border: "border-(--sev-high)/35",
-    title: "text-(--sev-high)",
-    bg: "bg-(--sev-high)/6",
-  },
+const ALERT_STYLES: Record<AlertKind, { label: string; color: string }> = {
+  NOTE: { label: "Note", color: "text-(--sev-low)" },
+  TIP: { label: "Tip", color: "text-(--sev-ok)" },
+  IMPORTANT: { label: "Important", color: "text-(--syn-keyword)" },
+  WARNING: { label: "Warning", color: "text-(--sev-med)" },
+  CAUTION: { label: "Caution", color: "text-(--sev-high)" },
 }
 
 function detectGithubAlert(children: ReactNode): { kind: AlertKind; body: string } | null {
@@ -358,22 +323,21 @@ function CodeBlock({ children }: { children: ReactNode }) {
   }, [raw])
 
   return (
-    <div className="group relative my-4 overflow-hidden rounded-[8px] border border-separator-border bg-background-secondary-default">
-      <div className="flex h-8 items-center justify-between border-b border-separator-border bg-background-tertiary-default/60 px-3">
-        <span className="text-[11px] font-medium text-text-secondary">{lang ?? "text"}</span>
+    <div className="group glass-pane relative my-4 overflow-hidden rounded-[10px]">
+      <div className="flex h-8 items-center justify-between pl-4 pr-1.5">
+        <span className="text-[11.5px] text-(--muted)">{lang ?? "text"}</span>
         <Button
           variant="quiet"
           size="xs"
           onClick={handleCopy}
           aria-label="Copy code"
-          className="text-[11px] font-normal text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
         >
           <AppIcon icon={copied ? CheckIcon : CopyIcon} className={copied ? "size-3 text-(--sev-ok)" : "size-3"} />
           <span>{copied ? "Copied" : "Copy"}</span>
         </Button>
       </div>
       <pre
-        className={`cc-md-pre overflow-x-auto px-4 py-3 font-mono text-[13px] text-(--md-prose) ${
+        className={`cc-md-pre overflow-x-auto px-4 pt-1 pb-3.5 font-mono text-[13px] text-(--md-prose) ${
           isBoxDiagram ? "cc-md-pre-diagram leading-[1.25]" : "leading-[1.5]"
         }`}
       >
@@ -517,8 +481,8 @@ function buildComponents(opts: {
       if (alert) {
         const style = ALERT_STYLES[alert.kind]
         return (
-          <div className={`my-4 rounded-[8px] border ${style.border} ${style.bg} px-4 py-3 text-[0.9rem] leading-[1.6]`}>
-            <div className={`mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold ${style.title}`}>
+          <div className="glass-pane my-4 rounded-[10px] px-4 py-3 text-[0.9rem] leading-[1.6]">
+            <div className={`mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold ${style.color}`}>
               <AppIcon icon={alert.kind === "WARNING" || alert.kind === "CAUTION" ? TriangleAlertIcon : InfoIcon} className="size-3.5" />
               <span>{style.label}</span>
             </div>
@@ -537,7 +501,7 @@ function buildComponents(opts: {
     em: ({ children }) => <em className="italic">{children}</em>,
     del: ({ children }) => <del className="text-text-tertiary line-through">{children}</del>,
     kbd: ({ children }) => (
-      <kbd className="rounded-[5px] border border-border-button-default bg-background-secondary-default px-1.5 py-0.5 font-mono text-[0.8em] text-text-primary shadow-[inset_0_-1px_0_var(--color-separator-border)]">
+      <kbd className="glass rounded-[5px] px-1.5 py-0.5 font-mono text-[0.8em] text-text-primary">
         {children}
       </kbd>
     ),
@@ -568,23 +532,23 @@ function buildComponents(opts: {
       return <CodeBlock>{children}</CodeBlock>
     },
     table: ({ children }) => (
-      <div className="my-3.5 overflow-x-auto rounded-[8px] border border-separator-border">
+      <div className="my-3.5 overflow-x-auto border-y border-separator-border">
         <table className="w-full border-collapse text-[12.5px] tabular-nums">{children}</table>
       </div>
     ),
-    thead: ({ children }) => <thead className="bg-background-secondary-default">{children}</thead>,
+    thead: ({ children }) => <thead>{children}</thead>,
     tr: ({ children }) => (
-      <tr className="border-b border-separator-border last:border-b-0 even:bg-background-secondary-default/35">
+      <tr className="border-b border-separator-border last:border-b-0">
         {children}
       </tr>
     ),
-    th: ({ children }) => (
-      <th className="border-r border-separator-border px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) last:border-r-0">
+    th: ({ children, style }) => (
+      <th style={style} className="px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) first:pl-0">
         {children}
       </th>
     ),
-    td: ({ children }) => (
-      <td className="border-r border-separator-border px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) last:border-r-0">
+    td: ({ children, style }) => (
+      <td style={style} className="px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) first:pl-0">
         {children}
       </td>
     ),
@@ -625,17 +589,17 @@ function buildComponents(opts: {
     },
     input: ({ checked, ...props }) => {
       if (props.type === "checkbox") {
-        return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-accent-500" />
+        return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-(--cream)" />
       }
       return <input {...props} />
     },
     details: ({ children }) => (
-      <details className="my-4 overflow-hidden rounded-[8px] border border-separator-border bg-background-secondary-default/50">
+      <details className="glass-pane my-4 overflow-hidden rounded-[10px]">
         {children}
       </details>
     ),
     summary: ({ children }) => (
-      <summary className="cursor-pointer bg-background-secondary-default px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-background-tertiary-default">
+      <summary className="cursor-pointer px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-(--hover)">
         {children}
       </summary>
     ),
@@ -693,15 +657,14 @@ function DefaultMarkdownPrompt() {
 
   if (state === "done") {
     return (
-      <div className="mb-6 flex items-center gap-2 rounded-[10px] border border-[color-mix(in_srgb,var(--sev-ok)_30%,var(--color-separator-border))] bg-[color-mix(in_srgb,var(--sev-ok)_8%,var(--color-background-secondary-default))] px-4 py-2.5 text-[13px] text-text-primary">
-        <AppIcon icon={CheckIcon} className="size-4 shrink-0 text-(--sev-ok)" />
-        <span>Agentcity is now your default app for Markdown files.</span>
-      </div>
+      <p role="status" className="glass-pane mb-6 rounded-[10px] px-4 py-3 text-[13px] text-text-primary">
+        Agentcity is now your default app for Markdown files.
+      </p>
     )
   }
 
   return (
-    <div className="mb-6 rounded-[10px] border border-separator-border bg-background-secondary-default px-4 py-2.5">
+    <div className="glass-pane mb-6 rounded-[10px] px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-[13px] text-(--md-prose)">
           Open <span className="font-medium text-(--md-heading)">.md</span> files with Agentcity by default?
@@ -713,7 +676,6 @@ function DefaultMarkdownPrompt() {
           <Button size="xs" variant="quiet" disabled={state === "saving"} onClick={dismiss}>
             No, thanks
           </Button>
-          <CloseButton size="sm" aria-label="Dismiss" onClick={dismiss} />
         </div>
       </div>
       {error && (
@@ -778,28 +740,28 @@ export function MarkdownPreview({
       {!compact && <DefaultMarkdownPrompt />}
       {!compact && frontmatter.length > 0 && <FrontmatterCard entries={frontmatter} />}
       {!compact && mdx && (
-        <div className="mb-5 rounded-[8px] border border-separator-border bg-background-secondary-default px-3.5 py-2 text-[12.5px] text-text-secondary">
-          MDX preview shows imports, exports and custom components as inline code.
-        </div>
+        <p className="mb-5 text-[12.5px] text-(--muted)">
+          Imports, exports and custom components are shown as code.
+        </p>
       )}
       {!compact && previewMode.tier === "no-highlight" && !forceFull && (
-        <div className="mb-4 flex items-center justify-between gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px] text-(--cream-dark)">
+        <div className="mb-4 flex items-center justify-between gap-2 text-[12.5px] text-(--muted)">
           <span className="tabular-nums">
-            Syntax highlighting paused for large file ({Math.round(previewMode.byteLength / 1024)} KB).
+            Highlighting is off: this file is {Math.round(previewMode.byteLength / 1024).toLocaleString()} KB.
           </span>
-          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)} className="h-6 rounded-full px-2 text-[11.5px]">
-            Enable highlighting
+          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)}>
+            Turn on
           </Button>
         </div>
       )}
       {!compact && previewMode.tier === "capped" && !forceFull && (
-        <div className="mb-4 flex items-center justify-between gap-2 rounded-[8px] border border-(--border-pixel) bg-(--bg-card) px-3 py-2 text-[12px] text-(--cream-dark)">
+        <div className="mb-4 flex items-center justify-between gap-2 text-[12.5px] text-(--muted)">
           <span className="tabular-nums">
-            Showing first {Math.round((previewMode.byteLength - previewMode.truncatedBytes) / 1024)} KB of{" "}
-            {Math.round(previewMode.byteLength / 1024)} KB (highlighting paused for speed).
+            The first {Math.round((previewMode.byteLength - previewMode.truncatedBytes) / 1024).toLocaleString()} KB of{" "}
+            {Math.round(previewMode.byteLength / 1024).toLocaleString()} KB, without highlighting.
           </span>
-          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)} className="h-6 rounded-full px-2 text-[11.5px]">
-            Render full preview
+          <Button variant="quiet" size="xs" onClick={() => setForceFull(true)}>
+            Show all
           </Button>
         </div>
       )}

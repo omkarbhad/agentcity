@@ -74,105 +74,57 @@ vi.mock("@/lib/tauri", () => ({
   revealInOS: vi.fn(),
 }))
 
+import { DropdownMenu } from "radix-ui"
 import * as EditorPane from "./editor-pane"
 
-describe("FileRowDropdownItems", () => {
+const rows = (props: { path: string; isFile: boolean }) =>
+  [
+    ...renderToStaticMarkup(
+      <EditorPane.FileMenuItems menu={DropdownMenu} visibility={{ hidden: false, onToggle: vi.fn() }} {...props} />,
+    ).matchAll(/<div role="menuitem">([^<]*)<\/div>/g),
+  ].map((row) => row[1])
+
+describe("FileMenuItems", () => {
   beforeEach(() => {
     mockState.editable = true
     mockState.pinnedByRepo = {}
+    mockState.clipboard = null
   })
 
-  it("omits Rename…, Hide from city, and Copy path for root path === ''", () => {
-    const FileRowDropdownItems = (EditorPane as Record<string, unknown>).FileRowDropdownItems as
-      | React.ComponentType<{
-          path: string
-          isFile: boolean
-          isHidden: boolean
-          onToggleVisibility: () => void
-        }>
-      | undefined
-    expect(typeof FileRowDropdownItems).toBe("function")
-    const Cmp = FileRowDropdownItems!
-    const html = renderToStaticMarkup(
-      <Cmp path="" isFile={false} isHidden={false} onToggleVisibility={vi.fn()} />
-    )
-    expect(html).toContain("New file")
-    expect(html).toContain("New folder")
-    expect(html).toContain("Reveal in Finder")
-    expect(html).not.toContain("Rename…")
-    expect(html).not.toContain("Duplicate")
-    expect(html).not.toContain(">Cut<")
-    expect(html).not.toContain("Hide from city")
-    expect(html).not.toContain("Show in city")
-    expect(html).not.toContain("Copy path")
-    expect(html).not.toContain("Copy absolute path")
+  it("offers for the project itself only what a project can do", () => {
+    expect(rows({ path: "", isFile: false })).toEqual(["New file…", "New folder…", "Reveal in Finder"])
   })
 
-  it("keeps Rename…, Duplicate, Cut, Copy, Reveal, Hide from city, and Copy paths for non-empty paths", () => {
-    const FileRowDropdownItems = (EditorPane as Record<string, unknown>).FileRowDropdownItems as
-      | React.ComponentType<{
-          path: string
-          isFile: boolean
-          isHidden: boolean
-          onToggleVisibility: () => void
-        }>
-      | undefined
-    expect(typeof FileRowDropdownItems).toBe("function")
-    const Cmp = FileRowDropdownItems!
-    const html = renderToStaticMarkup(
-      <Cmp path="src/a.ts" isFile={true} isHidden={false} onToggleVisibility={vi.fn()} />
-    )
-    expect(html).toContain("Rename…")
-    expect(html).toContain("Duplicate")
-    expect(html).toContain("Cut")
-    expect(html).toContain("Copy")
-    expect(html).toContain("Hide from city")
-    expect(html).toContain("Reveal in Finder")
-    expect(html).toContain("Copy path")
-    expect(html).toContain("Copy absolute path")
+  it("offers everything for a file in a folder that can be written", () => {
+    expect(rows({ path: "src/a.ts", isFile: true })).toEqual([
+      "Open", "Pin file and tab", "Add to a group…",
+      "New file…", "New folder…",
+      "Rename…", "Duplicate", "Cut", "Copy",
+      "Copy path", "Copy absolute path", "Reveal in Finder", "Hide from the city",
+      "Move to Trash…",
+    ])
   })
 
-  it("hides mutating actions on read-only repositories", () => {
+  it("leaves out what would change files on read-only repositories", () => {
     mockState.editable = false
-    const html = renderToStaticMarkup(
-      <EditorPane.FileRowDropdownItems
-        path="src/a.ts"
-        isFile={true}
-        isHidden={false}
-        onToggleVisibility={vi.fn()}
-      />
-    )
-    expect(html).not.toContain("New file")
-    expect(html).not.toContain("New folder")
-    expect(html).not.toContain("Duplicate")
-    expect(html).not.toContain("Cut")
-    expect(html).not.toContain("Move to Trash")
-    expect(html).toContain("Copy path")
-    expect(html).toContain("Copy absolute path")
+    expect(rows({ path: "src/a.ts", isFile: true })).toEqual([
+      "Open", "Pin file and tab", "Add to a group…",
+      "Copy",
+      "Copy path", "Copy absolute path", "Reveal in Finder", "Hide from the city",
+    ])
   })
 
-  it("shows Paste when clipboard is populated and renders FileContextMenu items", () => {
-    mockState.editable = true
+  it("offers Paste once something was copied, in the right-click menu too", () => {
+    expect(rows({ path: "src/dir", isFile: false })).not.toContain("Paste")
     mockState.clipboard = { mode: "copy", paths: ["src/other.ts"] }
-    const dropdownHtml = renderToStaticMarkup(
-      <EditorPane.FileRowDropdownItems
-        path="src/dir"
-        isFile={false}
-        isHidden={false}
-        onToggleVisibility={vi.fn()}
-      />
-    )
-    expect(dropdownHtml).toContain("Paste")
-
-    const contextHtml = renderToStaticMarkup(
+    expect(rows({ path: "src/dir", isFile: false })).toContain("Paste")
+    const context = renderToStaticMarkup(
       <EditorPane.FileContextMenu path="src/dir" isFile={false}>
         <span>row</span>
-      </EditorPane.FileContextMenu>
+      </EditorPane.FileContextMenu>,
     )
-    expect(contextHtml).toContain("Paste")
-    expect(contextHtml).toContain("New folder")
-    expect(contextHtml).toContain("Copy absolute path")
-    mockState.clipboard = null
+    expect(context).toContain("Paste")
+    expect(context).not.toContain("from the city")
   })
 })
 

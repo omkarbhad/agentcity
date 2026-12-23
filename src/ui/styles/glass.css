@@ -1,0 +1,260 @@
+/* The material of the interface.
+ *
+ * glass        a control: a thin pane with a bright top edge
+ * glass-pane   a large quiet surface (a group of rows, a side panel)
+ * glass-well   a field or a segmented track: the pane pressed in
+ * glass-float  a menu, a dialog or a bar over the city; opaque, because blurring the 3D view behind
+ *              it would cost a full-screen pass on every frame
+ * glass-lit    the main button of a screen: the accent red, once
+ * glass-light  the light inside Cody's message box while it works (glass-light.tsx)
+ *
+ * The light has Cody's colour, chosen in the settings: `--light-h` is its
+ * hue, `--light-c` how strong it is, `--light-turn` how far the hue moves towards its brightest edge. */
+
+:root,
+[data-light="red"] { --light-h: 27; --light-c: 1; --light-turn: 1; }
+[data-light="yellow"] { --light-h: 68; --light-c: 0.68; --light-turn: 0.6; }
+[data-light="green"] { --light-h: 152; --light-c: 0.72; --light-turn: -0.7; }
+[data-light="blue"] { --light-h: 262; --light-c: 0.95; --light-turn: -0.9; }
+[data-light="violet"] { --light-h: 296; --light-c: 0.95; --light-turn: -0.6; }
+[data-light="white"] { --light-h: 262; --light-c: 0.1; --light-turn: 0; }
+
+:root {
+  --glass: linear-gradient(180deg, rgb(226 229 240 / 0.14), rgb(226 229 240 / 0.07));
+  --glass-hover: linear-gradient(180deg, rgb(226 229 240 / 0.22), rgb(226 229 240 / 0.13));
+  --glass-rim: inset 0 0 0 1px rgb(226 229 240 / 0.09), inset 0 1px 0 rgb(236 239 250 / 0.14);
+  --glass-pane: linear-gradient(180deg, rgb(226 229 240 / 0.075), rgb(226 229 240 / 0.045));
+  --glass-pane-rim: inset 0 0 0 1px rgb(226 229 240 / 0.065), inset 0 1px 0 rgb(236 239 250 / 0.07);
+  --glass-well: rgb(226 229 240 / 0.075);
+  --glass-well-rim: inset 0 0 0 1px rgb(226 229 240 / 0.09);
+  --glass-well-focus: rgb(226 229 240 / 0.14);
+  --glass-float: linear-gradient(180deg, #202023, #151517);
+  --glass-float-shadow: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 4px 12px -2px rgb(0 0 0 / 0.36), var(--glass-rim);
+
+  --hover: rgb(226 229 240 / 0.08);
+  --selected: rgb(226 229 240 / 0.14);
+  --focus: rgb(226 229 240 / 0.42);
+
+  --glass-lit: linear-gradient(180deg, #db373e, #c5283a);
+  --glass-lit-hover: linear-gradient(180deg, #cf303a, #b52036);
+  --glass-lit-text: #ffffff;
+}
+
+:root[data-theme="light"] {
+  --glass: linear-gradient(180deg, #ffffff, #f4f4f7);
+  --glass-hover: linear-gradient(180deg, #ffffff, #e9e9ee);
+  --glass-rim: inset 0 0 0 1px rgb(24 24 48 / 0.13), 0 1px 2px rgb(24 24 48 / 0.06);
+  --glass-pane: linear-gradient(180deg, #fafafb, #f7f7f9);
+  --glass-pane-rim: inset 0 0 0 1px rgb(24 24 48 / 0.08);
+  --glass-well: rgb(24 24 48 / 0.055);
+  --glass-well-rim: inset 0 0 0 1px rgb(24 24 48 / 0.09);
+  --glass-well-focus: rgb(24 24 48 / 0.1);
+  --glass-float: linear-gradient(180deg, #ffffff, #fcfcfd);
+  --glass-float-shadow: 0 16px 40px -8px rgb(24 24 48 / 0.18), 0 4px 12px -2px rgb(24 24 48 / 0.08), var(--glass-rim);
+
+  --hover: rgb(24 24 48 / 0.05);
+  --selected: rgb(24 24 48 / 0.09);
+  --focus: rgb(24 24 48 / 0.42);
+}
+
+@utility glass {
+  background-image: var(--glass);
+  box-shadow: var(--glass-rim);
+
+  &:is(button, a, label):hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: var(--glass-hover);
+  }
+}
+
+@utility glass-pane {
+  background-image: var(--glass-pane);
+  box-shadow: var(--glass-pane-rim);
+}
+
+@utility glass-well {
+  background-color: var(--glass-well);
+  box-shadow: var(--glass-well-rim);
+
+  &:focus-within:has(:is(input, textarea):focus) {
+    background-color: var(--glass-well-focus);
+  }
+}
+
+@utility glass-float {
+  background-image: var(--glass-float);
+  box-shadow: var(--glass-float-shadow);
+}
+
+@utility glass-lit {
+  background-image: var(--glass-lit);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+  color: var(--glass-lit-text);
+
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: var(--glass-lit-hover);
+  }
+
+  /* Nothing to press yet: a pane like any other. */
+  &:is(:disabled, [aria-disabled="true"]) {
+    background-image: var(--glass);
+    box-shadow: var(--glass-rim);
+    color: var(--dim);
+  }
+}
+
+/* The parent is positioned, isolated and has round ends. Along the bar the light is sized in %, so it
+ * pools the same at any width; at the ends in em (half the bar's height), so they stay crescents. */
+.glass-light {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, oklch(28% calc(0.05 * var(--light-c)) calc(var(--light-h) - 7 * var(--light-turn))) 0%, oklch(32% calc(0.085 * var(--light-c)) calc(var(--light-h) - 5 * var(--light-turn))) 24%, oklch(39% calc(0.125 * var(--light-c)) calc(var(--light-h) - 3 * var(--light-turn))) 44%, oklch(47% calc(0.16 * var(--light-c)) calc(var(--light-h) - 1 * var(--light-turn))) 62%, oklch(57% calc(0.195 * var(--light-c)) calc(var(--light-h) + 1 * var(--light-turn))) 78%, oklch(64% calc(0.19 * var(--light-c)) calc(var(--light-h) + 7 * var(--light-turn))) 88%, oklch(73% calc(0.155 * var(--light-c)) calc(var(--light-h) + 21 * var(--light-turn))) 95%, oklch(83% calc(0.115 * var(--light-c)) calc(var(--light-h) + 37 * var(--light-turn))) 100%);
+  transition: filter 200ms var(--ease-out-quart), opacity 400ms ease, visibility 0s;
+}
+.glass-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(38% 34% at 50% 106%, oklch(95% calc(0.05 * var(--light-c)) calc(var(--light-h) + 58 * var(--light-turn))) 0%, oklch(87% calc(0.1 * var(--light-c)) calc(var(--light-h) + 43 * var(--light-turn)) / 0.88) 34%, transparent 100%),
+    radial-gradient(30% 26% at 26% 104%, oklch(82% calc(0.12 * var(--light-c)) calc(var(--light-h) + 35 * var(--light-turn)) / 0.9) 0%, transparent 100%),
+    radial-gradient(20% 17% at 61% 80%, oklch(53% calc(0.225 * var(--light-c)) var(--light-h) / 0.95) 0%, oklch(53% calc(0.225 * var(--light-c)) var(--light-h) / 0.6) 45%, transparent 100%),
+    radial-gradient(1.05em 62% at 0% 66%, oklch(67% calc(0.185 * var(--light-c)) calc(var(--light-h) + 11 * var(--light-turn))) 0%, oklch(61% calc(0.2 * var(--light-c)) calc(var(--light-h) + 3 * var(--light-turn)) / 0.7) 45%, transparent 100%),
+    radial-gradient(1.05em 58% at 100% 70%, oklch(67% calc(0.185 * var(--light-c)) calc(var(--light-h) + 11 * var(--light-turn))) 0%, oklch(61% calc(0.2 * var(--light-c)) calc(var(--light-h) + 3 * var(--light-turn)) / 0.7) 45%, transparent 100%),
+    radial-gradient(5em 74% at 86% 0%, oklch(21% calc(0.03 * var(--light-c)) calc(var(--light-h) - 9 * var(--light-turn)) / 0.8) 0%, transparent 100%),
+    radial-gradient(5em 74% at 14% 0%, oklch(24% calc(0.045 * var(--light-c)) calc(var(--light-h) - 7 * var(--light-turn)) / 0.8) 0%, transparent 100%);
+}
+.glass-light::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(180deg, oklch(88% calc(0.06 * var(--light-c)) calc(var(--light-h) + 13 * var(--light-turn)) / 0.42), oklch(80% calc(0.1 * var(--light-c)) calc(var(--light-h) + 13 * var(--light-turn)) / 0.1) 40%, oklch(88% calc(0.08 * var(--light-c)) calc(var(--light-h) + 39 * var(--light-turn)) / 0.35) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.glass-light[data-off] {
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 400ms ease, visibility 0s 400ms;
+}
+
+/* Two swells of light that roll along the floor of the bar while something is worked on. */
+.glass-swell::before,
+.glass-swell::after {
+  content: "";
+  position: absolute;
+  inset: 0 -30%;
+  transform-origin: 50% 100%;
+  animation: glass-swell 5.2s ease-in-out infinite alternate;
+}
+.glass-swell::before {
+  background:
+    radial-gradient(22% 48% at 30% 100%, oklch(84% calc(0.11 * var(--light-c)) calc(var(--light-h) + 41 * var(--light-turn)) / 0.8), oklch(74% calc(0.16 * var(--light-c)) calc(var(--light-h) + 25 * var(--light-turn)) / 0.4) 52%, transparent 100%),
+    radial-gradient(18% 62% at 66% 100%, oklch(56% calc(0.21 * var(--light-c)) calc(var(--light-h) + 1 * var(--light-turn)) / 0.85), oklch(56% calc(0.21 * var(--light-c)) calc(var(--light-h) + 1 * var(--light-turn)) / 0.35) 55%, transparent 100%);
+}
+.glass-swell::after {
+  background:
+    radial-gradient(16% 30% at 48% 100%, oklch(94% calc(0.06 * var(--light-c)) calc(var(--light-h) + 53 * var(--light-turn)) / 0.75), transparent 100%),
+    radial-gradient(20% 54% at 82% 100%, oklch(68% calc(0.18 * var(--light-c)) calc(var(--light-h) + 17 * var(--light-turn)) / 0.7), transparent 100%);
+  animation-duration: 3.7s;
+  animation-direction: alternate-reverse;
+}
+.glass-light[data-off] > .glass-swell::before,
+.glass-light[data-off] > .glass-swell::after { animation-play-state: paused; }
+@keyframes glass-swell {
+  from { transform: translateX(-16%) scaleY(0.7); }
+  50% { transform: translateX(3%) scaleY(1.25); }
+  to { transform: translateX(17%) scaleY(0.85); }
+}
+
+.glass-light-host {
+  position: relative;
+  isolation: isolate;
+  color: #ffffff;
+  box-shadow: 0 0 40px oklch(52% calc(0.2 * var(--light-c)) calc(var(--light-h) + 1 * var(--light-turn)) / 0.28), 0 0 12px oklch(61% calc(0.19 * var(--light-c)) calc(var(--light-h) + 7 * var(--light-turn)) / 0.18);
+}
+.glass-light-host:hover > .glass-light,
+.glass-light-host:focus-within > .glass-light { filter: brightness(1.1); }
+
+/* In the light theme the bar is white at the top and the light rests on its floor, under dark words. */
+:root[data-theme="light"] .glass-light {
+  background: linear-gradient(180deg, #ffffff 0%, oklch(98.6% calc(0.012 * var(--light-c)) calc(var(--light-h) + 53 * var(--light-turn))) 16%, oklch(96% calc(0.032 * var(--light-c)) calc(var(--light-h) + 49 * var(--light-turn))) 34%, oklch(92% calc(0.062 * var(--light-c)) calc(var(--light-h) + 43 * var(--light-turn))) 50%, oklch(86% calc(0.1 * var(--light-c)) calc(var(--light-h) + 36 * var(--light-turn))) 64%, oklch(78% calc(0.145 * var(--light-c)) calc(var(--light-h) + 27 * var(--light-turn))) 78%, oklch(70% calc(0.18 * var(--light-c)) calc(var(--light-h) + 15 * var(--light-turn))) 90%, oklch(80% calc(0.13 * var(--light-c)) calc(var(--light-h) + 33 * var(--light-turn))) 100%);
+}
+:root[data-theme="light"] .glass-light::before {
+  background:
+    radial-gradient(26% 40% at 32% 102%, oklch(86% calc(0.12 * var(--light-c)) calc(var(--light-h) + 47 * var(--light-turn)) / 0.95), transparent 100%),
+    radial-gradient(20% 34% at 60% 100%, oklch(63% calc(0.21 * var(--light-c)) calc(var(--light-h) + 5 * var(--light-turn)) / 0.85), transparent 100%),
+    radial-gradient(1.6em 84% at 0% 92%, oklch(70% calc(0.18 * var(--light-c)) calc(var(--light-h) + 15 * var(--light-turn)) / 0.9), transparent 100%),
+    radial-gradient(1.6em 84% at 100% 90%, oklch(70% calc(0.18 * var(--light-c)) calc(var(--light-h) + 15 * var(--light-turn)) / 0.9), transparent 100%);
+}
+:root[data-theme="light"] .glass-light::after {
+  background: linear-gradient(180deg, oklch(60% calc(0.06 * var(--light-c)) calc(var(--light-h) + 23 * var(--light-turn)) / 0.28), oklch(58% calc(0.12 * var(--light-c)) calc(var(--light-h) + 15 * var(--light-turn)) / 0.3) 55%, oklch(74% calc(0.14 * var(--light-c)) calc(var(--light-h) + 28 * var(--light-turn)) / 0.5) 100%);
+}
+:root[data-theme="light"] .glass-light-host {
+  color: var(--color-text-primary);
+  box-shadow: 0 0 34px oklch(74% calc(0.15 * var(--light-c)) calc(var(--light-h) + 25 * var(--light-turn)) / 0.24), 0 0 10px oklch(74% calc(0.13 * var(--light-c)) calc(var(--light-h) + 29 * var(--light-turn)) / 0.14);
+}
+
+/* Light that falls from the top edge of a panel or a page, under small lit windows (top-light.tsx). */
+.top-light {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: min(300px, 60%);
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  color: oklch(76% calc(0.155 * var(--light-c)) calc(var(--light-h) + 20 * var(--light-turn)) / 0.5);
+  background:
+    radial-gradient(60% 115% at 100% 0%, oklch(43% calc(0.125 * var(--light-c)) calc(var(--light-h) + 15 * var(--light-turn)) / 0.9), transparent 100%),
+    radial-gradient(80% 120% at 16% 0%, oklch(42% calc(0.16 * var(--light-c)) calc(var(--light-h) - 1 * var(--light-turn))), oklch(33% calc(0.12 * var(--light-c)) calc(var(--light-h) - 2 * var(--light-turn)) / 0.5) 48%, transparent 100%);
+  -webkit-mask-image: linear-gradient(#000, transparent);
+  mask-image: linear-gradient(#000, transparent);
+  transition: opacity 600ms ease, visibility 0s 600ms;
+}
+.top-light[data-on] {
+  visibility: visible;
+  opacity: 0.6;
+  transition: opacity 400ms ease, visibility 0s;
+}
+.top-light > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+:root[data-theme="light"] .top-light {
+  color: oklch(70% calc(0.17 * var(--light-c)) calc(var(--light-h) + 18 * var(--light-turn)) / 0.42);
+  background:
+    radial-gradient(60% 115% at 100% 0%, oklch(93% calc(0.06 * var(--light-c)) calc(var(--light-h) + 61 * var(--light-turn))), transparent 100%),
+    radial-gradient(80% 120% at 16% 0%, oklch(89% calc(0.075 * var(--light-c)) calc(var(--light-h) + 31 * var(--light-turn))), transparent 100%);
+}
+
+/* The one sign that something is being worked on (spinner.tsx). */
+.cc-blocks {
+  display: inline-grid;
+  flex: none;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12%;
+}
+.cc-blocks > i {
+  border-radius: 22%;
+  background: currentColor;
+  animation: cc-block 1.25s ease-in-out infinite both;
+}
+@keyframes cc-block {
+  0%, 60%, 100% { opacity: 0.18; }
+  25% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-swell::before,
+  .glass-swell::after { animation: none; }
+  .cc-blocks > i { animation-duration: 3s; }
+}

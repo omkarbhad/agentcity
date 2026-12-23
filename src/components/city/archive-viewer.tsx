@@ -5,15 +5,9 @@ import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
 import { languages } from "@codemirror/language-data"
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemirror/language"
 import { tags as t } from "@lezer/highlight"
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
+import { ChevronLeftIcon } from "@/components/ui/icons"
 import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@/components/base/segmented-control/segmented-control"
 import {
   inspectArchiveFile,
   readArchiveEntry,
@@ -23,11 +17,11 @@ import {
 } from "@/lib/tauri"
 import { formatBytes } from "@/lib/format-bytes"
 import { getFileKind, hasPreviewMode, languageFilenameFor } from "./editor-utils"
+import { FileFrame } from "./file-frame"
 import { FileIcon } from "./file-icons"
 import { FileView } from "./file-view"
 import { isEditableText } from "./load-file"
-import { SpeakButton } from "./speak-button"
-import { ViewerBarProvider, ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
+import { ViewerMessage, ViewerSearch, ViewerToolbar } from "./viewer-bar"
 import { VirtualList } from "./virtual-list"
 
 const archiveCodeTheme = EditorView.theme({
@@ -69,8 +63,6 @@ function ArchiveEntryView({
   const hasPreview = entry.text !== null && hasPreviewMode(kind)
   const [preview, setPreview] = useState(hasPreview)
   const [language, setLanguage] = useState<Extension[]>([])
-  const [copiedPath, setCopiedPath] = useState(false)
-  const [entryBarTarget, setEntryBarTarget] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setPreview(hasPreview)
@@ -94,13 +86,6 @@ function ArchiveEntryView({
   )
 
   const fullDisplayPath = `${archiveLabel}!/${entry.name}`
-  const copyPath = () => {
-    void navigator.clipboard.writeText(fullDisplayPath).then(() => {
-      setCopiedPath(true)
-      window.setTimeout(() => setCopiedPath(false), 1500)
-    })
-  }
-
   const editor = (
     <CodeMirror
       value={entry.text ?? ""}
@@ -115,71 +100,42 @@ function ArchiveEntryView({
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-        <div className="flex min-w-0 shrink items-center gap-1.5">
-          <Button variant="secondary" size="xs" onClick={onBack} className="shrink-0 gap-1">
-            <AppIcon icon={ChevronLeftIcon} className="size-3" />
+    <FileFrame
+      key={fullDisplayPath}
+      name={leaf}
+      path={fullDisplayPath}
+      kind={kind}
+      loading={false}
+      error={null}
+      text={entry.text ?? undefined}
+      preview={hasPreview ? preview : undefined}
+      onPreviewChange={setPreview}
+      trail={
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Button variant="quiet" size="xs" leadingIcon={ChevronLeftIcon} onClick={onBack} className="-ml-1.5 shrink-0">
             Archive
           </Button>
-          <AppIcon icon={ChevronRightIcon} className="size-3 shrink-0 text-(--dim)" />
           <FileIcon name={leaf} className="!size-3.5 shrink-0" />
-          <span className="max-w-[180px] truncate text-[12px] text-(--cream)" title={fullDisplayPath}>
-            {leaf}
-          </span>
+          <span className="truncate text-[13px] text-(--cream)" title={fullDisplayPath}>{leaf}</span>
         </div>
-
-        <div ref={setEntryBarTarget} className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" />
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="secondary" size="xs" onClick={copyPath} title="Copy archive entry path">
-            <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"} />
-            {copiedPath ? "Copied" : "Copy path"}
-          </Button>
-          {!entry.isBinary && entry.text && entry.text.trim().length > 0 && (
-            <SpeakButton text={entry.text} fileKey={fullDisplayPath} />
-          )}
-          {hasPreview && (
-            <SegmentedControl
-              aria-label="Entry view mode"
-              variant="solid"
-              selectedKeys={new Set([preview ? "preview" : "source"])}
-              onSelectionChange={(keys) => {
-                const first = [...keys][0]
-                if (first === "preview" || first === "source") setPreview(first === "preview")
-              }}
-            >
-              <SegmentedControlItem id="preview" className="h-6 px-2.5 text-[12px]">
-                {kind === "notebook" ? "Notebook" : kind === "table" ? "Table" : kind === "json" || kind === "jsonl" ? "Viewer" : "Preview"}
-              </SegmentedControlItem>
-              <SegmentedControlItem id="source" className="h-6 px-2.5 text-[12px]">
-                {kind === "table" || kind === "json" || kind === "jsonl" ? "Text" : "Source"}
-              </SegmentedControlItem>
-            </SegmentedControl>
-          )}
-        </div>
-      </div>
-
-      <ViewerBarProvider target={entryBarTarget}>
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {/* A 3D model or such kept as text has no file of its own, so its text is shown. */}
-          {entry.text !== null && !isEditableText(kind, null) ? (
-            editor
-          ) : (
-            <FileView
-              name={leaf}
-              file={{ path: entry.absolutePath ?? undefined }}
-              displayPath={fullDisplayPath}
-              stat={stat}
-              text={entry.text}
-              preview={preview}
-            >
-              {editor}
-            </FileView>
-          )}
-        </div>
-      </ViewerBarProvider>
-    </div>
+      }
+    >
+      {/* A 3D model or such kept as text has no file of its own, so its text is shown. */}
+      {entry.text !== null && !isEditableText(kind, null) ? (
+        editor
+      ) : (
+        <FileView
+          name={leaf}
+          file={{ path: entry.absolutePath ?? undefined }}
+          displayPath={fullDisplayPath}
+          stat={stat}
+          text={entry.text}
+          preview={preview}
+        >
+          {editor}
+        </FileView>
+      )}
+    </FileFrame>
   )
 }
 
@@ -249,9 +205,6 @@ export function ArchiveViewer({ repoUrl, filePath, path }: FileTarget) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
       <ViewerToolbar>
-        <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] uppercase">
-          {data.format}
-        </Chip>
         {data.textPreview === null && (
           <ViewerSearch
             aria-label="Filter archive entries"
@@ -260,7 +213,7 @@ export function ArchiveViewer({ repoUrl, filePath, path }: FileTarget) {
             onChange={setQuery}
           />
         )}
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {query.trim()
             ? `${filtered.length.toLocaleString()} / `
             : data.truncated && !data.textPreview
@@ -274,10 +227,10 @@ export function ArchiveViewer({ repoUrl, filePath, path }: FileTarget) {
             {entryLoading ? "Opening…" : "Open whole file"}
           </Button>
         )}
-        <span className="hidden shrink-0 text-[11px] tabular-nums text-(--muted) sm:block">
+        <Counter className="hidden shrink-0 sm:block">
           {formatBytes(data.fileSize)}, {data.textPreview !== null && data.truncated ? "over " : ""}
           {formatBytes(data.totalUncompressed)} unpacked
-        </span>
+        </Counter>
       </ViewerToolbar>
 
       {entryError && (

@@ -1,76 +1,60 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { AgentSession } from "@/lib/tauri"
 import type { CitySnapshot } from "@/lib/types/city"
 
-vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: new Set<string>(), isLoading: false }),
-  useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-}))
+const state = vi.hoisted(() => ({ agentMode: true, cursor: null as number | null, sessions: [] as unknown[] }))
 
 vi.mock("./use-city-store", () => ({
   useCityStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
-      agentMode: true,
-      setAgentMode: vi.fn(),
-      showAgentTrails: true,
-      setShowAgentTrails: vi.fn(),
+      agentMode: state.agentMode,
+      agentTrailCursor: state.cursor,
+      agentTrailIncludeReads: false,
       hiddenAgentIds: new Set<string>(),
-      toggleAgentVisibility: vi.fn(),
-      selectFile: vi.fn(),
-      repoUrl: "/repo/demo",
-      selectedFile: null,
+      selectedAgentSessionId: null,
     }),
 }))
-
 vi.mock("./use-agent-activity", () => ({
-  useAgentActivity: () => ({
-    sessions: [],
-    profiles: [],
-    uncommitted: new Set<string>(),
-    isLoading: false,
-    refetch: vi.fn(),
-  }),
-  useAgentHistory: () => ({
-    sessions: [],
-    isLoading: false,
-  }),
-}))
-
-vi.mock("@/lib/tauri", () => ({
-  getAgentHistory: vi.fn(async () => []),
-  getAgentProfiles: vi.fn(async () => []),
-  getGitUncommittedPaths: vi.fn(async () => []),
-  getIngestConfig: vi.fn(async () => ({ enabled: false, port: 0, token: "" })),
-  setIngestEnabled: vi.fn(),
-  isTauri: () => false,
-}))
-
-vi.mock("./agent-trails", () => ({
-  AGENT_TRAIL_LEGEND: [],
+  resolveAgentMeta: (id: string) => ({ name: id, color: "#ffffff" }),
+  useAgentActivity: () => ({ sessions: state.sessions, profiles: [], uncommitted: new Set<string>(), isLoading: false }),
+  useAgentHistory: () => ({ sessions: [], isLoading: false }),
 }))
 
 import { AgentsPanel } from "./agents-panel"
 
-const emptySnapshot = {
+const event = (seq: number, kind: string, filePath: string | null) => ({ seq, tsMs: seq, at: "", kind, filePath, toolName: "tool" })
+const session = {
+  id: "s1",
+  agent: "claude",
+  active: false,
+  idleSeconds: 300,
   files: [],
-  districts: [],
-  metrics: { totalFiles: 0, totalLines: 0, totalFunctions: 0, totalTypes: 0 },
-} as unknown as CitySnapshot
+  events: [event(1, "read", "src/a.ts"), event(2, "edit", "src/a.ts"), event(3, "create", "src/b.ts")],
+} as unknown as AgentSession
 
-describe("AgentsPanel chrome parity", () => {
-  it("renders unified h-10 header with border-b border-(--border-pixel) bg-(--bg) and empty state", () => {
-    const html = renderToStaticMarkup(<AgentsPanel snapshot={emptySnapshot} onClose={vi.fn()} />)
-    expect(html).toContain("h-10")
-    expect(html).toContain("border-(--border-pixel)")
-    expect(html).toContain("bg-(--bg)")
-    expect(html).not.toContain("h-12 ")
-    expect(html).not.toContain("border-separator-border bg-background-primary-default")
-    expect(html).toContain("border-(--border-pixel) bg-(--bg-card)")
-    expect(html).not.toContain("border-separator-border bg-background-secondary-default")
-    expect(html).not.toContain('value="NaN"')
-    expect(html).not.toMatch(/type="range"[^>]*NaN/)
-    expect(html).toContain('value="0"')
-    expect(html).toContain("Agents")
+const render = () => renderToStaticMarkup(<AgentsPanel snapshot={{ files: [] } as unknown as CitySnapshot} />)
+
+describe("AgentsPanel", () => {
+  beforeEach(() => Object.assign(state, { agentMode: true, cursor: null, sessions: [] }))
+
+  it("asks before it reads anything", () => {
+    state.agentMode = false
+    expect(render()).toContain(">Show agents<")
+  })
+
+  it("has nothing to replay before the first step", () => {
+    expect(render()).toContain("No agent has worked in this project")
+    expect(render()).not.toContain('type="range"')
+  })
+
+  it("lists the edits and lets them be replayed", () => {
+    state.sessions = [session]
+    const html = render()
+    expect(html.match(/title="src\/[ab]\.ts"/g)).toEqual(['title="src/a.ts"', 'title="src/b.ts"'])
+    expect(html).toMatch(/type="range"[^>]*max="2"[^>]*value="2"/)
+
+    state.cursor = 1
+    expect(render().replace(/<!-- -->/g, "")).toContain("1 of 2")
   })
 })

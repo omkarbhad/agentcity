@@ -5,42 +5,23 @@ import { useFrame, useThree } from "@react-three/fiber"
 import { Matrix4, Vector3 } from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
-import { getRooftopY } from "@/lib/visualization/building-dimensions"
+import { getBuildingWidth, getRooftopY } from "@/lib/visualization/building-dimensions"
+import { buildFolderColorMap, getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { shortFolderNames } from "@/lib/folder-names"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
-import { getExtension } from "./extension-filter"
 import { FileIcon } from "./file-icons"
 
 const UUID_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const DATA_FILE_RE = /\.(json|lock|txt|csv|log|snap|map)$/i
 const CODE_FILE_RE = /\.(tsx?|jsx?|rs|py|go|java|kt|swift|cpp|cc|c|h|cs|rb|php|sh|mjs|cjs|vue|svelte)$/i
 
-const LANG_ABBR: Record<string, string> = {
-  TypeScript: "TS",
-  JavaScript: "JS",
-  Rust: "RS",
-  Python: "PY",
-  Go: "GO",
-  Java: "JAVA",
-  Kotlin: "KT",
-  Swift: "SWIFT",
-  "C++": "C++",
-  C: "C",
-  "C#": "C#",
-  Ruby: "RB",
-  PHP: "PHP",
-  Shell: "SH",
-  Markdown: "MD",
-  HTML: "HTML",
-  Markup: "HTML",
-  CSS: "CSS",
-  JSON: "JSON",
-  TOML: "TOML",
-  YAML: "YAML",
-  SQL: "SQL",
-}
-
 const MAX_VISIBLE_LABELS = 11
+const MAX_FOLDER_LABELS = 12
+/** As on any map, names come in as their place gets large enough to need one. */
+const MIN_DISTRICT_PX = 18
+const MIN_FOLDER_PX = 56
+const MIN_BUILDING_PX = 17
 const MAX_CANDIDATE_LABELS = 300
 const LABEL_HEIGHT_PX = 24
 const LABEL_CHAR_PX = 7.2
@@ -56,7 +37,14 @@ function shorten(name: string): string {
 export interface ProjectedDistrictBadge {
   key: string
   display: string
-  metaText: string
+  color: string
+  sx: number
+  sy: number
+}
+
+export interface ProjectedFolderLabel {
+  key: string
+  name: string
   color: string
   sx: number
   sy: number
@@ -75,8 +63,11 @@ export interface ProjectedFileLabel {
 
 export interface LabelProjectionFrame {
   districts: ProjectedDistrictBadge[]
+  folders: ProjectedFolderLabel[]
   files: ProjectedFileLabel[]
 }
+
+const EMPTY_FRAME: LabelProjectionFrame = { districts: [], folders: [], files: [] }
 
 export interface LabelProjectionChannel {
   emit: (frame: LabelProjectionFrame) => void
@@ -85,7 +76,7 @@ export interface LabelProjectionChannel {
 }
 
 export function createLabelChannel(): LabelProjectionChannel {
-  let latest: LabelProjectionFrame = { districts: [], files: [] }
+  let latest = EMPTY_FRAME
   const listeners = new Set<(frame: LabelProjectionFrame) => void>()
   return {
     emit(frame) {
@@ -109,11 +100,11 @@ export function createLabelChannel(): LabelProjectionChannel {
 interface DistrictAnchor {
   key: string
   display: string
-  metaText: string
   color: string
   x: number
   y: number
   z: number
+  size: number
   estWidthPx: number
 }
 
@@ -136,8 +127,8 @@ export function BuildingLabelsProjector({
   const selectedIndex = useCityStore((s) => s.selectedIndex)
   const showBuildingLabels = useCityStore((s) => s.showBuildingLabels)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
-  const searchQuery = useCityStore((s) => s.searchQuery)
+  const agentMode = useCityStore((s) => s.agentMode)
+  const highlightedFiles = useCityStore((s) => s.highlightedFiles)
   const { camera, size, invalidate } = useThree()
   const scratch = useMemo(() => new Vector3(), [])
 
@@ -165,7 +156,7 @@ export function BuildingLabelsProjector({
     isPlain: false,
     shown: true,
   })
-  const baseFrameRef = useRef<LabelProjectionFrame>({ districts: [], files: [] })
+  const baseFrameRef = useRef(EMPTY_FRAME)
   const lastEmitAt = useRef(0)
 
   const fileNames = useMemo(() => snapshot.files.map((f) => f.path.split("/").pop() ?? f.path), [snapshot.files])
@@ -195,20 +186,6 @@ export function BuildingLabelsProjector({
     const valid = snapshot.districts.filter((d) => d.bounds.width >= 3 && d.bounds.depth >= 3)
     if (valid.length === 0) return []
 
-    const counts = new Map<string, number>()
-    const langCounts = new Map<string, Map<string, number>>()
-    for (const f of snapshot.files) {
-      counts.set(f.district, (counts.get(f.district) ?? 0) + 1)
-      if (f.language && f.language !== "Other") {
-        let lm = langCounts.get(f.district)
-        if (!lm) {
-          lm = new Map()
-          langCounts.set(f.district, lm)
-        }
-        lm.set(f.language, (lm.get(f.language) ?? 0) + 1)
-      }
-    }
-
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
     for (const d of valid) {
       minX = Math.min(minX, d.bounds.x)
@@ -220,21 +197,7 @@ export function BuildingLabelsProjector({
     const gcz = (minZ + maxZ) * 0.5
 
     return valid.map((d) => {
-      const count = counts.get(d.name) ?? 0
-      let topLang = ""
-      let topN = 0
-      const lm = langCounts.get(d.name)
-      if (lm) {
-        for (const [lang, n] of lm) {
-          if (n > topN) {
-            topN = n
-            topLang = lang
-          }
-        }
-      }
-      const langTag = LANG_ABBR[topLang] ?? (topLang ? topLang.slice(0, 4).toUpperCase() : "")
       const display = d.name === "(root)" ? "root" : d.name
-      const metaText = ""
 
       const dcx = d.bounds.x + d.bounds.width * 0.5
       const dcz = d.bounds.z + d.bounds.depth * 0.5
@@ -254,20 +217,63 @@ export function BuildingLabelsProjector({
       }
 
       const estWidthPx = display.length * 7.2 + 38
-      return { key: d.name, display, metaText, color: d.color, x: px, y: 0.9, z: pz, estWidthPx }
-    })
-  }, [snapshot.districts, snapshot.files])
+      const size = Math.sqrt(d.bounds.width * d.bounds.depth)
+      return { key: d.name, display, color: d.color, x: px, y: 0.9, z: pz, size, estWidthPx }
+    }).sort((a, b) => b.size - a.size)
+  }, [snapshot.districts])
 
-  const visible = useMemo(() => {
-    const q = searchQuery.toLowerCase()
-    return snapshot.files.map((f) => {
-      if (isPathHidden(f.path, hiddenPaths) || hiddenExtensions.has(getExtension(f.path))) return false
-      if (!q) return true
-      return f.path.toLowerCase().includes(q) || f.functions.some((fn) => fn.name.toLowerCase().includes(q))
+  // Every folder and every large part of the project, named above the tallest of its buildings
+  const folderAnchors = useMemo(() => {
+    const colors = buildFolderColorMap(snapshot)
+    const areaOf = getFolderAreas(snapshot)
+    const groups = new Map<string, { folder: string; indices: number[] }>()
+    snapshot.files.forEach((f, i) => {
+      const own = getInternalFolderKey(f)
+      for (const folder of new Set([own, areaOf.get(own)!])) {
+        // An island that is one folder has its name on the shore already
+        if (folder === f.district) continue
+        const key = `${f.district}::${folder}`
+        const group = groups.get(key)
+        if (group) group.indices.push(i)
+        else groups.set(key, { folder, indices: [i] })
+      }
     })
-  }, [snapshot.files, hiddenPaths, hiddenExtensions, searchQuery])
+    const names = shortFolderNames(new Set([...groups.values()].map(({ folder }) => folder)))
+    return [...groups].map(([key, { folder, indices }]) => {
+      let [x0, x1, z0, z1, top] = [Infinity, -Infinity, Infinity, -Infinity, 0]
+      for (const i of indices) {
+        const { x, z } = snapshot.files[i].position
+        x0 = Math.min(x0, x)
+        x1 = Math.max(x1, x)
+        z0 = Math.min(z0, z)
+        z1 = Math.max(z1, z)
+        top = Math.max(top, heights[i])
+      }
+      return {
+        key,
+        name: names.get(folder)!,
+        color: colors.get(folder) ?? colors.get(getInternalFolderKey(snapshot.files[indices[0]]))!,
+        indices,
+        x: (x0 + x1) / 2,
+        y: top + 0.6,
+        z: (z0 + z1) / 2,
+        size: Math.max(x1 - x0, z1 - z0) + 1.5,
+      }
+    })
+  }, [snapshot, heights])
+
+  const visible = useMemo(
+    () => snapshot.files.map((f) => !isPathHidden(f.path, hiddenPaths)),
+    [snapshot.files, hiddenPaths],
+  )
 
   const { candidateIndices, candidateSet } = useMemo(() => {
+    if (highlightedFiles.size > 0 || agentMode) {
+      // The files of a commit are the ones to name. Agents and their trails need the room;
+      // the selected and hovered files keep their names.
+      const named = snapshot.files.flatMap((file, i) => (highlightedFiles.has(file.path) ? [i] : []))
+      return { candidateIndices: named, candidateSet: new Set(named) }
+    }
     const ranked: { index: number; district: string; baseScore: number }[] = []
     // Name code, not config files; a repository without code still gets its files named.
     const hasCode = fileNames.some((name, i) => visible[i] && CODE_FILE_RE.test(name))
@@ -300,10 +306,10 @@ export function BuildingLabelsProjector({
     }
 
     return { candidateIndices: Array.from(picked), candidateSet: picked }
-  }, [snapshot.files, fileNames, visible, heights, fileWeights])
+  }, [snapshot.files, fileNames, visible, heights, fileWeights, agentMode, highlightedFiles])
 
   useEffect(() => {
-    return () => channel.emit({ districts: [], files: [] })
+    return () => channel.emit(EMPTY_FRAME)
   }, [channel])
 
   useFrame(() => {
@@ -313,8 +319,8 @@ export function BuildingLabelsProjector({
       if (prev.shown) {
         prev.shown = false
         prev.hoveredIndex = hoveredIndex
-        baseFrameRef.current = { districts: [], files: [] }
-        channel.emit({ districts: [], files: [] })
+        baseFrameRef.current = EMPTY_FRAME
+        channel.emit(EMPTY_FRAME)
       }
       return
     }
@@ -367,7 +373,7 @@ export function BuildingLabelsProjector({
         }
       }
 
-      channel.emit({ districts: base.districts, files: nextFiles })
+      channel.emit({ ...base, files: nextFiles })
       return
     }
 
@@ -391,33 +397,12 @@ export function BuildingLabelsProjector({
 
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
     const outDistricts: ProjectedDistrictBadge[] = []
+    const outFolders: ProjectedFolderLabel[] = []
+    // Pixels a thing one unit wide takes up at distance 1
+    const pixelsPerUnit = (camera.projectionMatrix.elements[5] * size.height) / 2
 
-    // 1. Place all on-screen district waterfront badges first so file labels avoid them
-    if (!isPlain)
-      for (const db of districtAnchors) {
-      scratch.set(db.x, db.y, db.z).project(camera)
-      if (scratch.z > 1 || scratch.x < -0.98 || scratch.x > 0.98 || scratch.y < -0.98 || scratch.y > 0.98) continue
-      const sx = (scratch.x * 0.5 + 0.5) * size.width
-      const sy = (-scratch.y * 0.5 + 0.5) * size.height
-      const halfW = db.estWidthPx * 0.5 + 6
-      const halfH = 13
-      const box = { x0: sx - halfW, x1: sx + halfW, y0: sy - halfH, y1: sy + halfH }
-      const offscreen = box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4
-      if (offscreen) continue
-      if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
-      placed.push(box)
-      outDistricts.push({
-        key: db.key,
-        display: db.display,
-        metaText: db.metaText,
-        color: db.color,
-        sx,
-        sy,
-      })
-    }
-
-    // 2. Rank candidate on-screen buildings: favour real source code hubs over UUID logs & data blobs
-    const scored: { index: number; district: string; score: number; x: number; y: number }[] = []
+    // 1. Rank candidate on-screen buildings: favour real source code hubs over UUID logs & data blobs
+    const scored: { index: number; district: string; score: number; x: number; y: number; px: number }[] = []
     const cam = camera.position
     const projectCandidate = (i: number) => {
       if (!visible[i]) return
@@ -436,6 +421,7 @@ export function BuildingLabelsProjector({
         score: ((heights[i] + 1) * fileWeights[i]) / dist,
         x: (scratch.x * 0.5 + 0.5) * size.width,
         y: (-scratch.y * 0.5 + 0.5) * size.height,
+        px: (getBuildingWidth(f) * pixelsPerUnit) / dist,
       })
     }
 
@@ -472,22 +458,74 @@ export function BuildingLabelsProjector({
       return true
     }
 
-    for (const pin of [selectedIndex]) {
-      const s = pin === null ? undefined : scored.find((c) => c.index === pin)
-      if (s && !claimedIndices.has(s.index)) claim(s, true)
+    // The selected file and the files of a commit were asked for, so they come before everything else.
+    const selected = scored.find((c) => c.index === selectedIndex)
+    if (selected) claim(selected, true)
+    if (highlightedFiles.size > 0) {
+      for (const s of scored) {
+        if (outFiles.length >= MAX_VISIBLE_LABELS) break
+        if (!claimedIndices.has(s.index)) claim(s, false)
+      }
     }
+
+    // 2. District waterfront badges, the largest first. Landmark labels avoid them.
+    for (const db of isPlain ? [] : districtAnchors) {
+      const distance = scratch.set(db.x, db.y, db.z).distanceTo(cam)
+      if (db.size * pixelsPerUnit < MIN_DISTRICT_PX * distance) continue
+      scratch.set(db.x, db.y, db.z).project(camera)
+      if (scratch.z > 1 || scratch.x < -0.98 || scratch.x > 0.98 || scratch.y < -0.98 || scratch.y > 0.98) continue
+      const sx = (scratch.x * 0.5 + 0.5) * size.width
+      const sy = (-scratch.y * 0.5 + 0.5) * size.height
+      const halfW = db.estWidthPx * 0.5 + 6
+      const halfH = 13
+      const box = { x0: sx - halfW, x1: sx + halfW, y0: sy - halfH, y1: sy + halfH }
+      const offscreen = box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4
+      if (offscreen) continue
+      if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
+      placed.push(box)
+      outDistricts.push({
+        key: db.key,
+        display: db.display,
+        color: db.color,
+        sx,
+        sy,
+      })
+    }
+
+    // 3. Folders, the largest on screen first. Agents and the files of a commit need that room.
+    const sized = agentMode || highlightedFiles.size > 0 ? [] : folderAnchors.map((folder) => ({
+      folder,
+      px: (folder.size * pixelsPerUnit) / (scratch.set(folder.x, folder.y, folder.z).distanceTo(cam) || 1),
+    }))
+    sized.sort((a, b) => b.px - a.px)
+    for (const { folder, px } of sized) {
+      if (px < MIN_FOLDER_PX || outFolders.length >= MAX_FOLDER_LABELS) break
+      if (!folder.indices.some((i) => visible[i])) continue
+      scratch.set(folder.x, folder.y, folder.z).project(camera)
+      if (scratch.z > 1) continue
+      const sx = (scratch.x * 0.5 + 0.5) * size.width
+      const sy = (-scratch.y * 0.5 + 0.5) * size.height
+      const half = (folder.name.length * 6.8 + 30) / 2 + 6
+      const box = { x0: sx - half, x1: sx + half, y0: sy - 30, y1: sy + 6 }
+      if (box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4) continue
+      if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
+      placed.push(box)
+      outFolders.push({ key: folder.key, name: folder.name, color: folder.color, sx, sy })
+    }
+
+    // 4. The landmarks close enough to tell apart: one per district, then the best of the rest
     const seenDistricts = new Set<string>()
     for (const s of scored) {
       if (outFiles.length >= MAX_VISIBLE_LABELS) break
-      if (seenDistricts.has(s.district) || claimedIndices.has(s.index)) continue
+      if (s.px < MIN_BUILDING_PX || seenDistricts.has(s.district) || claimedIndices.has(s.index)) continue
       if (claim(s, false)) seenDistricts.add(s.district)
     }
     for (const s of scored) {
       if (outFiles.length >= MAX_VISIBLE_LABELS) break
-      if (!claimedIndices.has(s.index)) claim(s, false)
+      if (s.px >= MIN_BUILDING_PX && !claimedIndices.has(s.index)) claim(s, false)
     }
 
-    baseFrameRef.current = { districts: outDistricts, files: outFiles }
+    baseFrameRef.current = { districts: outDistricts, folders: outFolders, files: outFiles }
 
     if (hoveredIndex !== null && !claimedIndices.has(hoveredIndex)) {
       const s = scored.find((c) => c.index === hoveredIndex)
@@ -505,7 +543,7 @@ export function BuildingLabelsProjector({
             sy: s.y,
           },
         ]
-        channel.emit({ districts: outDistricts, files: withHovered })
+        channel.emit({ ...baseFrameRef.current, files: withHovered })
         return
       }
     }
@@ -527,13 +565,16 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
     return channel.subscribe(setFrame)
   }, [channel])
   const isLight = useResolvedTheme() === "light"
+  // An agent may stand on the roof, and its step number is right below that.
+  const below = useCityStore((s) => s.agentMode)
+  const highlightedFiles = useCityStore((s) => s.highlightedFiles)
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
       {frame.districts.map((db) => (
         <div
           key={`dist:${db.key}`}
-          className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none tracking-[-0.01em] shadow-sm backdrop-blur-md"
+          className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold leading-none tracking-[-0.01em]"
           style={{
             transform: `translate3d(${db.sx.toFixed(1)}px, ${db.sy.toFixed(1)}px, 0) translate(-50%, -50%)`,
             backgroundColor: isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(10, 14, 22, 0.84)",
@@ -553,18 +594,29 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
         </div>
       ))}
 
+      {frame.folders.map((folder) => (
+        <div
+          key={`folder:${folder.key}`}
+          className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[color-mix(in_srgb,var(--bg-deep)_84%,transparent)] px-1.5 py-1 text-[11.5px] font-medium leading-none text-(--cream) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
+          style={{ transform: `translate3d(${folder.sx.toFixed(1)}px, ${folder.sy.toFixed(1)}px, 0) translate(-50%, -100%)` }}
+        >
+          <span className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: folder.color }} aria-hidden="true" />
+          {folder.name}
+        </div>
+      ))}
+
       {frame.files.map((fl) => (
         <div
           key={`file:${fl.index}`}
           className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none transition-colors ${
             fl.selected
-              ? "cc-label-selected z-20 bg-(--lime) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
-              : fl.hovered
+              ? "cc-label-selected z-20 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+              : fl.hovered || highlightedFiles.has(fl.path)
                 ? "z-20 bg-(--cream) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
                 : "bg-[color-mix(in_srgb,var(--bg-deep)_74%,transparent)] text-(--cream-dark) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
           }`}
           style={{
-            transform: `translate3d(${fl.sx.toFixed(1)}px, ${fl.sy.toFixed(1)}px, 0) translate(-50%, calc(-100% - 4px))`,
+            transform: `translate3d(${fl.sx.toFixed(1)}px, ${fl.sy.toFixed(1)}px, 0) translate(-50%, ${below ? "38px" : "calc(-100% - 4px)"})`,
           }}
           title={fl.path}
         >

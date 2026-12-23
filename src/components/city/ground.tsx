@@ -8,6 +8,7 @@ import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getCityBounds } from "@/lib/visualization/city-bounds"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
+import { DRAW_ORDER } from "@/lib/visualization/draw-order"
 import { IslandGround } from "./island-ground"
 
 /**
@@ -24,15 +25,15 @@ interface GroundProps {
   cityBounds?: CityBounds
   /** Camera far plane; the ground fades out well before it so its edge never shows. */
   farPlane: number
-  /** Disable animated water in on-demand thumbnail previews. */
-  staticPreview?: boolean
+  /** Changes when the city is laid out another way: the islands come up out of the water again. */
+  layout: string
 }
 
 /**
  * Ground dispatcher: renders the original infinite asphalt plane ("plain")
  * or one of the three island terrain styles ("seawall", "organic", "plinth").
  */
-export function Ground({ snapshot, cityBounds, farPlane, staticPreview }: GroundProps) {
+export function Ground({ snapshot, cityBounds, farPlane, layout }: GroundProps) {
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const islandLayout = useSettings((s) => s.islandLayout)
 
@@ -44,7 +45,7 @@ export function Ground({ snapshot, cityBounds, farPlane, staticPreview }: Ground
         farPlane={farPlane}
         terrainStyle={terrainStyle}
         islandLayout={islandLayout}
-        staticPreview={staticPreview}
+        layout={layout}
       />
     )
   }
@@ -57,7 +58,7 @@ export function Ground({ snapshot, cityBounds, farPlane, staticPreview }: Ground
  * Past the city it fades into the fog colour, which is also the sky's horizon colour,
  * so the ground melts into the horizon instead of ending in a hard edge.
  */
-function PlainGround({ snapshot, cityBounds, farPlane }: Omit<GroundProps, "staticPreview">) {
+function PlainGround({ snapshot, cityBounds, farPlane }: Omit<GroundProps, "layout">) {
   const look = useSceneLook()
   const invalidate = useThree((s) => s.invalidate)
   const { center, fadeStart, fadeEnd, cell } = useMemo(() => {
@@ -73,7 +74,7 @@ function PlainGround({ snapshot, cityBounds, farPlane }: Omit<GroundProps, "stat
   }, [cityBounds, snapshot, farPlane])
 
   const material = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0.05 })
+    const m = new THREE.MeshLambertMaterial()
     const uniforms = {
       uCenter: { value: new THREE.Vector2() },
       uFade: { value: new THREE.Vector2() },
@@ -108,7 +109,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uFade.x, uFade.y, 
 #endif`
         )
     }
-    m.customProgramCacheKey = () => "codecity-ground-fade-v3"
+    m.customProgramCacheKey = () => "codecity-ground-fade-v4"
     return m
   }, [])
   useEffect(() => () => material.dispose(), [material])
@@ -124,7 +125,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(uFade.x, uFade.y, 
   }, [material, look.ground, look.groundLine, center, fadeStart, fadeEnd, cell, invalidate])
 
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center[0], 0, center[1]]} receiveShadow material={material}>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[center[0], 0, center[1]]} receiveShadow material={material} renderOrder={DRAW_ORDER.ground}>
       <planeGeometry args={[fadeEnd * 2.4, fadeEnd * 2.4]} />
     </mesh>
   )

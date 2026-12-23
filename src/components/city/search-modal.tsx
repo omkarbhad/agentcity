@@ -1,28 +1,19 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Key } from "react-aria-components"
 import {
   CommandPalette,
   CommandPaletteItem,
   CommandPaletteSection,
 } from "@/components/base/command-palette/command-palette"
-import { Kbd } from "@/components/base/kbd/kbd"
+import { Button } from "@/components/base/buttons/button"
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control"
-import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { FileIcon } from "@/components/city/file-icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import {
-  ClockIcon,
-  FileCodeIcon,
-  FileSearchIcon,
-  FileTextIcon,
-  FolderIcon,
-  SearchIcon,
-} from "@/components/ui/icons"
+import { groupByFile, markMatch } from "@/components/city/search-rows"
 import {
   searchWorkspace,
   type ContentSearchHit,
@@ -30,7 +21,6 @@ import {
   type WorkspaceSearchMode,
   type WorkspaceSearchResult,
 } from "@/lib/tauri"
-import { cx } from "@/utils/cx"
 
 export interface SearchModalProps {
   isOpen: boolean
@@ -53,6 +43,43 @@ function splitPath(relPath: string): { name: string; dir: string } {
   const idx = relPath.lastIndexOf("/")
   if (idx === -1) return { name: relPath, dir: "" }
   return { name: relPath.slice(idx + 1), dir: relPath.slice(0, idx) }
+}
+
+const SCOPES: { id: WorkspaceSearchMode; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "files", label: "File names" },
+  { id: "content", label: "Content" },
+]
+
+/** How many files and folders show next to the matches inside files. */
+const FEW_FILES = 6
+const FEW_FOLDERS = 3
+const ALL_FILES = "all-files"
+
+const mark = "rounded-[4px] bg-(--selected) text-text-primary"
+
+/** A file or a folder: its name with the typed letters marked, and where it is. */
+function PathRow({ id, path, name, dir, folder, query = "", caseSensitive = false }: {
+  id: string
+  path: string
+  name: string
+  dir: string
+  folder?: boolean
+  query?: string
+  caseSensitive?: boolean
+}): ReactNode {
+  const [before, match, after] = markMatch(name, query, caseSensitive)
+  return (
+    <CommandPaletteItem id={id} textValue={path} leading={<FileIcon name={name} folder={folder} className="size-[18px] shrink-0" />}>
+      <span className="shrink-0 truncate">
+        {before}
+        {match && <mark className={mark}>{match}</mark>}
+        {after}
+      </span>
+      {/* A long path keeps its end, which is what tells two files apart. */}
+      <span className="min-w-0 truncate text-[13px] text-text-tertiary [direction:rtl]"><bdi>{dir}</bdi></span>
+    </CommandPaletteItem>
+  )
 }
 
 export function SearchModal({
@@ -133,130 +160,74 @@ export function SearchModal({
   const trimmedQuery = query.trim()
   const folders: FileSearchHit[] = trimmedQuery ? (result?.folders ?? []) : []
   const files: FileSearchHit[] = trimmedQuery ? (result?.files ?? []) : []
-  const content: ContentSearchHit[] = trimmedQuery ? (result?.content ?? []) : []
+  const content: ContentSearchHit[] = useMemo(() => (trimmedQuery ? (result?.content ?? []) : []), [trimmedQuery, result])
 
-  const actionMap = useMemo(() => {
-    const map = new Map<string, { kind: "file" | "folder"; path: string; line?: number }>()
-    uniqueRecent.forEach((p, idx) => {
-      map.set(`recent:${idx}:${p}`, { kind: "file", path: p })
-    })
-    folders.forEach((f, idx) => {
-      map.set(`folder:${idx}:${f.path}`, { kind: "folder", path: f.path })
-    })
-    files.forEach((f, idx) => {
-      map.set(`file:${idx}:${f.path}`, { kind: "file", path: f.path })
-    })
-    content.forEach((c, idx) => {
-      map.set(`content:${idx}:${c.path}:${c.line}`, {
-        kind: "file",
-        path: c.path,
-        line: c.line,
-      })
-    })
-    return map
-  }, [uniqueRecent, folders, files, content])
+  const few = mode === "all" && content.length > 0
+  const shownFiles = few ? files.slice(0, FEW_FILES) : files
+  const shownFolders = few ? folders.slice(0, FEW_FOLDERS) : folders
+  const contentByFile = useMemo(() => groupByFile(content), [content])
 
+  /** A row's id says what it opens: `file:path`, `folder:path` or `line:12:path`. */
   const handleAction = useCallback(
     (key: Key) => {
-      const target = actionMap.get(String(key))
-      if (!target) return
-      if (target.kind === "folder") {
-        onSelectFolder?.(target.path)
-      } else {
-        onSelectFile(target.path, target.line)
+      if (key === ALL_FILES) {
+        setMode("files")
+        return false
       }
+      const [, kind, line, path] = /^(file|folder|line):(?:(\d+):)?([^]*)$/.exec(String(key)) ?? []
+      if (kind === "folder") onSelectFolder?.(path)
+      else if (kind) onSelectFile(path, line ? Number(line) : undefined)
     },
-    [actionMap, onSelectFile, onSelectFolder],
+    [onSelectFile, onSelectFolder],
   )
 
   const placeholder = workspaceName
-    ? `Search folders, files & content in ${workspaceName}…`
-    : "Search folders, files & content…"
+    ? `Search ${workspaceName}`
+    : "Search files and what is in them"
 
-  const statsText = useMemo(() => {
-    if (!trimmedQuery || !result) return null
-    const parts: string[] = []
-    if (mode !== "content") {
-      if ((result.folders?.length ?? 0) > 0) parts.push(`${result.folders?.length} folders`)
-      parts.push(`${result.files.length} files`)
-    }
-    if (mode !== "files") parts.push(`${result.content.length} matches`)
-    parts.push(`${result.elapsedMs}ms`)
-    return parts.join(" · ")
-  }, [trimmedQuery, result, mode])
-
-  const subHeader = (
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-center gap-1.5">
-        <SegmentedControl
-          aria-label="Search scope"
-          selectedKeys={new Set([mode])}
-          onSelectionChange={(keys) => {
-            const next = Array.from(keys)[0] as WorkspaceSearchMode | undefined
-            if (next) setMode(next)
-            // Keep focus in the search input so typing & Backspace always edit the query
-            requestAnimationFrame(() => {
-              const input = document.querySelector<HTMLInputElement>('[role="dialog"][aria-label="Search workspace"] input')
-              input?.focus()
-            })
-          }}
-          className="h-7 p-0.5 text-[11.5px]"
-        >
-          <SegmentedControlItem id="all" className="gap-1 px-2 py-0.5 text-[11.5px]">
-            <AppIcon icon={SearchIcon} className="size-3.5" />
-            All
+  const toolbar = (
+    <div className="flex items-center gap-1">
+      <SegmentedControl
+        aria-label="Search in"
+        selectedKeys={new Set([mode])}
+        onSelectionChange={(keys) => {
+          const next = Array.from(keys)[0] as WorkspaceSearchMode | undefined
+          if (next) setMode(next)
+          // Keep focus in the search input so typing & Backspace always edit the query
+          requestAnimationFrame(() => {
+            const input = document.querySelector<HTMLInputElement>('[role="dialog"][aria-label="Search workspace"] input')
+            input?.focus()
+          })
+        }}
+      >
+        {SCOPES.map(({ id, label }) => (
+          <SegmentedControlItem key={id} id={id} className="h-7 px-3 text-[13px]">
+            {label}
           </SegmentedControlItem>
-          <SegmentedControlItem id="files" className="gap-1 px-2 py-0.5 text-[11.5px]">
-            <AppIcon icon={FileCodeIcon} className="size-3.5" />
-            Files
-          </SegmentedControlItem>
-          <SegmentedControlItem id="content" className="gap-1 px-2 py-0.5 text-[11.5px]">
-            <AppIcon icon={FileTextIcon} className="size-3.5" />
-            Content
-          </SegmentedControlItem>
-        </SegmentedControl>
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setCaseSensitive((v) => !v)}
-          title={caseSensitive ? "Case-sensitive (on)" : "Case-sensitive (off)"}
-          aria-pressed={caseSensitive}
-          className={cx(
-            "flex h-6 items-center justify-center rounded-md border px-1.5 text-[11px] font-medium transition-colors",
-            caseSensitive
-              ? "border-primary/40 bg-primary/12 text-primary"
-              : "border-transparent text-text-tertiary hover:bg-background-tertiary-default hover:text-text-primary",
-          )}
-        >
-          Aa
-        </button>
-      </div>
-      {statsText ? (
-        <span className="truncate text-[11px] tabular-nums text-text-tertiary">
-          {statsText}
-          {result?.truncated ? "+" : ""}
-        </span>
-      ) : null}
+        ))}
+      </SegmentedControl>
+      <Button
+        variant="quiet"
+        size="small"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setCaseSensitive((v) => !v)}
+        title={caseSensitive ? "Upper and lower case count. Click to ignore them" : "Match upper and lower case"}
+        aria-label="Match case"
+        aria-pressed={caseSensitive}
+      >
+        Aa
+      </Button>
     </div>
   )
 
   const emptyState = error ? (
     <span className="text-(--sev-high)">{error}</span>
   ) : loading ? (
-    <span className="flex items-center gap-2">
-      <SpinnerGlyph size="xs" />
-      Searching…
-    </span>
+    "Searching…"
   ) : trimmedQuery ? (
-    <span className="flex flex-col items-center gap-1.5">
-      <AppIcon icon={SearchIcon} className="size-5 text-text-tertiary/60" />
-      <span>No matches for &ldquo;{trimmedQuery}&rdquo;</span>
-    </span>
+    <span>Nothing matches &ldquo;{trimmedQuery}&rdquo;</span>
   ) : (
-    <span className="flex flex-col items-center gap-1.5">
-      <AppIcon icon={SearchIcon} className="size-5 text-text-tertiary/60" />
-      <span>Type to search file names and content</span>
-    </span>
+    "Type a file name, or words inside a file"
   )
 
   return (
@@ -268,149 +239,73 @@ export function SearchModal({
       placeholder={placeholder}
       inputValue={query}
       onInputChange={setQuery}
-      filter={null}
       isLoading={loading}
-      subHeader={subHeader}
-      modalClassName="max-w-[620px] max-h-[min(560px,78vh)]"
+      toolbar={toolbar}
       onAction={handleAction}
       emptyState={emptyState}
-      footer={
-        <>
-          <span className="flex items-center gap-1.5">
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd>
-            Navigate
-          </span>
-          <span className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5">
-              <Kbd>↵</Kbd>
-              Open
-            </span>
-            <span className="flex items-center gap-1.5">
-              <Kbd>Esc</Kbd>
-              Close
-            </span>
-          </span>
-        </>
-      }
     >
       {!trimmedQuery && uniqueRecent.length > 0 ? (
-        <CommandPaletteSection
-          title={
-            <span className="flex items-center gap-1.5">
-              <AppIcon icon={ClockIcon} className="size-3.5" />
-              Open tabs
-            </span>
-          }
-        >
-          {uniqueRecent.map((relPath, idx) => {
-            const { name, dir } = splitPath(relPath)
-            return (
-              <CommandPaletteItem
-                key={`recent:${idx}:${relPath}`}
-                id={`recent:${idx}:${relPath}`}
-                textValue={relPath}
-                leading={<FileIcon name={name} className="size-4 shrink-0" />}
-                description={dir || undefined}
-              >
-                <span className="truncate">{name}</span>
-              </CommandPaletteItem>
-            )
-          })}
-        </CommandPaletteSection>
-      ) : null}
-
-      {folders.length > 0 ? (
-        <CommandPaletteSection
-          title={
-            <span className="flex items-center gap-1.5">
-              <AppIcon icon={FolderIcon} className="size-3.5" />
-              Folders ({folders.length})
-            </span>
-          }
-        >
-          {folders.map((hit, idx) => (
-            <CommandPaletteItem
-              key={`folder:${idx}:${hit.path}`}
-              id={`folder:${idx}:${hit.path}`}
-              textValue={hit.path}
-              leading={<FileIcon name={hit.name} folder className="size-4 shrink-0" />}
-              description={hit.dir || undefined}
-            >
-              <span className="truncate">{hit.name}</span>
-            </CommandPaletteItem>
+        <CommandPaletteSection title="Open files">
+          {uniqueRecent.map((path) => (
+            <PathRow key={path} id={`file:${path}`} path={path} {...splitPath(path)} />
           ))}
         </CommandPaletteSection>
       ) : null}
 
       {files.length > 0 ? (
-        <CommandPaletteSection
-          title={
-            <span className="flex items-center gap-1.5">
-              <AppIcon icon={FileCodeIcon} className="size-3.5" />
-              Files ({files.length})
-            </span>
-          }
-        >
-          {files.map((hit, idx) => (
-            <CommandPaletteItem
-              key={`file:${idx}:${hit.path}`}
-              id={`file:${idx}:${hit.path}`}
-              textValue={hit.path}
-              leading={<FileIcon name={hit.name} className="size-4 shrink-0" />}
-              description={hit.dir || undefined}
-            >
-              <span className="truncate">{hit.name}</span>
+        <CommandPaletteSection title="Files">
+          {shownFiles.map((hit) => (
+            <PathRow key={hit.path} id={`file:${hit.path}`} {...hit} query={trimmedQuery} caseSensitive={caseSensitive} />
+          ))}
+          {shownFiles.length < files.length ? (
+            <CommandPaletteItem id={ALL_FILES} textValue="Show all files" leading={<span className="size-[18px] shrink-0" />}>
+              <span className="text-text-secondary">
+                Show all {files.length}
+                {result?.truncated && "+"} files
+              </span>
             </CommandPaletteItem>
+          ) : null}
+        </CommandPaletteSection>
+      ) : null}
+
+      {folders.length > 0 ? (
+        <CommandPaletteSection title="Folders">
+          {shownFolders.map((hit) => (
+            <PathRow key={hit.path} id={`folder:${hit.path}`} folder {...hit} query={trimmedQuery} caseSensitive={caseSensitive} />
           ))}
         </CommandPaletteSection>
       ) : null}
 
-      {content.length > 0 ? (
+      {contentByFile.map(({ path, name, dir, hits }) => (
         <CommandPaletteSection
+          key={path}
           title={
-            <span className="flex items-center gap-1.5">
-              <AppIcon icon={FileSearchIcon} className="size-3.5" />
-              Matches in files ({content.length})
+            <span className="flex items-center gap-3">
+              <FileIcon name={name} className="size-[18px] shrink-0" />
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="shrink-0 text-text-secondary">{name}</span>
+                <span className="truncate">{dir}</span>
+              </span>
             </span>
           }
         >
-          {content.map((hit, idx) => (
+          {hits.map((hit) => (
             <CommandPaletteItem
-              key={`content:${idx}:${hit.path}:${hit.line}`}
-              id={`content:${idx}:${hit.path}:${hit.line}`}
-              textValue={`${hit.path}:${hit.line} ${hit.before}${hit.matched}${hit.after}`}
-              leading={<FileIcon name={hit.name} className="mt-0.5 size-4 shrink-0 self-start" />}
-              className="items-start py-2"
+              key={hit.line}
+              id={`line:${hit.line}:${path}`}
+              textValue={`${path}:${hit.line} ${hit.before}${hit.matched}${hit.after}`}
+              className="min-h-8 py-1"
             >
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <div className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate text-[12.5px] font-medium text-text-primary">
-                    {hit.name}
-                  </span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-primary">
-                    :{hit.line}
-                  </span>
-                  {hit.dir ? (
-                    <span className="min-w-0 truncate text-[11px] text-text-tertiary">
-                      {hit.dir}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="truncate text-[11.5px] leading-snug text-text-secondary">
-                  <span>{hit.before}</span>
-                  {hit.matched ? (
-                    <mark className="rounded-[3px] bg-primary/18 px-0.5 text-text-primary">
-                      {hit.matched}
-                    </mark>
-                  ) : null}
-                  <span>{hit.after}</span>
-                </div>
-              </div>
+              <span className="w-[42px] shrink-0 text-right text-[12px] tabular-nums text-text-tertiary">{hit.line}</span>
+              <span className="min-w-0 truncate whitespace-pre font-mono text-[12.5px] text-text-secondary">
+                {hit.before.trimStart()}
+                {hit.matched && <mark className={mark}>{hit.matched}</mark>}
+                {hit.after}
+              </span>
             </CommandPaletteItem>
           ))}
         </CommandPaletteSection>
-      ) : null}
+      ))}
     </CommandPalette>
   )
 }

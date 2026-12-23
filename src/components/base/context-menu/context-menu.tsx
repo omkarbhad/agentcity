@@ -11,10 +11,8 @@ import type {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  Header as AriaHeader,
   Menu as AriaMenu,
   MenuItem as AriaMenuItem,
-  MenuSection as AriaMenuSection,
   Popover as AriaPopover,
   Separator as AriaSeparator,
   SubmenuTrigger as AriaSubmenuTrigger,
@@ -23,23 +21,19 @@ import type {
   Key,
   MenuItemProps as AriaMenuItemProps,
   MenuProps as AriaMenuProps,
-  MenuSectionProps as AriaMenuSectionProps,
 } from "react-aria-components";
 import { RiArrowRightSLine, RiCheckLine } from "@remixicon/react";
 import { MENU_ITEM, MENU_ITEM_ACTIVE } from "@/components/base/dropdown/menu-styles";
 import { useDirection } from "@/components/foundations/direction/direction";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
-import { useTemplateCopy } from "@/components/foundations/template-copy/template-copy";
 import { cx } from "@/utils/cx";
 
 /**
- * Context menu: the actions for whatever is under the pointer: a file, a
- * row, a message, a spot on a canvas. It opens on right-click, on a long
- * press with touch, and on Shift+F10 or the Menu key while the target has
- * focus.
+ * The actions for whatever is under the pointer. It opens on right-click, on a long press with
+ * touch, and on Shift+F10 or the Menu key while the target has focus.
  *
  *   <ContextMenuTrigger>
- *     <FileCard … />
+ *     <FileCard />
  *     <ContextMenu aria-label="File actions" onAction={run}>
  *       <ContextMenuItem id="rename" icon={RiEditLine} shortcut="⌘R">Rename</ContextMenuItem>
  *       <ContextMenuSubmenu label="Move to" icon={RiFolderTransferLine}>…</ContextMenuSubmenu>
@@ -48,16 +42,8 @@ import { cx } from "@/utils/cx";
  *     </ContextMenu>
  *   </ContextMenuTrigger>
  *
- * Promoted from Multi-agent Chat's chat menu, with its compact look: a
- * 14px-radius panel with 4px padding, 32px rows with 20px icons, and the
- * shared menu motion (150ms fade, scale 0.95, 2px blur) grown from the
- * pointer. The menu's corner sits at the pointer, towards the reading
- * direction, and flips or shifts to stay on screen.
- *
- * Built on React Aria's Menu in a non-modal popover, so arrows, typeahead,
- * submenus (Right and Left, mirrored in RTL), Escape and focus return come
- * from React Aria. Like the browser's own menu, it closes on a press outside
- * or when the page scrolls. With nested triggers the innermost one wins, and
+ * Built on React Aria's Menu in a non-modal popover: like the browser's own menu it closes on a
+ * press outside or when the page scrolls. With nested triggers the innermost one wins, and
  * `isDisabled` lets the browser's menu through.
  */
 
@@ -68,12 +54,11 @@ const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 
 const PANEL = [
-  "z-110 flex min-w-44 max-w-[calc(100vw-32px)] flex-col overflow-hidden outline-none",
-  "rounded-[11px] border border-border-button-default bg-background-primary-default shadow-dropdown",
-  "origin-(--trigger-anchor-point) transition-[opacity,scale,filter] duration-150 ease-out",
+  "z-110 flex min-w-44 max-w-[calc(100vw-32px)] flex-col overflow-hidden",
+  "glass-float rounded-[18px]",
+  "origin-(--trigger-anchor-point) transition-[opacity,scale] duration-150 ease-out",
   "data-[entering]:opacity-0 data-[exiting]:opacity-0",
-  "motion-safe:data-[entering]:scale-95 motion-safe:data-[entering]:blur-[2px]",
-  "motion-safe:data-[exiting]:scale-95 motion-safe:data-[exiting]:blur-[2px]",
+  "motion-safe:data-[entering]:scale-[0.97] motion-safe:data-[exiting]:scale-[0.97]",
 ].join(" ");
 
 interface TriggerState {
@@ -258,7 +243,7 @@ function MenuList<T extends object>({ children, ...props }: Omit<AriaMenuProps<T
       <AriaMenu
         {...props}
         onScroll={fade.onScroll}
-        className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1 outline-none [scrollbar-width:thin]"
+        className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1 [scrollbar-width:thin]"
       >
         {children}
       </AriaMenu>
@@ -282,7 +267,6 @@ export function ContextMenu<T extends object>({
 }: ContextMenuProps<T>) {
   const trigger = useContext(TriggerContext);
   const direction = useDirection();
-  const localize = useTemplateCopy();
   if (!trigger) throw new Error("ContextMenu must be inside a ContextMenuTrigger.");
   const { id, isOpen, openCount, anchorRef, autoFocus, close } = trigger;
 
@@ -302,7 +286,7 @@ export function ContextMenu<T extends object>({
         data-context-menu={id}
         className={cx(PANEL, className)}
       >
-        <MenuList {...props} aria-label={localize(ariaLabel)} autoFocus={autoFocus} onAction={onAction} onClose={close} />
+        <MenuList {...props} aria-label={ariaLabel} autoFocus={autoFocus} onAction={onAction} onClose={close} />
       </AriaPopover>
     </RootMenuContext.Provider>
   );
@@ -350,7 +334,7 @@ export function ContextMenuItem({ icon: Icon, shortcut, variant = "default", cla
             />
           ) : null}
           <span className="min-w-0 flex-1 truncate">{children}</span>
-          {isSelected ? <RiCheckLine aria-hidden className="size-3.5 shrink-0 text-accent-500" /> : null}
+          {isSelected ? <RiCheckLine aria-hidden className="size-3.5 shrink-0" /> : null}
           {shortcut ? <kbd className="shrink-0 ps-3 font-sans text-[11px] text-text-tertiary">{shortcut}</kbd> : null}
           {hasSubmenu ? (
             <RiArrowRightSLine aria-hidden className="-me-1 size-4 shrink-0 text-foreground-icon-secondary rtl:-scale-x-100" />
@@ -390,23 +374,6 @@ export function ContextMenuSubmenu({ label, icon, textValue, isDisabled, classNa
         </MenuList>
       </AriaPopover>
     </AriaSubmenuTrigger>
-  );
-}
-
-export interface ContextMenuSectionProps extends Omit<AriaMenuSectionProps<object>, "children" | "className"> {
-  /** Muted heading above the section's rows. */
-  title?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}
-
-/** A group of rows, optionally titled. Give it `selectionMode` for a set of checkable rows. */
-export function ContextMenuSection({ title, className, children, ...props }: ContextMenuSectionProps) {
-  return (
-    <AriaMenuSection {...props} className={cx("flex flex-col gap-1", className)}>
-      {title ? <AriaHeader className="px-2 pt-1 pb-0.5 text-body-2-medium text-text-tertiary">{title}</AriaHeader> : null}
-      {children}
-    </AriaMenuSection>
   );
 }
 

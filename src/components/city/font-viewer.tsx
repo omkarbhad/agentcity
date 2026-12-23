@@ -1,16 +1,13 @@
 "use client"
 
-import { useEffect, useId, useMemo, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import {
   CheckIcon,
   MinusIcon,
   PlusIcon,
-  TextAaIcon,
-  TriangleAlertIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button as BuiButton } from "@/components/base/buttons/button"
-import { Chip } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import {
   SegmentedControl,
@@ -18,7 +15,7 @@ import {
 } from "@/components/base/segmented-control/segmented-control"
 import { readBinaryFileBase64 } from "@/lib/tauri"
 import { formatBytes } from "@/lib/format-bytes"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
 
 export interface FontViewerProps {
   repoUrl?: string
@@ -46,11 +43,6 @@ const GLYPH_GROUPS: { label: string; chars: string[] }[] = [
     chars: Array.from("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
   },
 ]
-
-function fontExtension(fileName: string): string {
-  const dot = fileName.lastIndexOf(".")
-  return dot >= 0 ? fileName.slice(dot + 1).toUpperCase() : "FONT"
-}
 
 function decodeBase64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64)
@@ -82,8 +74,6 @@ export function FontViewer({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [copiedGlyph, setCopiedGlyph] = useState<string | null>(null)
-
-  const ext = useMemo(() => fontExtension(fileName), [fileName])
 
   useEffect(() => {
     let live = true
@@ -142,11 +132,8 @@ export function FontViewer({
   const controls = (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
-        <Chip variant="caption" color="purple" className="shrink-0 py-0 text-[10.5px] uppercase">
-          {ext}
-        </Chip>
         {size !== undefined && (
-          <Counter color="neutral" className="shrink-0 tabular-nums">
+          <Counter className="shrink-0 tabular-nums">
             {formatBytes(size)}
           </Counter>
         )}
@@ -190,7 +177,6 @@ export function FontViewer({
 
       <SegmentedControl
         aria-label="Font preview mode"
-        variant="solid"
         selectedKeys={new Set([mode])}
         onSelectionChange={(keys) => {
           const first = [...keys][0]
@@ -214,33 +200,21 @@ export function FontViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-deep)/40 px-3">
-            <AppIcon icon={TextAaIcon} className="size-4 shrink-0 text-primary" />
-            {controls}
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       <div className="min-h-0 flex-1 overflow-auto p-5 scroll-thin">
         {error ? (
-          <div className="flex items-start gap-2.5 rounded-[12px] border border-(--sev-high)/25 bg-(--sev-high)/10 p-4 text-[13px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-            <span>Failed to load font: {error}</span>
-          </div>
+          <ViewerMessage error>{`This font cannot be read: ${error}`}</ViewerMessage>
         ) : loading ? (
-          <p className="p-4 text-[12.5px] text-(--muted)">Loading font binary…</p>
+          <ViewerMessage>Loading the font…</ViewerMessage>
         ) : mode === "specimen" ? (
-          <div className="mx-auto flex max-w-4xl flex-col gap-5">
+          <div className="mx-auto flex max-w-4xl flex-col gap-9">
             {/* Editable pangram input */}
-            <div className="rounded-[14px] border border-separator-border bg-background-primary-default p-4">
+            <div className="">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <label
                   htmlFor={`font-sample-${reactId}`}
-                  className="text-[11.5px] font-medium text-text-tertiary"
+                  className="text-[13px] text-(--muted)"
                 >
                   Preview text
                 </label>
@@ -249,8 +223,7 @@ export function FontViewer({
                     variant="quiet"
                     size="xs"
                     onClick={() => setSampleText(DEFAULT_SAMPLE)}
-                    className="h-6 px-2 text-[11px]"
-                  >
+                                      >
                     Reset
                   </BuiButton>
                 )}
@@ -261,7 +234,7 @@ export function FontViewer({
                 value={sampleText}
                 onChange={(e) => setSampleText(e.target.value)}
                 placeholder={DEFAULT_SAMPLE}
-                className="w-full rounded-[8px] border border-separator-border bg-background-secondary-default px-3 py-2 text-[13px] text-text-primary outline-none transition-colors focus:border-primary"
+                className="glass-well w-full rounded-full px-4 py-2 text-[13px] text-(--cream)"
               />
 
               {/* Large display sample */}
@@ -274,9 +247,9 @@ export function FontViewer({
             </div>
 
             {/* Paragraph sample */}
-            <div className="rounded-[14px] border border-separator-border bg-background-primary-default p-5">
-              <div className="mb-2 text-[11.5px] font-medium text-text-tertiary">
-                Paragraph · 16px
+            <div className="">
+              <div className="mb-2 text-[13px] text-(--muted)">
+                Paragraph, 16 px
               </div>
               <p
                 style={{ ...fontStyle, fontSize: "16px", lineHeight: 1.7 }}
@@ -287,9 +260,9 @@ export function FontViewer({
             </div>
 
             {/* Quick character overview */}
-            <div className="rounded-[14px] border border-separator-border bg-background-primary-default p-5">
-              <div className="mb-2.5 text-[11.5px] font-medium text-text-tertiary">
-                Character Set
+            <div className="">
+              <div className="mb-2.5 text-[13px] text-(--muted)">
+                Characters
               </div>
               <div
                 style={{ ...fontStyle, fontSize: "22px", lineHeight: 1.6 }}
@@ -302,10 +275,10 @@ export function FontViewer({
             </div>
           </div>
         ) : mode === "waterfall" ? (
-          <div className="mx-auto max-w-4xl overflow-hidden rounded-[14px] border border-separator-border bg-background-primary-default divide-y divide-separator-border">
+          <div className="mx-auto max-w-4xl divide-y divide-(--border-pixel)">
             {WATERFALL_SIZES.map((sz) => (
               <div key={sz} className="flex items-baseline gap-4 px-5 py-3.5">
-                <span className="w-11 shrink-0 text-[11.5px] font-medium tabular-nums text-text-tertiary">
+                <span className="w-11 shrink-0 text-[12px] tabular-nums text-(--dim)">
                   {sz}px
                 </span>
                 <div
@@ -323,8 +296,8 @@ export function FontViewer({
             {GLYPH_GROUPS.map((group) => (
               <section key={group.label}>
                 <div className="mb-2.5 flex items-center gap-2">
-                  <h3 className="text-[12px] font-medium text-text-secondary">{group.label}</h3>
-                  <Counter color="neutral" className="tabular-nums">
+                  <h3 className="text-[13px] text-(--muted)">{group.label}</h3>
+                  <Counter className="tabular-nums">
                     {group.chars.length}
                   </Counter>
                 </div>
@@ -337,7 +310,7 @@ export function FontViewer({
                         type="button"
                         onClick={() => copyGlyph(ch)}
                         title={`Copy "${ch}" (${unicodeLabel(ch)})`}
-                        className="group relative flex h-20 cursor-pointer flex-col items-center justify-center rounded-[10px] border border-separator-border bg-background-primary-default transition-colors hover:border-primary/60 hover:bg-background-secondary-default"
+                        className="group relative flex h-20 cursor-pointer flex-col items-center justify-center rounded-[14px] transition-colors hover:bg-(--hover)"
                       >
                         <span
                           style={{ ...fontStyle, fontSize: "28px", lineHeight: 1.1 }}
@@ -345,7 +318,7 @@ export function FontViewer({
                         >
                           {ch}
                         </span>
-                        <span className="mt-1.5 flex items-center gap-0.5 text-[10px] tabular-nums text-text-tertiary">
+                        <span className="mt-1.5 flex items-center gap-0.5 text-[11px] tabular-nums text-(--dim)">
                           {isCopied ? (
                             <>
                               <AppIcon icon={CheckIcon} className="size-2.5 text-(--sev-ok)" />

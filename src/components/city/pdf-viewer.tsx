@@ -2,22 +2,17 @@
 
 import { useEffect, useRef, useState } from "react"
 import {
-  CheckIcon,
-  CopyIcon,
-  FilePdfIcon,
   MinusIcon,
   PlusIcon,
   RotateCcwIcon,
-  TriangleAlertIcon,
 } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { Chip } from "@/components/base/badges/chip"
 import { Button as BuiButton } from "@/components/base/buttons/button"
 import { mediaFileUrl } from "@/lib/media-url"
 import { isTauri, readBinaryFileBase64 } from "@/lib/tauri"
 import { formatBytes } from "@/lib/format-bytes"
 import type { PDFDocumentProxy } from "pdfjs-dist"
-import { ViewerBarSlot } from "./viewer-bar"
+import { ViewerMessage, ViewerToolbar } from "./viewer-bar"
 
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64)
@@ -71,7 +66,7 @@ function PdfPageCanvas({
     <div className="relative flex flex-col items-center">
       <canvas
         ref={canvasRef}
-        className="max-w-full rounded-[6px] border border-(--border-pixel) bg-white shadow-(--shadow-lg)"
+        className="max-w-full rounded-[4px] bg-white"
       />
       <span className="mt-1.5 text-[10.5px] tabular-nums text-(--muted)">
         Page {pageNumber}
@@ -96,7 +91,6 @@ export function PdfViewer({
   const [scale, setScale] = useState(1.25)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [copiedPath, setCopiedPath] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -149,27 +143,17 @@ export function PdfViewer({
     }
   }, [absolutePath])
 
-  const copyPath = () => {
-    void navigator.clipboard.writeText(displayPath ?? absolutePath).then(() => {
-      setCopiedPath(true)
-      window.setTimeout(() => setCopiedPath(false), 1500)
-    })
-  }
-
   const controls = (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Chip variant="caption" color="neutral" className="py-0 text-[10.5px] uppercase">
-          PDF
-        </Chip>
+      <div className="flex min-w-0 items-center gap-3">
         {numPages > 0 && (
           <span className="shrink-0 text-[11px] tabular-nums text-(--muted)">
-            {numPages} {numPages === 1 ? "pg" : "pgs"}
+            {numPages} {numPages === 1 ? "page" : "pages"}
           </span>
         )}
         {size !== undefined && (
           <span className="hidden shrink-0 text-[11px] tabular-nums text-(--muted) sm:inline">
-            · {formatBytes(size)}
+            {formatBytes(size)}
           </span>
         )}
       </div>
@@ -216,34 +200,13 @@ export function PdfViewer({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-(--bg-deep) text-(--cream)">
-      <ViewerBarSlot
-        fallback={
-          <div className="flex h-9.5 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg) px-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <AppIcon icon={FilePdfIcon} className="size-4 shrink-0 text-primary" />
-              <span className="truncate text-[12.5px] font-medium text-(--cream)" title={displayPath ?? absolutePath}>
-                {name}
-              </span>
-            </div>
-            {controls}
-            <BuiButton variant="secondary" size="xs" onClick={copyPath} title="Copy file path">
-              <AppIcon icon={copiedPath ? CheckIcon : CopyIcon} className={copiedPath ? "size-3 text-(--sev-ok)" : "size-3"} />
-              {copiedPath ? "Copied" : "Copy path"}
-            </BuiButton>
-          </div>
-        }
-      >
-        {controls}
-      </ViewerBarSlot>
+      <ViewerToolbar>{controls}</ViewerToolbar>
 
       <div className="min-h-0 flex-1 overflow-auto p-6 scroll-thin">
         {loading ? (
-          <p className="py-12 text-center text-[12.5px] text-(--muted)">Rendering PDF…</p>
+          <p className="py-12 text-center text-[12.5px] text-(--muted)">Opening the PDF…</p>
         ) : error ? (
-          <div className="mx-auto flex max-w-lg items-start gap-2 rounded-[10px] border border-(--sev-high)/30 bg-(--sev-high)/10 px-4 py-3 text-[12.5px] text-(--sev-high)">
-            <AppIcon icon={TriangleAlertIcon} className="mt-0.5 size-4 shrink-0" />
-            <span>Could not render PDF: {error}</span>
-          </div>
+          <ViewerMessage error>Could not show this PDF: {error}</ViewerMessage>
         ) : doc ? (
           <div className="mx-auto flex flex-col items-center gap-5">
             {Array.from({ length: Math.min(numPages, 60) }, (_, idx) => (
@@ -251,7 +214,7 @@ export function PdfViewer({
             ))}
             {numPages > 60 && (
               <p className="text-[12px] text-(--muted)">
-                Showing first 60 of {numPages} pages.
+                The first 60 of {numPages.toLocaleString()} pages.
               </p>
             )}
           </div>

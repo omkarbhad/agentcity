@@ -1,12 +1,10 @@
 "use client"
 
 import { useEffect, useMemo, useRef } from "react"
-import { CodeXmlIcon, FileTextIcon, PulseIcon, WaypointsIcon } from "@/components/ui/icons"
-import { AppIcon } from "@/components/ui/app-icon"
-import { FileIcon } from "./file-icons"
 import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore } from "./use-city-store"
-import { UNKNOWN_COLOR } from "@/lib/theme"
+import { getFileColor } from "@/lib/district-colors"
+import { isUnused } from "@/lib/unused-files"
 
 interface CityTooltipProps {
   snapshot: CitySnapshot
@@ -55,14 +53,7 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
     return map
   }, [snapshot.files])
 
-  const districtColorByName = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const d of snapshot.districts) map.set(d.name, d.color)
-    return map
-  }, [snapshot.districts])
-
   const file = hoveredFile ? filesByPath.get(hoveredFile) ?? null : null
-  const districtColor = file ? districtColorByName.get(file.district) ?? UNKNOWN_COLOR : UNKNOWN_COLOR
 
   if (!file || file.path === selectedFile) return null
 
@@ -71,79 +62,26 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
       ? computeTooltipTransform(mousePosRef.current.x, mousePosRef.current.y)
       : "translate3d(16px, 16px, 0)"
 
-  const cplxClass = file.complexity <= 10 ? "text-(--sev-ok)" : file.complexity <= 25 ? "text-(--sev-med)" : "text-(--sev-high)"
-  const fileName = file.path.split("/").pop() ?? file.path
-  const ext = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".")) : ""
+  const slash = file.path.lastIndexOf("/")
 
   return (
     <div
       ref={tooltipRef}
-      className="pointer-events-none fixed left-0 top-0 z-[100] min-w-[220px] max-w-[300px] overflow-hidden rounded-[10px] border border-(--border-pixel) bg-(--bg-card) shadow-(--shadow-lg) cc-fade-fast will-change-transform"
-      style={{
-        transform: initialTransform,
-      }}
+      className="glass-float pointer-events-none fixed left-0 top-0 z-[100] max-w-[300px] rounded-[14px] px-3 py-2 cc-fade-fast will-change-transform"
+      style={{ transform: initialTransform }}
     >
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b border-(--border-pixel) px-3 py-2">
-        <FileIcon name={fileName} className="!size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-(--cream)">
-          {fileName}
-        </span>
-        {ext && (
-          <span className="shrink-0 rounded-full bg-(--bg-raised) px-2 py-px text-[11px] text-(--cream-dark)">
-            {ext}
-          </span>
+      <p className="flex items-center gap-2 text-[13px] text-(--cream)">
+        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: getFileColor(snapshot, file) }} />
+        <span className="truncate font-medium">{file.path.slice(slash + 1)}</span>
+      </p>
+      {slash > 0 && <p className="truncate pl-4 text-[12px] text-(--muted)">{file.path.slice(0, slash)}</p>}
+      <p className="mt-1 flex gap-3 pl-4 text-[12px] tabular-nums text-(--cream-dark)">
+        <span>{file.lines.toLocaleString()} {file.lines === 1 ? "line" : "lines"}</span>
+        {file.functions.length > 0 && (
+          <span>{file.functions.length.toLocaleString()} {file.functions.length === 1 ? "function" : "functions"}</span>
         )}
-      </div>
-
-      <div className="px-3 py-2.5">
-        {/* Path */}
-        <p className="mb-2.5 flex items-center gap-1.5 truncate text-[12px] text-(--muted)">
-          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: districtColor }} />
-          <span className="truncate">{file.path}</span>
-        </p>
-
-        {/* Stats grid */}
-        <div className="grid grid-cols-4 gap-1">
-          {[
-            { v: file.lines, l: "Lines", c: "text-(--cream)", icon: FileTextIcon },
-            { v: file.functions.length, l: "Fns", c: "text-(--cream)", icon: CodeXmlIcon },
-            { v: file.complexity, l: "Cplx", c: cplxClass, icon: PulseIcon },
-            { v: file.imports.length, l: "Deps", c: "text-(--sev-low)", icon: WaypointsIcon },
-          ].map((s, i) => (
-            <div key={i} className="rounded-[8px] bg-(--bg-raised) px-1 py-1.5 text-center">
-              <div className={`text-[13px] font-semibold tabular-nums leading-none ${s.c}`}>
-                {s.v.toLocaleString()}
-              </div>
-              <div className="mt-1 flex items-center justify-center gap-0.5 text-[10px] text-(--muted)">
-                <AppIcon icon={s.icon} className="size-2.5 shrink-0 opacity-75" />
-                <span>{s.l}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Badges */}
-        {(file.isReactComponent || file.hasUnusedExports || file.types.length > 0) && (
-          <div className="mt-2.5 flex gap-1 border-t border-(--border-pixel) pt-2.5">
-            {file.isReactComponent && (
-              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-low)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-low)">
-                React
-              </span>
-            )}
-            {file.hasUnusedExports && (
-              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-high)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-high)">
-                Unused
-              </span>
-            )}
-            {file.types.length > 0 && (
-              <span className="rounded-[6px] bg-[color-mix(in_srgb,var(--sev-med)_14%,transparent)] px-2 py-0.5 text-[11px] font-medium text-(--sev-med)">
-                {file.types.length} types
-              </span>
-            )}
-          </div>
-        )}
-      </div>
+        {isUnused(file) && <span className="text-(--sev-high)">Unused</span>}
+      </p>
     </div>
   )
 }

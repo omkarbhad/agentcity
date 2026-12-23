@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import type { ComponentType, ReactNode } from "react";
 import {
   Autocomplete as AriaAutocomplete,
@@ -14,53 +14,30 @@ import {
   Modal as AriaModal,
   ModalOverlay as AriaModalOverlay,
   SearchField as AriaSearchField,
-  useFilter,
 } from "react-aria-components";
 import type { Key, MenuItemProps as AriaMenuItemProps } from "react-aria-components";
-import { RiArrowDownLine, RiArrowUpLine, RiCloseCircleFill, RiCornerDownLeftLine, RiSearchLine } from "@remixicon/react";
-import { Kbd } from "@/components/base/kbd/kbd";
+import { ArrowLeftIcon, SearchIcon, XIcon } from "@/components/ui/icons";
 import { SpinnerGlyph } from "@/components/base/spinner/spinner";
 import { useDirection } from "@/components/foundations/direction/direction";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
-import { useTemplateCopy } from "@/components/foundations/template-copy/template-copy";
 import { cx } from "@/utils/cx";
 
 /**
- * Command palette: a searchable list of actions and destinations, opened
- * with ⌘K / Ctrl+K: jump to a page, run a command, find a record.
+ * The window that finds things: a lit bar to type in and a sheet with what fits. Search (⌘K) and
+ * New city use it.
  *
- *   <CommandPalette isOpen={open} onOpenChange={setOpen}>
- *     <CommandPaletteSection title="Navigation">
- *       <CommandPaletteItem id="home" icon={RiHome5Line} onAction={…}>Dashboard</CommandPaletteItem>
+ *   <CommandPalette isOpen={open} onOpenChange={setOpen} aria-label="Search" placeholder="Search"
+ *     inputValue={query} onInputChange={setQuery} onAction={run}>
+ *     <CommandPaletteSection title="Files">
+ *       <CommandPaletteItem id="readme">README.md</CommandPaletteItem>
  *     </CommandPaletteSection>
  *   </CommandPalette>
  *
- * Promoted from the docs site's component search: a black/20 scrim and a
- * compact radius/2xl panel 12vh from the top that fades in, lifts 10px and
- * sharpens from a 4px blur over 200ms; a 40px search row over 32px rows
- * (the 10px rows sit concentric 6px inside the 16px panel) in a scrolling
- * list with the shared progressive top blur; and a footer of key hints.
- * Every Kbd inside the panel, a custom footer's too, takes the lighter
- * `kbd-subtle-background` chip, since it sits on white and the hover grey
- * rather than on a grey search pill.
- *
- * Micro-motion while searching, in CSS so it adds no dependency: one
- * highlight glides between rows as the keys or the pointer move it, the list
- * eases to its new height as results come and go, rows that appear fade and
- * rise 4px in (`@starting-style`), and a clear button pops in once there is
- * a query. Reduced motion keeps every change and drops the movement.
- *
- * Built on React Aria's Autocomplete and Menu in a modal dialog, so the
- * input keeps focus while arrows move a virtual highlight through the list,
- * Enter runs the highlighted command, Escape clears the query and then
- * closes, and focus returns to wherever it was. Items filter by their text
- * with a locale-aware contains match; pass `filter={null}` and filter the
- * children yourself for custom ranking. The palette's own copy (label,
- * placeholder, empty state, hints) goes through `useTemplateCopy`, so a
- * TemplateCopyProvider translates it.
+ * Built on React Aria's Autocomplete and Menu in a modal dialog: the input keeps the focus while the
+ * arrows move a highlight through the list, Enter runs the highlighted row, Escape clears the query
+ * and then closes. The caller decides which rows fit the query. One highlight glides between the
+ * rows and the list eases to its new height, in CSS.
  */
-
-type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
 
 /** The highlighted row hands its element to the palette's gliding highlight, and takes it back. */
 const HighlightContext = createContext<{ show: (row: HTMLElement) => void; release: (row: HTMLElement) => void } | null>(null);
@@ -78,63 +55,54 @@ function HighlightAnchor() {
 }
 
 export interface CommandPaletteProps {
-  isOpen?: boolean;
-  defaultOpen?: boolean;
-  onOpenChange?: (isOpen: boolean) => void;
-  /** Letter that opens and closes it with ⌘ / Ctrl. `false` turns the shortcut off. Default "k". */
-  shortcut?: string | false;
-  /** Accessible name of the dialog. Default "Command palette". */
-  "aria-label"?: string;
-  placeholder?: string;
-  /** Controlled query. */
-  inputValue?: string;
-  onInputChange?: (value: string) => void;
-  /** Match items against the query; `null` shows the children as given. Default: contains, ignoring case and accents. */
-  filter?: ((textValue: string, inputValue: string) => boolean) | null;
-  /** Called with the id of the item run from the keyboard or the pointer, after the palette closes. */
-  onAction?: (key: Key) => void;
-  /** Show SpinnerGlyph in place of the search icon while async results load. */
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+  /** Letter that opens and closes it with ⌘ / Ctrl. */
+  shortcut?: string;
+  /** Accessible name of the dialog. */
+  "aria-label": string;
+  placeholder: string;
+  inputValue: string;
+  onInputChange: (value: string) => void;
+  /** Called with the id of the row that was run. The window closes unless it returns `false`. */
+  onAction: (key: Key) => false | void;
+  /** The icon in the bar. Default a magnifier. */
+  icon?: ComponentType<{ className?: string }>;
+  /** Shows a way back in place of the icon; Escape takes it too. */
+  onBack?: () => void;
   isLoading?: boolean;
-  /** Optional bar directly below the search input (e.g. scope tabs). */
-  subHeader?: ReactNode;
-  /** Extra classes on the modal width/height container. */
-  modalClassName?: string;
-  /** Shown when nothing matches. */
+  /** Controls above the rows. */
+  toolbar?: ReactNode;
+  /** What fills the sheet in place of the rows, once there is one thing to look at. */
+  panel?: ReactNode;
+  /** Enter while `panel` shows. */
+  onSubmit?: () => void;
+  /** Shown when there are no rows. */
   emptyState?: ReactNode;
-  /** The hint row under the list; `false` hides it. */
-  footer?: ReactNode | false;
-  className?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 export function CommandPalette({
-  isOpen: controlledOpen,
-  defaultOpen = false,
+  isOpen,
   onOpenChange,
-  shortcut = "k",
-  "aria-label": ariaLabel = "Command palette",
-  placeholder = "Type a command or search…",
-  inputValue: controlledInput,
+  shortcut,
+  "aria-label": label,
+  placeholder,
+  inputValue,
   onInputChange,
-  filter,
   onAction,
+  icon: Icon = SearchIcon,
+  onBack,
   isLoading = false,
-  subHeader,
-  modalClassName,
+  toolbar,
+  panel,
+  onSubmit,
   emptyState = "No results",
-  footer,
-  className,
   children,
 }: CommandPaletteProps) {
   const direction = useDirection();
-  const localize = useTemplateCopy();
-  const label = localize(ariaLabel);
-  const { contains } = useFilter({ sensitivity: "base" });
   const fade = useScrollFade();
-  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-  const [uncontrolledInput, setUncontrolledInput] = useState("");
-  const isOpen = controlledOpen ?? uncontrolledOpen;
-  const inputValue = controlledInput ?? uncontrolledInput;
+  const hasPanel = Boolean(panel);
 
   // The list frame eases between heights; the highlight is one element that
   // glides between rows. Both are written straight to the DOM, so a keystroke
@@ -231,21 +199,24 @@ export function CommandPalette({
       cancelAnimationFrame(frame);
       window.clearTimeout(settle);
     };
-  }, [isOpen, place, resize]);
+  }, [isOpen, hasPanel, place, resize]);
 
   const setOpen = (next: boolean) => {
-    setUncontrolledOpen(next);
-    onOpenChange?.(next);
+    onOpenChange(next);
     if (next) {
       // Every opening starts fresh: an empty query and the list at its top.
-      setUncontrolledInput("");
-      onInputChange?.("");
+      onInputChange("");
       fade.reset();
     }
   };
 
+  const goBack = (back: () => void) => {
+    back();
+    inputRef.current?.focus();
+  };
+
   useEffect(() => {
-    if (shortcut === false) return;
+    if (!shortcut) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== shortcut.toLowerCase()) return;
       event.preventDefault();
@@ -286,14 +257,12 @@ export function CommandPalette({
           if (event.metaKey) {
             event.preventDefault();
             const next = input.value.slice(end);
-            setUncontrolledInput(next);
-            onInputChange?.(next);
+            onInputChange(next);
             requestAnimationFrame(() => input.setSelectionRange(0, 0));
           } else if (start !== end) {
             event.preventDefault();
             const next = input.value.slice(0, start) + input.value.slice(end);
-            setUncontrolledInput(next);
-            onInputChange?.(next);
+            onInputChange(next);
             requestAnimationFrame(() => input.setSelectionRange(start, start));
           }
         }
@@ -302,6 +271,7 @@ export function CommandPalette({
 
       event.preventDefault();
       event.stopPropagation();
+      if (hasPanel) return;
       input.focus();
       const val = input.value;
       if (val.length === 0) return;
@@ -327,13 +297,12 @@ export function CommandPalette({
         nextCursor = cut;
       }
 
-      setUncontrolledInput(next);
-      onInputChange?.(next);
+      onInputChange(next);
       requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [isOpen, inputValue, onInputChange]);
+  }, [isOpen, hasPanel, inputValue, onInputChange]);
 
   return (
     <AriaModalOverlay
@@ -341,145 +310,112 @@ export function CommandPalette({
       onOpenChange={setOpen}
       isDismissable
       dir={direction}
-      className="group/palette fixed inset-x-0 top-0 z-100 flex h-(--visual-viewport-height) items-start justify-center px-4 pt-[12vh]"
+      className="group/palette fixed inset-x-0 top-0 z-100 flex h-(--visual-viewport-height) items-start justify-center px-4 pt-[11vh]"
     >
       <div
         aria-hidden
-        className="absolute inset-0 bg-black/20 transition-opacity duration-150 ease-out group-data-[entering]/palette:opacity-0 group-data-[exiting]/palette:opacity-0"
+        className="absolute inset-0 bg-black/55 transition-opacity duration-150 ease-out group-data-[entering]/palette:opacity-0 group-data-[exiting]/palette:opacity-0"
       />
       <AriaModal
         className={cx(
-          "relative flex max-h-[min(520px,76vh)] w-full max-w-[520px] flex-col outline-none",
-          "transition-[opacity,translate,scale,filter] duration-200 ease-out",
+          "relative flex max-h-[min(680px,80vh)] w-full max-w-[660px] flex-col",
+          "transition-[opacity,translate] duration-150 ease-out",
           "data-[entering]:opacity-0 data-[exiting]:opacity-0",
-          "motion-safe:data-[entering]:translate-y-2.5 motion-safe:data-[entering]:scale-[0.98] motion-safe:data-[entering]:blur-[4px]",
-          "motion-safe:data-[exiting]:translate-y-2 motion-safe:data-[exiting]:scale-[0.98] motion-safe:data-[exiting]:blur-[3px]",
-          modalClassName,
+          "motion-safe:data-[entering]:translate-y-1.5",
         )}
       >
-        <AriaDialog
-          aria-label={label}
-          className={cx(
-            "flex min-h-0 flex-1 flex-col overflow-clip rounded-2xl border border-border-button-default bg-background-primary-default shadow-sidebar outline-none",
-            "[--color-kbd-background:var(--color-kbd-subtle-background)]",
-            className,
-          )}
-        >
-          <AriaAutocomplete
-            inputValue={inputValue}
-            onInputChange={(value) => {
-              setUncontrolledInput(value);
-              onInputChange?.(value);
+        <AriaDialog aria-label={label} className="flex min-h-0 flex-1 flex-col">
+          <div
+            className="flex min-h-0 flex-1 flex-col gap-2.5"
+            onKeyDownCapture={(event) => {
+              // One thing is shown: Escape leaves it, before the bar would clear its text.
+              if (event.key !== "Escape" || !(onBack || hasPanel)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (onBack) goBack(onBack);
+              else setOpen(false);
             }}
-            filter={filter === null ? undefined : filter ?? contains}
           >
-            <AriaSearchField
-              aria-label={label}
-              autoFocus
-              className="group/search flex h-10 shrink-0 items-center gap-2.5 border-b border-separator-border ps-3.5 pe-2.5"
-            >
-              <span aria-hidden className="relative size-4 shrink-0">
-                <RiSearchLine
-                  className={cx(
-                    "absolute inset-0 size-4 text-foreground-icon-secondary transition-[opacity,scale,color] duration-150 group-data-[empty]/search:text-foreground-icon-tertiary",
-                    isLoading && "scale-75 opacity-0",
-                  )}
-                />
-                <span
-                  className={cx(
-                    "absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150",
-                    !isLoading && "scale-75 opacity-0 [&_*]:[animation-play-state:paused]",
-                  )}
-                >
-                  <SpinnerGlyph size="xs" />
-                </span>
-              </span>
-              <AriaInput
-                ref={inputRef}
-                placeholder={localize(placeholder)}
-                className="min-w-0 flex-1 bg-transparent text-body-medium text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
-              />
-              <AriaButton
-                aria-label={localize("Clear search")}
-                className={cx(
-                  "flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-foreground-icon-tertiary outline-none",
-                  "transition-[opacity,scale,color] duration-150 ease-out hover:text-foreground-icon-secondary",
-                  "focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                  "group-data-[empty]/search:pointer-events-none group-data-[empty]/search:opacity-0 motion-safe:group-data-[empty]/search:scale-50",
-                )}
+            <AriaAutocomplete inputValue={inputValue} onInputChange={onInputChange}>
+              <AriaSearchField
+                aria-label={label}
+                autoFocus
+                onSubmit={hasPanel ? onSubmit : undefined}
+                className="group/search glass-float flex h-14 shrink-0 items-center gap-3 rounded-full px-5"
               >
-                <RiCloseCircleFill className="size-4" aria-hidden />
-              </AriaButton>
-            </AriaSearchField>
-            {subHeader ? (
-              <div className="shrink-0 border-b border-separator-border px-3 py-1.5">
-                {subHeader}
-              </div>
-            ) : null}
-            <div
-              ref={frameRef}
-              className="relative flex min-h-0 flex-col transition-[height] duration-200 ease-out motion-reduce:transition-none"
-            >
-              {/* The highlight rides a track that follows the list's scroll,
-                  behind the transparent list. */}
-              <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-                <div ref={trackRef} className="absolute inset-x-0 top-0">
-                  <div
-                    ref={glowRef}
-                    className="absolute top-0 left-0 rounded-2lg bg-dropdown-item-hover-background opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out motion-reduce:transition-none"
-                  />
-                </div>
-              </div>
-              <HighlightContext.Provider value={highlight}>
-                <AriaMenu
-                  ref={listRef}
-                  aria-label={label}
-                  onScroll={(event) => {
-                    fade.onScroll(event);
-                    if (trackRef.current) trackRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
-                  }}
-                  onAction={(key) => {
-                    setOpen(false);
-                    onAction?.(key);
-                  }}
-                  renderEmptyState={() => (
-                    <div className="flex min-h-28 flex-col items-center justify-center gap-1 px-4 text-center text-body-medium text-text-tertiary transition-[opacity,translate] duration-200 ease-out starting:translate-y-1 starting:opacity-0">
-                      {localize(emptyState)}
-                    </div>
-                  )}
-                  className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5 outline-none [scrollbar-width:thin]"
+                {onBack && !isLoading ? (
+                  <button
+                    type="button"
+                    onClick={() => goBack(onBack)}
+                    title="Back"
+                    aria-label="Back"
+                    className="-m-2 flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-(--hover)"
+                  >
+                    <ArrowLeftIcon className="size-5" />
+                  </button>
+                ) : (
+                  <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
+                    {isLoading ? <SpinnerGlyph size="xs" /> : <Icon className="size-5" />}
+                  </span>
+                )}
+                <AriaInput
+                  ref={inputRef}
+                  placeholder={placeholder}
+                  className="min-w-0 flex-1 bg-transparent text-[16px] text-current placeholder:text-current placeholder:opacity-75 [&::-webkit-search-cancel-button]:hidden"
+                />
+                <AriaButton
+                  aria-label="Clear"
+                  className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-75 transition-opacity duration-150 group-data-[empty]/search:pointer-events-none group-data-[empty]/search:opacity-0 hover:opacity-100"
                 >
-                  {children}
-                </AriaMenu>
-              </HighlightContext.Provider>
-              <ScrollFade progress={fade.progress} />
-            </div>
-          </AriaAutocomplete>
-          {footer === false ? null : (
-            <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-t border-separator-border px-3.5 text-body-2-regular text-text-tertiary">
-              {localize(
-                footer ?? (
-                  <>
-                    <span className="flex items-center gap-1.5">
-                      <Kbd aria-label="Arrow up">
-                        <RiArrowUpLine className="size-3" aria-hidden />
-                      </Kbd>
-                      <Kbd aria-label="Arrow down">
-                        <RiArrowDownLine className="size-3" aria-hidden />
-                      </Kbd>
-                      Navigate
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <Kbd aria-label="Enter">
-                        <RiCornerDownLeftLine className="size-3" aria-hidden />
-                      </Kbd>
-                      Select
-                    </span>
-                  </>
-                ),
-              )}
-            </div>
-          )}
+                  <XIcon className="size-4" aria-hidden />
+                </AriaButton>
+              </AriaSearchField>
+              <div className="glass-float flex min-h-0 flex-1 flex-col overflow-clip rounded-[24px]">
+                {toolbar && !hasPanel && <div className="shrink-0 px-3 pt-3">{toolbar}</div>}
+                {hasPanel ? (
+                  <div className="flex min-h-0 flex-1 flex-col transition-opacity duration-200 starting:opacity-0">{panel}</div>
+                ) : (
+                  <div
+                    ref={frameRef}
+                    className="relative flex min-h-0 flex-col transition-[height] duration-200 ease-out motion-reduce:transition-none"
+                  >
+                    {/* The highlight rides a track that follows the list's scroll, behind the transparent list. */}
+                    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <div ref={trackRef} className="absolute inset-x-0 top-0">
+                        <div
+                          ref={glowRef}
+                          className="absolute top-0 left-0 rounded-[14px] bg-(--selected) opacity-0 transition-[transform,height,width,opacity] duration-150 ease-out motion-reduce:transition-none"
+                        />
+                      </div>
+                    </div>
+                    <HighlightContext.Provider value={highlight}>
+                      <AriaMenu
+                        ref={listRef}
+                        aria-label={label}
+                        onScroll={(event) => {
+                          fade.onScroll(event);
+                          if (trackRef.current) trackRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+                        }}
+                        onAction={(key) => {
+                          if (onAction(key) === false) inputRef.current?.focus();
+                          else setOpen(false);
+                        }}
+                        renderEmptyState={() => (
+                          <div className="flex min-h-28 flex-col items-center justify-center gap-1 px-6 text-center text-[14px] text-text-tertiary transition-opacity duration-200 ease-out starting:opacity-0">
+                            {emptyState}
+                          </div>
+                        )}
+                        className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-2 [scrollbar-width:thin]"
+                      >
+                        {children}
+                      </AriaMenu>
+                    </HighlightContext.Provider>
+                    <ScrollFade progress={fade.progress} surfaceClassName="from-(--bg-card)" />
+                  </div>
+                )}
+              </div>
+            </AriaAutocomplete>
+          </div>
         </AriaDialog>
       </AriaModal>
     </AriaModalOverlay>
@@ -487,61 +423,41 @@ export function CommandPalette({
 }
 
 export interface CommandPaletteItemProps extends Omit<AriaMenuItemProps, "children" | "className"> {
-  /** Remix Icon before the label. */
-  icon?: IconComponent;
-  /** Custom leading element (e.g. FileIcon) rendered before the label. */
+  /** What stands before the text, such as a file's icon. */
   leading?: ReactNode;
-  /** Muted text at the end of the row, e.g. the section or a path. */
-  description?: ReactNode;
-  /** Keyboard shortcut shown at the end of the row, e.g. "⌘N". */
-  shortcut?: string;
+  /** Quiet text at the end of the row. */
+  trailing?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-export function CommandPaletteItem({ icon: Icon, leading, description, shortcut, className, children, ...props }: CommandPaletteItemProps) {
+export function CommandPaletteItem({ leading, trailing, className, children, ...props }: CommandPaletteItemProps) {
   return (
     <AriaMenuItem
       {...props}
-      textValue={props.textValue ?? (typeof children === "string" ? children : undefined)}
       className={cx(
-        // The highlight is the palette's gliding layer behind the list, so rows stay transparent.
-        "flex w-full shrink-0 cursor-pointer items-center gap-2.5 rounded-2lg px-2 py-1.5 text-start outline-none",
-        "transition-[opacity,translate] duration-200 ease-out starting:opacity-0 motion-safe:starting:translate-y-1",
-        "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50",
+        // The highlight is the window's gliding layer behind the list, so rows stay transparent.
+        "flex min-h-10 w-full shrink-0 cursor-pointer items-center gap-3 rounded-[14px] px-3 py-1.5 text-start text-[14px] text-text-primary",
+        "data-[disabled]:cursor-default",
         className,
       )}
     >
       {({ isFocused }) => (
         <>
           {isFocused ? <HighlightAnchor /> : null}
-          <span className="flex min-w-0 flex-1 items-center gap-2.5">
-            {leading ?? (Icon ? <Icon className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden /> : null)}
-            <span className="flex min-w-0 flex-1 items-center gap-2 truncate text-body-medium text-text-primary">{children}</span>
-          </span>
-          {description ? <span className="max-w-[45%] shrink-0 truncate text-body-2-regular text-text-tertiary">{description}</span> : null}
-          {shortcut ? <Kbd>{shortcut}</Kbd> : null}
+          {leading}
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">{children}</span>
+          {trailing ? <span className="shrink-0 text-[13px] tabular-nums text-text-tertiary">{trailing}</span> : null}
         </>
       )}
     </AriaMenuItem>
   );
 }
 
-export interface CommandPaletteSectionProps {
-  /** Muted heading above the section's items. */
-  title?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}
-
-export function CommandPaletteSection({ title, className, children }: CommandPaletteSectionProps) {
+export function CommandPaletteSection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
-    <AriaMenuSection className={cx("flex flex-col gap-0.5 [&:not(:first-child)]:pt-1.5", className)}>
-      {title ? (
-        <AriaHeader className="px-2 pt-1 pb-0.5 text-body-2-medium text-text-tertiary transition-opacity duration-200 ease-out starting:opacity-0">
-          {title}
-        </AriaHeader>
-      ) : null}
+    <AriaMenuSection className="flex flex-col [&:not(:first-child)]:pt-2">
+      <AriaHeader className="px-3 pt-1.5 pb-1 text-[13px] text-text-tertiary">{title}</AriaHeader>
       {children}
     </AriaMenuSection>
   );

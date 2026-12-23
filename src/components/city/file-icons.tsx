@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react"
 import { FileIcon as LucideFile, FolderIcon, FolderOpenIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
-import { useSettings, type FileIconTheme } from "@/lib/settings"
 
 interface IconManifest {
   file: string
@@ -16,7 +15,7 @@ interface IconManifest {
   folderNamesExpanded: Record<string, string>
 }
 
-// Both Material and Bearded map many languages through VS Code language ids
+// Material Icon Theme maps many languages through VS Code language ids
 // rather than extensions, so common extensions need their id here.
 const LANGUAGE_IDS: Record<string, string> = {
   ts: "typescript", mts: "typescript", cts: "typescript", tsx: "typescriptreact",
@@ -35,24 +34,18 @@ const LANGUAGE_IDS: Record<string, string> = {
   diff: "diff", tex: "latex", vb: "vb", fs: "fsharp", clj: "clojure", ml: "ocaml",
 }
 
-const manifestCache: Partial<Record<FileIconTheme, IconManifest | null>> = {}
-const manifestPromises: Partial<Record<FileIconTheme, Promise<IconManifest | null>>> = {}
+let manifest: IconManifest | null = null
+let manifestRequest: Promise<IconManifest | null> | null = null
 
-function loadManifest(pack: FileIconTheme): Promise<IconManifest | null> {
-  manifestPromises[pack] ??= fetch(`/icons/${pack}/manifest.json`)
+function loadManifest(): Promise<IconManifest | null> {
+  manifestRequest ??= fetch("/icons/material/manifest.json")
     .then((r) => (r.ok ? (r.json() as Promise<IconManifest>) : null))
-    .then((m) => (manifestCache[pack] = m))
+    .then((m) => (manifest = m))
     .catch(() => null)
-  return manifestPromises[pack]!
+  return manifestRequest
 }
 
-function resolveIconSrc(
-  pack: FileIconTheme,
-  m: IconManifest,
-  rawName: string,
-  folder: boolean,
-  expanded: boolean,
-): string {
+function resolveIconSrc(m: IconManifest, rawName: string, folder: boolean, expanded: boolean): string {
   const name = rawName.toLowerCase()
   let icon: string | undefined
   if (folder) {
@@ -72,59 +65,43 @@ function resolveIconSrc(
     }
     icon ??= m.file
   }
-  return `/icons/${pack}/${icon}`
+  return `/icons/material/${icon}`
 }
 
-function useIconManifest(pack: FileIconTheme) {
-  const [m, setM] = useState<IconManifest | null>(() => manifestCache[pack] ?? null)
+function useIconManifest() {
+  const [m, setM] = useState(manifest)
   useEffect(() => {
-    const cached = manifestCache[pack]
-    if (cached) {
-      setM(cached)
-      return
-    }
+    if (m) return
     let live = true
-    loadManifest(pack).then((loaded) => {
+    void loadManifest().then((loaded) => {
       if (live) setM(loaded)
     })
     return () => {
       live = false
     }
-  }, [pack])
+  }, [m])
   return m
 }
 
-/**
- * File or folder icon rendered from the active icon pack (Material or Bearded).
- * Falls back to Material if Bearded hasn't been synced yet, or a crisp outline glyph while loading.
- */
+/** File or folder icon from the Material Icon Theme, or a plain outline until the icons are there. */
 export function FileIcon({
   name,
   folder = false,
   expanded = false,
   color,
-  theme: themeOverride,
   className = "",
 }: {
   name: string
   folder?: boolean
   expanded?: boolean
-  /** Optional accent colour for loading fallback. */
+  /** Colour of the outline shown while loading. */
   color?: string
-  /** Render a specific set (settings previews); defaults to the user's choice. */
-  theme?: FileIconTheme
   className?: string
 }) {
-  const userTheme = useSettings((s) => s.fileIconTheme)
-  const desired: FileIconTheme = (themeOverride ?? userTheme) === "bearded" ? "bearded" : "material"
-  const primary = useIconManifest(desired)
-  const fallbackMaterial = useIconManifest("material")
+  const icons = useIconManifest()
   const box = `size-4 shrink-0 ${className}`
 
-  const activePack: FileIconTheme = primary ? desired : "material"
-  const activeManifest = primary ?? fallbackMaterial
-
-  if (!activeManifest) {
+  if (!icons) {
     return (
       <span
         className={`flex items-center justify-center ${box}`}
@@ -135,14 +112,7 @@ export function FileIcon({
     )
   }
 
-  return (
-    <img
-      src={resolveIconSrc(activePack, activeManifest, name, folder, expanded)}
-      alt=""
-      draggable={false}
-      className={box}
-    />
-  )
+  return <img src={resolveIconSrc(icons, name, folder, expanded)} alt="" draggable={false} className={box} />
 }
 
 /** GitHub language name → a file the icon pack knows, so languages share the file icons. */

@@ -64,10 +64,10 @@ export function SqliteViewer({ repoUrl, filePath, path }: FileTarget) {
       <aside className="flex w-[210px] shrink-0 flex-col border-r border-(--border-pixel) bg-(--bg-deep)/40">
         <div className="flex h-10 shrink-0 items-center justify-between border-b border-(--border-pixel) px-3">
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium">
-            <AppIcon icon={DatabaseIcon} className="size-3.5 text-primary" />
+            <AppIcon icon={DatabaseIcon} className="size-3.5 text-(--muted)" />
             Tables
           </span>
-          <Counter color="neutral">{tables.length}</Counter>
+          <Counter>{tables.length}</Counter>
         </div>
         <nav aria-label="Tables" className="min-h-0 flex-1 overflow-y-auto p-1.5 scroll-thin">
           {tables.map(({ name }) => (
@@ -162,7 +162,7 @@ function TableRows({ file, table, sql }: { file: FileTarget; table: string; sql:
           isLoading={query.trim() !== "" && !ready && !failure}
           className="w-[180px]"
         />
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {ready ? `${ready.truncated ? "First " : ""}${ready.total.toLocaleString()} rows` : canRead ? "Counting…" : "Searching…"}
         </Counter>
         <span className="flex-1" />

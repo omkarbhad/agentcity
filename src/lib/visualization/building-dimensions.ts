@@ -24,6 +24,10 @@ export function getBuildingHeight(file: Pick<FileData, "lines">, minHeight = MIN
   return Math.max(minHeight, Math.min(MAX_BUILDING_HEIGHT, height))
 }
 
+/** The selected and the hovered building stand out by growing from the ground. */
+export const SELECTED_SCALE = 1.1
+export const HOVERED_SCALE = 1.05
+
 /**
  * World-space Y coordinate of a building's rooftop, accounting for the island plaza
  * elevation when not on plain terrain. Matches both InstancedBuildings and

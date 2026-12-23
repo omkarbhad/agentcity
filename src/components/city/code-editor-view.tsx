@@ -10,13 +10,13 @@ import { getCodeEditorPerfMode, languageFilenameFor } from "./editor-utils"
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
   ".cm-scroller": { fontFamily: "var(--font-mono-stack)", lineHeight: "1.65" },
-  ".cm-content": { caretColor: "var(--lime)", padding: "10px 0" },
-  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--lime)", borderLeftWidth: "2px" },
+  ".cm-content": { caretColor: "var(--brand-ink)", padding: "10px 0" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--brand-ink)", borderLeftWidth: "2px" },
   ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--dim)", border: "none", paddingLeft: "6px" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--cream-dark)" },
   ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--cream) 4%, transparent)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
-    backgroundColor: "color-mix(in srgb, var(--lime) 24%, transparent) !important",
+    backgroundColor: "color-mix(in srgb, var(--sev-low) 26%, transparent) !important",
   },
   ".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--sev-med) 30%, transparent)" },
   ".cm-foldPlaceholder": { backgroundColor: "var(--bg-raised)", border: "none", color: "var(--muted)" },
@@ -81,14 +81,10 @@ export function CodeEditorView({
   return (
     <div className="flex h-full flex-col">
       {perfMode.lightweight && (
-        <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-(--border-pixel) bg-(--bg-card) px-3 text-[11.5px] text-(--cream-dark)">
-          <span className="tabular-nums">
-            Lightweight mode · {Math.round(perfMode.byteLength / 1024)} KB
-            {perfMode.reason === "long-line"
-              ? " (long line detected: wrap & syntax paused for speed)"
-              : " (wrap & syntax paused for speed)"}
-          </span>
-        </div>
+        <p className="shrink-0 border-b border-(--border-pixel) px-3 py-1.5 text-[12px] tabular-nums text-(--muted)">
+          {perfMode.reason === "long-line" ? "This file has a very long line" : "This file is large"} ({Math.round(perfMode.byteLength / 1024)} KB),
+          so line wrapping and colours are off.
+        </p>
       )}
       <div className="min-h-0 flex-1">
         <CodeMirror

@@ -4,26 +4,34 @@ import { memo, useCallback, useMemo, useRef } from "react"
 import {
   ReactFlow,
   Background,
+  BaseEdge,
   Controls,
   MarkerType,
   Handle,
   Position,
+  useInternalNode,
   type Node,
   type Edge,
+  type EdgeProps,
+  type InternalNode,
   type NodeProps,
-  type NodeMouseHandler,
+  type ReactFlowInstance,
 } from "@xyflow/react"
 import * as THREE from "three"
 import "@xyflow/react/dist/style.css"
 
+import { cn } from "@codecity/ui/lib/utils"
 import type { CitySnapshot, FileData } from "@/lib/types/city"
 import { isPathHidden, useCityStore } from "./use-city-store"
-import { getExtension } from "./extension-filter"
 import { getBuildingColor } from "@/lib/visualization/color-utils"
 import { squarify, type Rect } from "@/lib/visualization/treemap"
-import { buildIslandFolderColorMap, getInternalFolderKey } from "@/lib/district-colors"
+import { buildFolderColorMap, getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { shortFolderNames } from "@/lib/folder-names"
 import { INCOMING_COLOR, LIGHT_THEME, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
+import { AgentMarkers } from "./agent-markers"
+import { TileLayer, tileAt, type MapTile } from "./city-2d-tiles"
+import { showsStepNumbers } from "@/lib/visualization/agent-hops"
 import {
   build2DTrailEdges,
   buildAgentHops,
@@ -45,9 +53,10 @@ const MIN_MAP_WIDTH = 1100
 const OVERVIEW_WIDTH = 1100
 /** Label sizes in overview pixels. */
 const DISTRICT_HEADER = 24
+const PART_HEADER = 21
 const FOLDER_HEADER = 18
-const FILE_LABEL = 11
-const MIN_FILE_LABEL = 3
+/** Lines drawn each way for the selected file; a header can be included by thousands. */
+const MAX_LINES = 40
 
 /**
  * Folder colours are picked to stand out as 3D towers; over a full flat map they
@@ -62,13 +71,8 @@ function calmTile(color: THREE.Color, isLight: boolean) {
 
 const EMPTY_NODE_BADGES = new Map<string, NodeAgentBadge[]>()
 
+/** An element over a tile, for what paint cannot do: hold the end of a line, or an agent's badge. */
 interface FileNodeData extends Record<string, unknown> {
-  color: string
-  label: string
-  path: string
-  /** Label size in map units; 0 when the name does not fit the tile. */
-  labelSize: number
-  labelColor: string
   agentBadges?: NodeAgentBadge[]
 }
 
@@ -91,21 +95,12 @@ const FileNode = memo(function FileNode({ data }: NodeProps<Node<FileNodeData>>)
   const visibleBadges = badges ? badges.slice(0, 3) : null
   const overflowCount = badges && badges.length > 3 ? badges.length - 3 : 0
 
-  const nodeClass = hasActive
-    ? "city2d-node city2d-node-agent-active"
-    : hasEdited
-      ? "city2d-node city2d-node-agent-edited"
-      : "city2d-node"
-
-  const nodeStyle = primaryBadge
-    ? { background: data.color, ["--agent-color" as string]: primaryBadge.color }
-    : { background: data.color }
+  const agentClass = hasActive ? "city2d-node-agent-active" : hasEdited ? "city2d-node-agent-edited" : ""
 
   return (
     <div
-      className={nodeClass}
-      style={nodeStyle}
-      data-path={data.path}
+      className={cn("city2d-node", agentClass)}
+      style={primaryBadge ? { ["--agent-color" as string]: primaryBadge.color } : undefined}
     >
       {/* Invisible edge anchors: IDs allow explicit source/target picking */}
       <Handle id="t" type="target" position={Position.Top} className="city2d-handle" isConnectable={false} />
@@ -141,18 +136,13 @@ const FileNode = memo(function FileNode({ data }: NodeProps<Node<FileNodeData>>)
           )}
         </div>
       )}
-      {data.labelSize > 0 && (
-        <span className="city2d-node-label" style={{ fontSize: data.labelSize, color: data.labelColor }}>
-          {data.label}
-        </span>
-      )}
     </div>
   )
 })
 
 const DistrictNode = memo(function DistrictNode({ data }: NodeProps<Node<DistrictNodeData>>) {
   return (
-    <div className={data.nested ? "city2d-district city2d-folder" : "city2d-district"} style={{ ["--district-color" as string]: data.color }}>
+    <div className={data.nested ? "city2d-folder" : undefined}>
       <div className="city2d-district-header" style={{ height: data.header, fontSize: data.header * 0.54 }}>
         {!data.nested && data.showCount && <span className="city2d-district-dot" style={{ background: data.color }} />}
         <span className="city2d-district-name" title={data.label}>{data.label}</span>
@@ -162,17 +152,33 @@ const DistrictNode = memo(function DistrictNode({ data }: NodeProps<Node<Distric
   )
 })
 
-const nodeTypes = { file: FileNode, district: DistrictNode }
+const middle = (node: InternalNode) => ({
+  x: node.internals.positionAbsolute.x + (node.measured.width ?? 0) / 2,
+  y: node.internals.positionAbsolute.y + (node.measured.height ?? 0) / 2,
+})
 
-/** Same rule as the 3D buildings' search: a file matches by path, function or type name. */
-function matchesSearch(file: FileData, q: string): boolean {
-  if (!q) return true
+/** A step of an agent's trail: the arc its mascot jumps from tile to tile. The way back runs higher. */
+function HopEdge({ source, target, style, markerEnd, label, labelStyle, labelBgStyle, labelBgPadding, labelBgBorderRadius }: EdgeProps) {
+  const from = useInternalNode(source)
+  const to = useInternalNode(target)
+  if (!from || !to) return null
+  const a = middle(from)
+  const b = middle(to)
+  const lift = Math.hypot(b.x - a.x, b.y - a.y) * (source < target ? 0.14 : 0.22)
+  const x = (a.x + b.x) / 2
+  const y = (a.y + b.y) / 2 - lift
   return (
-    file.path.toLowerCase().includes(q) ||
-    file.functions.some((fn) => fn.name.toLowerCase().includes(q)) ||
-    file.types.some((t) => t.name.toLowerCase().includes(q))
+    <BaseEdge
+      path={`M${a.x} ${a.y}Q${x} ${y - lift} ${b.x} ${b.y}`}
+      labelX={x}
+      labelY={y}
+      {...{ style, markerEnd, label, labelStyle, labelBgStyle, labelBgPadding, labelBgBorderRadius }}
+    />
   )
 }
+
+const nodeTypes = { file: FileNode, district: DistrictNode }
+const edgeTypes = { hop: HopEdge }
 
 interface Props {
   snapshot: CitySnapshot
@@ -183,10 +189,8 @@ export function City2DCanvas({ snapshot }: Props) {
   const isLight = palette === LIGHT_THEME
   const visualizationMode = useCityStore((s) => s.visualizationMode)
   const hiddenPaths = useCityStore((s) => s.hiddenPaths)
-  const hiddenExtensions = useCityStore((s) => s.hiddenExtensions)
-  const searchQuery = useCityStore((s) => s.searchQuery)
-  const search = searchQuery.toLowerCase()
   const selectedFile = useCityStore((s) => s.selectedFile)
+  const highlightedFiles = useCityStore((s) => s.highlightedFiles)
   const selectFile = useCityStore((s) => s.selectFile)
   const openCodeViewer = useCityStore((s) => s.openCodeViewer)
   const hoverFile = useCityStore((s) => s.hoverFile)
@@ -205,18 +209,12 @@ export function City2DCanvas({ snapshot }: Props) {
     return m
   }, [snapshot.files])
 
-  // Top-level districts only: a sub-folder that shares a district's name
-  // (src and packages/x/src) has its own entry in subDistrictColorMap.
-  const districtColorMap = useMemo(
-    () => new Map(snapshot.districts.map((d) => [d.name, d.color])),
-    [snapshot.districts]
-  )
+  // The colours of the 3D city, so a folder reads the same in both views.
+  const folderColorMap = useMemo(() => buildFolderColorMap(snapshot), [snapshot])
+  const areaOf = useMemo(() => getFolderAreas(snapshot), [snapshot])
 
-  // The 3D islands' folder colours, so a folder reads the same in both views.
-  const folderColorMap = useMemo(() => buildIslandFolderColorMap(snapshot), [snapshot])
-
-  // Pass 1: filter, group and lay out (independent of visualizationMode). The map
-  // is a treemap: district > folder > file, and a tile's area grows with its lines.
+  // Pass 1: filter, group and lay out (independent of visualizationMode). The map is a
+  // treemap: district > part of the project > folder > file, and a tile's area grows with its lines.
   const layoutState = useMemo(() => {
     interface Tile { file: FileData; label: string; value: number }
     interface Folder { key: string; tiles: Tile[]; value: number }
@@ -225,8 +223,6 @@ export function City2DCanvas({ snapshot }: Props) {
     let fileTotal = 0
     for (const file of snapshot.files) {
       if (isPathHidden(file.path, hiddenPaths)) continue
-      if (hiddenExtensions.has(getExtension(file.path))) continue
-      if (!matchesSearch(file, search)) continue
 
       let folders = districts.get(file.district)
       if (!folders) districts.set(file.district, (folders = new Map()))
@@ -249,6 +245,7 @@ export function City2DCanvas({ snapshot }: Props) {
       h: Math.max(0, rect.h - by - top),
     })
     const byValue = (a: { value: number }, b: { value: number }) => b.value - a.value
+    const total = (items: { value: number }[]) => items.reduce((sum, item) => sum + item.value, 0)
 
     interface Group { id: string; label: string; color: string; rect: Rect; header: number; fileCount: number; nested: boolean }
     const groups: Group[] = []
@@ -256,8 +253,16 @@ export function City2DCanvas({ snapshot }: Props) {
 
     const sortedDistricts = [...districts]
       .map(([name, folders]) => {
-        const list = [...folders.values()].sort(byValue)
-        return { name, folders: list, value: list.reduce((sum, f) => sum + f.value, 0) }
+        // Folders of one part share a colour, so they share a block of the map too
+        const parts = new Map<string, Folder[]>()
+        for (const folder of [...folders.values()].sort(byValue)) {
+          const area = areaOf.get(folder.key)!
+          const part = parts.get(area)
+          if (part) part.push(folder)
+          else parts.set(area, [folder])
+        }
+        const list = [...parts.values()].map((part) => ({ folders: part, value: total(part) })).sort(byValue)
+        return { name, parts: list, value: total(list) }
       })
       .sort((a, b) => byValue(a, b) || a.name.localeCompare(b.name))
     const districtRects = squarify(
@@ -266,33 +271,49 @@ export function City2DCanvas({ snapshot }: Props) {
     )
 
     sortedDistricts.forEach((district, di) => {
+      const folders = district.parts.flatMap((part) => part.folders)
       const rect = inset(districtRects[di], 3 * unit)
       const header = rect.w > 50 * unit && rect.h > 60 * unit ? DISTRICT_HEADER * unit : 0
       groups.push({
         id: `district:${district.name}`,
         label: district.name,
-        color: districtColorMap.get(district.name) ?? UNKNOWN_COLOR,
+        color: (district.parts.length === 1 && folderColorMap.get(folders[0].key)) || UNKNOWN_COLOR,
         rect,
         header,
-        fileCount: district.folders.reduce((sum, f) => sum + f.tiles.length, 0),
+        fileCount: folders.reduce((sum, f) => sum + f.tiles.length, 0),
         nested: false,
       })
 
-      // "packages/app/components" reads as "components" unless two folders share that name.
-      const tails = new Map<string, number>()
-      const tail = (key: string, segments: number) => key.split("/").slice(-segments).join("/")
-      for (const f of district.folders) tails.set(tail(f.key, 1), (tails.get(tail(f.key, 1)) ?? 0) + 1)
-
-      const folderRects = squarify(district.folders.map((f) => f.value), inset(rect, 2 * unit, header + 2 * unit))
-      district.folders.forEach((folder, fi) => {
+      const names = shortFolderNames(folders.map((f) => f.key))
+      const partRects = squarify(district.parts.map((part) => part.value), inset(rect, 2 * unit, header + 2 * unit))
+      const folderRects = district.parts.flatMap((part, pi) => {
+        // "drivers/net" inside "drivers": a part big enough to look for gets its name on the map.
+        const partRect = inset(partRects[pi], unit)
+        const area = areaOf.get(part.folders[0].key)!
+        const named = part.folders.length > 1 && area !== district.name && partRect.w > 70 * unit && partRect.h > 60 * unit
+        const partHeader = named ? PART_HEADER * unit : 0
+        if (named) {
+          groups.push({
+            id: `part:${district.name}::${area}`,
+            label: area.startsWith(`${district.name}/`) ? area.slice(district.name.length + 1) : area,
+            color: folderColorMap.get(part.folders[0].key) ?? UNKNOWN_COLOR,
+            rect: partRect,
+            header: partHeader,
+            fileCount: part.folders.reduce((sum, f) => sum + f.tiles.length, 0),
+            nested: true,
+          })
+        }
+        return squarify(part.folders.map((f) => f.value), inset(partRect, 0, partHeader))
+      })
+      folders.forEach((folder, fi) => {
         const folderRect = inset(folderRects[fi], unit)
-        const named = district.folders.length > 1 && folderRect.w > 70 * unit && folderRect.h > 48 * unit
+        const named = folders.length > 1 && folderRect.w > 70 * unit && folderRect.h > 48 * unit
         const folderHeader = named ? FOLDER_HEADER * unit : 0
         if (named) {
           groups.push({
             id: `folder:${district.name}::${folder.key}`,
-            label: tail(folder.key, tails.get(tail(folder.key, 1)) === 1 ? 1 : 2),
-            color: folderColorMap.get(`${district.name}::${folder.key}`) ?? UNKNOWN_COLOR,
+            label: names.get(folder.key)!,
+            color: folderColorMap.get(folder.key) ?? UNKNOWN_COLOR,
             rect: folderRect,
             header: folderHeader,
             fileCount: folder.tiles.length,
@@ -308,11 +329,24 @@ export function City2DCanvas({ snapshot }: Props) {
     })
 
     return { groups, files, unit }
-  }, [snapshot.files, hiddenPaths, hiddenExtensions, search, districtColorMap, folderColorMap])
+  }, [snapshot.files, hiddenPaths, areaOf, folderColorMap])
 
-  const visiblePathSet = useMemo(() => {
-    return new Set(layoutState.files.map((f) => f.file.path))
-  }, [layoutState])
+  /** The middle of every visible tile, in map units. */
+  const tileCenters = useMemo(
+    () => new Map(layoutState.files.map(({ file, rect }) => [file.path, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }])),
+    [layoutState],
+  )
+
+  const flowRef = useRef<ReactFlowInstance<Node<FileNodeData> | Node<DistrictNodeData>> | null>(null)
+  const locateTile = useCallback(
+    (path: string) => {
+      const center = tileCenters.get(path)
+      if (!center || !flowRef.current) return null
+      const { x, y, zoom } = flowRef.current.getViewport()
+      return { x: center.x * zoom + x, y: center.y * zoom + y }
+    },
+    [tileCenters],
+  )
 
   // Deterministic keys ignore `idleSeconds` so periodic polls never churn nodes or edges.
   const trailKey =
@@ -369,10 +403,9 @@ export function City2DCanvas({ snapshot }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentMode, badgesKey, profilesKey])
 
-  // Pass 2: paint node colours when visualizationMode changes without recomputing positions
-  const baseNodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
-    const tmp = new THREE.Color()
-    const out: Array<Node<FileNodeData> | Node<DistrictNodeData>> = []
+  // Pass 2: headings as elements, tiles as paint
+  const headings = useMemo(() => {
+    const out: Node<DistrictNodeData>[] = []
 
     for (const { id, label, color, rect, header, fileCount, nested } of layoutState.groups) {
       out.push({
@@ -388,95 +421,59 @@ export function City2DCanvas({ snapshot }: Props) {
         selectable: false,
       })
     }
-    const { unit } = layoutState
-    for (const { file, label, rect } of layoutState.files) {
-      const baseColor =
-        folderColorMap.get(`${file.district}::${getInternalFolderKey(file)}`) ??
-        districtColorMap.get(file.district) ??
-        UNKNOWN_COLOR
-      const color = getBuildingColor(file, visualizationMode, baseColor, false, tmp)
-      if (visualizationMode === "dependencies") calmTile(color, isLight)
-      const labelSize = Math.min(FILE_LABEL * unit, rect.h * 0.5, (rect.w - 6 * unit) / (label.length * 0.58))
-
-      out.push({
-        id: file.path,
-        type: "file",
-        position: { x: rect.x, y: rect.y },
-        data: {
-          color: `#${color.getHexString()}`,
-          label,
-          path: file.path,
-          labelSize: labelSize >= MIN_FILE_LABEL * unit ? labelSize : 0,
-          // Linear luminance; 0.18 is where black and white text contrast equally.
-          labelColor: 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.18 ? "#0a0a0a" : "#ffffff",
-        },
-        style: { width: rect.w, height: rect.h },
-        width: rect.w,
-        height: rect.h,
-        measured: { width: rect.w, height: rect.h },
-        draggable: false,
-        selectable: true,
-      })
-    }
     return out
-  }, [layoutState, visualizationMode, districtColorMap, folderColorMap, isLight])
+  }, [layoutState])
 
-  // Pass 3: overlay agent badges onto only the touched file nodes, preserving
-  // object identity for untouched nodes so memo(FileNode) skips them.
-  const nodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
-    if (nodeBadges.size === 0) return baseNodes
-    return baseNodes.map((node) => {
-      if (node.type !== "file") return node
-      const badges = nodeBadges.get(node.id)
-      if (!badges || badges.length === 0) return node
-      const fileNode = node as Node<FileNodeData>
-      return {
-        ...fileNode,
-        data: {
-          ...fileNode.data,
-          agentBadges: badges,
-        },
-      }
+  const tiles = useMemo<MapTile[]>(() => {
+    const color = new THREE.Color()
+    return layoutState.files.map(({ file, label, rect }) => {
+      getBuildingColor(file, visualizationMode, folderColorMap.get(getInternalFolderKey(file)) ?? UNKNOWN_COLOR, undefined, color)
+      if (visualizationMode === "dependencies") calmTile(color, isLight)
+      // Linear luminance; 0.18 is where black and white text contrast equally.
+      const ink = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.18 ? "#0a0a0a" : "#ffffff"
+      return { path: file.path, label, rect, color: `#${color.getHexString()}`, ink }
     })
-  }, [baseNodes, nodeBadges])
+  }, [layoutState, visualizationMode, folderColorMap, isLight])
 
-  const handleNodeClick = useCallback<NodeMouseHandler>(
-    (_event, node) => {
-      if (node.type !== "file") return
-      const idx = pathIndex.get(node.id)
-      selectFile(node.id, idx ?? null)
+  const panels = useMemo(() => layoutState.groups.filter((group) => !group.nested), [layoutState])
+
+  const tileUnder = useCallback(
+    (e: React.MouseEvent) => {
+      const flow = flowRef.current
+      if (!flow || (e.target as HTMLElement).closest(".react-flow__controls")) return null
+      const { x, y } = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      return tileAt(tiles, x, y)?.path ?? null
     },
-    [pathIndex, selectFile],
+    [tiles],
   )
 
-  const handleNodeDoubleClick = useCallback<NodeMouseHandler>(
-    (_event, node) => {
-      if (node.type !== "file") return
-      const idx = pathIndex.get(node.id)
-      selectFile(node.id, idx ?? null)
-      openCodeViewer(node.id)
+  const handleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const path = tileUnder(e)
+      selectFile(path, path ? (pathIndex.get(path) ?? null) : null)
     },
-    [pathIndex, selectFile, openCodeViewer],
+    [tileUnder, pathIndex, selectFile],
   )
 
-  const handlePaneClick = useCallback(() => selectFile(null, null), [selectFile])
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent) => {
+      const path = tileUnder(e)
+      if (path) openCodeViewer(path)
+    },
+    [tileUnder, openCodeViewer],
+  )
 
-  // Lightweight throttled hover via DOM event delegation, avoids React re-renders.
   const containerRef = useRef<HTMLDivElement | null>(null)
   const lastHoverPath = useRef<string | null>(null)
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      const target = (e.target as HTMLElement).closest<HTMLElement>("[data-path]")
-      const path = target?.dataset.path ?? null
+      const path = tileUnder(e)
       if (path === lastHoverPath.current) return
       lastHoverPath.current = path
-      if (path) {
-        hoverFile(path, pathIndex.get(path) ?? null)
-      } else {
-        hoverFile(null, null)
-      }
+      containerRef.current?.classList.toggle("city2d-over-tile", path !== null)
+      hoverFile(path, path ? (pathIndex.get(path) ?? null) : null)
     },
-    [hoverFile, pathIndex],
+    [tileUnder, hoverFile, pathIndex],
   )
   const handleMouseLeave = useCallback(() => {
     if (lastHoverPath.current !== null) {
@@ -484,10 +481,6 @@ export function City2DCanvas({ snapshot }: Props) {
       hoverFile(null, null)
     }
   }, [hoverFile])
-
-  const wrapperClass = `absolute inset-0 bg-(--bg-deep) city2d ${
-    selectedFile ? "city2d-has-selection" : ""
-  } city2d-dim`
 
   // Edges only for the selected file: outgoing imports + incoming importedBy.
   // Skip when nothing is selected: keeps the canvas clean and avoids per-frame edge work.
@@ -501,10 +494,7 @@ export function City2DCanvas({ snapshot }: Props) {
     const visible = (path: string) => {
       const i = pathIndex.get(path)
       if (i === undefined) return false
-      const f = snapshot.files[i]
-      if (isPathHidden(f.path, hiddenPaths)) return false
-      if (hiddenExtensions.has(getExtension(f.path))) return false
-      return matchesSearch(f, search)
+      return !isPathHidden(path, hiddenPaths)
     }
     // A file that imports itself, or a path listed twice, would give React Flow
     // two edges with one id.
@@ -515,12 +505,8 @@ export function City2DCanvas({ snapshot }: Props) {
       result.push(edge)
     }
 
-    // Same as the 3D dependency pipes: pink = outgoing, cyan = incoming.
-    const OUTGOING = OUTGOING_COLOR
-    const INCOMING = INCOMING_COLOR
 
-    for (const target of file.imports) {
-      if (!visible(target)) continue
+    for (const target of file.imports.filter(visible).slice(0, MAX_LINES)) {
       add({
         id: `e:${file.path}->${target}`,
         source: file.path,
@@ -530,13 +516,12 @@ export function City2DCanvas({ snapshot }: Props) {
         targetHandle: "t",
         animated: true,
         className: "city2d-edge city2d-edge-out",
-        style: { stroke: OUTGOING, strokeWidth: 2.5 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: OUTGOING, width: 16, height: 16 },
+        style: { stroke: OUTGOING_COLOR, strokeWidth: 2.5 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: OUTGOING_COLOR, width: 16, height: 16 },
         zIndex: 1000,
       })
     }
-    for (const source of file.importedBy) {
-      if (!visible(source)) continue
+    for (const source of file.importedBy.filter(visible).slice(0, MAX_LINES)) {
       add({
         id: `e:${source}->${file.path}`,
         source,
@@ -546,13 +531,13 @@ export function City2DCanvas({ snapshot }: Props) {
         targetHandle: "t",
         animated: true,
         className: "city2d-edge city2d-edge-in",
-        style: { stroke: INCOMING, strokeWidth: 2.5 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: INCOMING, width: 16, height: 16 },
+        style: { stroke: INCOMING_COLOR, strokeWidth: 2.5 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: INCOMING_COLOR, width: 16, height: 16 },
         zIndex: 1000,
       })
     }
     return result
-  }, [selectedFile, pathIndex, snapshot.files, hiddenPaths, hiddenExtensions, search])
+  }, [selectedFile, pathIndex, snapshot.files, hiddenPaths])
 
   // Agent trail edges live in their own memo independent of `selectedFile` so
   // trails render even when no file is selected, and ignore idleSeconds polls.
@@ -577,48 +562,72 @@ export function City2DCanvas({ snapshot }: Props) {
 
     return build2DTrailEdges(
       hops,
-      visiblePathSet,
+      tileCenters,
       (agentId) => resolveAgentMeta(agentId, curProfiles).color,
+      showsStepNumbers({ cursor: curCursor, selectedSessionId: curSelected }),
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentMode, showAgentTrails, trailKey, profilesKey, visiblePathSet])
+  }, [agentMode, showAgentTrails, trailKey, profilesKey, tileCenters])
 
   const edges = useMemo<Edge[]>(
     () => (agentTrailEdges.length === 0 ? selectionEdges : [...selectionEdges, ...agentTrailEdges]),
     [selectionEdges, agentTrailEdges],
   )
 
-  // Inline style targeting the selected node by data-path. Cheap: only updates on selection change.
-  const selectionStyle = useMemo(() => {
-    if (!selectedFile) return ""
-    return `.city2d-node[data-path="${CSS.escape(selectedFile)}"] {
-      opacity: 1 !important;
-      outline: 2px solid var(--lime) !important;
-      box-shadow: var(--shadow-accent) !important;
-      z-index: 10;
-    }`
-  }, [selectedFile])
+  // Elements only for the tiles that a line ends on or an agent marked
+  const nodes = useMemo<Array<Node<FileNodeData> | Node<DistrictNodeData>>>(() => {
+    const paths = new Set(edges.flatMap((edge) => [edge.source, edge.target]))
+    for (const path of nodeBadges.keys()) paths.add(path)
+    if (paths.size === 0) return headings
+    const anchors: Node<FileNodeData>[] = []
+    for (const { file, rect } of layoutState.files) {
+      if (!paths.has(file.path)) continue
+      anchors.push({
+        id: file.path,
+        type: "file",
+        position: { x: rect.x, y: rect.y },
+        data: { agentBadges: nodeBadges.get(file.path) },
+        width: rect.w,
+        height: rect.h,
+        measured: { width: rect.w, height: rect.h },
+        draggable: false,
+        selectable: false,
+      })
+    }
+    return [...headings, ...anchors]
+  }, [headings, layoutState, edges, nodeBadges])
+
+  // The selected file and everything it is linked to stay bright, as in the 3D city
+  const bright = useMemo(() => {
+    const index = selectedFile ? pathIndex.get(selectedFile) : undefined
+    if (index === undefined && highlightedFiles.size === 0) return null
+    const file = index === undefined ? null : snapshot.files[index]
+    return new Set([...highlightedFiles, ...(file ? [file.path, ...file.imports, ...file.importedBy] : [])])
+  }, [selectedFile, highlightedFiles, pathIndex, snapshot.files])
 
   return (
     <div
       ref={containerRef}
-      className={wrapperClass}
+      className="city2d absolute inset-0 bg-(--bg-deep)"
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
+      onDoubleClick={handleDoubleClick}
     >
       <style>{CITY2D_STYLES}</style>
-      {selectionStyle && <style>{selectionStyle}</style>}
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        onNodeClick={handleNodeClick}
-        onNodeDoubleClick={handleNodeDoubleClick}
-        onPaneClick={handlePaneClick}
+        edgeTypes={edgeTypes}
+        onInit={(instance) => {
+          flowRef.current = instance
+        }}
+        onPaneClick={handleClick}
         fitView
         fitViewOptions={FIT_VIEW}
         onlyRenderVisibleElements
-        minZoom={0.05}
+        // The whole map has to fit the window, however large it is
+        minZoom={Math.min(0.05, 0.5 / layoutState.unit)}
         maxZoom={4}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false}
@@ -630,8 +639,12 @@ export function City2DCanvas({ snapshot }: Props) {
         colorMode={isLight ? "light" : "dark"}
       >
         <Background color={palette.border} gap={32} size={1} />
+        <TileLayer tiles={tiles} panels={panels} bright={bright} />
         <Controls position="bottom-right" showInteractive={false} />
       </ReactFlow>
+      {agentMode && (
+        <AgentMarkers sessions={sessions} profiles={profiles} places={tileCenters} locate={locateTile} />
+      )}
     </div>
   )
 }
@@ -639,33 +652,14 @@ export function City2DCanvas({ snapshot }: Props) {
 const CITY2D_STYLES = `
 /* Same canvas ground as the 3D and network views. */
 .city2d .react-flow { --xy-background-color: var(--bg-deep); }
-.city2d-node {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  cursor: pointer;
-  transition: outline-color 120ms, opacity 120ms;
-}
-.city2d-node-label {
-  pointer-events: none;
-  width: 100%;
-  text-align: center;
-  font-family: var(--font-display);
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.city2d-node:hover {
-  outline: 2px solid var(--cream);
-  z-index: 5;
-}
+/* The painted map lies under the headings and lines */
+.city2d-tiles { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.city2d-tiles canvas { width: 100%; height: 100%; font-family: var(--font-display); }
+.city2d-outline { position: absolute; top: 0; left: 0; border-radius: 3px; }
+.city2d-outline-hover { outline: 2px solid var(--cream); }
+.city2d-outline-selected { outline: 2px solid var(--cream); }
+.city2d-over-tile .react-flow__pane { cursor: pointer; }
+.city2d-node { position: relative; width: 100%; height: 100%; border-radius: 3px; }
 .city2d-node-agent-active {
   outline: 2px solid var(--agent-color);
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
@@ -715,20 +709,7 @@ const CITY2D_STYLES = `
   70% { box-shadow: 0 0 0 5px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
-.city2d.city2d-has-selection.city2d-dim .city2d-node {
-  opacity: 0.1;
-}
-.city2d-district {
-  width: 100%;
-  height: 100%;
-  border-radius: var(--r-lg);
-  background: color-mix(in srgb, var(--district-color) 5%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--district-color) 25%, var(--border-pixel));
-  pointer-events: none;
-  overflow: hidden;
-}
-.city2d-folder { background: transparent; border: none; border-radius: 3px; }
-.city2d-folder .city2d-district-header { padding: 0 0.3em; border: none; background: transparent; }
+.city2d-folder .city2d-district-header { padding: 0 0.3em; }
 .city2d-district-header {
   display: flex;
   align-items: center;
@@ -759,25 +740,22 @@ const CITY2D_STYLES = `
   color: var(--muted);
   flex-shrink: 0;
 }
-/* Zoom controls: pixel theme */
 .city2d .react-flow__controls {
-  border: 1px solid var(--border-pixel);
-  border-radius: var(--r);
-  box-shadow: var(--shadow-sm);
+  border-radius: 14px;
+  background-image: var(--glass-float);
+  box-shadow: var(--glass-float-shadow);
   overflow: hidden;
 }
 .city2d .react-flow__controls-button {
   width: 28px;
   height: 28px;
-  background: var(--bg-raised);
+  background: transparent;
   border: none;
-  border-bottom: 1px solid var(--border-pixel);
   color: var(--cream-dark);
   fill: var(--cream-dark);
 }
-.city2d .react-flow__controls-button:last-child { border-bottom: none; }
-.city2d .react-flow__controls-button:hover { background: var(--bg-card); color: var(--cream); fill: var(--cream); }
-/* District backgrounds: sit behind file nodes, never intercept input */
+.city2d .react-flow__controls-button:hover { background: var(--hover); color: var(--cream); fill: var(--cream); }
+/* Headings never intercept input */
 .react-flow__node-district {
   background: transparent !important;
   border: none !important;
@@ -799,7 +777,7 @@ const CITY2D_STYLES = `
   opacity: 0;
   pointer-events: none;
 }
-/* Edges: match 3D dependency-pipes look (pink out / cyan in, glow + dash flow) */
+/* The dashes run along the direction of the import, as in the 3D city */
 .react-flow__edges {
   z-index: 1000;
   overflow: visible;
@@ -812,6 +790,7 @@ const CITY2D_STYLES = `
   stroke-dasharray: 8 6;
   animation: city2d-dashflow 0.7s linear infinite;
 }
+.city2d-agent-edge .react-flow__edge-path { vector-effect: non-scaling-stroke; }
 .city2d-agent-edge-read.animated .react-flow__edge-path {
   stroke-dasharray: 6 5;
   animation: city2d-dashflow 0.9s linear infinite;

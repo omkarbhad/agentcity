@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import type { HiddenItemsSummary } from "./file-tree-helpers"
 
 vi.mock("radix-ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("radix-ui")>()
@@ -50,27 +49,10 @@ vi.mock("@/lib/settings", () => ({ useSettings: () => ({}) }))
 
 import * as FileTreeModule from "./file-tree"
 
-const emptyHidden: HiddenItemsSummary = {
-  totalCount: 0,
-  pathCount: 0,
-  extensionCount: 0,
-  items: [],
-}
-
-const oneHidden: HiddenItemsSummary = {
-  totalCount: 2,
-  pathCount: 1,
-  extensionCount: 1,
-  items: [
-    { kind: "extension", value: ".log", label: "*.log" },
-    { kind: "path", value: "dist/out.js", label: "dist/out.js" },
-  ],
-}
-
 type HeaderProps = {
   rootName: string
   rootExpanded: boolean
-  hiddenSummary: HiddenItemsSummary
+  hiddenItems: string[]
   headerModel: { showHiddenBadge: boolean; toolbarSticky: boolean }
   toggleAction: { action: "expand" | "collapse"; disabled: boolean; title: string }
   multiSelectMode: boolean
@@ -80,7 +62,7 @@ type HeaderProps = {
   onExpandAll: () => void
   onCollapseAll: () => void
   onToggleMultiSelect: () => void
-  onUnhideItem: (item: HiddenItemsSummary["items"][number]) => void
+  onUnhideItem: (path: string) => void
   onShowAll: () => void
 }
 
@@ -93,7 +75,7 @@ function getHeader() {
 const baseProps: HeaderProps = {
   rootName: "agentcity",
   rootExpanded: true,
-  hiddenSummary: emptyHidden,
+  hiddenItems: [],
   headerModel: { showHiddenBadge: false, toolbarSticky: false },
   toggleAction: { action: "collapse", disabled: false, title: "Collapse all folders" },
   multiSelectMode: false,
@@ -120,7 +102,7 @@ describe("FileTreeRootHeader", () => {
     const htmlHidden = renderToStaticMarkup(
       <Cmp
         {...baseProps}
-        hiddenSummary={oneHidden}
+        hiddenItems={["dist/out.js", "server.log"]}
         headerModel={{ showHiddenBadge: true, toolbarSticky: false }}
       />
     )
@@ -136,12 +118,11 @@ describe("FileTreeRootHeader", () => {
     const html = renderToStaticMarkup(<Cmp {...baseProps} />)
     expect(html).toContain('aria-label="New file"')
     expect(html).toContain('aria-label="New folder"')
-    expect(html).toContain("h-8")
-    expect(html).toContain("border-b")
     expect(html).toContain('title="Collapse all folders"')
     expect(html).toContain('aria-label="Multi-select files"')
     expect(html).toContain('aria-label="Actions for agentcity"')
     expect(html).toContain("group-focus-within:opacity-100")
+    expect(html.match(/role="menuitemradio"/g) ?? []).toHaveLength(0)
   })
 
   it("propagates disabled and title when expand toggle is overLimit", () => {

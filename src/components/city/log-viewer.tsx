@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Chip, type ChipColor } from "@/components/base/badges/chip"
 import { Counter } from "@/components/base/badges/counter"
 import { Button } from "@/components/base/buttons/button"
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control"
@@ -15,11 +14,11 @@ import { VirtualList, type VirtualListHandle } from "./virtual-list"
 
 const ROW_HEIGHT = 22
 
-const LEVELS: Record<LogLevel, { label: string; chip: ChipColor; row: string }> = {
-  error: { label: "Error", chip: "rose", row: "bg-status-rose-background/35" },
-  warn: { label: "Warn", chip: "orange", row: "bg-status-orange-background/30" },
-  info: { label: "Info", chip: "blue", row: "" },
-  debug: { label: "Debug", chip: "neutral", row: "" },
+const LEVELS: Record<LogLevel, { label: string; color: string; row: string }> = {
+  error: { label: "Error", color: "text-(--sev-high)", row: "bg-status-rose-background/35" },
+  warn: { label: "Warn", color: "text-(--sev-med)", row: "bg-status-orange-background/30" },
+  info: { label: "Info", color: "text-(--sev-low)", row: "" },
+  debug: { label: "Debug", color: "text-(--dim)", row: "" },
 }
 
 /** Lines of text, however many: a log with its levels, or any text file too big for the editor. */
@@ -82,7 +81,6 @@ export function LogViewer({
         {levels && (
           <SegmentedControl
             aria-label="Filter by log level"
-            variant="solid"
             selectedKeys={new Set([level])}
             onSelectionChange={(keys) => setLevel([...keys][0] as LogLevel | "all")}
           >
@@ -93,7 +91,7 @@ export function LogViewer({
             ))}
           </SegmentedControl>
         )}
-        <Counter color="neutral" className="shrink-0 tabular-nums">
+        <Counter className="shrink-0 tabular-nums">
           {rows.count === null
             ? "Counting…"
             : count === rows.total
@@ -153,16 +151,8 @@ export function LogViewer({
                   {line && line.row + 1}
                 </span>
                 {levels && (
-                  <span className="w-12 shrink-0">
-                    {lineLevel && (
-                      <Chip
-                        variant="caption"
-                        color={LEVELS[lineLevel].chip}
-                        className="w-full justify-center py-0 text-[10.5px]"
-                      >
-                        {LEVELS[lineLevel].label}
-                      </Chip>
-                    )}
+                  <span className={`w-10 shrink-0 ${lineLevel ? LEVELS[lineLevel].color : ""}`}>
+                    {lineLevel && LEVELS[lineLevel].label}
                   </span>
                 )}
                 {line ? (

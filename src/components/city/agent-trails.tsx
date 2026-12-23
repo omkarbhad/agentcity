@@ -9,6 +9,7 @@ import {
   buildAgentHops,
   buildAgentTrailKey,
   DEFAULT_MAX_AGENT_HOPS,
+  showsStepNumbers,
 } from "@/lib/visualization/agent-hops"
 import { getRooftopY } from "@/lib/visualization/building-dimensions"
 import {
@@ -65,6 +66,7 @@ function AgentTrailsInner({
   const cursor = useCityStore((s) => s.agentTrailCursor)
   const terrainStyle = useSettings((s) => s.terrainStyle)
   const isLight = useResolvedTheme() === "light"
+  const numbered = showAgentTrails && showsStepNumbers({ cursor, selectedSessionId })
   const { camera, size } = useThree()
 
   const beaconRef = useRef<THREE.InstancedMesh>(null)
@@ -229,10 +231,11 @@ function AgentTrailsInner({
 
   // Clear projected badges when hidden or unmounted
   useEffect(() => {
-    if (!showAgentTrails || anchors.length === 0) {
+    if (!numbered || anchors.length === 0) {
       channel.emit({ waypoints: [] })
+      projState.current.anchorsRef = null
     }
-  }, [showAgentTrails, anchors.length, channel])
+  }, [numbered, anchors.length, channel])
 
   useEffect(() => {
     return () => channel.emit({ waypoints: [] })
@@ -252,7 +255,7 @@ function AgentTrailsInner({
       arcMaterial.uniforms.uTime.value = clock.elapsedTime
     }
 
-    if (!showAgentTrails || anchors.length === 0) return
+    if (!numbered || anchors.length === 0) return
 
     const prev = projState.current
     const dataChanged =
@@ -281,7 +284,7 @@ function AgentTrailsInner({
     for (let i = anchors.length - 1; i >= 0; i--) {
       if (out.length >= MAX_PROJECTED_BADGES) break
       const a = anchors[i]
-      scratch.set(a.x, a.roofY + 0.55, a.z).project(camera)
+      scratch.set(a.x, a.roofY, a.z).project(camera)
       if (
         scratch.z > 1 ||
         scratch.x < -1.02 ||
@@ -296,8 +299,8 @@ function AgentTrailsInner({
       const box = {
         x0: sx - BADGE_HALF_W,
         x1: sx + BADGE_HALF_W,
-        y0: sy - BADGE_HALF_H * 2,
-        y1: sy,
+        y0: sy,
+        y1: sy + BADGE_HALF_H * 2,
       }
       const offscreen =
         box.x0 < 4 ||

@@ -4,6 +4,7 @@ import {
   getFolderGroupKey,
   regroupSnapshotByFolderDepth,
 } from "./island-folder-depth"
+import { MAX_ISLANDS } from "./island-geometry"
 
 function makeFile(path: string, district: string): FileData {
   return {
@@ -103,6 +104,20 @@ describe("regroupSnapshotByFolderDepth", () => {
     expect(next.districts.find((d) => d.name === "src")?.color).toBe("#3b82f6")
     expect(next.districts.find((d) => d.name === "src/components")?.color).toMatch(/^#[0-9a-f]{6}$/i)
     expect(next.districts.find((d) => d.name === "src/lib")?.color).toMatch(/^#[0-9a-f]{6}$/i)
+  })
+
+  it("gives only the largest folders an island when there are too many", () => {
+    const files = Array.from({ length: 90 }, (_, i) => `drivers/d${i}`).flatMap((folder, i) =>
+      Array.from({ length: i + 1 }, (_, k) => makeFile(`${folder}/f${k}.c`, "drivers"))
+    )
+    const snapshot = { ...makeSnapshot(), files: [...makeSnapshot().files, ...files] }
+    const { districts, files: grouped } = regroupSnapshotByFolderDepth(snapshot, 2)
+    const names = districts.map((d) => d.name)
+    expect(names.length).toBeLessThanOrEqual(MAX_ISLANDS)
+    expect(names).toContain("drivers/d89")
+    expect(names).not.toContain("drivers/d0")
+    expect(grouped.find((f) => f.path === "drivers/d0/f0.c")?.district).toBe("drivers")
+    expect(grouped).toHaveLength(snapshot.files.length)
   })
 
   it("splits deeper at depth 3 and caches repeated calls via WeakMap", () => {

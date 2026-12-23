@@ -82,7 +82,7 @@ export function FileView(props: FileViewProps) {
   }
   if (stat && (kind === "image" || kind === "audio" || kind === "video" || stat.isBinary)) {
     const shown = kind === "image" || kind === "audio" || kind === "video" ? kind : "binary"
-    return <MediaViewer kind={shown} name={name} absolutePath={stat.absolutePath} size={stat.size} mime={stat.mime} />
+    return <MediaViewer kind={shown} name={name} absolutePath={stat.absolutePath} size={stat.size} />
   }
   if (stat?.tooLarge) return <LargeFile kind={kind} {...props} />
   if (text === null) return <Loading />

@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -38,7 +39,7 @@ describe("AppIcon weight default", () => {
   })
 })
 
-describe("FolderExplorer viewMode persistence and clean tile layout", () => {
+describe("FolderExplorer", () => {
   it("persists and restores grid/list choice under codecity:browse-view-mode and falls back safely", () => {
     expect(BROWSE_VIEW_MODE_KEY).toBe("codecity:browse-view-mode")
     const storage = makeStorage()
@@ -63,34 +64,8 @@ describe("FolderExplorer viewMode persistence and clean tile layout", () => {
     expect(() => writeStoredViewMode("grid", broken)).not.toThrow()
   })
 
-  it("renders grid tiles without floating -right-2 -top-1.5 badge or heavy boxed icon wrapper", () => {
-    const html = renderToStaticMarkup(
-      <FolderExplorer
-        folderPath="/repo"
-        homePath="/Users/demo"
-        entries={SAMPLE_ENTRIES}
-        loading={false}
-        error={null}
-        showHidden={false}
-        onToggleHidden={vi.fn()}
-        onOpenFolder={vi.fn()}
-        onOpenFile={vi.fn()}
-        onCreateCity={vi.fn()}
-        onSubmitPath={async () => null}
-        checkingCityPath={null}
-        initialViewMode="grid"
-      />,
-    )
-
-    expect(html).not.toContain("-right-2")
-    expect(html).not.toContain("-top-1.5")
-    expect(html).not.toContain("size-12 items-center justify-center rounded-2xl bg-background-secondary-default")
-    expect(html).toContain("Git")
-    expect(html).toContain("agentcity")
-  })
-
-  it("renders a single unified h-11 chrome header bar with kind chips inside the scroll area", () => {
-    const html = renderToStaticMarkup(
+  const render = (props: Partial<ComponentProps<typeof FolderExplorer>> = {}) =>
+    renderToStaticMarkup(
       <FolderExplorer
         folderPath="/repo"
         homePath="/Users/demo"
@@ -105,14 +80,34 @@ describe("FolderExplorer viewMode persistence and clean tile layout", () => {
         onSubmitPath={async () => null}
         checkingCityPath={null}
         initialViewMode="list"
+        {...props}
       />,
     )
 
-    expect(html).toContain("h-11 shrink-0 items-center gap-2 border-b border-separator-border px-3")
-    expect(html).not.toContain("min-h-10 shrink-0")
-    expect(html).toContain("w-[160px]")
-    expect(html).toContain("px-3 pt-2.5 pb-1")
-    expect(html).toContain('aria-label="Filter by kind"')
-    expect(html).toContain("group-focus-within/path:opacity-100")
+  it.each(["list", "grid"] as const)("shows every item with its kind and size as a %s", (initialViewMode) => {
+    const html = render({ initialViewMode })
+    for (const text of ["agentcity", "Git", "notes.md", "Markdown", "1.0 KB"]) expect(html).toContain(text)
+    expect(html).toContain("Build a city from agentcity")
+    expect(html).not.toContain("Build a city from notes.md")
+  })
+
+  it("counts what it shows and offers what it hides", () => {
+    expect(render()).toMatch(/1 folder<.*1 file</)
+    expect(render({ entries: SAMPLE_ENTRIES.slice(1) })).not.toContain("0 folders")
+    const hidden = render({ entries: SAMPLE_ENTRIES.map((e) => ({ ...e, isHidden: true })) })
+    expect(hidden).toContain("Show 2 hidden items")
+    expect(hidden).not.toContain("notes.md")
+  })
+
+  it("is headed by the folder it shows, and builds a city from it", () => {
+    const html = render({ folderPath: "/Users/demo/Code/web" })
+    expect(html).toMatch(/<h1>web<\/h1>/)
+    expect(html).toContain('title="Build a city from /Users/demo/Code/web"')
+  })
+
+  it("says why a folder cannot be opened", () => {
+    const html = render({ entries: [], error: "Permission denied" })
+    expect(html).toContain("Permission denied")
+    expect(html).not.toContain("This folder is empty")
   })
 })

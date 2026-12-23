@@ -1,7 +1,16 @@
 "use client"
 
 import { create } from "zustand"
-import { copyPaths, createDir, createFile, deleteFile, duplicatePath, getSourceFile, renameFile, writeFile } from "@/lib/tauri"
+import {
+  copyPaths,
+  createDir,
+  createFile,
+  deleteFile,
+  duplicatePath,
+  getSourceFile,
+  renameFile,
+  writeFile,
+} from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
 import { getFileKind } from "./editor-utils"
 import { isEditableText, loadFile } from "./load-file"

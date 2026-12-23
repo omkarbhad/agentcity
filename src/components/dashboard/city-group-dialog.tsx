@@ -1,22 +1,17 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@codecity/ui/components/dialog"
-import { Button as BuiButton } from "@/components/base/buttons/button"
-import { Input } from "@/components/base/input/input"
+import { Dialog, DialogContent, DialogTitle } from "@codecity/ui/components/dialog"
+import { Button } from "@/components/base/buttons/button"
 import { SearchField } from "@/components/base/search-field/search-field"
 import { CheckIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ProjectIcon } from "@/components/project-icon"
-import { CITY_GROUP_COLORS, type CityGroup } from "@/lib/city-groups"
+import { ColorChoices } from "@/components/city/look-editor"
+import type { CityGroup } from "@/lib/city-groups"
 import type { Project } from "@/lib/projects"
+import { MASCOT_COLORS } from "@/lib/visualization/mascot-characters"
+import { cx } from "@/utils/cx"
 
 export function CityGroupDialog({
   open,
@@ -34,7 +29,7 @@ export function CityGroupDialog({
   onSave: (data: { id?: string; name: string; color: string; projectIds: string[] }) => void
 }) {
   const [name, setName] = useState("")
-  const [color, setColor] = useState<string>(CITY_GROUP_COLORS[0].value)
+  const [color, setColor] = useState<string>(MASCOT_COLORS[0].value)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [filter, setFilter] = useState("")
 
@@ -46,7 +41,7 @@ export function CityGroupDialog({
       setSelected(new Set(editingGroup.projectIds))
     } else {
       setName("")
-      setColor(CITY_GROUP_COLORS[0].value)
+      setColor(MASCOT_COLORS[0].value)
       setSelected(new Set(initialProjectIds ?? []))
     }
     setFilter("")
@@ -71,140 +66,70 @@ export function CityGroupDialog({
     })
   }
 
+  const save = () => {
+    if (!name.trim()) return
+    onSave({ id: editingGroup?.id, name: name.trim(), color, projectIds: [...selected] })
+    onOpenChange(false)
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[460px] overflow-hidden rounded-[18px] border border-(--border-pixel) bg-(--bg) p-5 shadow-(--shadow-lg)">
-        <DialogHeader>
-          <DialogTitle className="text-[15px] font-semibold text-(--cream)">
-            {editingGroup ? "Edit city group" : "Create city group"}
-          </DialogTitle>
-          <DialogDescription className="text-[12.5px] text-(--muted)">
-            Cluster related codebases together on your dashboard.
-          </DialogDescription>
-        </DialogHeader>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (!name.trim()) return
-            onSave({
-              id: editingGroup?.id,
-              name: name.trim(),
-              color,
-              projectIds: [...selected],
-            })
-            onOpenChange(false)
-          }}
-          className="space-y-4 pt-1"
-        >
-          <div className="space-y-2">
-            <label className="text-[11.5px] font-medium text-(--muted)">Group name</label>
-            <Input
-              autoFocus
+      <DialogContent
+        aria-describedby={undefined}
+        className="sm:max-w-[560px]"
+        bar={
+          <>
+            <DialogTitle className="sr-only">{editingGroup ? `Change ${editingGroup.name}` : "New group"}</DialogTitle>
+            <span className="size-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+            <input
+              aria-label="Name"
               value={name}
-              onChange={setName}
-              aria-label="Group name"
-              placeholder="e.g. AI Agents, Eval Suites, Core Infra…"
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && save()}
+              placeholder="Name of the group"
+              autoFocus
+              maxLength={60}
+              spellCheck={false}
+              className="min-w-0 flex-1 bg-transparent text-[16px] text-text-primary outline-none placeholder:text-text-tertiary"
             />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-[11.5px] font-medium text-(--muted)">Accent color</label>
-            <div className="flex items-center gap-2">
-              {CITY_GROUP_COLORS.map((swatch) => {
-                const active = color === swatch.value
-                return (
-                  <button
-                    key={swatch.id}
-                    type="button"
-                    onClick={() => setColor(swatch.value)}
-                    title={swatch.label}
-                    aria-label={swatch.label}
-                    aria-pressed={active}
-                    className={`flex size-6 cursor-pointer items-center justify-center rounded-full transition-transform ${
-                      active ? "scale-110 ring-2 ring-(--cream) ring-offset-2 ring-offset-(--bg)" : "hover:scale-105"
-                    }`}
-                    style={{ backgroundColor: swatch.value }}
-                  >
-                    {active && <AppIcon icon={CheckIcon} className="size-3 text-white" />}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-[11.5px] font-medium text-(--muted)">
-                Cities ({selected.size} selected)
-              </label>
-              {selected.size > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelected(new Set())}
-                  className="cursor-pointer text-[11px] text-(--muted) hover:text-(--cream)"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {projects.length > 6 && (
-              <SearchField
-                aria-label="Filter cities"
-                placeholder="Filter cities…"
-                size="small"
-                shape="rounded"
-                value={filter}
-                onChange={setFilter}
-              />
-            )}
-
-            <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-[12px] border border-(--border-pixel) bg-(--bg-deep)/40 p-1.5 scroll-thin">
-              {filteredProjects.length === 0 ? (
-                <p className="px-2 py-4 text-center text-[12px] text-(--muted)">No matching cities</p>
-              ) : (
-                filteredProjects.map((project) => {
-                  const checked = selected.has(project.id)
-                  const shortName = project.name.split("/").pop() ?? project.name
-                  return (
-                    <button
-                      key={project.id}
-                      type="button"
-                      onClick={() => toggleProject(project.id)}
-                      className={`flex w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12.5px] transition-colors ${
-                        checked
-                          ? "bg-(--bg-raised) text-(--cream)"
-                          : "text-(--cream-dark) hover:bg-(--bg-card) hover:text-(--cream)"
-                      }`}
-                    >
-                      <span
-                        className={`flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors ${
-                          checked
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-(--border-light) bg-transparent"
-                        }`}
-                      >
-                        {checked && <AppIcon icon={CheckIcon} className="size-2.5" />}
-                      </span>
-                      <ProjectIcon name={shortName} repoUrl={project.repoUrl} className="size-4 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                    </button>
-                  )
-                })
-              )}
-            </div>
-          </div>
-
-          <DialogFooter className="gap-2 pt-1">
-            <BuiButton type="button" variant="secondary" size="small" onClick={() => onOpenChange(false)}>
-              Cancel
-            </BuiButton>
-            <BuiButton type="submit" variant="primary" size="small" disabled={!name.trim()}>
-              {editingGroup ? "Save group" : "Create group"}
-            </BuiButton>
-          </DialogFooter>
-        </form>
+          </>
+        }
+      >
+        <div className="shrink-0 px-3 pt-3">
+          <ColorChoices value={color} onChange={setColor} />
+        </div>
+        {projects.length > 6 && (
+          <SearchField aria-label="Filter cities" placeholder="Filter" size="small" value={filter} onChange={setFilter} className="shrink-0 px-7 pt-2" />
+        )}
+        <div role="group" aria-label="Cities" className="min-h-0 overflow-y-auto px-3 pt-2 scroll-thin">
+          {filteredProjects.length === 0 && <p className="px-4 py-3 text-[13px] text-(--muted)">No city matches</p>}
+          {filteredProjects.map((project) => {
+            const checked = selected.has(project.id)
+            const shortName = project.name.split("/").pop() ?? project.name
+            return (
+              <button
+                key={project.id}
+                type="button"
+                role="checkbox"
+                aria-checked={checked}
+                onClick={() => toggleProject(project.id)}
+                className="flex h-10 w-full cursor-pointer items-center gap-3 rounded-[14px] px-4 text-left text-[13px] text-(--cream) transition-colors hover:bg-(--hover)"
+              >
+                <ProjectIcon name={shortName} repoUrl={project.repoUrl} className="size-5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                <AppIcon icon={CheckIcon} className={cx("shrink-0 text-(--brand-ink)", !checked && "invisible")} />
+              </button>
+            )
+          })}
+        </div>
+        <div className="flex shrink-0 items-center gap-4 px-5 pt-2 pb-5">
+          <p className="min-w-0 flex-1 px-2 text-[13px] tabular-nums text-(--muted)">
+            {selected.size === 0 ? "No cities chosen" : selected.size === 1 ? "1 city" : `${selected.size} cities`}
+          </p>
+          <Button disabled={!name.trim()} onClick={save}>
+            {editingGroup ? "Save" : "Create group"}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   )

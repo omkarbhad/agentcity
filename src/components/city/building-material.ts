@@ -1,199 +1,175 @@
 import * as THREE from "three"
+import type { SceneLook } from "@/lib/theme"
+import { addMotion, type MotionClock } from "@/lib/visualization/building-motion"
 
 /**
- * Architectural PBR facade material for the 5 sculpted 3D building archetypes.
+ * Facade material for the sculpted buildings: windows, corners, cornices and
+ * roofs, lit by the scene's lights and shadows.
  *
- * Combines our 5 real 3D building structures (octagonal skyscraper, cylindrical
- * glass drum, slanted tower, L-shaped terraced block, sculpted pavilion) with
- * crisp, high-contrast close-up window architecture:
- * - clear wall-to-glass contrast (cladding carries rich district colour, glass is
- *   deeply recessed reflective slate/sapphire with sky gradient & diagonal sheen)
- * - sharp top-of-window lintel shadow reveals (`ccReveal`) & floor spandrel bands
- * - symmetrical mullions and punched/ribbon/curtain-wall window styles
- * - warm golden + cool studio-white lit office bays at dusk with crisp dark frames
- * - guards atan(0, 0) on horizontal roof caps so roofs never produce NaN artifacts
+ * The models already say where each vertex sits on its own wall or roof
+ * (`aFace`, see building-archetypes.ts), so everything that is the same across a
+ * wall is settled in the vertex shader and passed on flat. What is left per
+ * pixel is small, which is what keeps a few thousand buildings cheap to draw.
+ *
+ * The colour of a building says something about its file, so nothing here may
+ * hide it: windows are a quieter tone of that colour, fade out with distance, and
+ * glow in it at night. Columns are whole on every wall, never cut at a corner.
  */
 
-const VERTEX_DECLARATIONS = /* glsl */ `
+const VERTEX_HEAD = /* glsl */ `
 attribute float aLit;
 attribute float aPart;
-attribute float aCurved;
-varying vec3 vCcObjPos;
-varying vec3 vCcObjNormal;
-varying vec3 vCcScale;
-varying vec2 vCcSeed;
-varying float vCcLit;
-varying float vCcPart;
-varying float vCcCurved;`
+attribute vec4 aFace;
+varying vec2 vCcCell;
+varying vec4 vCcWall;
+flat varying vec4 vCcWindow;
+flat varying vec4 vCcSeed;
+flat varying vec4 vCcFace;
 
-const FACADE_FRAGMENT = /* glsl */ `
-float ccTone = 0.88 + 0.24 * ccHash(vec3(vCcSeed * 0.291, 5.0));
-vec3 ccBase = diffuseColor.rgb * ccTone;
-float ccH = (vCcObjPos.y + 0.5) * vCcScale.y;
-float ccHeightGrad = clamp(ccH / max(vCcScale.y, 0.01), 0.0, 1.0);
-float ccSide = 1.0 - step(0.65, abs(vCcObjNormal.y));
+float ccSeedHash(vec2 p) {
+  vec3 q = fract(p.xyx * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}`
 
-// Horizontal coordinate U along the wall: cylindrical arc length on curved drums,
-// centered world-space face coordinate on planar/chamfered/L-shaped walls.
-float ccRadius = (vCcScale.x + vCcScale.z) * 0.25;
-float ccOnX = step(0.5, abs(vCcObjNormal.x));
-float ccW = mix(vCcScale.x, vCcScale.z, ccOnX);
-float ccPlanarU = mix((vCcObjPos.x + 0.5) * vCcScale.x, (vCcObjPos.z + 0.5) * vCcScale.z, ccOnX);
-float ccU = ccPlanarU;
-if (vCcCurved > 0.5 && (abs(vCcObjPos.x) + abs(vCcObjPos.z)) > 1e-4) {
-  ccU = atan(vCcObjPos.z, vCcObjPos.x) * ccRadius;
+const VERTEX_BODY = /* glsl */ `
+#ifdef USE_INSTANCING
+  vec3 ccSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  vec2 ccPlace = instanceMatrix[3].xz;
+#else
+  vec3 ccSize = vec3(1.0);
+  vec2 ccPlace = vec2(0.0);
+#endif
+float ccAlong = aFace.z < 0.5 ? ccSize.x : (aFace.z < 1.5 ? ccSize.z : 0.5 * (ccSize.x + ccSize.z));
+float ccHalf = aFace.y * ccAlong;
+float ccHeight = (transformed.y + 0.5) * ccSize.y;
+float ccCols = floor(2.0 * ccHalf / 0.38 + 0.3);
+float ccPick = ccSeedHash(ccPlace * 1.73);
+
+// Windows as shares of one cell: left, right, sill, head
+vec4 ccStyle = vec4(0.23, 0.77, 0.26, 0.80);                              // single windows
+if (aFace.y > 1.0) ccStyle = vec4(0.05, 0.95, 0.10, 0.94);                // drums: curtain wall
+else if (ccSize.y > 1.4) {
+  if (ccPick < 0.34) ccStyle = vec4(0.07, 0.93, 0.10, 0.93);              // curtain wall
+  else if (ccPick < 0.67) ccStyle = vec4(0.0, 1.0, 0.32, 0.88);           // ribbon windows
 }
-float ccFaceId = (abs(vCcObjNormal.x) + abs(vCcObjNormal.z)) > 1e-4
-  ? floor(atan(vCcObjNormal.z, vCcObjNormal.x) * 1.273 + 4.5)
-  : 0.0;
+vCcWindow = aPart < 0.5 && ccCols > 0.5 ? ccStyle : vec4(0.0);
+vCcCell = vec2((aFace.x / (2.0 * aFace.y) + 0.5) * ccCols, ccHeight / 0.42);
+// Walls: distance from the middle, height, share of the section. Roofs: distance from the rim.
+vCcWall = vec4(aPart > 2.5 ? (1.0 - aFace.x) * ccHalf : aFace.x * ccAlong, ccHeight, aFace.w, ccHeight / ccSize.y);
+vCcSeed = vec4(floor(vec2(ccPick, ccSeedHash(ccPlace.yx)) * 97.0) + floor(normal.xz * 3.0 + 4.0) * 11.0, 0.96 + 0.08 * ccPick, aLit);
+vCcFace = vec4(aPart, ccHalf, normal.y, ccFresh);`
 
-// Classic window grid in world units, dissolving smoothly below pixel size
-const float CC_COL = 0.38;
-const float CC_FLOOR = 0.42;
-float ccCols = max(1.0, floor((ccW - 0.14) / CC_COL));
-float ccOff = mix((ccW - ccCols * CC_COL) * 0.5, 0.0, step(0.5, vCcCurved));
-vec2 ccCell = vec2((ccU - ccOff) / CC_COL, ccH / CC_FLOOR);
-vec2 ccId = floor(ccCell);
-vec2 ccFr = fract(ccCell);
-vec2 ccFw = max(fwidth(ccCell), vec2(1e-4));
-float ccFar = smoothstep(0.10, 0.38, max(ccFw.x, ccFw.y));
+const FRAGMENT_HEAD = /* glsl */ `
+uniform float uCcGlow;
+uniform float uCcDay;
+uniform vec3 uCcZenith;
+uniform vec3 uCcHorizon;
+varying vec2 vCcCell;
+varying vec4 vCcWall;
+flat varying vec4 vCcWindow;
+flat varying vec4 vCcSeed;
+flat varying vec4 vCcFace;
 
-// 0 = glass curtain wall, 1 = ribbon windows, 2 = classic punched windows
-float ccStyle = step(0.5, vCcCurved) > 0.5
-  ? 0.0
-  : (vCcScale.y < 1.4 ? 2.0 : floor(ccHash(vec3(vCcSeed * 0.173, 1.0)) * 2.999));
-
-float isFacade = step(vCcPart, 0.5) * ccSide;
-float isTrim = step(0.5, vCcPart) * step(vCcPart, 1.5);
-float isLobby = step(1.5, vCcPart) * step(vCcPart, 2.5);
-float isRoof = max(step(2.5, vCcPart), step(0.65, vCcObjNormal.y) * (1.0 - isTrim));
-
-float ccMullion = ccBand(ccFr.x, 0.06, 0.94, ccFw.x);
-float ccHead = ccStyle < 0.5 ? 0.95 : (ccStyle < 1.5 ? 0.92 : 0.78);
-float ccGlassMask = 0.0;
-if (ccStyle < 0.5) {
-  ccGlassMask = mix(ccMullion * ccBand(ccFr.y, 0.07, 0.95, ccFw.y), 0.82, ccFar);
-} else if (ccStyle < 1.5) {
-  ccGlassMask = mix(ccMullion * ccBand(ccFr.y, 0.36, 0.92, ccFw.y), 0.5, ccFar);
-} else {
-  ccGlassMask = mix(ccBand(ccFr.x, 0.24, 0.76, ccFw.x) * ccBand(ccFr.y, 0.3, 0.78, ccFw.y), 0.25, ccFar);
+float ccHash(vec2 p) {
+  vec3 q = fract(p.xyx * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
 }
-ccGlassMask *= isFacade;
 
-// Thin dark reveal along top of each window pane gives subtle facade depth
-float ccReveal = isFacade * (1.0 - ccFar) * ccBand(ccFr.y, ccHead - 0.07, ccHead, ccFw.y) * step(0.01, ccGlassMask);
-float ccGlass = clamp(ccGlassMask + isLobby * ccSide * 0.92, 0.0, 1.0);
+/** How much of a pixel (w cells wide, around x) lies between a and b of its cells. */
+float ccCover(float x, float a, float b, float w) {
+  vec2 e = vec2(x - 0.5 * w, x + 0.5 * w);
+  vec2 i = floor(e) * (b - a) + clamp(fract(e) - a, 0.0, b - a);
+  return (i.y - i.x) / w;
+}`
 
-// Harmonious low-contrast facade palette matching classic ad39e5d buildings
-vec3 ccDuskWall = mix(vec3(0.12, 0.125, 0.14), ccBase, 0.94);
-vec3 ccDayWall  = mix(vec3(0.84, 0.86, 0.90), ccBase, 0.90);
-vec3 ccWallCol  = mix(ccDuskWall, ccDayWall, uDayMode);
+const FRAGMENT_COLOR = /* glsl */ `
+vec3 ccBase = diffuseColor.rgb * vCcSeed.z;
+vec2 ccFw = max(fwidth(vCcCell), vec2(1e-3));
+float ccPx = max(ccFw.x, ccFw.y);
+float ccGlass = 0.0;
+vec3 ccEmit = vec3(0.0);
 
-float ccStreak = smoothstep(0.35, 0.0, abs(fract((ccU + ccH) * 0.18 + vCcSeed.x * 0.37) - 0.5));
-float ccPaneY = mix(clamp(ccFr.y, 0.0, 1.0), 0.5, ccFar);
-vec3 ccSky = vec3(0.55, 0.68, 0.82);
-
-vec3 ccDuskGlass = ccBase * 0.60 + vec3(0.02, 0.025, 0.035) + vec3(0.02, 0.03, 0.05) * ccHeightGrad;
-vec3 ccDayGlass  = ccBase * 0.56 + vec3(0.04, 0.07, 0.12) + vec3(0.04, 0.07, 0.12) * ccHeightGrad;
-vec3 ccGlassCol  = mix(ccDuskGlass, ccDayGlass, uDayMode);
-ccGlassCol += ccSky * (0.03 + 0.05 * smoothstep(0.35, 0.95, ccPaneY) + 0.02 * ccStreak) * (1.0 - ccFar * 0.5);
-
-vec3 ccDuskTrim = mix(vec3(0.16, 0.17, 0.20), ccBase * 1.04, 0.88);
-vec3 ccDayTrim  = mix(vec3(0.86, 0.88, 0.92), ccBase * 0.96, 0.88);
-vec3 ccTrimCol  = mix(ccDuskTrim, ccDayTrim, uDayMode);
-
-vec3 ccDuskRoof = ccBase * 0.90 + vec3(0.025);
-vec3 ccDayRoof  = mix(vec3(0.84, 0.87, 0.92), ccBase * 0.95, 0.92);
-vec3 ccRoofCol  = mix(ccDuskRoof, ccDayRoof, uDayMode);
-
-vec3 ccCol = mix(ccWallCol, ccGlassCol, ccGlass);
-ccCol *= 1.0 - 0.15 * ccReveal;
-ccCol = mix(ccCol, ccTrimCol, isTrim);
-ccCol = mix(ccCol, ccRoofCol, isRoof * (1.0 - isTrim));
-
-// Street-level ambient occlusion + vertical sky lift
-ccCol *= mix(1.0, mix(0.6, 1.0, smoothstep(0.0, 0.9, ccH)), ccSide);
-ccCol *= mix(1.0, mix(0.8, 1.04, smoothstep(0.0, 7.0, ccH)), ccSide);
-diffuseColor.rgb = ccCol;
-
-// Delicate classic interior office lights (a minority lit, dim, soft warm white)
-float ccR1 = ccHash(vec3(ccId, ccFaceId) + vec3(vCcSeed * 0.731, 0.0));
-float ccR2 = ccHash(vec3(ccId.yx, ccFaceId + 7.0) + vec3(vCcSeed.yx * 1.37, 3.0));
-float ccFloorBusy = ccHash(vec3(ccId.y, ccFaceId + 3.0, vCcSeed.x * 0.517));
-float ccLit = step(ccR1, 0.07 + 0.10 * ccFloorBusy) * (0.45 + 0.35 * ccR2);
-ccLit = mix(ccLit, 0.12 * 0.62, ccFar);
-
-vec3 ccLight = vec3(1.0, 0.9, 0.74);
-vec3 ccEmit = (ccLight * ccGlassMask * ccLit + ccLight * isLobby * ccSide * 0.1) * uWindowGlow * vCcLit;`
-
-export function createBuildingMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.7, metalness: 0.1 })
-  const uniforms = {
-    uWindowGlow: { value: 0.65 },
-    uDayMode: { value: 0.0 },
+if (vCcFace.x < 0.5 || (vCcFace.x > 1.5 && vCcFace.x < 2.5)) {
+  // --- Walls and lobbies ---
+  // Windows come in as you get close. From afar a wall is one even colour, so what you
+  // see is which folder a file is in and how long it is, not a pattern.
+  float ccNear = 1.0 - smoothstep(0.09, 0.34, ccPx);
+  float ccMean = (vCcWindow.y - vCcWindow.x) * (vCcWindow.w - vCcWindow.z);
+  ccGlass = vCcFace.x > 1.5 ? 0.7 : ccMean;
+  float ccLit = 0.16;
+  if (ccNear > 0.0 && vCcFace.x < 0.5) {
+    float ccPane = ccCover(vCcCell.x, vCcWindow.x, vCcWindow.y, ccFw.x) * ccCover(vCcCell.y, vCcWindow.z, vCcWindow.w, ccFw.y);
+    ccGlass = mix(ccMean, ccPane, ccNear);
+    float ccRoom = ccHash(floor(vCcCell) + vCcSeed.xy);
+    ccLit = mix(ccLit, step(0.8, ccRoom) * (0.6 + 2.0 * (ccRoom - 0.8)), ccNear);
   }
-  material.userData.windowGlow = uniforms.uWindowGlow
-  material.userData.dayMode = uniforms.uDayMode
+
+  float ccLine = 0.035 + ccPx * 0.2;
+  float ccCorner = vCcFace.y < 0.2 || vCcFace.y > 40.0 ? 0.0 : 1.0 - smoothstep(ccLine * 0.5, ccLine, vCcFace.y - abs(vCcWall.x));
+  vec3 ccWallCol = ccBase * (1.0 + 0.16 * ccCorner * (1.0 - smoothstep(0.35, 1.0, ccPx)));
+  diffuseColor.rgb = mix(ccWallCol, ccBase * mix(0.58, 0.68, uCcDay), ccGlass);
+
+  // Darker where a wall meets a terrace or the street, a little lighter towards the top
+  float ccFoot = min(vCcWall.y, vCcWall.z * 6.0);
+  diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(-0.1, 0.9, ccFoot)) * mix(0.92, 1.08, vCcWall.w);
+
+  // Lit rooms glow in the colour of the building, never in one of their own
+  ccEmit = (ccBase * 1.1 + vec3(0.07, 0.05, 0.02)) * ccGlass * ccLit * uCcGlow * vCcSeed.w;
+} else if (vCcFace.x > 2.5) {
+  // --- Roofs: a bright parapet around a slightly sunken deck ---
+  float ccPix = max(fwidth(vCcWall.x), 1e-3);
+  float ccParapet = 1.0 - smoothstep(0.055, 0.055 + ccPix, vCcWall.x);
+  float ccShade = 1.0 - 0.30 * exp(-max(vCcWall.x - 0.055, 0.0) * 9.0);
+  diffuseColor.rgb = ccBase * mix(0.84 * ccShade, 1.16, ccParapet) * mix(0.92, 1.06, uCcDay);
+} else {
+  // --- Cornices, columns and plinths ---
+  diffuseColor.rgb = ccBase * mix(1.02, 1.10, uCcDay);
+}`
+
+const FRAGMENT_GLASS = /* glsl */ `
+if (ccGlass > 0.01) {
+  vec3 ccView = normalize(vViewPosition);
+  vec3 ccBounce = reflect(-ccView, normal);
+  vec3 ccWorld = normalize((vec4(ccBounce, 0.0) * viewMatrix).xyz);
+  vec3 ccSky = mix(uCcHorizon, uCcZenith, smoothstep(0.0, 0.7, ccWorld.y)) * mix(0.45, 1.0, smoothstep(-0.35, 0.05, ccWorld.y));
+  float ccGraze = 1.0 - max(dot(ccView, normal), 0.0);
+  float ccMirror = 0.04 + 0.34 * ccGraze * ccGraze * ccGraze;
+  float ccSun = pow(max(dot(ccWorld, vec3(0.5379, 0.7655, 0.3517)), 0.0), 60.0);
+  ccEmit += ccGlass * (ccSky * ccMirror + ccSun * mix(0.2, 0.4, uCcDay));
+}
+// A building that rises or flies glows in its own colour until it stands
+totalEmissiveRadiance += ccEmit + ccBase * vCcFace.w * mix(0.85, 0.3, uCcDay);`
+
+export type BuildingMaterial = THREE.MeshLambertMaterial & {
+  userData: { setLook: (look: SceneLook, isLight: boolean) => void }
+}
+
+export function createBuildingMaterial(clock: MotionClock): BuildingMaterial {
+  const material = new THREE.MeshLambertMaterial() as BuildingMaterial
+  const uniforms = {
+    uCcGlow: { value: 0 },
+    uCcDay: { value: 0 },
+    uCcZenith: { value: new THREE.Color() },
+    uCcHorizon: { value: new THREE.Color() },
+  }
+  material.userData.setLook = (look, isLight) => {
+    uniforms.uCcGlow.value = look.windowGlow
+    uniforms.uCcDay.value = isLight ? 1 : 0
+    uniforms.uCcZenith.value.set(look.sky.zenith)
+    uniforms.uCcHorizon.value.set(look.sky.horizon)
+  }
 
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindowGlow = uniforms.uWindowGlow
-    shader.uniforms.uDayMode = uniforms.uDayMode
-
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\n${VERTEX_DECLARATIONS}`)
-      .replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-#ifdef USE_INSTANCING
-  vec3 ccScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-  vec2 ccSeedV = instanceMatrix[3].xz;
-#else
-  vec3 ccScale = vec3(1.0);
-  vec2 ccSeedV = vec2(0.0);
-#endif
-vCcObjPos = transformed;
-vCcObjNormal = normal;
-vCcScale = ccScale;
-vCcSeed = ccSeedV;
-vCcLit = aLit;
-vCcPart = aPart;
-vCcCurved = aCurved;`
-      )
-
+    Object.assign(shader.uniforms, uniforms)
+    addMotion(shader, clock, VERTEX_BODY)
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${VERTEX_HEAD}`)
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <common>",
-        `#include <common>
-uniform float uWindowGlow;
-uniform float uDayMode;
-varying vec3 vCcObjPos;
-varying vec3 vCcObjNormal;
-varying vec3 vCcScale;
-varying vec2 vCcSeed;
-varying float vCcLit;
-varying float vCcPart;
-varying float vCcCurved;
-
-float ccHash(vec3 p) {
-  p = fract(p * 0.3183099 + 0.1);
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-
-float ccBand(float x, float a, float b, float w) {
-  return smoothstep(a - w, a + w, x) - smoothstep(b - w, b + w, x);
-}`
-      )
-      .replace("#include <color_fragment>", `#include <color_fragment>\n${FACADE_FRAGMENT}`)
-      .replace(
-        "#include <metalnessmap_fragment>",
-        `#include <metalnessmap_fragment>
-roughnessFactor = mix(roughnessFactor, 0.3, ccGlass);
-metalnessFactor = mix(metalnessFactor, 0.25, ccGlass);`
-      )
-      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\ntotalEmissiveRadiance += ccEmit;`)
+      .replace("#include <common>", `#include <common>\n${FRAGMENT_HEAD}`)
+      .replace("#include <color_fragment>", `#include <color_fragment>\n${FRAGMENT_COLOR}`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${FRAGMENT_GLASS}`)
   }
-
-  material.customProgramCacheKey = () => "codecity-building-arch-v6"
+  material.customProgramCacheKey = () => "codecity-building-v9"
   return material
 }
