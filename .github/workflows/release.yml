@@ -131,8 +131,9 @@ jobs:
         run: pnpm type-check
 
       # Developer ID signing and notarization for macOS. Without these secrets the app is
-      # ad-hoc signed: Gatekeeper blocks the first launch and each update gets a new
-      # signature, so macOS asks for Keychain access again. The step only exports the
+      # ad-hoc signed ("-"): Gatekeeper blocks the first launch and each update gets a new
+      # signature, so macOS asks for Keychain access again. Without any identity the bundle
+      # has no signature, and macOS calls a downloaded copy damaged. The step only exports the
       # variables when the secrets exist, because tauri treats an empty value as set.
       - name: Apple signing environment
         if: runner.os == 'macOS'
@@ -154,6 +155,7 @@ jobs:
             } >> "$GITHUB_ENV"
           else
             echo "::warning::APPLE_CERTIFICATE is not set; the macOS build is ad-hoc signed."
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
           fi
           if [ -n "$APPLE_ID" ]; then
             {
@@ -179,6 +181,16 @@ jobs:
           releaseAssetNamePattern: "[name]_[arch][setup][ext]"
           uploadUpdaterSignatures: false
           uploadWorkflowArtifacts: ${{ github.ref_type != 'tag' }}
+
+      - name: Check that the macOS app is signed and starts
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          app=target/universal-apple-darwin/release/bundle/macos/Agentcity.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          "$app/Contents/MacOS/codecity" & pid=$!
+          sleep 15
+          kill "$pid"
 
       # One signed statement per installer and updater file, recorded in GitHub's
       # attestation store. Check a download with: gh attestation verify <file> --repo omkarbhad/agentcity
