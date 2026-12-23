@@ -1,0 +1,48 @@
+import { readFileSync } from "node:fs"
+import { beforeAll, expect, it, vi } from "vitest"
+
+const read = (name: string) => readFileSync(`demo/${name}`, "utf8")
+
+beforeAll(() => {
+  vi.stubGlobal("fetch", async (url: string) => ({ json: async () => JSON.parse(read(url.replace("/demo/", ""))) }))
+  vi.stubGlobal("window", globalThis)
+  vi.stubGlobal("addEventListener", () => {})
+  new Function(read("demo.js"))()
+})
+
+it("opens the recorded city with its agents and Git history", async () => {
+  const app = await import("./tauri")
+  const [project] = await app.getProjects()
+  const snapshot = await app.getProjectSnapshot(project.id)
+  expect(snapshot).toHaveProperty("files.length", project.file_count)
+  expect(await app.regroupProject(project.id, snapshot as never, "extension")).toHaveProperty("groupedBy", "extension")
+
+  const { sessions } = await app.getAgentActivity(project.repo_url)
+  expect(sessions.map((session) => session.agent)).toEqual(["claude", "codex"])
+  const paths = new Set((snapshot as { files: { path: string }[] }).files.map((file) => file.path))
+  for (const step of read("demo.js").matchAll(/\[\d+, "\w+", "\w+", (P \+ )?"([^"]+)"\]/g)) {
+    expect(paths).toContain((step[1] ? "packages/excalidraw/" : "") + step[2])
+  }
+
+  const repo = { repoUrl: project.repo_url, dir: "" }
+  const { commits } = await app.gitLog(repo, null, 0, 30)
+  for (const { sha } of commits) {
+    const { files } = await app.gitCommitDetail(repo, sha)
+    expect((await app.gitPatch(repo, { kind: "commit", sha }, [])).text).toContain("diff --git")
+    expect((await app.gitPatch(repo, { kind: "commit", sha }, [files[0].path])).text.match(/^diff --git /gm)).toHaveLength(1)
+  }
+  const { changes } = await app.gitOverview(repo)
+  expect(changes.length).toBeGreaterThan(0)
+  for (const { path } of changes) expect((await app.gitPatch(repo, { kind: "unstaged" }, [path])).text).toContain(path)
+})
+
+it("changes nothing and says why", async () => {
+  const app = await import("./tauri")
+  await expect(app.gitCommit({ repoUrl: "/excalidraw", dir: "" }, "x")).rejects.toThrow("desktop app")
+})
+
+it("holds no private path and no email address", () => {
+  for (const name of ["city.json", "network.json"]) {
+    expect(read(name)).not.toMatch(/\/(Users|private|home)\/\w+\/|[\w.]+@[\w-]+\.(com|hu|org|net|dev|io)\b/)
+  }
+})

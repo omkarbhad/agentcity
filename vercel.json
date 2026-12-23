@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "pnpm build:demo",
+  "outputDirectory": "demo-out",
+  "cleanUrls": true,
+  "redirects": [{ "source": "/", "destination": "/project?id=demo", "permanent": false }],
+  "headers": [{ "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex" }] }]
+}

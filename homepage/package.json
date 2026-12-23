@@ -20,5 +20,13 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "typescript": "^5.9.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0",
+      "domutils": "^4.1.0",
+      "esbuild": "^0.28.1"
+    }
   }
 }

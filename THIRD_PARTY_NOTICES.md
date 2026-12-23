@@ -10,6 +10,7 @@ projects keep their own licenses:
 | `src/app/fonts/instrument-sans-*.woff2`, `public/fonts/` | [Instrument Sans](https://github.com/Instrument/instrument-sans) | SIL Open Font License 1.1, text in `public/fonts/LICENSE.instrument-sans` |
 | `public/icons/material/` | [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) | MIT, text in `public/icons/material/LICENSE` |
 | `public/pdf.worker.min.mjs` | [PDF.js](https://github.com/mozilla/pdf.js) | Apache License 2.0, notice in the file header |
+| `demo/city.json`, `demo/network.json` | [Excalidraw](https://github.com/excalidraw/excalidraw): file names, commit messages and code changes, Copyright (c) 2020 Excalidraw | MIT |
 | `src/components/base/`, `src/components/application/agent-thinking/`, parts of `src/components/foundations/`, `src/ui/styles/boardui-*.css` | [BoardUI](https://www.boardui.com/license) free components | MIT |
 
 The agent mascots in `src/lib/visualization/mascots.ts` are our own drawings,

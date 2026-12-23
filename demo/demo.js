@@ -1,0 +1,144 @@
+// Lets the app run as a web page: answers its requests from a recording, instead of the Rust backend.
+// The city, the Git history and the changes are Excalidraw's own. The order of the agents' steps is made up.
+(() => {
+  const RAW = "https://raw.githubusercontent.com/excalidraw/excalidraw/c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c/"
+  const load = (name) => fetch(name).then((r) => r.json())
+  const data = load("/demo/city.json")
+  let network
+  const P = "packages/excalidraw/"
+  // [seconds from the start, agent, kind, file]
+  const STEPS = [
+    [0, "claude", "read", P + "lasso/index.ts"],
+    [3, "codex", "read", P + "tests/lasso.test.tsx"],
+    [6, "claude", "read", P + "animatedTrail.ts"],
+    [10, "claude", "create", P + "lasso/LassoPath.ts"],
+    [13, "codex", "read", P + "tests/remoteSelection.test.tsx"],
+    [17, "claude", "edit", P + "lasso/index.ts"],
+    [21, "codex", "read", "packages/laser-pointer/src/state.ts"],
+    [25, "claude", "edit", P + "animatedTrail.ts"],
+    [29, "codex", "edit", "packages/laser-pointer/src/state.ts"],
+    [33, "claude", "edit", P + "components/App.tsx"],
+    [37, "codex", "edit", P + "tests/lasso.test.tsx"],
+    [42, "codex", "edit", P + "tests/remoteSelection.test.tsx"],
+  ]
+  const TOOL = { read: "Read", edit: "Edit", create: "Write" }
+  const TITLE = { claude: "Draw the lasso as one smooth outline", codex: "Test the new lasso" }
+  // The first steps are already done when the city opens.
+  let start = Infinity
+  const past = () => STEPS.map((step, seq) => ({ step, seq })).filter(({ step }) => start + step[0] * 1000 <= Date.now())
+  const session = (agent) => {
+    const mine = past().filter(({ step }) => step[1] === agent)
+    const events = mine.map(({ step: [at, , kind, filePath], seq }) => ({
+      seq, tsMs: start + at * 1000, at: new Date(start + at * 1000).toISOString(), kind, filePath, toolName: TOOL[kind],
+    }))
+    const last = events.at(-1)
+    const files = [...new Set(events.map((e) => e.filePath))].reverse().map((path) => {
+      const touches = events.filter((e) => e.filePath === path)
+      const edits = touches.filter((e) => e.kind !== "read").length
+      return { path, edited: edits > 0, edits, at: touches.at(-1).at }
+    })
+    const done = STEPS.filter((s) => s[1] === agent).length === events.length && Date.now() - (last?.tsMs ?? 0) > 6000
+    return {
+      agent, id: agent + "-demo", active: !done, idleSeconds: last ? Math.round((Date.now() - last.tsMs) / 1000) : 0,
+      currentFile: last?.filePath ?? null, files, events, title: TITLE[agent],
+      turn: done ? { state: "done", sinceMs: last.tsMs, tool: null } : null,
+    }
+  }
+  const edited = () => [...new Set(past().filter(({ step }) => step[2] !== "read").map(({ step }) => step[3]))]
+  const sourceOf = async (path) => {
+    const r = await fetch(RAW + path.split("/").map(encodeURIComponent).join("/"))
+    if (!r.ok) throw new Error("This file could not be loaded")
+    return r
+  }
+  const project = async (id) => { const p = (await data).project; return !id || id === p.id ? p : null }
+  const rpc = {
+    "projects.list": async () => [await project()],
+    "projects.get": ({ id }) => project(id),
+    "projects.getThumbnailData": async () => (await data).thumb,
+    "projects.checkStatus": async () => ({ ...(await data).status, stale: false }),
+    "projects.newerCommit": () => null,
+    "files.capabilities": () => ({ editable: true, reason: null }),
+    "files.findProjectIcon": async () => (await data).icon,
+    "files.search": async ({ query, mode, maxFiles = 50 }) => {
+      const q = query.toLowerCase()
+      const files = mode === "content" ? [] : (await data).snapshot.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, maxFiles)
+      return { folders: [], files: files.map((f) => ({ path: f.path, name: f.path.split("/").pop(), score: 1 })), content: [], scannedFiles: 1137, truncated: false, elapsedMs: 1 }
+    },
+    "analysis.getSourceFile": ({ filePath }) => sourceOf(filePath).then((r) => r.text()),
+    "agents.activity": async () => { begin(); const uncommitted = edited(); return { sessions: [session("claude"), session("codex")], uncommitted, profiles: (await data).profiles } },
+    "agents.sessions.history": () => [session("claude"), session("codex")],
+    "agents.profiles.list": async () => (await data).profiles,
+    "agents.discover": () => [],
+    "git.repos": () => [""],
+    "git.overview": async () => { const o = (await data).overview; const e = new Set(edited()); const changes = o.changes.filter((c) => e.has(c.path)); return { ...o, changes, totalChanges: changes.length } },
+    "git.log": async ({ skip }) => { const l = (await data).log; return skip ? { ...l, commits: [] } : l },
+    "git.commitDetail": async ({ sha }) => (await data).details[sha],
+    "git.patch": async ({ source, paths }) => {
+      const { patches } = await data
+      if (source.kind !== "commit") return patches[`${source.kind}:${paths.at(-1) ?? ""}`]
+      const patch = patches[source.sha + ":"]
+      if (!paths.length) return patch
+      const files = patch.text.split(/^(?=diff --git )/m)
+      const text = files.filter((file) => paths.some((path) => file.split("\n", 1)[0].endsWith(" b/" + path))).join("")
+      return { text, truncated: patch.truncated && !text }
+    },
+    "openui.status": () => ({ configured: false, provider: "none", baseUrl: "", model: "", router: null, hasRouterKey: false, routers: [], hasGatewayKey: false, hasDirectKey: false, keySource: "none", defaultModel: "", models: [] }),
+    "openui.threads.list": () => [],
+    "openui.threads.messages": () => [],
+    "errors.report": () => null,
+    "files.takeOpened": () => [],
+    "github.status": () => ({ connected: false, login: null }),
+  }
+  const command = {
+    rpc: async ({ request }) => {
+      const answer = rpc[request.method]
+      const base = { jsonrpc: "2.0", id: request.id }
+      if (!answer) { return { ...base, error: { code: -32000, message: "This needs the desktop app" } } }
+      try { return { ...base, result: await answer(request.params ?? {}) } } catch (e) { return { ...base, error: { code: -32000, message: e.message } } }
+    },
+    get_project_snapshot: async () => (await data).snapshot,
+    get_project_network: () => (network ??= load("/demo/network.json")),
+    regroup_project: async ({ mode, folder }) => { if (folder) throw new Error("This needs the desktop app"); return (await data).groups[mode] },
+    "plugin:event|listen": ({ event, handler }) => { (listeners[event] ??= []).push(handler); return handler },
+    "plugin:event|unlisten": () => null,
+    "plugin:updater|check": () => null,
+    "plugin:app|version": () => "0.2.0",
+    "plugin:shell|open": ({ path }) => { window.open(path, "_blank", "noopener") },
+  }
+  const listeners = {}, callbacks = {}
+  let next = 0
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (event, id) => { listeners[event] = (listeners[event] ?? []).filter((h) => h !== id) } }
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (name, args) => { const run = command[name]; if (!run) { throw new Error("This needs the desktop app") } return run(args ?? {}) },
+    transformCallback: (f) => { callbacks[++next] = f; return next },
+    unregisterCallback: (id) => { delete callbacks[id] },
+    convertFileSrc: (path) => path,
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+  }
+  // The agents start when the app first asks for them, with their first steps already done.
+  function begin() {
+    if (start !== Infinity) return
+    start = Date.now() - 11000
+    for (const [at] of STEPS) {
+      const wait = start + at * 1000 - Date.now()
+      if (wait > 0) setTimeout(() => (listeners["agents:event"] ?? []).forEach((id) => callbacks[id]?.({ event: "agents:event", id, payload: null })), wait + 20)
+    }
+  }
+  addEventListener("DOMContentLoaded", () => {
+    // Open the agents once the city stands.
+    const steps = ["Agents", "Show agents"]
+    const timer = setInterval(() => {
+      if (!steps.length || !location.pathname.startsWith("/project")) return clearInterval(timer)
+      if (!document.querySelector("canvas")) return
+      const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === steps[0])
+      if (!button) return
+      button.click()
+      steps.shift()
+    }, 700)
+    const note = document.createElement("div")
+    note.innerHTML = 'Demo: Excalidraw with a sample agent session <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
+    note.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;display:flex;gap:16px;align-items:center;padding:8px 8px 8px 18px;border-radius:999px;background:rgba(10,10,10,.92);color:#d6d6d6;font:14px/1.4 inherit;white-space:nowrap"
+    note.querySelector("a").style.cssText = "padding:7px 14px;border-radius:999px;background:#fff;color:#0a0a0a;font-weight:600;text-decoration:none"
+    document.body.append(note)
+  })
+})()

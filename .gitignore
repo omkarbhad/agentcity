@@ -6,6 +6,7 @@ node_modules/
 .next/
 dist/
 out/
+demo-out/
 .turbo/
 coverage/
 
