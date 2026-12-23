@@ -52,7 +52,7 @@ export function AboutSettings() {
       </SettingGroup>
       <SettingGroup title="Privacy">
         <SettingRow title="No data is collected" description="No account, no analytics and no tracking. Your projects, chats and settings stay on this computer" />
-        <SettingRow title="When something is sent" description="GitHub is asked for the repositories you open or search, and for updates. A cloud model you choose for Cody gets your messages and the code it reads to answer. Links you follow open in your browser" />
+        <SettingRow title="When something is sent" description="GitHub is asked for the repositories you open or search, and for updates. A cloud model you choose for Cody gets your messages, the code it reads to answer, and the files you ask it to translate or read aloud. Links you follow open in your browser" />
       </SettingGroup>
     </div>
   )

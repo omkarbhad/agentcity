@@ -20,6 +20,7 @@ import { useCodyName, useSettings } from "@/lib/settings"
 import { PROVIDERS, providerInUse, type AiProvider } from "./ai-providers"
 import { LookEditor } from "./look-editor"
 import { LiveMascot } from "./mascot-sprite"
+import { SpeechSettings } from "./speech-settings"
 import { ChoiceRow, ProblemText, SettingGroup, SettingRow } from "./setting-rows"
 
 const KEYS_PAGE = "https://console.thesys.dev/keys"
@@ -64,6 +65,7 @@ export function AiSettings() {
       <CodyLookSettings />
       <ModelSettings />
       {isTauri() && <TranslationSettings />}
+      <SpeechSettings />
     </>
   )
 }
@@ -241,6 +243,7 @@ function ModelSettings() {
       // A model of the old provider is unknown to the new one
       if (provider.provider !== status?.provider || (routed ? router !== status.router : baseUrl.trim() !== status.baseUrl)) {
         useSettings.getState().setTranslateModel("")
+        useSettings.getState().setSpeech({ provider: { model: "", voice: "" } })
       }
       if ((await reload()).configured) {
         setSaved(true)

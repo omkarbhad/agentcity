@@ -570,6 +570,12 @@ export async function translateMarkdown(text: string, language: string, model?: 
   return result.text
 }
 
+/** A piece of text spoken by a speech model, as an address an `Audio` can play. Without `server` the provider of Cody speaks. */
+export async function createSpeech(params: { text: string; server?: string; model: string; voice: string }): Promise<string> {
+  const { audio, mime } = await rpc<{ audio: string; mime: string }>("speech.create", params)
+  return `data:${mime};base64,${audio}`
+}
+
 export async function writeLocalFile(path: string, content: string): Promise<void> {
   await rpc<null>("files.writeLocal", { path, content })
 }

@@ -27,6 +27,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 - **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview that follows GitHub: alerts, footnotes, math, emoji and tables included. Jump straight to a function.
 - **Diagrams.** Mermaid blocks and `.mmd` files are drawn in the app's colours: every group of a flowchart has its own, and decisions, stores and ends stand out. Pinch, or hold ⌘ and scroll, to zoom at the pointer.
 - **Translate a Markdown file.** One click writes it in another language with your own model. The language and the model are in Settings, under Cody, and the file itself stays as it is.
+- **Read a file aloud.** With a voice of your computer, a speech model of your provider (OpenAI, Gemini, Groq, OpenRouter), or a speech server of your own such as Kokoro. Voice and speed are in Settings, under Cody.
 - **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
 - **Edit local projects.** Save, create, rename, copy, move and delete files and folders in projects opened from a folder. Select several with ⌘ or Shift, drag them onto a folder (with ⌥ to copy), or press ⌘⌫. Deleted files go to the system Trash.
 - **Search.** `⌘K` or `/` finds files, folders and lines of code in one list, with switches for names only, content only and upper and lower case.
@@ -86,7 +87,7 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 ## Built to stay on your machine
 
 - **Runs locally.** Analysis happens on your computer. No account is needed for local folders or public repositories.
-- **No data is collected.** No analytics and no tracking. GitHub is asked for the repositories you open and for updates, and a cloud model you choose for Cody gets your messages and the code it reads. Settings → About says the same.
+- **No data is collected.** No analytics and no tracking. GitHub is asked for the repositories you open and for updates, and a cloud model you choose for Cody gets your messages and the code it reads, and the files you ask it to translate or read aloud. Settings → About says the same.
 - **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report. If macOS stops the window because memory ran out, it loads again by itself.
 - **Open source.** Free to use, change and share under the MIT License.
 - **Updates you decide on.** The app looks for a newer version on GitHub and offers it in the sidebar. It downloads and installs only when you say so, and never restarts over a file you have not saved. Settings → About checks by hand and switches the search off.

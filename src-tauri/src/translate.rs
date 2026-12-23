@@ -3,6 +3,7 @@
 //! only prose is sent to the model, in chunks small enough for local models.
 //! `complete` is the one-shot model call, also used by GitHub search to read queries.
 
+use std::future::Future;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -173,9 +174,17 @@ pub(crate) async fn complete(
     system: &str,
     user: &str,
 ) -> Result<String, String> {
+    patiently(|| ask(client, config, system, user)).await
+}
+
+/// Asks again when the server says it is busy, twice at most.
+pub(crate) async fn patiently<T, F>(mut ask: impl FnMut() -> F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, (String, Option<u16>)>>,
+{
     let mut waits = RETRY_AFTER.iter();
     loop {
-        match ask(client, config, system, user).await {
+        match ask().await {
             Err((_, Some(429 | 502 | 503 | 504 | 529))) if waits.len() > 0 => {
                 tokio::time::sleep(*waits.next().unwrap()).await;
             }

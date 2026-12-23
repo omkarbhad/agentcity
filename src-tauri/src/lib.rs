@@ -21,6 +21,7 @@ mod records;
 mod router;
 mod search;
 mod sqlite_view;
+mod speech;
 mod translate;
 mod turns;
 
@@ -700,6 +701,13 @@ async fn dispatch_rpc(
                 .await
                 .map_err(internal_error)?;
             Ok(json!({ "text": translated }))
+        }
+        "speech.create" => {
+            let params: speech::SpeechParams = parse_params(params)?;
+            let place = speech::choose_place(&state.db, params.server.as_deref()).map_err(invalid_params)?;
+            let client = openui::build_http_client(Some(60)).map_err(internal_error)?;
+            let spoken = speech::create(&client, &place, &params).await.map_err(internal_error)?;
+            serde_json::to_value(spoken).map_err(|e| internal_error(e.to_string()))
         }
         "files.writeLocal" => {
             #[derive(Deserialize)]

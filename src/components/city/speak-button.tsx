@@ -1,70 +1,100 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import { CircleStopIcon, SpeakerIcon } from "@/components/ui/icons"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Popover } from "radix-ui"
 import { Button } from "@/components/base/buttons/button"
+import { MENU_PANEL } from "@/components/base/dropdown/menu-styles"
+import { SpinnerGlyph } from "@/components/base/spinner/spinner"
+import { CircleStopIcon, SpeakerIcon } from "@/components/ui/icons"
+import { openSettings } from "@/lib/open-settings"
+import { useSettings } from "@/lib/settings"
+import { readAloud, type SpeechSettings } from "@/lib/speech"
+import { cx } from "@/utils/cx"
 
-function cleanForSpeech(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " code block. ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/[*_~>#]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 12_000)
+/** One reader: what it is doing, what went wrong, and what starts and stops it. It stops when its place goes away. */
+export function useReader() {
+  const [state, setState] = useState<"idle" | "loading" | "speaking">("idle")
+  const [problem, setProblem] = useState<string | null>(null)
+  const quiet = useRef<(() => void) | null>(null)
+
+  const stop = useCallback(() => {
+    quiet.current?.()
+    quiet.current = null
+    setState("idle")
+    setProblem(null)
+  }, [])
+
+  const start = useCallback((text: string, speech: SpeechSettings) => {
+    setProblem(null)
+    setState("loading")
+    quiet.current = readAloud(text, speech, {
+      onStart: () => setState("speaking"),
+      onEnd: () => setState("idle"),
+      onError: (message) => {
+        setState("idle")
+        setProblem(message)
+      },
+    })
+  }, [])
+
+  useEffect(() => () => quiet.current?.(), [])
+  return { state, problem, start, stop }
 }
 
 export function SpeakButton({ text, fileKey }: { text: string; fileKey: string }) {
-  const [speaking, setSpeaking] = useState(false)
-  const supported = typeof window !== "undefined" && "speechSynthesis" in window
+  const { state, problem, start, stop } = useReader()
+  // Another file: what was read is gone
+  useEffect(() => stop, [fileKey, stop])
 
-  const stop = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel()
-    }
-    setSpeaking(false)
-  }, [])
+  if (!text.trim()) return null
 
-  // Stop speaking if the user switches files or unmounts
-  useEffect(() => {
-    stop()
-    return stop
-  }, [fileKey, stop])
-
-  const toggle = useCallback(() => {
-    if (!supported) return
-    if (speaking) {
-      stop()
-      return
-    }
-    const clean = cleanForSpeech(text)
-    if (!clean) return
-    window.speechSynthesis.cancel()
-    const utter = new SpeechSynthesisUtterance(clean)
-    utter.rate = 1.02
-    utter.onend = () => setSpeaking(false)
-    utter.onerror = () => setSpeaking(false)
-    setSpeaking(true)
-    window.speechSynthesis.speak(utter)
-  }, [supported, speaking, stop, text])
-
-  if (!supported || !text.trim()) return null
-
-  const label = speaking ? "Stop reading aloud" : "Read aloud"
+  const label = state === "idle" ? "Read aloud" : "Stop reading aloud"
   return (
-    <Button
-      variant="quiet"
-      size="xs"
-      iconOnly
-      leadingIcon={speaking ? CircleStopIcon : SpeakerIcon}
-      onClick={toggle}
-      aria-pressed={speaking}
-      title={label}
-      aria-label={label}
-      className="size-7"
-    />
+    <Popover.Root open={problem !== null} onOpenChange={(open) => !open && stop()}>
+      <Popover.Anchor asChild>
+        <Button
+          variant="quiet"
+          size="xs"
+          iconOnly
+          leadingIcon={state === "loading" ? undefined : state === "speaking" ? CircleStopIcon : SpeakerIcon}
+          onClick={() => (state === "idle" ? start(text, useSettings.getState().speech) : stop())}
+          aria-pressed={state !== "idle"}
+          aria-busy={state === "loading"}
+          title={label}
+          aria-label={label}
+          className="size-7"
+        >
+          {state === "loading" && <SpinnerGlyph size="xs" />}
+        </Button>
+      </Popover.Anchor>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} role="alert" className={cx(MENU_PANEL, "w-[300px] p-4 text-[13px] leading-relaxed outline-none")}>
+          <p className="font-medium text-(--cream)">Not read aloud</p>
+          <p className="mt-0.5 break-words text-(--muted)">{problem}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            {useSettings.getState().speech.source !== "computer" && (
+              <Button
+                variant="secondary"
+                size="xs"
+                leadingIcon={SpeakerIcon}
+                onClick={() => start(text, { ...useSettings.getState().speech, source: "computer" })}
+              >
+                Use this computer
+              </Button>
+            )}
+            <Button
+              variant="quiet"
+              size="xs"
+              onClick={() => {
+                stop()
+                openSettings("ai")
+              }}
+            >
+              Settings
+            </Button>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

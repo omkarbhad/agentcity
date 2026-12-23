@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
+import type { SpeechSettings } from "@/lib/speech"
 import { DEFAULT_ORDER, type FileOrder, type FileTreeSortMode, type GroupBy } from "@/lib/file-order"
 import { CHARACTERS, MASCOT_COLORS } from "@/lib/visualization/mascot-characters"
 
@@ -155,6 +156,9 @@ interface SettingsState {
   setTranslateTo: (code: string) => void
   translateModel: string
   setTranslateModel: (model: string) => void
+  /** The voice that reads files aloud. */
+  speech: SpeechSettings
+  setSpeech: (change: Partial<SpeechSettings>) => void
   /** Ask GitHub for a newer version of the app by itself. */
   checkForUpdates: boolean
   setCheckForUpdates: (on: boolean) => void
@@ -200,6 +204,8 @@ export const useSettings = create<SettingsState>()(
       setTranslateTo: (translateTo) => set({ translateTo }),
       translateModel: "",
       setTranslateModel: (translateModel) => set({ translateModel }),
+      speech: { source: "computer", rate: 1, systemVoice: "", provider: { model: "", voice: "" }, server: { url: "", model: "", voice: "" } },
+      setSpeech: (change) => set(({ speech }) => ({ speech: { ...speech, ...change } })),
       checkForUpdates: true,
       setCheckForUpdates: (checkForUpdates) => set({ checkForUpdates }),
     }),
