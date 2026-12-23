@@ -1,7 +1,7 @@
 import * as THREE from "three"
 import type { FileData } from "@/lib/types/city"
 import type { VisualizationMode } from "@/components/city/use-city-store"
-import { isUnused } from "@/lib/unused-files"
+import { isCode, isUnused } from "@/lib/unused-files"
 
 /** Clamp a value between min and max. */
 export function clamp(value: number, min: number, max: number): number {
@@ -10,6 +10,9 @@ export function clamp(value: number, min: number, max: number): number {
 
 /** What files fade towards when others are in focus: the ground of each theme. */
 export const DIMMED = { light: "#bcc4cf", dark: "#2a303b" }
+
+/** Pictures, data and text have no code to measure: grey, so they are not mistaken for simple code. */
+export const NOT_CODE = "#8d95a3"
 
 /**
  * What the colours of each mode mean, from the first to the last. Each starts quiet and
@@ -44,7 +47,11 @@ export function getBuildingColor(
   dimTo?: string,
   out = new THREE.Color()
 ): THREE.Color {
-  switch (mode) {
+  const measured = mode === "dependencies" || mode === "filesize" || isCode(file.path)
+  switch (measured ? mode : null) {
+    case null:
+      out.set(NOT_CODE)
+      break
     case "complexity":
       mixRamp(out, RAMPS.complexity, file.complexity / 40)
       break

@@ -59,14 +59,14 @@ function groupFiles(files: CitySnapshot["files"], depth: IslandFolderDepth): str
 /**
  * Regroups a `CitySnapshot` so each folder prefix up to `depth` becomes its own
  * district (and therefore its own separated island in Archipelago layout).
- * Depth `1` short-circuits returning the exact original `snapshot` reference.
+ * Depth `1`, and a city that is not grouped by folder, come back as the same `snapshot`.
  */
 export function regroupSnapshotByFolderDepth(
   snapshot: CitySnapshot,
   depth: IslandFolderDepth
 ): CitySnapshot {
   const safeDepth: IslandFolderDepth = depth === 2 || depth === 3 ? depth : 1
-  if (safeDepth === 1) return snapshot
+  if (safeDepth === 1 || snapshot.groupedBy) return snapshot
 
   const cachedByDepth = DEPTH_CACHE.get(snapshot)
   const hit = cachedByDepth?.[safeDepth]

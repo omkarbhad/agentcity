@@ -7,31 +7,36 @@ export interface ClusterCircle {
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5))
 
-/** Radius that holds `count` dots at `spacing` apart. */
-function radiusFor(count: number, spacing: number): number {
-  return spacing * Math.sqrt(count / Math.PI)
-}
-
-/** Offset of member `index` from its cluster's centre: an even sunflower spiral, so index 0 is the middle. */
-export function memberOffset(index: number, spacing: number): { x: number; y: number } {
-  const r = radiusFor(index + 0.5, spacing)
-  return { x: Math.cos(index * GOLDEN_ANGLE) * r, y: Math.sin(index * GOLDEN_ANGLE) * r }
+/**
+ * Places the dots of one cluster on a sunflower spiral, the first in the middle. Every dot gets
+ * room for its own size, so small ones stand close together. `r` is the circle that holds them all.
+ */
+export function spiralDisc(dotRadii: number[], gap: number): { r: number; offsets: { x: number; y: number }[] } {
+  let area = 0
+  const offsets = dotRadii.map((dot, i) => {
+    // A spiral leaves some dots closer than their share of the area; the factor keeps those apart too
+    const room = ((dot * 2 + gap) * 1.2) ** 2
+    const r = i === 0 ? 0 : Math.sqrt((area + room / 2) / Math.PI)
+    area += room
+    return { x: Math.cos(i * GOLDEN_ANGLE) * r, y: Math.sin(i * GOLDEN_ANGLE) * r }
+  })
+  const r = Math.max(0, ...offsets.map(({ x, y }, i) => Math.hypot(x, y) + dotRadii[i])) + gap
+  return { r, offsets }
 }
 
 /**
- * Pack one circle per group without overlap, largest first from the centre out.
- * `sizes` must be in descending order. `aspect` widens the result for a landscape canvas.
+ * Pack circles of these radii without overlap, from the centre out in the order given.
+ * `aspect` widens the result for a landscape canvas.
  */
-export function packClusters(sizes: number[], spacing: number, gap: number, aspect = 1): ClusterCircle[] {
+export function packClusters(radii: number[], gap: number, aspect = 1): ClusterCircle[] {
   const placed: ClusterCircle[] = []
-  const step = spacing / 2
+  const step = 36
   let at = 0
-  let previousSize = -1
-  for (const size of sizes) {
-    const r = radiusFor(size, spacing)
-    // A spot that was too tight for the last group is too tight for another of the same size.
-    if (size !== previousSize) at = 0
-    previousSize = size
+  let previous = -1
+  for (const r of radii) {
+    // A spot that was too tight for the last circle is too tight for another of the same size.
+    if (r !== previous) at = 0
+    previous = r
     for (; ; at++) {
       const spiral = step * Math.sqrt(at)
       const x = Math.cos(at * GOLDEN_ANGLE) * spiral * Math.sqrt(aspect)

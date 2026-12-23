@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import * as THREE from "three"
 import type { FileData } from "@/lib/types/city"
 import type { VisualizationMode } from "@/components/city/use-city-store"
-import { DIMMED, getBuildingColor } from "./color-utils"
+import { DIMMED, getBuildingColor, NOT_CODE } from "./color-utils"
 
 const file = (over: Partial<FileData> = {}) =>
   ({ path: "a.ts", lines: 10, complexity: 1, imports: [], importedBy: [], functions: [], types: [], ...over }) as unknown as FileData
@@ -52,5 +52,21 @@ describe("getBuildingColor", () => {
     expect(shade("dependencies", {}, DIMMED.dark).l).toBeLessThan(0.3)
     expect(shade("dependencies", {}, DIMMED.light).l).toBeGreaterThan(0.65)
     expect(shade("dependencies", {}, DIMMED.dark).s).toBeLessThan(shade("dependencies", {}).s / 2)
+  })
+})
+
+describe("files without code", () => {
+  const hex = (mode: VisualizationMode, path: string) => `#${getBuildingColor(file({ path }), mode, "#5b8def").getHexString()}`
+
+  it("are grey on the scales that measure code", () => {
+    for (const mode of ["complexity", "unused", "types"] as const) {
+      expect(hex(mode, "public/logo.svg")).toBe(NOT_CODE)
+      expect(hex(mode, "src/app.ts")).not.toBe(NOT_CODE)
+    }
+  })
+
+  it("keep the colour of their group and of their length", () => {
+    expect(hex("dependencies", "public/logo.svg")).toBe("#5b8def")
+    expect(hex("filesize", "public/logo.svg")).not.toBe(NOT_CODE)
   })
 })

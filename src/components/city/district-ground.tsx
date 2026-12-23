@@ -64,7 +64,7 @@ function Neighborhoods({ snapshot, cityBounds }: { snapshot: CitySnapshot; cityB
       }),
     [colors, snapshot, cityBounds, islandLayout, showTrees]
   )
-  const plotMaterial = useGroundMaterial("plot", isLight ? "#efece5" : "#474f5c", "#000000", { tint: byFolder ? 1 : 0.35 })
+  const plotMaterial = useGroundMaterial("plot", isLight ? "#efece5" : "#474f5c", "#000000", { tint: byFolder ? 1 : 0 })
 
   return (
     <>

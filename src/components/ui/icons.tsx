@@ -6,6 +6,8 @@ import ArrowLeft from "@mingcute/react/core-filled/arrow-left"
 import ArrowUp from "@mingcute/react/core-filled/arrow-up"
 import Book6 from "@mingcute/react/core-filled/book-6"
 import Box3 from "@mingcute/react/core-filled/box-3"
+import Braces from "@mingcute/react/core-filled/braces"
+import Brain from "@mingcute/react/core-filled/brain"
 import Building5 from "@mingcute/react/core-filled/building-5"
 import Check from "@mingcute/react/core-filled/check"
 import Close from "@mingcute/react/core-filled/close"
@@ -13,12 +15,15 @@ import Code from "@mingcute/react/core-filled/code"
 import Copy2 from "@mingcute/react/core-filled/copy-2"
 import Delete2 from "@mingcute/react/core-filled/delete-2"
 import Document2 from "@mingcute/react/core-filled/document-2"
+import Dots from "@mingcute/react/core-filled/dots"
 import Down from "@mingcute/react/core-filled/down"
 import Download2 from "@mingcute/react/core-filled/download-2"
 import Edit from "@mingcute/react/core-filled/edit"
+import EnterDoor from "@mingcute/react/core-filled/enter-door"
 import Exit from "@mingcute/react/core-filled/exit"
 import EyeOff from "@mingcute/react/core-filled/eye-off"
 import File from "@mingcute/react/core-filled/file"
+import FileType from "@mingcute/react/core-filled/file-type"
 import FileZip from "@mingcute/react/core-filled/file-zip"
 import Filter2 from "@mingcute/react/core-filled/filter-2"
 import Fire from "@mingcute/react/core-filled/fire"
@@ -51,10 +56,12 @@ import Play from "@mingcute/react/core-filled/play"
 import Refresh2 from "@mingcute/react/core-filled/refresh-2"
 import RefreshAnticlockwise1 from "@mingcute/react/core-filled/refresh-anticlockwise-1"
 import Right from "@mingcute/react/core-filled/right"
+import Ruler from "@mingcute/react/core-filled/ruler"
 import Search2 from "@mingcute/react/core-filled/search-2"
 import Settings3 from "@mingcute/react/core-filled/settings-3"
 import Share2 from "@mingcute/react/core-filled/share-2"
 import SidebarLeft from "@mingcute/react/core-filled/sidebar-left"
+import Star from "@mingcute/react/core-filled/star"
 import Stop from "@mingcute/react/core-filled/stop"
 import StopCircle from "@mingcute/react/core-filled/stop-circle"
 import Storage from "@mingcute/react/core-filled/storage"
@@ -63,6 +70,7 @@ import Table from "@mingcute/react/core-filled/table"
 import TerminalBox from "@mingcute/react/core-filled/terminal-box"
 import Translate2 from "@mingcute/react/core-filled/translate-2"
 import Tree2 from "@mingcute/react/core-filled/tree-2"
+import Unlink from "@mingcute/react/core-filled/unlink"
 import Up from "@mingcute/react/core-filled/up"
 import Volume from "@mingcute/react/core-filled/volume"
 import Warning from "@mingcute/react/core-filled/warning"
@@ -88,6 +96,8 @@ export const ArrowUpIcon = icon(ArrowUp)
 export const ArticleIcon = icon(News)
 export const BookOpenIcon = icon(Book6)
 export const BoxIcon = icon(Box3)
+export const BracesIcon = icon(Braces)
+export const BrainIcon = icon(Brain)
 export const Building2Icon = icon(Building5)
 export const CheckIcon = icon(Check)
 export const ChevronDownIcon = icon(Down)
@@ -96,15 +106,18 @@ export const ChevronRightIcon = icon(Right)
 export const ChevronUpIcon = icon(Up)
 export const CircleAlertIcon = icon(Warning)
 export const CircleStopIcon = icon(StopCircle)
+export const ClusterIcon = icon(Dots)
 export const CodeXmlIcon = icon(Code)
 export const CollapseIcon = icon(FullscreenExit2)
 export const CopyIcon = icon(Copy2)
 export const DatabaseIcon = icon(Storage)
+export const DoorIcon = icon(EnterDoor)
 export const DownloadIcon = icon(Download2)
 export const ExpandIcon = icon(Fullscreen2)
 export const EyeOffIcon = icon(EyeOff)
 export const FileIcon = icon(File)
 export const FileTextIcon = icon(Document2)
+export const FileTypeIcon = icon(FileType)
 export const FileZipIcon = icon(FileZip)
 export const FlameIcon = icon(Fire)
 export const FolderIcon = icon(Folder)
@@ -116,6 +129,7 @@ export const GitCommitHorizontalIcon = icon(GitCommitHorizontal)
 export const GithubIcon = icon(Github)
 export const HistoryIcon = icon(HistoryAnticlockwise)
 export const HomeIcon = icon(Home4)
+export const HubIcon = icon(Star)
 export const InfoIcon = icon(Information)
 export const LayoutGridIcon = icon(Grid)
 export const ListFilterIcon = icon(Filter2)
@@ -136,6 +150,7 @@ export const PlayIcon = icon(Play)
 export const PlusIcon = icon(Add)
 export const RefreshCwIcon = icon(Refresh2)
 export const RotateCcwIcon = icon(RefreshAnticlockwise1)
+export const RulerIcon = icon(Ruler)
 export const SearchIcon = icon(Search2)
 export const SettingsIcon = icon(Settings3)
 export const SpeakerIcon = icon(Volume)
@@ -147,5 +162,6 @@ export const TranslateIcon = icon(Translate2)
 export const Trash2Icon = icon(Delete2)
 export const TreesIcon = icon(Tree2)
 export const TriangleAlertIcon = icon(Alert)
+export const UnlinkIcon = icon(Unlink)
 export const WaypointsIcon = icon(Share2)
 export const XIcon = icon(Close)

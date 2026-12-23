@@ -1,5 +1,10 @@
 import type { FileData } from "@/lib/types/city"
 
+const CODE = /\.([cm]?[jt]sx?|rs|py|go|java|kts?|swift|cpp|cc|cxx|hpp|c|h|m|cs|rb|php|sh|vue|svelte|astro|dart|scala|lua|zig|exs?|elm|hs|sql)$/i
+
+/** Whether a file holds code, rather than data, text or a picture. */
+export const isCode = (path: string) => CODE.test(path)
+
 /** Languages whose imports lead to a file; in others a file without importers proves nothing. */
 const FOLLOWED = /\.([cm]?[jt]sx?|vue|svelte|astro|py)$/i
 

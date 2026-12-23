@@ -28,6 +28,12 @@ import {
   PaletteIcon,
   AgentIcon,
   TreesIcon,
+  BracesIcon,
+  BrainIcon,
+  ClusterIcon,
+  FileTypeIcon,
+  RulerIcon,
+  UnlinkIcon,
 } from "@/components/ui/icons"
 import type { AppIconType } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
@@ -35,12 +41,14 @@ import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import { gitRepos, isTauri } from "@/lib/tauri"
 import { fetchProjects } from "@/lib/projects"
 import { isTypingTarget } from "@/lib/keyboard"
-import { COLOR_SCALES } from "@/lib/visualization/color-utils"
+import { AREA_COLORS } from "@/lib/district-colors"
+import { COLOR_SCALES, NOT_CODE } from "@/lib/visualization/color-utils"
 import { AppIcon } from "@/components/ui/app-icon"
 import { Button } from "@/components/base/buttons/button"
 import { MENU_DIVIDER, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { ChoiceMenu, type Choice } from "@/components/ui/choice-menu"
 import { Loader } from "@/components/ui/loader"
+import { BAR_BUTTON, BAR_MENU_BUTTON, NETWORK_TOOLS_ID } from "./network-tools"
 import { useCityStore, type VisualizationMode } from "./use-city-store"
 import { useAgentActivity } from "./use-agent-activity"
 import { useEditorStore } from "./use-editor-store"
@@ -149,18 +157,18 @@ const AssistantPanel = dynamic(
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
-const MODES: { key: VisualizationMode; label: string; hint: string; shortcut: string }[] = [
-  { key: "dependencies", label: "Dependencies", hint: "Every part of the project in its own colour", shortcut: "1" },
-  { key: "complexity", label: "Complexity", hint: "Green is simple, red is complex", shortcut: "2" },
-  { key: "unused", label: "Unused", hint: "Code that no other file imports", shortcut: "3" },
-  { key: "filesize", label: "Size", hint: "Blue is small, red is large", shortcut: "4" },
-  { key: "types", label: "Types", hint: "Files that declare many types", shortcut: "5" },
+const MODES: (Choice<VisualizationMode> & { icon: AppIconType })[] = [
+  { key: "dependencies", label: "Group", hint: "Each group in its own colour", shortcut: "1", icon: PaletteIcon, colors: AREA_COLORS.slice(0, 6) },
+  { key: "complexity", label: "Complexity", hint: "Code with many branches stands out", shortcut: "2", icon: BrainIcon, colors: COLOR_SCALES.complexity.colors },
+  { key: "unused", label: "Unused", hint: "Code that no other file imports", shortcut: "3", icon: UnlinkIcon, colors: COLOR_SCALES.unused.colors },
+  { key: "filesize", label: "Size", hint: "Long files stand out", shortcut: "4", icon: RulerIcon, colors: COLOR_SCALES.filesize.colors },
+  { key: "types", label: "Types", hint: "Files with many types stand out", shortcut: "5", icon: BracesIcon, colors: COLOR_SCALES.types.colors },
 ]
 
-const LAYOUTS: { key: LayoutMode; label: string; hint: string }[] = [
-  { key: "folder", label: "Folder", hint: "One district per top-level folder" },
-  { key: "extension", label: "Extension", hint: "One district per file type" },
-  { key: "semantic", label: "Cluster", hint: "Files that import each other" },
+const LAYOUTS: (Choice<LayoutMode> & { icon: AppIconType })[] = [
+  { key: "folder", label: "Folder", hint: "One district per top-level folder", icon: FolderIcon },
+  { key: "extension", label: "Extension", hint: "One district per file type", icon: FileTypeIcon },
+  { key: "semantic", label: "Cluster", hint: "Files that import each other", icon: ClusterIcon },
 ]
 
 const VIEWS = [
@@ -228,30 +236,31 @@ function SecondaryPanel({
 /** A menu of the bar: its button shows the choice made, its name is read out and in the tooltip. */
 function ToolbarMenu<K extends string>({ label, icon, value, items, onChange }: {
   label: string
-  icon: AppIconType
+  /** For choices that have no icon of their own. */
+  icon?: AppIconType
   value: K
   items: Choice<K>[]
   onChange: (key: K) => void
 }) {
-  const current = items.find((item) => item.key === value)?.label
+  const current = items.find((item) => item.key === value)
   return (
     <ChoiceMenu label={label} value={value} groups={[{ label, items }]} align="center" onChange={onChange}>
       <Button
         variant="quiet"
         size="xs"
-        leadingIcon={icon}
+        leadingIcon={current?.icon ?? icon}
         trailingIcon={ChevronDownIcon}
-        aria-label={`${label}: ${current}`}
+        aria-label={`${label}: ${current?.label}`}
         title={label}
-        className={cx(BAR_BUTTON, "data-[state=open]:bg-(--selected) data-[state=open]:text-text-primary")}
+        className={BAR_MENU_BUTTON}
       >
-        <span className="hidden @[520px]:inline">{current}</span>
+        <span className="hidden @[520px]:inline">{current?.label}</span>
       </Button>
     </ChoiceMenu>
   )
 }
 
-const BAR_BUTTON = "h-7 px-2.5 text-[12.5px]"
+const BarDivider = () => <span className="mx-0.5 h-4 w-px shrink-0 bg-(--border-pixel)" aria-hidden="true" />
 
 /** What the building colours mean while they show something else than the folders. */
 export function ColorLegend({ mode }: { mode: VisualizationMode }) {
@@ -266,6 +275,12 @@ export function ColorLegend({ mode }: { mode: VisualizationMode }) {
         ))}
       </span>
       {to}
+      {mode !== "filesize" && (
+        <span className="ml-1.5 flex items-center gap-1.5">
+          <span className="size-2 rounded-[3px]" style={{ backgroundColor: NOT_CODE }} aria-hidden="true" />
+          Not code
+        </span>
+      )}
     </div>
   )
 }
@@ -280,7 +295,7 @@ function CanvasToolbar() {
   const showTrees = useSettings((s) => s.showTrees)
   const setShowTrees = useSettings((s) => s.setShowTrees)
   const hasTrees = useSettings((s) => s.terrainStyle !== "plain") && viewDimension === "3d"
-  const hasFolderIslands = useSettings((s) => s.islandLayout === "archipelago") && hasTrees
+  const hasFolderIslands = useSettings((s) => s.islandLayout === "archipelago") && hasTrees && layoutMode === "folder"
   const folderDepth = useSettings((s) => s.islandFolderDepth)
   const setFolderDepth = useSettings((s) => s.setIslandFolderDepth)
 
@@ -289,6 +304,7 @@ function CanvasToolbar() {
       <div className="pointer-events-auto flex max-w-full items-center gap-1 glass-float rounded-full p-1">
         <SegmentedControl
           aria-label="View"
+          className="bg-transparent p-0 shadow-none"
           selectedKeys={new Set([viewDimension])}
           onSelectionChange={(keys) => {
             const first = [...keys][0]
@@ -303,10 +319,13 @@ function CanvasToolbar() {
           ))}
         </SegmentedControl>
         {/* The network has its own arrangement and colours: neither menu changes it */}
-        {viewDimension !== "network" && (
+        <BarDivider />
+        {viewDimension === "network" ? (
+          <div id={NETWORK_TOOLS_ID} className="contents" />
+        ) : (
           <>
-            <ToolbarMenu label="Group files by" icon={FolderIcon} value={layoutMode} items={LAYOUTS} onChange={setLayoutMode} />
-            <ToolbarMenu label="Colour buildings by" icon={PaletteIcon} value={visualizationMode} items={MODES} onChange={setMode} />
+            <ToolbarMenu label="Group files by" value={layoutMode} items={LAYOUTS} onChange={setLayoutMode} />
+            <ToolbarMenu label="Colour buildings by" value={visualizationMode} items={MODES} onChange={setMode} />
           </>
         )}
         {hasFolderIslands && (
@@ -318,6 +337,7 @@ function CanvasToolbar() {
             onChange={(depth) => startTransition(() => setFolderDepth(Number(depth) as IslandFolderDepth))}
           />
         )}
+        {hasTrees && <BarDivider />}
         {hasTrees && (
           <Button
             variant="quiet"

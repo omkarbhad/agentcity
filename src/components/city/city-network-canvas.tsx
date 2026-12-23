@@ -7,16 +7,15 @@ import { DataSet } from "vis-data/standalone"
 import type { CitySnapshot, NetworkAnalysis } from "@/lib/types/city"
 import { getProjectNetwork } from "@/lib/tauri"
 import { isPathHidden, useCityStore } from "./use-city-store"
-import { DISTRICT_PALETTE, INCOMING_COLOR, UI_FONT, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
-import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons"
-import { FileIcon } from "./file-icons"
-import { AppIcon } from "@/components/ui/app-icon"
+import { INCOMING_COLOR, UI_FONT, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
 import { Button } from "@/components/base/buttons/button"
 import { CloseButton } from "@/components/base/buttons/close-button"
 import { cx } from "@/utils/cx"
-import { memberOffset, packClusters } from "@/lib/visualization/cluster-layout"
+import { areaColor } from "@/lib/district-colors"
+import { packClusters, spiralDisc } from "@/lib/visualization/cluster-layout"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
 import { AgentMarkers } from "./agent-markers"
+import { NetworkTools } from "./network-tools"
 import { showsStepNumbers } from "@/lib/visualization/agent-hops"
 import {
   buildAgentHops,
@@ -26,12 +25,8 @@ import {
   type TrailSegment,
 } from "@/lib/visualization/agent-2d-trails"
 
-// Communities use the city's district palette, so a cluster reads the same
-// colour family here as in the 3D and 2D views. Stable per-rank assignment.
-const COMMUNITY_PALETTE = DISTRICT_PALETTE
-
-/** Width the insights panel covers on the right (300px panel + 16px margin). */
-const PANEL_RESERVED_PX = 316
+/** Height the toolbar covers at the top. */
+const BAR_RESERVED_PX = 64
 
 interface NodeRecord {
   id: string
@@ -48,12 +43,13 @@ interface EdgeRecord {
   from: string
   to: string
   color: { color: string; opacity: number }
-  arrows?: string
+  arrows?: "to" | ""
+  hidden?: boolean
   width?: number
   /** Rest colour; `color` is overwritten while a selection or trace is painted. */
   baseColor: string
-  /** Rest opacity; links between clusters are fainter than links inside one. */
-  restOpacity: number
+  /** Links between clusters are summed up as one band until something is followed. */
+  crosses: boolean
 }
 
 /** Stabilization status emitted to the parent so it can render the same
@@ -72,40 +68,25 @@ interface Props {
   onStabilizationProgress?: (progress: NetworkStabilizationProgress | null) => void
 }
 
-type PanelView = "entries" | "hubs" | "clusters"
-
-/** The lists inside the Insights panel. */
-const PANEL_VIEWS: Record<PanelView, { title: string; hint: string }> = {
-  entries: { title: "Entry points", hint: "Files that nothing else imports" },
-  hubs: { title: "Hubs", hint: "The files most others import" },
-  clusters: { title: "Clusters", hint: "Groups of files that import each other" },
-}
-
-const panelRow = "flex h-8 items-center gap-2 rounded-[8px] px-2.5 text-left text-[13px] text-(--cream-dark) transition-colors hover:text-(--cream)"
-
 /** How many of the best-connected files are named in the overview. */
 const LANDMARK_LABELS = 14
 /** Zoomed in further than this, every name that has room is drawn. */
 const ALL_NAMES_SCALE = 0.85
-/** Communities smaller than this are drawn in a neutral colour. */
-const MIN_COLOURED_COMMUNITY = 3
 /** Files in a smaller cluster than this are drawn with the cluster they link to most. */
 const MIN_CLUSTER = 6
-/** Only this many clusters are coloured; more colours than this cannot be told apart. */
-const COLOURED_COMMUNITIES = 14
 /** Cap nodes/edges for huge repos (e.g. 3k+ files) so the canvas stays smooth. */
 const MAX_NETWORK_NODES = 1200
 const MAX_NETWORK_EDGES = 3600
-/** Links inside a cluster are visible; links between clusters stay faint so they do not hide the dots. */
-const CLUSTER_EDGE_OPACITY = 0.3
-const CROSS_EDGE_OPACITY = 0.07
-/** Distance between neighbouring dots in a cluster, and between two clusters. */
-const NODE_SPACING = 72
-const CLUSTER_GAP = 90
+/** Links inside a cluster at rest, and links that are not followed while others are. */
+const REST_EDGE_OPACITY = 0.32
+const FADED_EDGE_OPACITY = 0.05
+/** Space between neighbouring dots in a cluster, and between two clusters. */
+const DOT_GAP = 22
+const CLUSTER_GAP = 110
 /** Width / height of the layout; matches a landscape canvas. */
 const NETWORK_ASPECT = 1.5
-/** Clusters at least this large are named after the folder most of their files are in. */
-const MIN_NAMED_CLUSTER = 10
+/** Files that link to none of the clusters stand together as one group. */
+const NO_CLUSTER = -1
 
 /** The folder most of these files are in, as its last two path segments, skipping names already taken. */
 function commonFolder(paths: string[], taken: Set<string>): string | undefined {
@@ -130,6 +111,14 @@ export function claimSpace(box: Box, taken: Box[]): boolean {
   taken.push(box)
   return true
 }
+
+/** A link that is not followed while others are. */
+const faded = (e: EdgeRecord): Partial<EdgeRecord> => ({
+  color: { color: e.baseColor, opacity: FADED_EDGE_OPACITY },
+  width: 0.5,
+  hidden: e.crosses,
+  arrows: "",
+})
 
 interface NetworkAgentOverlay {
   numbered: boolean
@@ -178,11 +167,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
   }>({ mode: "rest", palette, nodesDs: null })
   const [phase, setPhase] = useState<"stabilizing" | "ready">("stabilizing")
   const [progress, setProgress] = useState(0)
-  const [expandedCommunity, setExpandedCommunity] = useState<number | null>(null)
-  const [panelOpen, setPanelOpen] = useState(true)
-  const panelOpenRef = useRef(panelOpen)
-  panelOpenRef.current = panelOpen
-  const [panelView, setPanelView] = useState<PanelView | null>(null)
   const [traceFrom, setTraceFrom] = useState<string | null>(null)
   const [traceDepth, setTraceDepth] = useState<number>(Infinity)
   const hasInlineNetwork = Boolean(
@@ -295,21 +279,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       return (nameCounts.get(name) ?? 0) > 1 && parts.length > 1 ? `${parts[parts.length - 2]}/${name}` : name
     }
 
-    // Map community id → rank for color (rank 0 = largest = palette[0])
-    const rankByCommunity = new Map<number, number>()
-    const sizeByCommunity = new Map<number, number>()
-    for (const c of network.communities) {
-      rankByCommunity.set(c.id, c.rank)
-      sizeByCommunity.set(c.id, c.size)
-    }
-
-    // Only the largest clusters get a colour, so each colour means one cluster.
-    const colorForCommunity = (id: number): string => {
-      const rank = rankByCommunity.get(id) ?? Infinity
-      if (rank >= COLOURED_COMMUNITIES || (sizeByCommunity.get(id) ?? 0) < MIN_COLOURED_COMMUNITY) return UNKNOWN_COLOR
-      return COMMUNITY_PALETTE[rank]
-    }
-
     // Render the symbol-rich graph that Rust ships in `network.nodes` /
     // `network.edges`: same data shape graphify uses (files + functions +
     // types as nodes, calls + contains as edges). We previously rendered
@@ -394,40 +363,47 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     }
     kept = kept.map((c) => {
       const votes = homeVotes.get(c.sn.id)
-      return votes ? { ...c, cid: [...votes].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0] } : c
+      if (votes) return { ...c, cid: [...votes].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0] }
+      return isLoose(c) ? { ...c, cid: NO_CLUSTER } : c
     })
 
     // Each cluster is its own round group, best-connected file in the middle.
+    kept = kept.filter((c) => c.cid !== NO_CLUSTER || c.sn.kind === "file")
     const membersByCommunity = new Map<number, CandidateNode[]>()
     for (const c of kept) {
       const members = membersByCommunity.get(c.cid)
       if (members) members.push(c)
       else membersByCommunity.set(c.cid, [c])
     }
-    const clusters = [...membersByCommunity].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
-    const circles = packClusters(clusters.map(([, m]) => m.length), NODE_SPACING, CLUSTER_GAP, NETWORK_ASPECT)
-    const positionById = new Map<string, { x: number; y: number }>()
-    const clusterLabels: { label: string; x: number; y: number }[] = []
-    const usedNames = new Set<string>()
-    clusters.forEach(([cid, members], i) => {
-      const { x, y, r } = circles[i]
-      members.sort((a, b) => b.total - a.total || a.sn.id.localeCompare(b.sn.id))
-      members.forEach((m, k) => {
-        const offset = memberOffset(k, NODE_SPACING)
-        positionById.set(m.sn.id, { x: x + offset.x, y: y + offset.y })
+    const groups = [...membersByCommunity]
+      .sort((a, b) => Number(a[0] === NO_CLUSTER) - Number(b[0] === NO_CLUSTER) || b[1].length - a[1].length || a[0] - b[0])
+      .map(([cid, members]) => {
+        members.sort((a, b) => b.total - a.total || a.sn.id.localeCompare(b.sn.id))
+        return { cid, members, disc: spiralDisc(members.map((m) => sizeFor(m.sn.kind, m.total)), DOT_GAP) }
       })
-      if (cid < 0 || members.length < MIN_NAMED_CLUSTER) return
-      const name = commonFolder(members.map((m) => m.sn.filePath), usedNames)
-      if (!name) return
-      usedNames.add(name)
-      clusterLabels.push({ label: name, x, y: y - r })
+    const circles = packClusters(groups.map(({ disc }) => disc.r), CLUSTER_GAP, NETWORK_ASPECT)
+    const positionById = new Map<string, { x: number; y: number }>()
+    const usedNames = new Set<string>()
+    const clusters = groups.map(({ cid, members, disc }, i) => {
+      const { x, y, r } = circles[i]
+      members.forEach((m, k) => positionById.set(m.sn.id, { x: x + disc.offsets[k].x, y: y + disc.offsets[k].y }))
+      // The files its dots are, or are part of, the best linked first
+      const files = [...new Set(members.map((m) => m.sn.filePath))].map(shortLabel)
+      const label =
+        cid === NO_CLUSTER
+          ? "Other files"
+          : commonFolder(members.map((m) => m.sn.filePath), usedNames) ?? shortLabel(members[0].sn.filePath)
+      usedNames.add(label)
+      const color = cid === NO_CLUSTER ? UNKNOWN_COLOR : areaColor(i)
+      return { id: cid, label, color, files, ids: members.map((m) => m.sn.id), x, y, r }
     })
 
+    const clusterById = new Map(clusters.map((c) => [c.id, c]))
     const nodes: NodeRecord[] = []
     // Functions and types stay unnamed; the names are drawn after the graph, see the mount effect.
     const names: { id: string; label: string; size: number }[] = []
     for (const { sn, total, cid } of kept) {
-      const color = cid >= 0 ? colorForCommunity(cid) : UNKNOWN_COLOR
+      const { color } = clusterById.get(cid)!
       nodes.push({
         id: sn.id,
         color: {
@@ -451,6 +427,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     const communityOf = new Map(kept.map((k) => [k.sn.id, k.cid]))
     const rawEdges: { id: string; from: string; to: string; color: string; weight: number }[] = []
     const seenEdge = new Set<string>()
+    const bandCounts = new Map<string, number>()
     for (const e of symbolEdges) {
       if (e.kind === "contains") continue
       if (!visibleIds.has(e.source) || !visibleIds.has(e.target)) continue
@@ -458,6 +435,8 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       const id = `${e.source}->${e.target}`
       if (seenEdge.has(id)) continue
       seenEdge.add(id)
+      const ends = [communityOf.get(e.source)!, communityOf.get(e.target)!].sort((a, b) => a - b)
+      if (ends[0] !== ends[1]) bandCounts.set(ends.join(), (bandCounts.get(ends.join()) ?? 0) + 1)
       const edgeColor = nodeColor.get(e.source) ?? UNKNOWN_COLOR
       const weight = (nodeDegree.get(e.source) ?? 0) + (nodeDegree.get(e.target) ?? 0)
       rawEdges.push({ id, from: e.source, to: e.target, color: edgeColor, weight })
@@ -478,44 +457,27 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       rawEdges.length = MAX_NETWORK_EDGES
     }
     const edges: EdgeRecord[] = rawEdges.map((e) => {
-      const restOpacity = communityOf.get(e.from) === communityOf.get(e.to) ? CLUSTER_EDGE_OPACITY : CROSS_EDGE_OPACITY
+      const crosses = communityOf.get(e.from) !== communityOf.get(e.to)
       return {
         id: e.id,
         from: e.from,
         to: e.to,
-        color: { color: e.color, opacity: restOpacity },
+        color: { color: e.color, opacity: REST_EDGE_OPACITY },
         baseColor: e.color,
-        restOpacity,
-        arrows: "to",
-        width: 0.8,
+        crosses,
+        hidden: crosses,
+        arrows: "",
+        width: 1,
       }
     })
 
-    // Filter community summaries to only members that are still visible.
-    // Members come pre-sorted by degree desc from the Rust side.
-    const communitySummaries = network.communities
-      .map((c) => {
-        const members = c.members
-          .filter((p) => visibleIds.has(p))
-          .map((p) => {
-            const f = filesByPath.get(p)
-            const label = shortLabel(p)
-            const degree = f ? (f.inDegree ?? 0) + (f.outDegree ?? 0) : 0
-            return { path: p, label, degree }
-          })
-        const hubs = members.slice(0, 5)
-        return {
-          id: c.id,
-          rank: c.rank,
-          color: colorForCommunity(c.id),
-          size: members.length,
-          members,
-          hubs,
-        }
-      })
-      .filter((c) => c.size > 0)
+    // One band per pair of clusters, wider the more links it stands for
+    const bands = [...bandCounts].map(([ends, count]) => {
+      const [from, to] = ends.split(",").map((id) => clusterById.get(Number(id))!)
+      return { from, to, width: Math.min(26, 2 + Math.sqrt(count) * 2.2) }
+    })
 
-    // Filter entry points + hubs to visible set; data is already pre-ranked.
+    // Entry points and hubs that are drawn; the data is already ranked.
     const entryPoints = network.entryPoints
       .filter((e) => visibleIds.has(e.path))
       .map((e) => ({ path: e.path, label: shortLabel(e.path), outDegree: e.outDegree, reachable: e.reachable }))
@@ -549,11 +511,10 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     return {
       nodes,
       edges,
-      clusterLabels,
+      clusters,
+      bands,
       names,
       landmarkFileCount,
-      communityCount: communitySummaries.length,
-      communitySummaries,
       entryPoints,
       hubs,
       outAdj,
@@ -711,20 +672,48 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     networkRef.current = network
 
     const frame = requestAnimationFrame(() => {
-      // Fit the graph into the area the insights panel leaves free, not under it
-      const width = containerRef.current?.clientWidth ?? 0
-      const reserved = panelOpenRef.current && width > PANEL_RESERVED_PX * 2 ? PANEL_RESERVED_PX : 0
+      // Fit the graph into the area the toolbar leaves free, not under it
+      const height = containerRef.current?.clientHeight ?? 0
       network.fit({ animation: false })
-      if (reserved > 0) {
+      if (height > BAR_RESERVED_PX * 3) {
         network.moveTo({
-          scale: network.getScale() * ((width - reserved) / width),
+          scale: network.getScale() * ((height - BAR_RESERVED_PX) / height),
           position: network.getViewPosition(),
-          offset: { x: -reserved / 2, y: 0 },
+          offset: { x: 0, y: BAR_RESERVED_PX / 2 },
           animation: false,
         })
       }
       setPhase("ready")
       setProgress(100)
+    })
+
+    // The clusters as places: a tinted ground under each, and bands for the links between them.
+    network.on("beforeDrawing", (ctx: CanvasRenderingContext2D) => {
+      const palette = paletteRef.current
+      const followed = namedRef.current.ids !== null
+      ctx.save()
+      ctx.lineCap = "round"
+      ctx.strokeStyle = palette.dim
+      ctx.globalAlpha = followed ? 0.05 : 0.2
+      for (const { from, to, width } of dataset.bands) {
+        const [dx, dy] = [to.x - from.x, to.y - from.y]
+        ctx.lineWidth = width
+        ctx.beginPath()
+        ctx.moveTo(from.x, from.y)
+        ctx.quadraticCurveTo((from.x + to.x) / 2 - dy * 0.12, (from.y + to.y) / 2 + dx * 0.12, to.x, to.y)
+        ctx.stroke()
+      }
+      for (const { x, y, r, color } of dataset.clusters) {
+        ctx.beginPath()
+        ctx.arc(x, y, r, 0, Math.PI * 2)
+        ctx.globalAlpha = 1
+        ctx.fillStyle = palette.bgDeep
+        ctx.fill()
+        ctx.globalAlpha = followed ? 0.05 : 0.11
+        ctx.fillStyle = color
+        ctx.fill()
+      }
+      ctx.restore()
     })
 
     // Names at a constant size on screen: first those of the files being followed, then the
@@ -769,9 +758,9 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         ctx.font = `600 ${clusterFontSize}px ${UI_FONT}`
         ctx.textBaseline = "bottom"
         ctx.fillStyle = followed ? palette.dim : palette.cream
-        for (const { label, x, y } of dataset.clusterLabels) {
+        for (const { label, x, y, r } of dataset.clusters) {
           const half = measureTextCached(ctx, `cluster ${clusterFontSize.toFixed(2)}`, label) / 2 + gap
-          const bottom = y - 4 / scale
+          const bottom = y - r - 4 / scale
           if (!claimSpace({ x0: x - half, x1: x + half, y0: bottom - 18 / scale, y1: bottom }, taken)) continue
           ctx.strokeText(label, x, bottom)
           ctx.fillText(label, x, bottom)
@@ -1005,9 +994,9 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       edges.forEach((e) => {
         const inTrace = traced.has(e.from) && traced.has(e.to)
         if (inTrace) {
-          edgeUpdates.push({ id: e.id, color: { color: ACCENT, opacity: 0.85 }, width: 1.4 })
+          edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.55 }, width: 1.2, hidden: false, arrows: "to" })
         } else {
-          edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
+          edgeUpdates.push({ id: e.id, ...faded(e) })
         }
       })
       if (edgeUpdates.length > 0) edges.update(edgeUpdates)
@@ -1038,7 +1027,10 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       const edgeRestore: Partial<EdgeRecord>[] = []
       edges.forEach((e) => {
         const lit = matches(e.from) && matches(e.to)
-        edgeRestore.push({ id: e.id, color: { color: e.baseColor, opacity: lit ? e.restOpacity : 0.04 }, width: lit ? 0.8 : 0.3 })
+        edgeRestore.push({
+          id: e.id,
+          ...(lit ? { color: { color: e.baseColor, opacity: REST_EDGE_OPACITY }, width: 1, hidden: e.crosses && !pickedFiles, arrows: "" } : faded(e)),
+        })
       })
       if (edgeRestore.length > 0) edges.update(edgeRestore)
       paintedModeRef.current = { mode: nextMode, palette, nodesDs: nodes }
@@ -1099,24 +1091,19 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     const edgeUpdates: Partial<EdgeRecord>[] = []
     edges.forEach((e) => {
       if (outgoing.has(e.id)) {
-        edgeUpdates.push({ id: e.id, color: { color: OUTGOING_COLOR, opacity: 0.95 }, width: 1.6 })
+        edgeUpdates.push({ id: e.id, color: { color: OUTGOING_COLOR, opacity: 0.95 }, width: 1.6, hidden: false, arrows: "to" })
       } else if (incoming.has(e.id)) {
-        edgeUpdates.push({ id: e.id, color: { color: INCOMING_COLOR, opacity: 0.95 }, width: 1.6 })
+        edgeUpdates.push({ id: e.id, color: { color: INCOMING_COLOR, opacity: 0.95 }, width: 1.6, hidden: false, arrows: "to" })
       } else {
-        edgeUpdates.push({ id: e.id, color: { color: e.baseColor, opacity: 0.04 }, width: 0.3 })
+        edgeUpdates.push({ id: e.id, ...faded(e) })
       }
     })
     if (edgeUpdates.length > 0) edges.update(edgeUpdates)
     paintedModeRef.current = { mode: "selection", palette, nodesDs: nodes }
   }, [selectedFile, traceFrom, traceSet, dataset.nodeIdToPath, pickedFiles, palette, ACCENT])
 
-  // Real clusters only: groups of one or two files are not worth a row
-  const clusters = useMemo(() => dataset.communitySummaries.filter((c) => c.size >= MIN_COLOURED_COMMUNITY), [dataset.communitySummaries])
-
-  const focusCommunity = (memberPaths: string[]) => {
-    const network = networkRef.current
-    if (!network || memberPaths.length === 0) return
-    network.fit({ nodes: memberPaths, animation: { duration: 600, easingFunction: "easeInOutQuad" } })
+  const focusCluster = (ids: string[]) => {
+    networkRef.current?.fit({ nodes: ids, animation: { duration: 600, easingFunction: "easeInOutQuad" } })
   }
 
   const focusFile = (path: string) => {
@@ -1159,7 +1146,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         </div>
       )}
 
-      {phase === "ready" && dataset.communityCount > 0 && (
+      {phase === "ready" && dataset.nodes.length > 0 && (
         <div className="pointer-events-none absolute bottom-4 left-4">
           <span className="flex items-center gap-3 text-[12px] text-(--cream-dark)">
             <span>
@@ -1168,7 +1155,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
                 : `${dataset.landmarkFileCount.toLocaleString()} files`}
             </span>
             <span>{dataset.edges.length.toLocaleString()} links</span>
-            <span>{clusters.length} clusters</span>
+            <span>{dataset.clusters.filter((c) => c.id !== NO_CLUSTER).length} clusters</span>
           </span>
         </div>
       )}
@@ -1207,138 +1194,19 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         </div>
       )}
 
-      {phase === "ready" && dataset.nodes.length > 0 && (
-        <div
-          className={`absolute right-3 top-16 flex max-h-[calc(100%-5rem)] w-[300px] flex-col overflow-hidden glass-float rounded-[18px] transition-transform ${panelOpen ? "translate-x-0" : "translate-x-[316px]"}`}
-        >
-          {/* Header: the panel's name, or the way back from a list */}
-          <div className="flex h-10 shrink-0 items-center gap-1 pl-1.5 pr-1.5">
-            {panelView ? (
-              <Button
-                variant="quiet"
-                size="xs"
-                leadingIcon={ChevronLeftIcon}
-                onClick={() => setPanelView(null)}
-                aria-label={`Back to insights from ${PANEL_VIEWS[panelView].title}`}
-                className="h-7 min-w-0 px-1.5 text-[13.5px] font-medium text-(--cream)"
-              >
-                {PANEL_VIEWS[panelView].title}
-              </Button>
-            ) : (
-              <span className="pl-2 text-[13.5px] font-medium text-(--cream)">Insights</span>
-            )}
-            <span className="flex-1" />
-            <CloseButton size="sm" onClick={() => setPanelOpen(false)} aria-label="Hide insights" title="Hide" />
-          </div>
-
-          {!panelView ? (
-            // The three lists you can go into
-            <nav aria-label="Insights" className="px-2 pb-2">
-              {(Object.keys(PANEL_VIEWS) as PanelView[]).map((key) => {
-                const count = key === "entries" ? dataset.entryPoints.length : key === "hubs" ? dataset.hubs.length : clusters.length
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    disabled={count === 0}
-                    onClick={() => setPanelView(key)}
-                    className="group flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors enabled:hover:bg-(--bg-raised) disabled:opacity-50"
-                  >
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-[13.5px] text-(--cream)">{PANEL_VIEWS[key].title}</span>
-                      <span className="truncate text-[11.5px] text-(--muted)">{PANEL_VIEWS[key].hint}</span>
-                    </span>
-                    <span className="shrink-0 text-[12px] tabular-nums text-(--muted)">{count}</span>
-                    <AppIcon icon={ChevronRightIcon} className="size-3 shrink-0 text-(--dim) transition-colors group-hover:text-(--cream-dark)" />
-                  </button>
-                )
-              })}
-            </nav>
-          ) : (
-            <div key={panelView} className="cc-drill-in min-h-0 flex-1 overflow-y-auto px-2 pb-2 scroll-thin">
-              {panelView === "entries" &&
-                dataset.entryPoints.map((e) => {
-                  const isActive = traceFrom === e.path
-                  return (
-                    <div key={e.path} className={`flex items-center gap-1 rounded-[8px] pr-1 transition-colors ${isActive ? "bg-(--bg-on)" : "hover:bg-(--bg-raised)"}`}>
-                      <button type="button" onClick={() => focusFile(e.path)} title={e.path} className={`${panelRow} flex-1`}>
-                        <FileIcon name={e.path.split("/").pop() ?? e.path} className="!size-3.5 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate">{e.label}</span>
-                        <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)" title={`${e.reachable} files can be reached from here`}>{e.reachable}</span>
-                      </button>
-                      <Button
-                        variant={isActive ? "primary" : "quiet"}
-                        size="xs"
-                        onClick={() => {
-                          setTraceFrom(isActive ? null : e.path)
-                          if (!isActive) networkRef.current?.fit({ nodes: [e.path], animation: { duration: 500, easingFunction: "easeInOutQuad" } })
-                        }}
-                        aria-pressed={isActive}
-                        title="Highlight everything this file reaches"
-                        className={cx(
-                          "shrink-0 rounded-full",
-                          isActive && "bg-(--cream) text-(--bg-deep)",
-                        )}
-                      >
-                        {isActive ? "Tracing" : "Trace"}
-                      </Button>
-                    </div>
-                  )
-                })}
-
-              {panelView === "hubs" &&
-                dataset.hubs.map((h) => (
-                  <button key={h.path} type="button" onClick={() => focusFile(h.path)} title={`${h.path}: imported by ${h.inDegree} files`} className={`${panelRow} w-full hover:bg-(--bg-raised) ${selectedFile === h.path ? "bg-(--bg-on)" : ""}`}>
-                    <FileIcon name={h.path.split("/").pop() ?? h.path} className="!size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{h.label}</span>
-                    <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)">{h.inDegree}</span>
-                  </button>
-                ))}
-
-              {panelView === "clusters" &&
-                clusters.map((c, index) => {
-                  const isExpanded = expandedCommunity === c.id
-                  const members = isExpanded ? c.members : c.hubs
-                  return (
-                    <section key={c.id} className="pb-2">
-                      <button type="button" onClick={() => focusCommunity(c.members.map((m) => m.path))} title="Zoom to this cluster" className={`${panelRow} w-full font-medium text-(--cream) hover:bg-(--bg-raised)`}>
-                        <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: c.color }} />
-                        <span className="min-w-0 flex-1 truncate">Cluster {index + 1}</span>
-                        <span className="shrink-0 text-[11.5px] font-normal tabular-nums text-(--muted)">{c.size} files</span>
-                      </button>
-                      {members.map((m) => (
-                        <button key={m.path} type="button" onClick={() => focusFile(m.path)} title={m.path} className={`${panelRow} w-full pl-7 hover:bg-(--bg-raised) ${selectedFile === m.path ? "bg-(--bg-on)" : ""}`}>
-                          <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                          <span className="shrink-0 text-[11.5px] tabular-nums text-(--muted)">{m.degree}</span>
-                        </button>
-                      ))}
-                      {c.size > 5 && (
-                        <Button
-                          variant="quiet"
-                          size="xs"
-                          onClick={() => setExpandedCommunity(isExpanded ? null : c.id)}
-                          className="ml-7 mt-0.5 rounded-full"
-                        >
-                          {isExpanded ? "Show fewer" : `Show ${c.size - 5} more`}
-                        </Button>
-                      )}
-                    </section>
-                  )
-                })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {phase === "ready" && !panelOpen && dataset.nodes.length > 0 && (
-        <Button
-          variant="secondary"
-          size="small"
-          onClick={() => setPanelOpen(true)}
-          className="glass-float absolute right-3 top-16"
-        >
-          Insights
-        </Button>
+      {phase === "ready" && (
+        <NetworkTools
+          entryPoints={dataset.entryPoints}
+          hubs={dataset.hubs}
+          clusters={dataset.clusters}
+          tracing={traceFrom}
+          onFile={focusFile}
+          onCluster={focusCluster}
+          onTrace={(path) => {
+            setTraceFrom(path)
+            if (path) networkRef.current?.fit({ animation: { duration: 500, easingFunction: "easeInOutQuad" } })
+          }}
+        />
       )}
     </div>
   )

@@ -8,7 +8,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 - **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. The bar above the city can split islands by deeper folders or put everything on one.
 - **2D map.** The same files as a treemap: folders are blocks, and a bigger tile is a longer file.
 - **Three ways to group files.** By folder, by file type, or by clusters of files that import each other; files without links stay together.
-- **Five colour modes.** Dependencies, complexity, unused exports, file size and type count. Keys `1` to `5` switch between them, and a legend shows what the colours mean.
+- **Five colour modes.** Group (folder, file type or cluster), complexity, unused exports, file size and type count. Keys `1` to `5` switch between them, and a legend shows what the colours mean.
 - **Trees on or off.** A button in the bar above the city hides the trees when you want only the buildings.
 - **A city that builds itself.** The ground appears first, then the buildings rise from the middle outwards. When you group the files another way, every building flies to its new place, so you can follow where your files went. With "Reduce motion" on, the city changes without the show.
 - **Light and dark themes.** Day and night versions of the same city. The switch is beside Settings, at the bottom of the sidebar.

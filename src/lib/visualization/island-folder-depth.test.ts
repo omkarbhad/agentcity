@@ -134,3 +134,10 @@ describe("regroupSnapshotByFolderDepth", () => {
     ])
   })
 })
+
+describe("a city that is not grouped by folder", () => {
+  it("keeps its groups at every depth", () => {
+    const city = { ...makeSnapshot(), groupedBy: "extension" as const }
+    expect(regroupSnapshotByFolderDepth(city, 3)).toBe(city)
+  })
+})

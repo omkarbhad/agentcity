@@ -88,6 +88,8 @@ export type LayoutMode = "folder" | "extension" | "semantic"
 
 export interface CitySnapshot {
   schemaVersion: number
+  /** What the districts stand for, when they are not the folders. */
+  groupedBy?: Exclude<LayoutMode, "folder">
   files: FileData[]
   districts: DistrictData[]
   stats: CityStats

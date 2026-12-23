@@ -1,7 +1,7 @@
 import * as THREE from "three"
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js"
 import type { FileData } from "@/lib/types/city"
-import { buildFolderColorMap, getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { getFileColor, getFolderAreas, getFolderColor, getInternalFolderKey } from "@/lib/district-colors"
 import { getBuildingWidth, ISLAND_PLAZA_Y } from "./building-dimensions"
 import { buildLoftedGeometry, buildRoundedHullContour, distToSegmentSq, pointInPolygon, seeded, type Point2D } from "./island-geometry"
 import type { SceneryKit } from "./scenery-kit"
@@ -107,11 +107,10 @@ function plot(files: readonly GroundFile[], hex: string, top: number, margin: nu
  * The ground as a map of the project: a plot in its own colour under every
  * folder, on a wider, fainter one under the part of the project it belongs to.
  */
-export function buildPlots(snapshot: { files: readonly GroundFile[] }): THREE.BufferGeometry | null {
+export function buildPlots(snapshot: { files: readonly GroundFile[]; groupedBy?: string }): THREE.BufferGeometry | null {
   const { files } = snapshot
   if (files.length === 0) return null
   const areaOf = getFolderAreas(snapshot)
-  const colors = buildFolderColorMap(snapshot)
   const folders = new Map<string, GroundFile[]>()
   const parts = new Map<string, GroundFile[]>()
   for (const f of files) {
@@ -125,13 +124,13 @@ export function buildPlots(snapshot: { files: readonly GroundFile[] }): THREE.Bu
   }
   const slabs: THREE.BufferGeometry[] = []
   for (const members of folders.values()) {
-    slabs.push(plot(members, colors.get(getInternalFolderKey(members[0]))!, ISLAND_PLAZA_Y, 0.46, 0.3))
+    slabs.push(plot(members, getFileColor(snapshot, members[0]), ISLAND_PLAZA_Y, 0.46, 0.3))
   }
   for (const members of parts.values()) {
     // A part with a single folder is that folder's plot already
     if (new Set(members.map(getInternalFolderKey)).size === 1) continue
     const area = areaOf.get(getInternalFolderKey(members[0]))!
-    const color = colors.get(area) ?? colors.get(getInternalFolderKey(members[0]))!
+    const color = getFolderColor(snapshot, area, members[0].district) ?? getFileColor(snapshot, members[0])
     slabs.push(plot(members, color, PART_Y, 1.05, 0.16))
   }
   const plots = mergeGeometries(slabs)

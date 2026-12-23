@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { DISTRICT_COLORS, buildFolderColorMap, getInternalFolderKey, recolorSnapshot } from "./district-colors"
+import { DISTRICT_COLORS, buildFolderColorMap, getFileColor, getInternalFolderKey, recolorSnapshot } from "./district-colors"
 
 const files = (folder: string, count: number) =>
   Array.from({ length: count }, (_, i) => ({ path: folder ? `${folder}/file${i}.ts` : `file${i}.json` }))
@@ -81,5 +81,27 @@ describe("recolorSnapshot", () => {
     const snapshot = { districts: [{ name: "core", color: "#00e5ff" }, { name: "ui", color: "#00e676" }] }
     recolorSnapshot(snapshot)
     expect(snapshot.districts.map((d) => d.color)).toEqual(DISTRICT_COLORS.slice(0, 2))
+  })
+})
+
+describe("getFileColor", () => {
+  const place = (path: string, district: string) => ({ path, district })
+  const placed = [
+    ...Array.from({ length: 6 }, (_, i) => place(`src/a${i}.ts`, ".ts")),
+    place("lib/b.ts", ".ts"),
+    place("src/one.css", ".css"),
+    place("lib/two.css", ".css"),
+  ]
+
+  it("follows the folder in a city of folders", () => {
+    const city = { files: placed }
+    expect(getFileColor(city, placed[0])).toBe(getFileColor(city, placed[7]))
+  })
+
+  it("follows the group in a city grouped another way, with folders as shades", () => {
+    const city = { files: placed, groupedBy: "extension" }
+    expect(apart(getFileColor(city, placed[0]), getFileColor(city, placed[6]))).toBeLessThan(4)
+    expect(getFileColor(city, placed[0])).not.toBe(getFileColor(city, placed[6]))
+    expect(apart(getFileColor(city, placed[0]), getFileColor(city, placed[7]))).toBeGreaterThan(20)
   })
 })

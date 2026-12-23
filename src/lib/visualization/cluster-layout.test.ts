@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { memberOffset, packClusters } from "./cluster-layout"
+import { packClusters, spiralDisc } from "./cluster-layout"
 
 describe("packClusters", () => {
-  it("puts the largest group in the centre and keeps every group apart", () => {
-    const circles = packClusters([200, 80, 80, 12, 3, 1, 1, 1], 72, 40, 1.4)
+  it("puts the first circle in the centre and keeps every one apart", () => {
+    const circles = packClusters([600, 300, 300, 90, 40, 20, 20, 200], 40, 1.4)
     expect(circles[0]).toMatchObject({ x: 0, y: 0 })
     for (let i = 0; i < circles.length; i++) {
       for (let j = 0; j < i; j++) {
@@ -12,16 +12,22 @@ describe("packClusters", () => {
       }
     }
   })
+})
 
-  it("keeps members inside their circle", () => {
-    const [circle] = packClusters([50], 72, 0)
-    for (let i = 0; i < 50; i++) {
-      const { x, y } = memberOffset(i, 72)
-      expect(Math.hypot(x, y)).toBeLessThan(circle.r)
-    }
+describe("spiralDisc", () => {
+  const dots = Array.from({ length: 120 }, (_, i) => Math.max(8, 30 - i))
+  const { r, offsets } = spiralDisc(dots, 12)
+
+  it("keeps the dots inside the circle, the first in its middle", () => {
+    expect(offsets[0]).toEqual({ x: 0, y: 0 })
+    offsets.forEach(({ x, y }, i) => expect(Math.hypot(x, y) + dots[i]).toBeLessThan(r + 1))
   })
 
-  it("lays out hundreds of single files", () => {
-    expect(packClusters(new Array(600).fill(1), 72, 40)).toHaveLength(600)
+  it("never lets two dots touch", () => {
+    offsets.forEach((a, i) =>
+      offsets.slice(0, i).forEach((b, j) => {
+        expect(Math.hypot(a.x - b.x, a.y - b.y), `${i} and ${j}`).toBeGreaterThan(dots[i] + dots[j])
+      }),
+    )
   })
 })

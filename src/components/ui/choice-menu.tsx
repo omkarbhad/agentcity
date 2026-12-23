@@ -5,7 +5,7 @@ import { DropdownMenu } from "radix-ui"
 import { MENU_LABEL, MENU_PANEL, MENU_ROW } from "@/components/base/dropdown/menu-styles"
 import { Kbd } from "@/components/base/kbd/kbd"
 import { AppIcon } from "@/components/ui/app-icon"
-import { CheckIcon } from "@/components/ui/icons"
+import { CheckIcon, type AppIconType } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
 
 export interface Choice<K extends string> {
@@ -14,6 +14,9 @@ export interface Choice<K extends string> {
   /** A second line that says what the choice does. */
   hint?: string
   shortcut?: string
+  icon?: AppIconType
+  /** The colours the choice paints with, drawn as a strip. */
+  colors?: string[]
   style?: CSSProperties
 }
 
@@ -57,9 +60,17 @@ export function ChoiceMenu<K extends string>({
                       className={cx(MENU_ROW, "text-(--cream)", item.hint && "py-1.5")}
                       style={item.style}
                     >
+                      {item.icon && <AppIcon icon={item.icon} className="size-4 shrink-0 text-(--dim)" />}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate">{item.label}</span>
                         {item.hint && <span className="block text-[12px] text-(--dim)">{item.hint}</span>}
+                        {item.colors && (
+                          <span className="mt-1.5 flex h-1.5 max-w-[120px] overflow-hidden rounded-full" aria-hidden="true">
+                            {item.colors.map((color) => (
+                              <span key={color} className="flex-1" style={{ backgroundColor: color }} />
+                            ))}
+                          </span>
+                        )}
                       </span>
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         <DropdownMenu.ItemIndicator>

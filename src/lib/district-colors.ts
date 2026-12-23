@@ -92,7 +92,7 @@ export function getInternalFolderKey(file: { path: string }): string {
 }
 
 /** One calm colour per part of the project, all of similar weight. The largest part gets the first. */
-const AREA_COLORS = [
+export const AREA_COLORS = [
   "#4d8fe6", "#e88a4a", "#43ad82", "#9a7be0", "#d9ac42", "#2fa5b0",
   "#dd6d92", "#8db14c", "#d5645c", "#62b3e4", "#bd72c9", "#b08a68",
 ]
@@ -109,10 +109,12 @@ function shade(hex: string, turn: number, lift: number): string {
 }
 
 type FolderSource = { files: readonly { path: string }[] }
+type GroupedSource = { files: readonly { path: string; district: string }[]; groupedBy?: string }
 
 // Both depend only on the file paths, so a folder keeps its place and colour in every layout and view
 const folderAreaCache = new WeakMap<FolderSource, Map<string, string>>()
 const folderColorCache = new WeakMap<FolderSource, Map<string, string>>()
+const groupColorCache = new WeakMap<GroupedSource, Map<string, Map<string, string>>>()
 
 /** Which large part of the project each folder with files belongs to; a large folder is its own. */
 export function getFolderAreas(snapshot: FolderSource): Map<string, string> {
@@ -160,18 +162,52 @@ export function buildFolderColorMap(snapshot: FolderSource): Map<string, string>
   }
   const colors = new Map<string, string>()
   if (sizes.delete("(root)")) colors.set("(root)", ROOT_COLOR)
-  const bySize = [...sizes].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
-  bySize.forEach(([area], i) => {
-    // Past the last colour they start over, turned halfway to the next one
-    const round = Math.floor(i / AREA_COLORS.length)
-    const base = shade(AREA_COLORS[i % AREA_COLORS.length], round * 0.045, round % 2 === 0 ? 0 : 0.07)
+  bySize(sizes).forEach((area, i) => {
+    const base = areaColor(i)
     folders.get(area)!.forEach((folder, k) => colors.set(folder, k === 0 ? base : shade(base, 0, SHADES[k % SHADES.length])))
   })
   folderColorCache.set(snapshot, colors)
   return colors
 }
 
-/** The colour a file has wherever it is shown: the one of its folder. */
-export function getFileColor(snapshot: FolderSource, file: { path: string }): string {
-  return buildFolderColorMap(snapshot).get(getInternalFolderKey(file)) ?? ROOT_COLOR
+const bySize = (sizes: Map<string, number>) =>
+  [...sizes].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([name]) => name)
+
+/** The colour of the `i`th largest part. Past the last colour they start over, turned halfway to the next one. */
+export function areaColor(i: number): string {
+  const round = Math.floor(i / AREA_COLORS.length)
+  return shade(AREA_COLORS[i % AREA_COLORS.length], round * 0.045, round % 2 === 0 ? 0 : 0.07)
+}
+
+/** One hue per file type or cluster, with the folders inside it in shades of that hue. */
+function buildGroupColorMap(snapshot: GroupedSource): Map<string, Map<string, string>> {
+  const cached = groupColorCache.get(snapshot)
+  if (cached) return cached
+
+  const sizes = new Map<string, number>()
+  const folders = new Map<string, Set<string>>()
+  for (const file of snapshot.files) {
+    sizes.set(file.district, (sizes.get(file.district) ?? 0) + 1)
+    const members = folders.get(file.district)
+    if (members) members.add(getInternalFolderKey(file))
+    else folders.set(file.district, new Set([getInternalFolderKey(file)]))
+  }
+  const colors = new Map<string, Map<string, string>>()
+  bySize(sizes).forEach((district, i) => {
+    const base = areaColor(i)
+    colors.set(district, new Map([...folders.get(district)!].sort().map((folder, k) => [folder, shade(base, 0, SHADES[k % SHADES.length])])))
+  })
+  groupColorCache.set(snapshot, colors)
+  return colors
+}
+
+/** The colour of `folder` where it stands in `district`: its own, or its group's in a city grouped another way. */
+export function getFolderColor(snapshot: GroupedSource, folder: string, district: string): string | undefined {
+  if (!snapshot.groupedBy) return buildFolderColorMap(snapshot).get(folder)
+  return buildGroupColorMap(snapshot).get(district)?.get(folder)
+}
+
+/** The colour a file has wherever it is shown. */
+export function getFileColor(snapshot: GroupedSource, file: { path: string; district: string }): string {
+  return getFolderColor(snapshot, getInternalFolderKey(file), file.district) ?? ROOT_COLOR
 }

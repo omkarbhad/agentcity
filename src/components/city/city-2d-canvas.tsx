@@ -25,7 +25,7 @@ import type { CitySnapshot, FileData } from "@/lib/types/city"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { getBuildingColor } from "@/lib/visualization/color-utils"
 import { squarify, type Rect } from "@/lib/visualization/treemap"
-import { buildFolderColorMap, getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { getFileColor, getFolderAreas, getFolderColor, getInternalFolderKey } from "@/lib/district-colors"
 import { shortFolderNames } from "@/lib/folder-names"
 import { INCOMING_COLOR, LIGHT_THEME, OUTGOING_COLOR, UNKNOWN_COLOR, usePalette } from "@/lib/theme"
 import { resolveAgentMeta, useAgentActivity } from "./use-agent-activity"
@@ -210,7 +210,6 @@ export function City2DCanvas({ snapshot }: Props) {
   }, [snapshot.files])
 
   // The colours of the 3D city, so a folder reads the same in both views.
-  const folderColorMap = useMemo(() => buildFolderColorMap(snapshot), [snapshot])
   const areaOf = useMemo(() => getFolderAreas(snapshot), [snapshot])
 
   // Pass 1: filter, group and lay out (independent of visualizationMode). The map is a
@@ -277,7 +276,7 @@ export function City2DCanvas({ snapshot }: Props) {
       groups.push({
         id: `district:${district.name}`,
         label: district.name,
-        color: (district.parts.length === 1 && folderColorMap.get(folders[0].key)) || UNKNOWN_COLOR,
+        color: ((snapshot.groupedBy || district.parts.length === 1) && getFolderColor(snapshot, folders[0].key, district.name)) || UNKNOWN_COLOR,
         rect,
         header,
         fileCount: folders.reduce((sum, f) => sum + f.tiles.length, 0),
@@ -296,7 +295,7 @@ export function City2DCanvas({ snapshot }: Props) {
           groups.push({
             id: `part:${district.name}::${area}`,
             label: area.startsWith(`${district.name}/`) ? area.slice(district.name.length + 1) : area,
-            color: folderColorMap.get(part.folders[0].key) ?? UNKNOWN_COLOR,
+            color: getFolderColor(snapshot, part.folders[0].key, district.name) ?? UNKNOWN_COLOR,
             rect: partRect,
             header: partHeader,
             fileCount: part.folders.reduce((sum, f) => sum + f.tiles.length, 0),
@@ -313,7 +312,7 @@ export function City2DCanvas({ snapshot }: Props) {
           groups.push({
             id: `folder:${district.name}::${folder.key}`,
             label: names.get(folder.key)!,
-            color: folderColorMap.get(folder.key) ?? UNKNOWN_COLOR,
+            color: getFolderColor(snapshot, folder.key, district.name) ?? UNKNOWN_COLOR,
             rect: folderRect,
             header: folderHeader,
             fileCount: folder.tiles.length,
@@ -329,7 +328,7 @@ export function City2DCanvas({ snapshot }: Props) {
     })
 
     return { groups, files, unit }
-  }, [snapshot.files, hiddenPaths, areaOf, folderColorMap])
+  }, [snapshot, hiddenPaths, areaOf])
 
   /** The middle of every visible tile, in map units. */
   const tileCenters = useMemo(
@@ -427,13 +426,13 @@ export function City2DCanvas({ snapshot }: Props) {
   const tiles = useMemo<MapTile[]>(() => {
     const color = new THREE.Color()
     return layoutState.files.map(({ file, label, rect }) => {
-      getBuildingColor(file, visualizationMode, folderColorMap.get(getInternalFolderKey(file)) ?? UNKNOWN_COLOR, undefined, color)
+      getBuildingColor(file, visualizationMode, getFileColor(snapshot, file), undefined, color)
       if (visualizationMode === "dependencies") calmTile(color, isLight)
       // Linear luminance; 0.18 is where black and white text contrast equally.
       const ink = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b > 0.18 ? "#0a0a0a" : "#ffffff"
       return { path: file.path, label, rect, color: `#${color.getHexString()}`, ink }
     })
-  }, [layoutState, visualizationMode, folderColorMap, isLight])
+  }, [snapshot, layoutState, visualizationMode, isLight])
 
   const panels = useMemo(() => layoutState.groups.filter((group) => !group.nested), [layoutState])
 

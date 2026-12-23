@@ -6,7 +6,8 @@ import { Matrix4, Vector3 } from "three"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { CityBounds } from "@/lib/visualization/city-bounds"
 import { getBuildingWidth, getRooftopY } from "@/lib/visualization/building-dimensions"
-import { buildFolderColorMap, getFolderAreas, getInternalFolderKey } from "@/lib/district-colors"
+import { isCode } from "@/lib/unused-files"
+import { getFileColor, getFolderAreas, getFolderColor, getInternalFolderKey } from "@/lib/district-colors"
 import { shortFolderNames } from "@/lib/folder-names"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
@@ -14,7 +15,6 @@ import { FileIcon } from "./file-icons"
 
 const UUID_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const DATA_FILE_RE = /\.(json|lock|txt|csv|log|snap|map)$/i
-const CODE_FILE_RE = /\.(tsx?|jsx?|rs|py|go|java|kt|swift|cpp|cc|c|h|cs|rb|php|sh|mjs|cjs|vue|svelte)$/i
 
 const MAX_VISIBLE_LABELS = 11
 const MAX_FOLDER_LABELS = 12
@@ -174,7 +174,7 @@ export function BuildingLabelsProjector({
           ? 0.08
           : DATA_FILE_RE.test(name)
             ? 0.28
-            : CODE_FILE_RE.test(name)
+            : isCode(name)
               ? 1.45
               : 0.9
         return hubFactor * kindWeight
@@ -224,7 +224,6 @@ export function BuildingLabelsProjector({
 
   // Every folder and every large part of the project, named above the tallest of its buildings
   const folderAnchors = useMemo(() => {
-    const colors = buildFolderColorMap(snapshot)
     const areaOf = getFolderAreas(snapshot)
     const groups = new Map<string, { folder: string; indices: number[] }>()
     snapshot.files.forEach((f, i) => {
@@ -252,7 +251,7 @@ export function BuildingLabelsProjector({
       return {
         key,
         name: names.get(folder)!,
-        color: colors.get(folder) ?? colors.get(getInternalFolderKey(snapshot.files[indices[0]]))!,
+        color: getFolderColor(snapshot, folder, snapshot.files[indices[0]].district) ?? getFileColor(snapshot, snapshot.files[indices[0]]),
         indices,
         x: (x0 + x1) / 2,
         y: top + 0.6,
@@ -276,9 +275,9 @@ export function BuildingLabelsProjector({
     }
     const ranked: { index: number; district: string; baseScore: number }[] = []
     // Name code, not config files; a repository without code still gets its files named.
-    const hasCode = fileNames.some((name, i) => visible[i] && CODE_FILE_RE.test(name))
+    const hasCode = fileNames.some((name, i) => visible[i] && isCode(name))
     for (let i = 0; i < snapshot.files.length; i++) {
-      if (!visible[i] || (hasCode && !CODE_FILE_RE.test(fileNames[i]))) continue
+      if (!visible[i] || (hasCode && !isCode(fileNames[i]))) continue
       ranked.push({
         index: i,
         district: snapshot.files[i].district,
@@ -568,6 +567,8 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
   // An agent may stand on the roof, and its step number is right below that.
   const below = useCityStore((s) => s.agentMode)
   const highlightedFiles = useCityStore((s) => s.highlightedFiles)
+  const byFolder = useCityStore((s) => s.layoutMode === "folder")
+  const byGroup = useCityStore((s) => s.visualizationMode === "dependencies")
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
@@ -582,14 +583,14 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
             color: isLight ? "#0f172a" : "#f1f5f9",
           }}
         >
-          <svg
+          {byFolder && <svg
             viewBox="0 0 16 16"
             className="size-3 shrink-0"
             fill={isLight ? "#eab308" : "#f5b82e"}
             aria-hidden="true"
           >
             <path d="M1.75 2.5A1.25 1.25 0 0 0 .5 3.75v8.5c0 .69.56 1.25 1.25 1.25h12.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H7.64l-1.2-1.5A1.25 1.25 0 0 0 5.46 2.5H1.75Z" />
-          </svg>
+          </svg>}
           {db.display}
         </div>
       ))}
@@ -600,7 +601,7 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
           className="absolute left-0 top-0 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[color-mix(in_srgb,var(--bg-deep)_84%,transparent)] px-1.5 py-1 text-[11.5px] font-medium leading-none text-(--cream) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
           style={{ transform: `translate3d(${folder.sx.toFixed(1)}px, ${folder.sy.toFixed(1)}px, 0) translate(-50%, -100%)` }}
         >
-          <span className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: folder.color }} aria-hidden="true" />
+          <span className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: byGroup ? folder.color : "var(--dim)" }} aria-hidden="true" />
           {folder.name}
         </div>
       ))}

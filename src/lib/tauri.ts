@@ -281,13 +281,14 @@ export async function refreshAnalysis(
 }
 
 /** The same city with its files grouped another way. Only what changes comes from Rust. */
-export async function regroupProject(projectId: string, snapshot: CitySnapshot, mode: LayoutMode): Promise<CitySnapshot> {
+export async function regroupProject(projectId: string, snapshot: CitySnapshot, mode: Exclude<LayoutMode, "folder">): Promise<CitySnapshot> {
   type Regrouped = Pick<CitySnapshot, "districts"> & { places: Pick<FileData, "path" | "district" | "subFolder" | "position">[] }
   const regrouped = await invoke<Regrouped | null>("regroup_project", { projectId, mode })
   if (!regrouped) throw new Error("This project has no stored city")
   const places = new Map(regrouped.places.map((place) => [place.path, place]))
   return {
     ...snapshot,
+    groupedBy: mode,
     districts: regrouped.districts,
     files: snapshot.files.map((file) => ({ ...file, subFolder: undefined, ...places.get(file.path) })),
   }
