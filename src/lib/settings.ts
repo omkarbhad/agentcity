@@ -141,6 +141,11 @@ interface SettingsState {
   setIndentGuides: (on: boolean) => void
   setUiFont: (font: UiFont) => void
   setMonoFont: (font: MonoFont) => void
+  /** The language Markdown is translated into with one click, and the model that does it. Empty: ask, and Cody's. */
+  translateTo: string
+  setTranslateTo: (code: string) => void
+  translateModel: string
+  setTranslateModel: (model: string) => void
   /** Ask GitHub for a newer version of the app by itself. */
   checkForUpdates: boolean
   setCheckForUpdates: (on: boolean) => void
@@ -176,6 +181,10 @@ export const useSettings = create<SettingsState>()(
       setIndentGuides: (indentGuides) => set({ indentGuides }),
       setUiFont: (uiFont) => set({ uiFont }),
       setMonoFont: (monoFont) => set({ monoFont }),
+      translateTo: "",
+      setTranslateTo: (translateTo) => set({ translateTo }),
+      translateModel: "",
+      setTranslateModel: (translateModel) => set({ translateModel }),
       checkForUpdates: true,
       setCheckForUpdates: (checkForUpdates) => set({ checkForUpdates }),
     }),

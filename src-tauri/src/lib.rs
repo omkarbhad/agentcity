@@ -664,9 +664,10 @@ async fn dispatch_rpc(
             struct TranslateParams {
                 text: String,
                 language: String,
+                model: Option<String>,
             }
             let params: TranslateParams = parse_params(params)?;
-            let config = translate::model_config(&state.db).map_err(invalid_params)?;
+            let config = translate::model_config(&state.db, params.model.as_deref()).map_err(invalid_params)?;
             let translated = translate::translate_markdown(config, &params.text, &params.language)
                 .await
                 .map_err(internal_error)?;
@@ -1519,7 +1520,7 @@ async fn dispatch_rpc(
             let params: SearchParams = parse_params(params)?;
             let token = state.db.github_token();
             // The configured AI model (if any) rewrites queries that find little: typos, descriptions.
-            let model = translate::model_config(&state.db).ok();
+            let model = translate::model_config(&state.db, None).ok();
             let result = analysis::github_search::search_repositories(token.as_deref(), &params.query, model)
                 .await
                 .map_err(invalid_params)?;

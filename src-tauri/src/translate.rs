@@ -3,6 +3,8 @@
 //! only prose is sent to the model, in chunks small enough for local models.
 //! `complete` is the one-shot model call, also used by GitHub search to read queries.
 
+use std::time::Duration;
+
 use serde_json::{json, Value};
 
 use crate::analysis::Database;
@@ -13,26 +15,30 @@ use crate::router::Route;
 const CHUNK_CHARS: usize = 6_000;
 /// Refuse documents past this size rather than run dozens of requests.
 const MAX_DOC_CHARS: usize = 200_000;
+/// Waits before asking a busy model again.
+const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(4)];
 
-/// The model chosen in the settings.
+/// The model to ask.
 pub enum ModelConfig {
     /// A server that speaks the OpenAI API.
     Endpoint { url: String, model: String, api_key: Option<String> },
     Router(Route),
 }
 
-pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
+/// The provider chosen in the settings, with `model` instead of Cody's when one is named.
+pub fn model_config(db: &Database, model: Option<&str>) -> Result<ModelConfig, String> {
+    let model = model.map(str::trim).filter(|model| !model.is_empty());
     let provider = db
         .get_setting(openui::SETTING_PROVIDER)
         .ok()
         .flatten()
         .unwrap_or_else(|| "demo".to_string());
     if provider == "router" {
-        return Route::from_settings(db, None).map(ModelConfig::Router);
+        return Route::from_settings(db, model).map(ModelConfig::Router);
     }
     if provider != "direct" {
         return Err(
-            "Translation needs an AI model. Open Assistant settings and choose a provider or a local model."
+            "Translation needs an AI model. Choose a provider or a model on this computer in Settings."
                 .to_string(),
         );
     }
@@ -43,10 +49,9 @@ pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| openui::DEFAULT_DIRECT_BASE_URL.to_string());
     openui::validate_base_url(&base_url)?;
-    let model = db
-        .get_setting(openui::SETTING_MODEL)
-        .ok()
-        .flatten()
+    let model = model
+        .map(str::to_string)
+        .or_else(|| db.get_setting(openui::SETTING_MODEL).ok().flatten())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| openui::DEFAULT_DIRECT_MODEL.to_string());
     let api_key = openui::hermes_env_key(&base_url)
@@ -54,7 +59,7 @@ pub fn model_config(db: &Database) -> Result<ModelConfig, String> {
         .map(|k| openui::sanitize_api_key(&k))
         .filter(|k| !k.is_empty());
     if api_key.is_none() && !openui::is_localhost_url(&base_url) {
-        return Err("Add an API key for your AI model in Assistant settings to translate.".to_string());
+        return Err("The model needs a key. Add one in Settings.".to_string());
     }
     Ok(ModelConfig::Endpoint { url: openui::chat_completions_url(&base_url), model, api_key })
 }
@@ -157,19 +162,35 @@ async fn translate_chunk(
     language: &str,
     text: &str,
 ) -> Result<String, String> {
-    let out = complete(client, config, &system_prompt(language), text)
-        .await
-        .map_err(|e| format!("Translation failed: {e}"))?;
+    let out = complete(client, config, &system_prompt(language), text).await?;
     Ok(strip_wrapping_fence(&out))
 }
 
-/// One non-streaming chat completion against the configured model.
+/// One non-streaming chat completion against the configured model. Asks again when it is busy.
 pub(crate) async fn complete(
     client: &reqwest::Client,
     config: &ModelConfig,
     system: &str,
     user: &str,
 ) -> Result<String, String> {
+    let mut waits = RETRY_AFTER.iter();
+    loop {
+        match ask(client, config, system, user).await {
+            Err((_, Some(429 | 502 | 503 | 504 | 529))) if waits.len() > 0 => {
+                tokio::time::sleep(*waits.next().unwrap()).await;
+            }
+            answer => return answer.map_err(|(message, _)| message),
+        }
+    }
+}
+
+/// The answer, or what went wrong with the HTTP status when the server gave one.
+async fn ask(
+    client: &reqwest::Client,
+    config: &ModelConfig,
+    system: &str,
+    user: &str,
+) -> Result<String, (String, Option<u16>)> {
     let (url, model, api_key) = match config {
         ModelConfig::Router(route) => return route.complete(system, user).await,
         ModelConfig::Endpoint { url, model, api_key } => (url, model, api_key),
@@ -186,20 +207,18 @@ pub(crate) async fn complete(
     if let Some(key) = api_key {
         request = request.bearer_auth(key);
     }
-    let response = request.send().await.map_err(|e| openui::format_reqwest_error(&e))?;
+    let unreachable = |e: reqwest::Error| (openui::format_reqwest_error(&e), None);
+    let response = request.send().await.map_err(unreachable)?;
     let status = response.status();
-    let body: Value = response.json().await.map_err(|e| openui::format_reqwest_error(&e))?;
+    let body = response.text().await.map_err(unreachable)?;
     if !status.is_success() {
-        let message = body
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("the model returned an error");
-        return Err(format!("({status}) {message}"));
+        let status = status.as_u16();
+        return Err((openui::parse_gateway_error(&body, status).1, Some(status)));
     }
-    body.pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "The model returned no text".to_string())
+    serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|body| Some(body.pointer("/choices/0/message/content")?.as_str()?.to_string()))
+        .ok_or_else(|| ("The model returned no text.".to_string(), None))
 }
 
 /// Some models wrap the whole answer in ```markdown … ```; unwrap that.
@@ -275,6 +294,32 @@ mod tests {
         assert_eq!(segs[2], Segment::Keep("```rust\nfn main() {}\n```\n".into()));
         assert_eq!(segs[3], Segment::Prose("After.\n".into()));
         assert_eq!(segs[4], Segment::Keep("~~~\nraw\n~~~\n".into()));
+    }
+
+    #[tokio::test]
+    async fn a_busy_model_is_asked_again_and_its_last_words_are_shown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return,
+            listener => listener.unwrap(),
+        };
+        let url = format!("http://{}/chat", listener.local_addr().unwrap());
+        let busy = ("503 Service Unavailable", r#"[{"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}]"#);
+        let done = ("200 OK", r##"{"choices":[{"message":{"content":"# Hola"}}]}"##);
+        let refused = ("400 Bad Request", r#"[{"error":{"code":400,"message":"Unknown model."}}]"#);
+        let server = tokio::spawn(async move {
+            for (status, body) in [busy, done, refused] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 8192]).await.unwrap();
+                let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let config = ModelConfig::Endpoint { url, model: "m".into(), api_key: None };
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert_eq!(complete(&client, &config, "s", "# Hi").await.unwrap(), "# Hola");
+        assert_eq!(complete(&client, &config, "s", "# Hi").await.unwrap_err(), "Unknown model.");
+        server.await.unwrap();
     }
 
     #[test]

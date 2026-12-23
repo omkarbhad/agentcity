@@ -15,11 +15,12 @@ import {
   setOpenUiConfig,
   type OpenUiStatus,
 } from "@/lib/tauri"
+import { findLanguage, LANGUAGES } from "@/lib/languages"
 import { useCodyName, useSettings } from "@/lib/settings"
 import { PROVIDERS, providerInUse, type AiProvider } from "./ai-providers"
 import { LookEditor } from "./look-editor"
 import { LiveMascot } from "./mascot-sprite"
-import { ChoiceRow, ProblemText, SettingGroup } from "./setting-rows"
+import { ChoiceRow, ProblemText, SettingGroup, SettingRow } from "./setting-rows"
 
 const KEYS_PAGE = "https://console.thesys.dev/keys"
 const OWN_KEYS_PAGE = "https://console.thesys.dev/byok"
@@ -62,7 +63,82 @@ export function AiSettings() {
     <>
       <CodyLookSettings />
       <ModelSettings />
+      {isTauri() && <TranslationSettings />}
     </>
+  )
+}
+
+/** The language and the model of the Translate button above a Markdown file. */
+function TranslationSettings() {
+  const name = useCodyName()
+  const { translateTo, setTranslateTo, translateModel, setTranslateModel } = useSettings()
+  const [models, setModels] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const findModels = async () => {
+    setBusy(true)
+    setProblem(null)
+    try {
+      const { provider, router, baseUrl } = await getOpenUiStatus()
+      const found = await discoverOpenUiModels(provider === "router" ? { router: router ?? "" } : { baseUrl })
+      setModels(found.models)
+      if (found.models.length === 0) setProblem("The server answered but named no models.")
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="pt-7">
+      <SettingGroup title="Translation">
+        <SettingRow title="Translate Markdown into" description="One click on Translate above a file. The file itself stays as it is">
+          <ChoiceMenu
+            label="Translate Markdown into"
+            align="end"
+            value={translateTo || "ask"}
+            groups={[
+              { items: [{ key: "ask", label: "Ask every time" }] },
+              { items: LANGUAGES.map(({ code, name: label }) => ({ key: code as string, label })) },
+            ]}
+            onChange={(code) => setTranslateTo(code === "ask" ? "" : code)}
+          >
+            <Button variant="secondary" size="small" trailingIcon={ChevronDownIcon}>
+              {findLanguage(translateTo)?.name ?? "Ask every time"}
+            </Button>
+          </ChoiceMenu>
+        </SettingRow>
+        <SettingRow title="Translate with" description={translateModel ? `Instead of the model of ${name}` : "Choose another one when this model is slow or busy"}>
+          {models.length > 0 ? (
+            <ChoiceMenu
+              label="Translate with"
+              align="end"
+              value={translateModel || "same"}
+              groups={[
+                { items: [{ key: "same", label: `Same as ${name}` }] },
+                { items: models.map((model) => ({ key: model, label: model })) },
+              ]}
+              onChange={(model) => setTranslateModel(model === "same" ? "" : model)}
+            >
+              <Button variant="secondary" size="small" trailingIcon={ChevronDownIcon}>
+                {translateModel || `Same as ${name}`}
+              </Button>
+            </ChoiceMenu>
+          ) : (
+            <>
+              <span className="max-w-[220px] truncate text-[13px] text-text-tertiary">{translateModel || `Same as ${name}`}</span>
+              <Button variant="secondary" size="small" disabled={busy} onClick={() => void findModels()}>
+                {busy && <SpinnerGlyph size="xs" />}
+                Find models
+              </Button>
+            </>
+          )}
+        </SettingRow>
+        {problem && <ProblemText>{problem}</ProblemText>}
+      </SettingGroup>
+    </div>
   )
 }
 
@@ -162,6 +238,10 @@ function ModelSettings() {
         apiKey: apiKey.trim() || undefined,
       })
       setApiKey("")
+      // A model of the old provider is unknown to the new one
+      if (provider.provider !== status?.provider || (routed ? router !== status.router : baseUrl.trim() !== status.baseUrl)) {
+        useSettings.getState().setTranslateModel("")
+      }
       if ((await reload()).configured) {
         setSaved(true)
         window.setTimeout(() => setSaved(false), 1800)

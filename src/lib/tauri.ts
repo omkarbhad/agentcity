@@ -549,9 +549,9 @@ export async function createLocalFile(path: string, content: string): Promise<vo
   await rpc<null>("files.createLocal", { path, content })
 }
 
-/** Translate Markdown with the AI model chosen in Assistant settings. Code blocks stay as written. */
-export async function translateMarkdown(text: string, language: string): Promise<string> {
-  const result = await rpc<{ text: string }>("markdown.translate", { text, language })
+/** Translate Markdown with `model`, or with the one Cody uses. Code blocks stay as written. */
+export async function translateMarkdown(text: string, language: string, model?: string): Promise<string> {
+  const result = await rpc<{ text: string }>("markdown.translate", { text, language, model })
   return result.text
 }
 

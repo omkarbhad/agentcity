@@ -183,14 +183,17 @@ impl Route {
     }
 
     /// One answer in one piece, for translation and search.
-    pub async fn complete(&self, system: &str, user: &str) -> Result<String, String> {
+    pub async fn complete(&self, system: &str, user: &str) -> Result<String, (String, Option<u16>)> {
         let request = ChatRequest::from_system(system).append_message(ChatMessage::user(user));
         let answer = self
             .client
             .exec_chat(self.model.clone(), request, Some(&self.options()))
             .await
-            .map_err(|e| describe(e).1)?;
-        answer.into_first_text().ok_or_else(|| "The model returned no text".to_string())
+            .map_err(|e| {
+                let (_, message, status) = describe(e);
+                (message, status)
+            })?;
+        answer.into_first_text().ok_or_else(|| ("The model returned no text.".to_string(), None))
     }
 
     /// One round of Cody's conversation: the text as it arrives, and the tools the model asks for.
