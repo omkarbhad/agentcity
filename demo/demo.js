@@ -124,21 +124,34 @@
       if (wait > 0) setTimeout(() => (listeners["agents:event"] ?? []).forEach((id) => callbacks[id]?.({ event: "agents:event", id, payload: null })), wait + 20)
     }
   }
+  // On a phone the city comes first, and the files open over it.
+  const phone = matchMedia("(max-width: 767px)")
+  if (phone.matches) {
+    const saved = JSON.parse(localStorage.getItem("codecity-settings") ?? '{"version":7}')
+    localStorage.setItem("codecity-settings", JSON.stringify({ ...saved, state: { ...saved.state, sidebarOpen: false } }))
+  }
+  const openTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.innerText
+  addEventListener("click", ({ target }) => {
+    if (!phone.matches || !target.closest("div:has(+ [role=separator] + section)")) return
+    const before = openTab()
+    // One tap opens a file, as phones have no double click.
+    target.closest('[role="treeitem"]:not([aria-expanded])')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
+    setTimeout(() => { if (openTab() !== before) document.querySelector('[aria-label="Hide sidebar"]')?.click() }, 300)
+  })
   addEventListener("DOMContentLoaded", () => {
     // Open the agents once the city stands.
     const steps = ["Agents", "Show agents"]
     const timer = setInterval(() => {
       if (!steps.length || !location.pathname.startsWith("/project")) return clearInterval(timer)
       if (!document.querySelector("canvas")) return
-      const button = [...document.querySelectorAll("button")].find((b) => b.innerText.trim() === steps[0])
+      const button = [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.innerText.trim()) === steps[0])
       if (!button) return
       button.click()
       steps.shift()
     }, 700)
     const note = document.createElement("div")
-    note.innerHTML = 'Demo: Excalidraw with a sample agent session <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
-    note.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;display:flex;gap:16px;align-items:center;padding:8px 8px 8px 18px;border-radius:999px;background:rgba(10,10,10,.92);color:#d6d6d6;font:14px/1.4 inherit;white-space:nowrap"
-    note.querySelector("a").style.cssText = "padding:7px 14px;border-radius:999px;background:#fff;color:#0a0a0a;font-weight:600;text-decoration:none"
+    note.className = "demo-note"
+    note.innerHTML = '<span>Demo<span class="long">: Excalidraw with a sample agent session</span></span> <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
     document.body.append(note)
   })
 })()

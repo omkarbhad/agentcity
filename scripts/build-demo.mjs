@@ -9,5 +9,5 @@ for (const page of readdirSync(out).filter((name) => name.endsWith(".html"))) {
   const html = readFileSync(`${out}/${page}`, "utf8")
   if (!html.includes("<head>")) throw new Error(`${page} has no <head>`)
   // Before every other script: the app looks for its backend as it starts.
-  writeFileSync(`${out}/${page}`, html.replace("<head>", '<head><script src="/demo/demo.js"></script>'))
+  writeFileSync(`${out}/${page}`, html.replace("<head>", '<head><script src="/demo/demo.js"></script><link rel="stylesheet" href="/demo/demo.css">'))
 }

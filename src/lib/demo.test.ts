@@ -3,10 +3,15 @@ import { beforeAll, expect, it, vi } from "vitest"
 
 const read = (name: string) => readFileSync(`demo/${name}`, "utf8")
 
+const stored: Record<string, string> = {}
+
 beforeAll(() => {
   vi.stubGlobal("fetch", async (url: string) => ({ json: async () => JSON.parse(read(url.replace("/demo/", ""))) }))
   vi.stubGlobal("window", globalThis)
   vi.stubGlobal("addEventListener", () => {})
+  vi.stubGlobal("matchMedia", () => ({ matches: true }))
+  vi.stubGlobal("localStorage", { getItem: (key: string) => stored[key] ?? null, setItem: (key: string, value: string) => { stored[key] = value } })
+  stored["codecity-settings"] = JSON.stringify({ version: 7, state: { appearance: "light", sidebarOpen: true } })
   new Function(read("demo.js"))()
 })
 
@@ -52,4 +57,8 @@ it("is linked from the homepage and the README, and leads back to the download",
   expect(readFileSync("README.md", "utf8")).toContain(`href="${SITE.demo}"`)
   expect(readFileSync("homepage/src/pages/index.astro", "utf8")).toContain("href={SITE.demo}")
   expect(read("demo.js")).toContain(`${SITE.url}/#download`)
+})
+
+it("opens on a phone with the city in front, and keeps the visitor's other choices", () => {
+  expect(JSON.parse(stored["codecity-settings"])).toEqual({ version: 7, state: { appearance: "light", sidebarOpen: false } })
 })
