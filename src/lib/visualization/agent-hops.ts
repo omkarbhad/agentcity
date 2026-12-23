@@ -85,7 +85,7 @@ export interface OrderedStep {
   stepIndex: number
 }
 
-function getVisibleSessions(
+export function visibleSessions(
   sessions: readonly AgentSession[],
   options: BuildAgentHopsOptions,
 ): AgentSession[] {
@@ -138,7 +138,7 @@ export function buildAgentTrailKey(
     ? [...options.hiddenAgentIds].sort().join(",")
     : ""
 
-  const visible = getVisibleSessions(sessions, options)
+  const visible = visibleSessions(sessions, options)
   const sessionById = new Map<string, AgentSession>()
   for (const s of sessions) sessionById.set(s.id, s)
 
@@ -180,7 +180,7 @@ export function orderedAgentSteps(
 ): { steps: OrderedStep[]; totalSteps: number } {
   const includeReads = options.includeReads ?? true
   const steps: OrderedStep[] = []
-  for (const session of getVisibleSessions(sessions, options)) {
+  for (const session of visibleSessions(sessions, options)) {
     for (const event of session.events) {
       if (!event.filePath) continue
       if (!includeReads && !isEditEventKind(event.kind)) continue

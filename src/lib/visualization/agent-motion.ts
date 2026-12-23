@@ -1,5 +1,5 @@
 import type { AgentEventKind, AgentSession } from "@/lib/tauri"
-import { orderedAgentSteps, type BuildAgentHopsOptions } from "./agent-hops"
+import { orderedAgentSteps, visibleSessions, type BuildAgentHopsOptions } from "./agent-hops"
 import { agentStatus, stepAction, stopWords, type WorkerAction } from "./agent-status"
 
 /** One file an agent worked on. */
@@ -19,11 +19,12 @@ export interface AgentRoute {
 
 /**
  * Where each agent has been, for the agents that belong on the map: the working
- * ones, or during a replay every one that has started by the chosen step.
+ * ones, or during a replay every one that has started by the chosen step. A working
+ * agent that has not opened a file of the city yet waits at `home`.
  */
 export function agentRoutes(
   sessions: readonly AgentSession[],
-  { isKnown, ...options }: BuildAgentHopsOptions & { isKnown: (path: string) => boolean },
+  { isKnown, home, ...options }: BuildAgentHopsOptions & { isKnown: (path: string) => boolean; home?: string },
 ): AgentRoute[] {
   const live = (options.cursor ?? null) === null
   const routes = new Map<string, AgentRoute>()
@@ -33,6 +34,12 @@ export function agentRoutes(
     let route = routes.get(key)
     if (!route) routes.set(key, (route = { key, session, stops: [] }))
     route.stops.push({ seq: event.seq, path: filePath, kind: event.kind })
+  }
+  if (live && home !== undefined) {
+    for (const session of visibleSessions(sessions, options)) {
+      const key = `${session.agent}:${session.id}`
+      if (session.active && !routes.has(key)) routes.set(key, { key, session, stops: [{ seq: 0, path: home, kind: "command" }] })
+    }
   }
   return [...routes.values()]
 }

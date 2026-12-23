@@ -173,6 +173,13 @@ describe("agentRoutes", () => {
     const routes = agentRoutes(sessions, { hiddenAgentIds: new Set(["codex"]), isKnown: (p) => p !== "gone" })
     expect(routes.map((r) => r.stops.map((s) => s.path))).toEqual([["a"]])
   })
+
+  it("puts a working agent that has opened no file of the city at home", () => {
+    const sessions = [session("s1", []), session("s2", [[1, "gone"]]), session("s3", [], { active: false })]
+    const options = { isKnown: (p: string) => p !== "gone", home: "README.md" }
+    expect(agentRoutes(sessions, options).map((r) => [r.session.id, r.stops[0].path])).toEqual([["s1", "README.md"], ["s2", "README.md"]])
+    expect(agentRoutes(sessions, { ...options, cursor: 0 })).toEqual([])
+  })
 })
 
 describe("updateCrew", () => {

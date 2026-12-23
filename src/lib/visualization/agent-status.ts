@@ -41,19 +41,18 @@ function toolWords(tool: string): string {
   return `Using ${prefix === "mcp" && server ? server.replace(/_/g, " ") : tool}`
 }
 
-/** The part of a command that says what it does: no `cd` in front, no variables, one line. */
-export function commandWords(command: string): string {
-  const line = command.trim().split("\n")[0]
-  return line.replace(/^cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*/, "").replace(/^(\w+=\S*\s+)+(?=\S)/, "")
-}
-
-function subject(event: AgentEvent): string {
+/** What a step is about: the agent's own words for a command, otherwise its file. */
+export function stepSubject(event: AgentEvent): string {
+  if (event.kind === "command" && event.summary) return event.summary
   if (event.filePath) return event.filePath.split("/").pop() ?? event.filePath
-  if (event.summary) return event.kind === "command" ? commandWords(event.summary) : event.summary
-  return event.kind === "command" ? "a command" : event.toolName
+  return event.summary || (event.kind === "command" ? "a command" : event.toolName)
 }
 
-const words = (event: AgentEvent, tense: "now" | "done") => `${(STEP[event.kind] ?? STEP.read)[tense]} ${subject(event)}`.trim()
+/** A command says itself what it does, so it gets no verb. */
+const words = (event: AgentEvent, tense: "now" | "done") =>
+  event.kind === "command" && event.summary
+    ? event.summary
+    : `${(STEP[event.kind] ?? STEP.read)[tense]} ${stepSubject(event)}`.trim()
 
 /** A step of a replay, in words. */
 export const stopWords = (kind: AgentEventKind, path: string) => `${(STEP[kind] ?? STEP.read).now} ${path.split("/").pop()}`
@@ -86,7 +85,7 @@ export function agentStatus({ turn, active, events }: AgentSession): AgentStatus
     case "asking":
       return { action: "ask", text: "Waiting for your answer", sinceMs }
     case "failed":
-      return { action: "error", text: last ? `Failed: ${subject(last)}` : "Failed", sinceMs }
+      return { action: "error", text: last ? `Failed: ${stepSubject(last)}` : "Failed", sinceMs }
     case "running": {
       // A call and its step come from the same line of the log, so they share a time.
       const steps = events.filter((event) => event.tsMs === sinceMs)

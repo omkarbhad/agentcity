@@ -23,7 +23,8 @@ import {
   WaypointsIcon,
   type AppIconType,
 } from "@/components/ui/icons"
-import { commandWords } from "@/lib/visualization/agent-status"
+import { showsStepNumbers } from "@/lib/visualization/agent-hops"
+import { stepSubject } from "@/lib/visualization/agent-status"
 import { cx } from "@/utils/cx"
 import { useCityStore } from "./use-city-store"
 import { openSettings } from "@/lib/open-settings"
@@ -33,6 +34,9 @@ import { FileIcon } from "./file-icons"
 import { MascotSprite } from "./mascot-sprite"
 import { Segments } from "./setting-rows"
 
+/** Steps a session shows before the rest is asked for. */
+const LATEST_STEPS = 8
+
 type ViewTab = "trail" | "files" | "uncommitted"
 
 const VIEW_TABS: { key: ViewTab; label: string }[] = [
@@ -41,13 +45,12 @@ const VIEW_TABS: { key: ViewTab; label: string }[] = [
   { key: "uncommitted", label: "Uncommitted" },
 ]
 
-const KIND_WORD: Record<AgentEventKind, string> = {
+const KIND_WORD: Partial<Record<AgentEventKind, string>> = {
   read: "read",
   edit: "edited",
   create: "created",
   delete: "deleted",
   search: "searched",
-  command: "ran",
   subagent: "sub-agent",
   error: "failed",
 }
@@ -150,6 +153,8 @@ export function AgentsPanel({
 
   const [viewTab, setViewTab] = useState<ViewTab>("trail")
   const [playing, setPlaying] = useState(false)
+  /** Sessions with their whole trail open. */
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
 
   // Merge live sessions with optional persisted history (deduplicated by session id).
   const allSessions = useMemo(() => {
@@ -325,7 +330,7 @@ export function AgentsPanel({
     )
   }
 
-  const row = "flex h-8 w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 text-left text-[13px] transition-colors"
+  const row = "flex min-h-8 w-full py-1.5 cursor-pointer items-center gap-2 rounded-xl px-2.5 text-left text-[13px] transition-colors"
   const rowState = (chosen: boolean) =>
     chosen ? "bg-(--selected) text-text-primary" : "text-text-secondary enabled:hover:bg-(--hover) enabled:hover:text-text-primary"
 
@@ -352,6 +357,16 @@ export function AgentsPanel({
     const events = filterSessionEvents(session.events ?? [], agentTrailIncludeReads)
     // A command has no place in the city: choosing it goes to the file step before it
     let lastFileStep = 0
+    const rows = events
+      .map((ev) => {
+        const step = stepIndexByEventKey.get(`${session.id}:${ev.seq}`)
+        if (step !== undefined) lastFileStep = step
+        return { ev, step, goTo: lastFileStep }
+      })
+      .reverse()
+    const numbered = showsStepNumbers({ cursor: agentTrailCursor, selectedSessionId: selectedAgentSessionId })
+    // A replay can stop at any step, so it shows them all.
+    const all = opened.has(session.id) || agentTrailCursor !== null || rows.length <= LATEST_STEPS + 1
 
     return (
       <section key={session.id} className={cx("mb-4", isChild && "ml-4")}>
@@ -361,15 +376,12 @@ export function AgentsPanel({
             {agentTrailIncludeReads ? "Nothing recorded yet." : "It has only read and searched so far."}
           </p>
         )}
-        {events.map((ev, i) => {
-          const step = stepIndexByEventKey.get(`${session.id}:${ev.seq}`)
-          if (step !== undefined) lastFileStep = step
-          const goTo = lastFileStep
+        {(all ? rows : rows.slice(0, LATEST_STEPS)).map(({ ev, step, goTo }) => {
           const fileName = ev.filePath?.split("/").pop()
           const isCursor = agentTrailCursor !== null && step === agentTrailCursor
           return (
             <button
-              key={`${ev.seq}-${i}`}
+              key={ev.seq}
               type="button"
               onClick={() => {
                 setPlaying(false)
@@ -377,29 +389,36 @@ export function AgentsPanel({
                 const index = ev.filePath ? indexByPath.get(ev.filePath) : undefined
                 if (ev.filePath && index !== undefined) selectFile(ev.filePath, index)
               }}
-              title={ev.filePath ?? ev.summary ?? ev.toolName}
+              title={[ev.summary, ev.filePath].filter(Boolean).join("\n") || ev.toolName}
               className={cx(
                 row,
                 rowState(isCursor),
                 agentTrailCursor !== null && step !== undefined && step > agentTrailCursor && "opacity-40",
               )}
             >
-              <span className="w-6 shrink-0 text-[12px] tabular-nums text-text-tertiary">{step}</span>
-              {fileName ? (
+              {numbered && <span className="w-6 shrink-0 text-[12px] tabular-nums text-text-tertiary">{step}</span>}
+              {fileName && ev.kind !== "command" ? (
                 <FileIcon name={fileName} className="!size-3.5 shrink-0" />
               ) : (
                 <AppIcon icon={KIND_ICON[ev.kind] ?? WaypointsIcon} className="size-3.5 shrink-0 text-text-tertiary" />
               )}
-              <span className="min-w-0 flex-1 truncate">{fileName ?? (ev.kind === "command" && ev.summary ? commandWords(ev.summary) : ev.summary || ev.toolName)}</span>
-              <span className={cx("shrink-0 text-[12px]", ev.kind === "error" ? "text-(--sev-high)" : "text-text-tertiary")}>
-                {KIND_WORD[ev.kind] ?? ev.toolName}
-              </span>
+              <span className="line-clamp-2 min-w-0 flex-1 leading-snug break-words">{stepSubject(ev)}</span>
+              {ev.kind !== "command" && (
+                <span className={cx("shrink-0 text-[12px]", ev.kind === "error" ? "text-(--sev-high)" : "text-text-tertiary")}>
+                  {KIND_WORD[ev.kind] ?? ev.toolName}
+                </span>
+              )}
               <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-text-tertiary">
                 {formatEventTime(ev.tsMs, ev.at)}
               </span>
             </button>
           )
         })}
+        {!all && (
+          <Button variant="quiet" size="xs" className="ml-1" onClick={() => setOpened((now) => new Set(now).add(session.id))}>
+            Show all {rows.length} steps
+          </Button>
+        )}
       </section>
     )
   }

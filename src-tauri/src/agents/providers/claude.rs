@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::agents::providers::shell::{command_event, ShellCall};
 use crate::agents::providers::{
     count_lines, file_idle_duration, path_matches_root, push_file_session_poll,
     read_incremental_lines, redact_and_cap_summary, relative_to_root, session_stem,
@@ -184,6 +185,10 @@ fn parse_claude_line(
     let Ok(record) = serde_json::from_str::<Value>(line) else {
         return;
     };
+    // Newer versions also log whole requests, which repeat the messages before them.
+    if record["type"] == "api-request-blob" {
+        return;
+    }
 
     let ts_ms = record["timestamp"]
         .as_str()
@@ -343,22 +348,13 @@ fn parse_claude_line(
                 });
             }
             "Bash" => {
-                if !session_in_root {
-                    continue;
-                }
-                let summary = input["command"]
-                    .as_str()
-                    .map(redact_and_cap_summary)
-                    .filter(|s| !s.is_empty());
-                out.push(NewAgentEvent {
-                    ts_ms,
-                    kind: AgentEventKind::Command.as_str().to_string(),
-                    file_path: None,
-                    tool_name: tool_name.to_string(),
-                    summary,
-                    lines_added: None,
-                    lines_removed: None,
-                });
+                let call = ShellCall {
+                    tool_name,
+                    command: input["command"].as_str().unwrap_or_default(),
+                    purpose: input["description"].as_str(),
+                    failed: false,
+                };
+                out.extend(command_event(call, ts_ms, root, record_cwd.as_deref(), session_in_root));
             }
             "Agent" | "Task" => {
                 if !session_in_root {
@@ -441,4 +437,23 @@ pub fn poll_default(
         return ProviderPollOutput::default();
     };
     poll_claude_dir(&dir, project_id, root, cursors, now_ms, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_logged_request_does_not_repeat_the_steps_in_it() {
+        let message = serde_json::json!({"role": "assistant", "content": [
+            {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "cd /x; ls", "description": "List files"}}
+        ]});
+        let mut events = Vec::new();
+        for kind in ["assistant", "api-request-blob"] {
+            let line = serde_json::json!({"type": kind, "message": message}).to_string();
+            parse_claude_line(&line, Path::new("/work/shop"), true, 1, &mut TurnReader::default(), &mut events);
+        }
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].summary.as_deref(), Some("List files"));
+    }
 }

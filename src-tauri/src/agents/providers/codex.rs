@@ -13,6 +13,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::agents::providers::shell::{command_event, ShellCall};
 use crate::agents::providers::{
     file_idle_duration, path_matches_root, paths_overlap, push_file_session_poll,
     read_incremental_lines, redact_and_cap_summary, relative_to_root, session_stem,
@@ -373,16 +374,9 @@ fn parse_codex_line(
                 lines_removed: None,
             });
         }
-    } else if path_matches_root(root, cwd) {
-        out.push(NewAgentEvent {
-            ts_ms,
-            kind: AgentEventKind::Command.as_str().to_string(),
-            file_path: None,
-            tool_name: "shell".to_string(),
-            summary: Some(redacted),
-            lines_added: None,
-            lines_removed: None,
-        });
+    } else {
+        let call = ShellCall { tool_name: "shell", command: &cmd, purpose: None, failed: false };
+        out.extend(command_event(call, ts_ms, root, Some(cwd), path_matches_root(root, cwd)));
     }
 }
 

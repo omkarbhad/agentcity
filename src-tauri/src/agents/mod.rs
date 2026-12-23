@@ -147,6 +147,7 @@ pub fn activity(db: &Database, project_id: Option<&str>, root: &Path) -> AgentAc
         combined.ephemeral_sessions
     };
 
+    add_t3_code(&enabled_builtins, project_id, &root, now_ms.saturating_sub(SESSION_WINDOW_MS), now_ms, &mut sessions);
     sessions.retain(|session| !session.events.is_empty());
     sessions.sort_by(|a, b| {
         a.idle_seconds
@@ -161,6 +162,24 @@ pub fn activity(db: &Database, project_id: Option<&str>, root: &Path) -> AgentAc
         sessions,
         uncommitted,
         profiles,
+    }
+}
+
+/// T3 Code runs other agents, so its threads join their sessions.
+fn add_t3_code(
+    enabled: &HashSet<&str>,
+    project_id: Option<&str>,
+    root: &Path,
+    since_ms: i64,
+    now_ms: i64,
+    sessions: &mut Vec<AgentSession>,
+) {
+    if !enabled.contains(providers::t3code::APP_ID) {
+        return;
+    }
+    if let Some(db) = providers::t3code::default_db_path() {
+        let shows = |agent: &str| enabled.contains(agent) || !types::is_builtin_agent_id(agent);
+        providers::t3code::add_sessions(&db, project_id, root, since_ms, now_ms, &shows, sessions);
     }
 }
 
@@ -1134,7 +1153,7 @@ mod tests {
         assert_eq!(child.parent_session_id.as_deref(), Some(parent_id.as_str()));
 
         // Outside-app read must have been dropped; 5 events remain on parent:
-        // read(main.rs), edit(main.rs), write(new_file.rs), bash(redacted), patch(lib.rs)
+        // read(main.rs), edit(main.rs), write(new_file.rs), bash(described), patch(lib.rs)
         assert_eq!(parent.events.len(), 5);
         assert_eq!(parent.events[0].kind, AgentEventKind::Read);
         assert_eq!(parent.events[0].file_path.as_deref(), Some("src/main.rs"));
@@ -1142,8 +1161,7 @@ mod tests {
         assert_eq!(parent.events[2].kind, AgentEventKind::Create);
         assert_eq!(parent.events[3].kind, AgentEventKind::Command);
         let cmd = parent.events[3].summary.as_deref().unwrap();
-        assert!(!cmd.contains("supersecretvalue"));
-        assert!(cmd.contains("[REDACTED]"));
+        assert_eq!(cmd, "run tests", "the agent's words, not the command with its secret");
         assert_eq!(parent.events[4].kind, AgentEventKind::Edit);
         assert_eq!(parent.events[4].file_path.as_deref(), Some("src/lib.rs"));
 
@@ -1368,6 +1386,8 @@ mod tests {
                     lines_removed: Some(1),
                 }],
                 turn: None,
+                title: Some("Fix the login".into()),
+                app: None,
             }],
             uncommitted: vec!["src/main.rs".into()],
             profiles: builtin_profiles(),
@@ -1383,7 +1403,20 @@ mod tests {
         assert_eq!(val["sessions"][0]["events"][0]["linesAdded"], 3);
         assert_eq!(val["sessions"][0]["events"][0]["linesRemoved"], 1);
         assert_eq!(val["profiles"][0]["sourceKind"], "builtin");
-        assert_eq!(val["profiles"].as_array().unwrap().len(), 14);
+        assert_eq!(val["profiles"].as_array().unwrap().len(), 15);
+    }
+
+    /// Run with AGENTCITY_ROOT=<folder> to see what the agents on this computer did there.
+    #[test]
+    #[ignore]
+    fn prints_real_activity() {
+        let root = PathBuf::from(std::env::var("AGENTCITY_ROOT").unwrap());
+        let started = Instant::now();
+        let activity = activity(&Database::new_in_memory().unwrap(), None, &root);
+        eprintln!("{} sessions in {:?}", activity.sessions.len(), started.elapsed());
+        if let Ok(out) = std::env::var("AGENTCITY_OUT") {
+            fs::write(out, serde_json::to_string(&activity).unwrap()).unwrap();
+        }
     }
 
     #[test]
@@ -1682,7 +1715,7 @@ mod tests {
     fn phase_b1_registry_and_discover_pc_agents() {
         let db = Database::new_in_memory().unwrap();
         let all_before = list_profiles(&db);
-        assert!(all_before.len() >= 14);
+        assert!(all_before.len() >= 15);
         assert!(all_before.iter().any(|p| p.id == "zed" && p.builtin && p.enabled));
 
         // Disable a built-in via upsert
@@ -1709,9 +1742,9 @@ mod tests {
         upsert_profile(&db, custom_prof).unwrap();
         assert!(list_profiles(&db).iter().any(|p| p.id == "my-custom-agent" && !p.builtin));
 
-        // discover_pc_agents lists all 14 built-ins, marks hook-installable agents, respects disabled flag
+        // discover_pc_agents lists all built-ins, marks hook-installable agents, respects disabled flag
         let discovered = discover_pc_agents(&db, None);
-        assert_eq!(discovered.len(), 14);
+        assert_eq!(discovered.len(), 15);
         let d_cursor = discovered.iter().find(|d| d.id == "cursor").unwrap();
         assert!(!d_cursor.enabled);
         assert!(d_cursor.supports_hook_install);

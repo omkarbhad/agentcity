@@ -24,6 +24,7 @@ import {
   type DiscoveredAgent,
   type IngestServerStatus,
 } from "@/lib/tauri"
+import { useIsLocalProject } from "@/lib/use-file-capabilities"
 import { useCityStore } from "./use-city-store"
 
 export interface AgentMeta {
@@ -49,6 +50,7 @@ export const AGENTS: Record<string, AgentMeta> = {
   goose: { name: "Goose", color: "#f97316" },
   amp: { name: "Amp", color: "#8b5cf6" },
   zed: { name: "Zed Agent", color: "#06b6d4" },
+  t3code: { name: "T3 Code", color: "#8b8f98" },
 }
 
 function hashString(input: string): number {
@@ -203,6 +205,7 @@ function retainLiveAgentSubscription(queryClient: QueryClient, repoUrl: string):
 export function useAgentActivity() {
   const repoUrl = useCityStore((s) => s.repoUrl)
   const agentMode = useCityStore((s) => s.agentMode)
+  const isLocal = useIsLocalProject(repoUrl)
   const queryClient = useQueryClient()
 
   useEffect(() => {
@@ -213,7 +216,7 @@ export function useAgentActivity() {
   const { data, error, isLoading } = useQuery<AgentActivity, Error>({
     queryKey: ["agent-activity", repoUrl],
     queryFn: () => getAgentActivity(repoUrl),
-    enabled: agentMode && !!repoUrl,
+    enabled: agentMode && isLocal,
     refetchInterval: HEARTBEAT_POLL_MS,
     staleTime: 0,
     retry: false,
@@ -238,10 +241,11 @@ export function useAgentActivity() {
  */
 export function useAgentHistory(enabled: boolean, limit = 50) {
   const repoUrl = useCityStore((s) => s.repoUrl)
+  const isLocal = useIsLocalProject(repoUrl)
   const { data, error, isLoading } = useQuery<AgentSession[], Error>({
     queryKey: ["agent-history", repoUrl, limit],
     queryFn: () => getAgentSessionsHistory(repoUrl, limit),
-    enabled: enabled && !!repoUrl,
+    enabled: enabled && isLocal,
     staleTime: 30_000,
     retry: false,
   })

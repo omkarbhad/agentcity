@@ -15,6 +15,8 @@ pub mod dropfolder;
 pub mod gemini_cli;
 pub mod goose;
 pub mod opencode;
+pub mod shell;
+pub mod t3code;
 pub mod vscode_ext;
 pub mod zed;
 
@@ -448,29 +450,13 @@ pub fn map_generic_tool_call(
         | "execute_command"
         | "exec_command"
         | "developer__shell" => {
-            if !session_in_root {
-                return None;
-            }
-            let summary = input["command"]
-                .as_str()
-                .or_else(|| input["cmd"].as_str())
-                .map(redact_and_cap_summary)
-                .filter(|s| !s.is_empty());
-            Some(NewAgentEvent {
-                ts_ms,
-                kind: if is_error {
-                    AgentEventKind::Error
-                } else {
-                    AgentEventKind::Command
-                }
-                .as_str()
-                .to_string(),
-                file_path: None,
-                tool_name: tool_name.to_string(),
-                summary,
-                lines_added: None,
-                lines_removed: None,
-            })
+            let call = shell::ShellCall {
+                tool_name,
+                command: input["command"].as_str().or_else(|| input["cmd"].as_str()).unwrap_or_default(),
+                purpose: input["description"].as_str(),
+                failed: is_error,
+            };
+            shell::command_event(call, ts_ms, root, cwd, session_in_root)
         }
         "agent" | "task" | "new_task" | "subagent" => {
             if !session_in_root {
@@ -709,7 +695,9 @@ pub fn redact_secrets(text: &str) -> String {
         let has_upper = token.bytes().any(|b| b.is_ascii_uppercase());
         let has_lower = token.bytes().any(|b| b.is_ascii_lowercase());
         let has_b64_punct = token.contains('+') || token.contains('=');
-        let looks_like_path = token.matches('/').count() >= 2 && !token.contains('=');
+        // `NAME=/some/folder` is a path as well.
+        let value = token.split_once('=').map_or(token, |(_, value)| value);
+        let looks_like_path = value.matches('/').count() >= 2 && !value.contains('=');
         if !looks_like_path && ((has_digit && (has_upper || has_lower)) || has_b64_punct) {
             "[REDACTED]".to_string()
         } else {

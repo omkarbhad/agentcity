@@ -375,6 +375,10 @@ export interface AgentSession {
   events: AgentEvent[]
   /** Missing for agents whose log does not say when a turn ends. */
   turn?: AgentTurn | null
+  /** What the conversation is called. */
+  title?: string | null
+  /** The app that runs the agent, if it is not running on its own. */
+  app?: string | null
 }
 
 export interface AgentActivity {

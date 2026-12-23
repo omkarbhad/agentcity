@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AgentEvent, AgentSession, AgentTurn } from "@/lib/tauri"
-import { agentStatus, commandWords } from "./agent-status"
+import { agentStatus, stepSubject } from "./agent-status"
 
 const event = (tsMs: number, over: Partial<AgentEvent>): AgentEvent => ({
   seq: tsMs,
@@ -13,7 +13,7 @@ const event = (tsMs: number, over: Partial<AgentEvent>): AgentEvent => ({
 })
 
 const EDIT = event(1, { kind: "edit", filePath: "src/app/App.tsx" })
-const TEST = event(2, { kind: "command", summary: "cd /work/shop && pnpm test", toolName: "Bash" })
+const TEST = event(2, { kind: "command", summary: "pnpm test", toolName: "Bash" })
 
 const session = (turn: AgentTurn | null, events: AgentEvent[], active = true): AgentSession => ({
   agent: "claude",
@@ -30,7 +30,7 @@ describe("agentStatus", () => {
   it("names the running step and when it began", () => {
     expect(agentStatus(session({ state: "running", sinceMs: 2, tool: "Bash" }, [EDIT, TEST]))).toEqual({
       action: "command",
-      text: "Running pnpm test",
+      text: "pnpm test",
       sinceMs: 2,
     })
     expect(agentStatus(session({ state: "running", sinceMs: 1, tool: "Edit" }, [EDIT])).text).toBe("Editing App.tsx")
@@ -62,10 +62,10 @@ describe("agentStatus", () => {
   })
 })
 
-describe("commandWords", () => {
-  it("keeps the part that says what the command does", () => {
-    expect(commandWords('cd "/my work" && CI=1 NODE_ENV=test pnpm test\necho done')).toBe("pnpm test")
-    expect(commandWords("cd src")).toBe("cd src")
-    expect(commandWords("git log --format=%h")).toBe("git log --format=%h")
+describe("stepSubject", () => {
+  it("prefers what a command is for over the file it reads", () => {
+    expect(stepSubject({ ...TEST, summary: "Run the tests", filePath: "src/a.test.ts" })).toBe("Run the tests")
+    expect(stepSubject(EDIT)).toBe("App.tsx")
+    expect(stepSubject(event(3, { kind: "command", toolName: "Bash" }))).toBe("a command")
   })
 })

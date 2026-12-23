@@ -12,6 +12,7 @@ use std::time::Duration;
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::Value;
 
+use crate::agents::providers::shell::{command_event, ShellCall};
 use crate::agents::providers::{
     count_lines, file_identity, file_mtime_ms, path_matches_root, paths_overlap,
     redact_and_cap_summary, relative_to_root, ProviderPollOutput, SESSION_WINDOW_MS,
@@ -248,27 +249,13 @@ fn parse_part_data(
             });
         }
         "bash" => {
-            if !session_in_root {
-                return;
-            }
-            let kind = if is_error {
-                AgentEventKind::Error
-            } else {
-                AgentEventKind::Command
+            let call = ShellCall {
+                tool_name,
+                command: input["command"].as_str().unwrap_or_default(),
+                purpose: input["description"].as_str(),
+                failed: is_error,
             };
-            let summary = input["command"]
-                .as_str()
-                .map(redact_and_cap_summary)
-                .filter(|s| !s.is_empty());
-            out.push(NewAgentEvent {
-                ts_ms,
-                kind: kind.as_str().to_string(),
-                file_path: None,
-                tool_name: tool_name.to_string(),
-                summary,
-                lines_added: None,
-                lines_removed: None,
-            });
+            out.extend(command_event(call, ts_ms, root, Some(session_dir), session_in_root));
         }
         "task" => {
             if !session_in_root {

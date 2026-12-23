@@ -104,6 +104,11 @@ pub struct AgentSession {
     /// What the log says the agent is doing; `None` for agents whose log does not.
     #[serde(default)]
     pub turn: Option<Turn>,
+    /// The name of the conversation, and the app that runs the agent, when known.
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub app: Option<String>,
 }
 
 impl AgentSession {
@@ -268,7 +273,7 @@ pub struct AgentActivity {
     pub profiles: Vec<AgentProfile>,
 }
 
-/// Complete built-in agent profile catalog (all 14 PC providers).
+/// Complete built-in agent profile catalog (the PC providers, and T3 Code, which runs several of them).
 pub fn builtin_profiles() -> Vec<AgentProfile> {
     let entries: &[(&str, &str, &str)] = &[
         ("claude", "Claude Code", "#d97757"),
@@ -285,6 +290,7 @@ pub fn builtin_profiles() -> Vec<AgentProfile> {
         ("goose", "Goose", "#f59e0b"),
         ("amp", "Amp", "#f97316"),
         ("zed", "Zed Agent", "#0ea5e9"),
+        ("t3code", "T3 Code", "#8b8f98"),
     ];
     entries
         .iter()
@@ -318,6 +324,7 @@ pub fn is_builtin_agent_id(id: &str) -> bool {
             | "goose"
             | "amp"
             | "zed"
+            | "t3code"
     )
 }
 
@@ -457,6 +464,8 @@ pub fn build_session_from_events(
         files,
         events,
         turn: None,
+        title: None,
+        app: None,
     }
 }
 

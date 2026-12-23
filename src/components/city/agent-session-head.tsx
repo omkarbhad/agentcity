@@ -37,9 +37,10 @@ export function AgentSessionHead({
   isPinned: boolean
   onPin: () => void
 }) {
-  const { active, agent, idleSeconds } = session
+  const { active, agent, idleSeconds, title, app } = session
   const { name, color, icon } = resolveAgentMeta(agent, profiles)
   const { action, text, sinceMs } = agentStatus(session)
+  const who = isChild ? `${name} sub-agent` : name
   const label = isPinned ? "Show all sessions" : "Show only this session"
   return (
     <div className="group/session flex items-center gap-2.5 px-2.5 py-1.5">
@@ -49,9 +50,9 @@ export function AgentSessionHead({
         <MascotSprite agentId={agent} color={color} icon={icon} size={26} className="opacity-60" />
       )}
       <div className="min-w-0 flex-1">
-        <div className="flex h-5 items-center gap-2">
-          <span className="min-w-0 truncate text-[13px] font-medium text-text-primary">{isChild ? `${name} sub-agent` : name}</span>
-          <span className="shrink-0 text-[12px] tabular-nums text-text-tertiary">
+        <div className="flex min-h-5 items-start gap-2">
+          <span title={title ?? undefined} className="line-clamp-2 min-w-0 text-[13px] leading-5 font-medium text-text-primary">{title || who}</span>
+          <span className="shrink-0 text-[12px] leading-5 tabular-nums text-text-tertiary">
             {active && sinceMs !== null ? <Elapsed sinceMs={sinceMs} /> : timeAgo(idleSeconds)}
           </span>
           <Button
@@ -66,6 +67,9 @@ export function AgentSessionHead({
             className={cx("ml-auto", !isPinned && "opacity-0 group-hover/session:opacity-100 focus-visible:opacity-100")}
           />
         </div>
+        {(title || app) && (
+          <p className="truncate text-[12px] text-text-tertiary">{[title && who, app && `in ${app}`].filter(Boolean).join(" ")}</p>
+        )}
         {text && (
           <p title={text} className={cx("truncate text-[12px]", active ? (TONE[action] ?? "text-text-secondary") : "text-text-tertiary")}>
             {text}

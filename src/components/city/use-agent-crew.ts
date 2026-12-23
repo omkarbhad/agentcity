@@ -19,13 +19,16 @@ export function useReducedMotion(): boolean {
   )
 }
 
+/** The files a map shows, as a map or a set. */
+export type Places = Pick<ReadonlyMap<string, unknown>, "has" | "keys">
+
 /**
  * The agents to draw on a map and the walkers that move them. `places` holds the
  * files that map shows. The view steps each walker once per frame.
  */
 export function useAgentCrew(
   sessions: AgentSession[],
-  places: { has(path: string): boolean },
+  places: Places,
 ): { crew: CrewMember[]; live: boolean } {
   const cursor = useCityStore((s) => s.agentTrailCursor)
   const trailIncludesReads = useCityStore((s) => s.agentTrailIncludeReads)
@@ -45,6 +48,7 @@ export function useAgentCrew(
       selectedSessionId,
       hiddenAgentIds,
       isKnown: (path) => places.has(path),
+      home: places.has("README.md") ? "README.md" : [...places.keys()][0],
     })
     latest.current = updateCrew(latest.current, routes, instant)
     setCrew(latest.current)

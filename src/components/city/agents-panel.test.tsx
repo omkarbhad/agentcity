@@ -48,10 +48,21 @@ describe("AgentsPanel", () => {
     expect(render()).not.toContain('type="range"')
   })
 
+  it("starts with the latest steps and offers the rest", () => {
+    const events = Array.from({ length: 30 }, (_, i) => event(i + 1, "edit", `src/${i + 1}.ts`))
+    state.sessions = [{ ...session, events, title: "Fix the login", app: "T3 Code" }]
+    const html = render().replace(/<!-- -->/g, "")
+    expect(html).toContain("src/30.ts")
+    expect(html).not.toContain("src/20.ts")
+    expect(html).toContain("Show all 30 steps")
+    expect(html).toContain("Fix the login")
+    expect(html).toContain("claude in T3 Code")
+  })
+
   it("lists the edits and lets them be replayed", () => {
     state.sessions = [session]
     const html = render()
-    expect(html.match(/title="src\/[ab]\.ts"/g)).toEqual(['title="src/a.ts"', 'title="src/b.ts"'])
+    expect(html.match(/title="src\/[ab]\.ts"/g)).toEqual(['title="src/b.ts"', 'title="src/a.ts"'])
     expect(html).toMatch(/type="range"[^>]*max="2"[^>]*value="2"/)
 
     state.cursor = 1

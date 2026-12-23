@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::agents::providers::shell::{command_event, ShellCall};
 use crate::agents::providers::{
     count_lines, file_idle_duration, path_matches_root, push_file_session_poll,
     read_incremental_lines, redact_and_cap_summary, relative_to_root, ProviderPollOutput,
@@ -196,22 +197,13 @@ fn parse_antigravity_line(
                 });
             }
             "run_command" => {
-                if !*session_matched_root {
-                    continue;
-                }
-                let summary = args["CommandLine"]
-                    .as_str()
-                    .map(redact_and_cap_summary)
-                    .filter(|s| !s.is_empty());
-                out.push(NewAgentEvent {
-                    ts_ms,
-                    kind: AgentEventKind::Command.as_str().to_string(),
-                    file_path: None,
-                    tool_name: tool_name.to_string(),
-                    summary,
-                    lines_added: None,
-                    lines_removed: None,
-                });
+                let call = ShellCall {
+                    tool_name,
+                    command: args["CommandLine"].as_str().unwrap_or_default(),
+                    purpose: None,
+                    failed: false,
+                };
+                out.extend(command_event(call, ts_ms, root, args["Cwd"].as_str().map(Path::new), *session_matched_root));
             }
             "invoke_subagent" => {
                 if !*session_matched_root {

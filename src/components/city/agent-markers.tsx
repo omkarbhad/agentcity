@@ -9,7 +9,7 @@ import { mascotFor } from "@/lib/visualization/mascots"
 import { MovingMascot, poseMascot, SPRITE_PIXEL } from "./mascot-sprite"
 import { useCityStore } from "./use-city-store"
 import { resolveAgentMeta } from "./use-agent-activity"
-import { useAgentCrew } from "./use-agent-crew"
+import { useAgentCrew, type Places } from "./use-agent-crew"
 
 interface Point {
   x: number
@@ -179,7 +179,7 @@ export function AgentMarkers({
 }: {
   sessions: AgentSession[]
   profiles: AgentProfile[]
-  places: { has(path: string): boolean }
+  places: Places
   locate: (path: string) => Point | null
 }) {
   const { crew, live } = useAgentCrew(sessions, places)

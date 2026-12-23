@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::agents::providers::shell::{command_event, ShellCall};
 use crate::agents::providers::{
     count_lines, file_identity, file_idle_duration, file_mtime_ms, path_matches_root,
     paths_overlap, push_file_session_poll, read_incremental_lines, redact_and_cap_summary,
@@ -192,27 +193,13 @@ fn parse_tool_call(
             });
         }
         "run_shell_command" => {
-            if !session_in_root {
-                return;
-            }
-            let summary = args["command"]
-                .as_str()
-                .map(redact_and_cap_summary)
-                .filter(|s| !s.is_empty());
-            let kind = if is_error {
-                AgentEventKind::Error
-            } else {
-                AgentEventKind::Command
+            let call = ShellCall {
+                tool_name,
+                command: args["command"].as_str().unwrap_or_default(),
+                purpose: args["description"].as_str(),
+                failed: is_error,
             };
-            out.push(NewAgentEvent {
-                ts_ms,
-                kind: kind.as_str().to_string(),
-                file_path: None,
-                tool_name: tool_name.to_string(),
-                summary,
-                lines_added: None,
-                lines_removed: None,
-            });
+            out.extend(command_event(call, ts_ms, root, workspace_cwd, session_in_root));
         }
         _ => {}
     }

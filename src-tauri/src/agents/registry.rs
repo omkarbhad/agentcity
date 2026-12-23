@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::agents::providers::{
     aider, amp, antigravity, claude, codex, copilot, cursor, custom, dropfolder, gemini_cli,
-    goose, open_readonly_sqlite, opencode, paths_overlap, vscode_ext, zed,
+    goose, open_readonly_sqlite, opencode, paths_overlap, t3code, vscode_ext, zed,
 };
 use crate::agents::types::{
     builtin_profiles, is_builtin_agent_id, supports_hook_install, AgentProfile, AgentSourceKind,
@@ -338,7 +338,7 @@ fn discover_gemini_cli(root: Option<&Path>) -> (Vec<String>, usize, usize) {
     (detected, total, project)
 }
 
-/// Probes all 14 built-in PC coding agents without parsing full transcripts.
+/// Probes the built-in PC coding agents without parsing full transcripts.
 pub fn discover_pc_agents(db: &Database, root: Option<&Path>) -> Vec<DiscoveredAgent> {
     let profiles: HashMap<String, AgentProfile> = merged_profiles(db)
         .into_iter()
@@ -362,6 +362,7 @@ pub fn discover_pc_agents(db: &Database, root: Option<&Path>) -> Vec<DiscoveredA
             "goose" => goose::discover(root),
             "amp" => amp::discover(root),
             "zed" => zed::discover(root),
+            t3code::APP_ID => t3code::discover(root),
             _ => (Vec::new(), 0, 0),
         };
 
