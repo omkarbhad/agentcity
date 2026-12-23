@@ -5,35 +5,20 @@ import { BuiltinActionType, Renderer, type ActionEvent } from "@openuidev/react-
 import {
   CheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   CircleAlertIcon,
   CopyIcon,
-  FileTextIcon,
-  GitBranchIcon,
   RefreshCwIcon,
-  SearchIcon,
   StopIcon,
-  TerminalIcon,
 } from "@/components/ui/icons"
 import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { library } from "@/lib/openui"
-import { cx } from "@/utils/cx"
 import { MarkdownPreview } from "./markdown-preview"
 import { MermaidStreamingProvider } from "./mermaid-diagram"
-import { useEditorStore } from "./use-editor-store"
+import { runningLabel, ToolStepRow, type AgentToolStep } from "./tool-steps"
 
-export interface AgentToolStep {
-  id: string
-  name: string
-  args?: string
-  output?: string
-  status: "running" | "done" | "error"
-  startedAt?: number
-  durationMs?: number
-  outputBytes?: number
-}
+export type { AgentToolStep }
 
 export interface AgentTurnData {
   id: string
@@ -46,119 +31,11 @@ export interface AgentTurnData {
   tools: AgentToolStep[]
 }
 
-type ToolKind = "repo" | "search" | "file" | "command"
-
-const TOOL_META: Record<string, { kind: ToolKind; running: string; done: string }> = {
-  overview: { kind: "repo", running: "Reading project overview", done: "Read project overview" },
-  hubs: { kind: "repo", running: "Finding hub files", done: "Found hub files" },
-  get_district: { kind: "repo", running: "Reading folder", done: "Read folder" },
-  find_symbol: { kind: "search", running: "Finding symbol", done: "Found symbol" },
-  read_files: { kind: "file", running: "Reading files", done: "Read files" },
-  explain: { kind: "file", running: "Explaining file", done: "Explained file" },
-  get_source: { kind: "file", running: "Reading source", done: "Read source" },
-  find_callers: { kind: "repo", running: "Finding callers", done: "Found callers" },
-  find_callees: { kind: "repo", running: "Finding callees", done: "Found callees" },
-  find_path: { kind: "repo", running: "Tracing dependency path", done: "Traced dependency path" },
-  search: { kind: "search", running: "Searching codebase", done: "Searched codebase" },
-  list_files: { kind: "file", running: "Listing files", done: "Listed files" },
-  grep: { kind: "search", running: "Searching file contents", done: "Searched file contents" },
-}
-
-function getToolMeta(name: string) {
-  return (
-    TOOL_META[name] ?? {
-      kind: "command" as ToolKind,
-      running: `Running ${name}`,
-      done: `Ran ${name}`,
-    }
-  )
-}
-
-const TOOL_ICONS: Record<ToolKind, typeof SearchIcon> = {
-  repo: GitBranchIcon,
-  search: SearchIcon,
-  file: FileTextIcon,
-  command: TerminalIcon,
-}
-
-function extractFileArg(raw?: string): string | null {
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    const candidate = parsed.path ?? parsed.file
-    if (typeof candidate === "string" && candidate.trim().length > 0 && !candidate.includes("\n")) {
-      return candidate.trim()
-    }
-  } catch {
-    // ignore
-  }
-  return null
-}
-
-function summarizeArgs(raw?: string): string | undefined {
-  if (!raw) return undefined
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed === "{}") return undefined
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>
-    if (Array.isArray(parsed.paths) && parsed.paths.length > 0) {
-      const firstObj = parsed.paths[0] as { path?: unknown } | string | undefined
-      const firstPath =
-        typeof firstObj === "string"
-          ? firstObj
-          : typeof firstObj?.path === "string"
-            ? firstObj.path
-            : ""
-      const base = firstPath.split("/").pop() ?? firstPath
-      if (base) {
-        return parsed.paths.length > 1 ? `${base} +${parsed.paths.length - 1}` : base
-      }
-    }
-    const first =
-      parsed.path ??
-      parsed.file ??
-      parsed.name ??
-      parsed.query ??
-      parsed.pattern ??
-      parsed.symbol ??
-      parsed.dir ??
-      Object.values(parsed)[0]
-    if (first !== undefined && first !== null) {
-      const s = String(first)
-      return s.length > 48 ? `${s.slice(0, 47)}…` : s
-    }
-  } catch {
-    // raw string fallback
-  }
-  return trimmed.length > 48 ? `${trimmed.slice(0, 47)}…` : trimmed
-}
-
-function formatJsonPretty(raw?: string): string {
-  if (!raw) return ""
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
-  } catch {
-    return raw
-  }
-}
-
 function workedFor(ms: number): string {
   const seconds = Math.max(1, Math.round(ms / 1000))
   return seconds < 60
     ? `${seconds}s`
     : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`
-}
-
-function formatMs(ms?: number): string | null {
-  if (ms === undefined) return null
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
-}
-
-function formatBytes(bytes?: number): string | null {
-  if (bytes === undefined) return null
-  if (bytes < 1024) return `${bytes} B`
-  return `${(bytes / 1024).toFixed(1)} KB`
 }
 
 const OPENUI_COMPONENTS =
@@ -490,77 +367,6 @@ function CopyAnswerButton({ text }: { text: string }) {
   )
 }
 
-function ToolOutput({ title, note, text }: { title: string; note?: string | null; text: string }) {
-  return (
-    <div>
-      <div className="mb-1 flex justify-between text-[11px] text-text-tertiary">
-        <span>{title}</span>
-        {note && <span className="tabular-nums">{note}</span>}
-      </div>
-      <pre className="glass-pane max-h-48 overflow-auto rounded-[10px] p-2.5 font-mono text-[11px] leading-relaxed text-text-secondary scroll-thin">
-        {formatJsonPretty(text)}
-      </pre>
-    </div>
-  )
-}
-
-/** One tool call: what it did, the file or query it used, and its input and output on demand. */
-function ToolStepRow({ step }: { step: AgentToolStep }) {
-  const [open, setOpen] = useState(false)
-  const meta = getToolMeta(step.name)
-  const filePath = extractFileArg(step.args)
-  const subject = filePath ? filePath.slice(filePath.lastIndexOf("/") + 1) : summarizeArgs(step.args)
-  const args = step.args && step.args !== "{}" ? step.args : undefined
-  const hasDetail = Boolean(args || step.output)
-  const size = formatBytes(step.outputBytes)
-  const running = step.status === "running"
-
-  return (
-    <li>
-      <div className={cx("cc-step", running && "is-live")}>
-        <AppIcon icon={TOOL_ICONS[meta.kind]} />
-        <span className="cc-step-verb">{running ? meta.running : meta.done}</span>
-        {subject &&
-          (filePath ? (
-            <button
-              type="button"
-              title={`Open ${filePath}`}
-              className="cc-step-code cursor-pointer hover:text-text-primary"
-              onClick={() => useEditorStore.getState().open(filePath)}
-            >
-              {subject}
-            </button>
-          ) : (
-            <code className="cc-step-code" title={subject}>
-              {subject}
-            </code>
-          ))}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-text-tertiary">
-          {step.status === "error" && <small className="cc-step-failed">failed</small>}
-          {formatMs(step.durationMs) ?? size}
-          {hasDetail && (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-label={`${open ? "Hide" : "Show"} details for ${meta.done}`}
-              className="rounded-sm p-0.5 hover:text-text-primary"
-              onClick={() => setOpen((v) => !v)}
-            >
-              <AppIcon icon={open ? ChevronDownIcon : ChevronRightIcon} />
-            </button>
-          )}
-        </span>
-      </div>
-      {open && (
-        <div className="my-1 ml-6 space-y-2">
-          {args && <ToolOutput title="Input" text={args} />}
-          {step.output && <ToolOutput title="Output" note={size} text={step.output} />}
-        </div>
-      )}
-    </li>
-  )
-}
-
 /** Time since the question was asked, counting up. */
 function Elapsed({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now)
@@ -594,12 +400,6 @@ export const AgentTurn = memo(function AgentTurn({
   }, [running, hasSteps])
 
   const latestTool = turn.tools[turn.tools.length - 1]
-  const activeMeta = latestTool ? getToolMeta(latestTool.name) : null
-  const activeObj = latestTool ? summarizeArgs(latestTool.args) : undefined
-
-  const runningLabel = activeMeta
-    ? [activeMeta.running, activeObj].filter(Boolean).join(" ")
-    : "Thinking…"
 
   const doneLabel = stopped
     ? turn.elapsedMs != null
@@ -641,7 +441,7 @@ export const AgentTurn = memo(function AgentTurn({
               {running ? (
                 <>
                   <SpinnerGlyph size="xs" className="shrink-0" />
-                  <span className="cc-worked-label">{runningLabel}</span>
+                  <span className="cc-worked-label">{latestTool ? runningLabel(latestTool) : "Thinking…"}</span>
                   <Elapsed since={turn.startedAt} />
                 </>
               ) : (

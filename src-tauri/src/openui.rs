@@ -2282,8 +2282,8 @@ pub fn spawn_chat_stream(
                     Some(tool_started.elapsed().as_millis() as u64),
                     json!({ "args": tc.arguments, "outputBytes": output.len(), "error": failed }),
                 );
-                // The timeline only needs a readable preview; the model still gets the full output.
-                let preview: String = output.chars().take(4000).collect();
+                // The chat draws the answer, so it needs all of it; the cap only stops a runaway one.
+                let preview: String = output.chars().take(60_000).collect();
                 let _ = app_handle.emit(
                     &event_name,
                     json!({

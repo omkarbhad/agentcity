@@ -9,8 +9,18 @@ export function chatTitle(question: string): string {
   return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1)}…` : line
 }
 
-/** Tools answer with JSON; one that failed starts with its error. */
-export const isToolError = (output: string) => output.trimStart().startsWith('{"error"')
+/** As much of an answer as the chat keeps (see the preview in src-tauri/src/openui.rs). */
+const KEPT_OUTPUT = 60_000
+
+/** Tools answer with JSON; one that failed has an error in it. */
+export function isToolError(output: string): boolean {
+  try {
+    const answer: unknown = JSON.parse(output)
+    return typeof answer === "object" && answer !== null && "error" in answer
+  } catch {
+    return output.trimStart().startsWith('{"error"')
+  }
+}
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content
@@ -46,7 +56,7 @@ export function messagesToTurns(raw: unknown[]): AgentTurnData[] {
     } else if (message.role === "tool") {
       const step = turn.tools.find((t) => t.id === message.tool_call_id)
       if (!step) return
-      step.output = text.slice(0, 4000)
+      step.output = text.slice(0, KEPT_OUTPUT)
       step.outputBytes = text.length
       step.status = isToolError(text) ? "error" : "done"
     }

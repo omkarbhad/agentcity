@@ -563,11 +563,15 @@
 }
 .cc-step {
   display: flex;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  border-radius: 10px;
+  text-align: start;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  min-height: 26px;
-  padding: 2px 0;
+  min-height: 28px;
+  padding: 2px 8px;
   color: var(--color-text-secondary);
   font-size: 12px;
   line-height: 1.4;
@@ -577,6 +581,22 @@
   width: 13px;
   height: 13px;
   color: var(--color-text-tertiary);
+}
+.cc-step:enabled {
+  cursor: pointer;
+}
+.cc-step:enabled:hover {
+  background: var(--hover);
+}
+.cc-step-result {
+  max-height: 420px;
+  margin: 2px 0 8px;
+  padding: 6px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--glass-well);
+  font-size: 12px;
+  line-height: 1.4;
 }
 .cc-step.is-live,
 .cc-step.is-live svg {

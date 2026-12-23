@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chatTitle, messagesToTurns, transcript } from "./cody-chats"
+import { isToolError, chatTitle, messagesToTurns, transcript } from "./cody-chats"
 
 describe("chatTitle", () => {
   it("is the question on one line, cut to fit a list", () => {
@@ -60,5 +60,13 @@ describe("transcript", () => {
         "**You:**\nHi",
       ].join("\n\n---\n\n"),
     )
+  })
+})
+
+describe("isToolError", () => {
+  it("finds the error wherever it stands in the answer", () => {
+    expect(isToolError('{"didYouMean":["a.ts"],"error":"File not found"}')).toBe(true)
+    expect(isToolError('{"error":"cut off')).toBe(true)
+    expect(isToolError('{"files":[{"path":"a.ts","error":"unreadable"}]}')).toBe(false)
   })
 })
