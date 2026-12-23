@@ -58,7 +58,7 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 - **Branch graph.** Commits of every branch, or one branch, with tags and what is not pushed yet. Older commits load as you scroll.
 - **Commits in the city.** Select a commit to see its message and files. The buildings it changed stay lit while the rest of the city dims, in 3D, 2D and Network.
 - **Diffs in a tab.** Open a whole commit or one file next to the city.
-- **Stage and commit.** Stage files one by one or all at once, write a message and commit with `⌘Enter`. It runs your own Git, so hooks and signing work as in the terminal, and a failing hook's output is shown.
+- **Stage and commit.** Stage files one by one or all at once (files with conflicts wait until you stage them yourself), write a message and commit with `⌘Enter`. It runs your own Git, so hooks and signing work as in the terminal, and a failing hook's output is shown.
 - **Repositories inside folders.** When a project holds several repositories, a menu switches between them.
 
 ## Find problems

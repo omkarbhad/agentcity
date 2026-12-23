@@ -9,7 +9,7 @@
 use crate::analysis::pipeline::process;
 use crate::{files, git_command};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -400,9 +400,45 @@ pub async fn patch(repo: &Path, source: &PatchSource, paths: &[String]) -> Resul
     Ok(patch)
 }
 
-/// Stage files, or everything when `paths` is `None`.
+/// Stage files. `None` stages everything except files with conflicts, because
+/// staging one settles it, and repositories inside this one.
 pub async fn stage(repo: &Path, paths: Option<&[String]>) -> Result<(), String> {
-    change_index(repo, &["add", "--all"], paths).await
+    if paths.is_some() {
+        return change_index(repo, &["add", "--all"], paths).await;
+    }
+    // `git add` settles conflicts even in files it is told to exclude, so name
+    // each file to stage.
+    let changed = read(
+        repo,
+        &[
+            "ls-files",
+            "--modified",
+            "--deleted",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    );
+    let conflicts = read(repo, &["diff", "--name-only", "--diff-filter=U", "-z"]);
+    let (changed, conflicts) = tokio::try_join!(changed, conflicts)?;
+    let conflicts: HashSet<&[u8]> = conflicts.split(|byte| *byte == 0).collect();
+    let mut files: Vec<&[u8]> = changed
+        .split(|byte| *byte == 0)
+        // A repository inside this one is listed as a folder.
+        .filter(|path| !path.is_empty() && !path.ends_with(b"/") && !conflicts.contains(path))
+        .collect();
+    // Puts a deleted file before the files of a folder that took its place.
+    files.sort_unstable();
+    let mut command = git_command(repo);
+    command.args([
+        "update-index",
+        "--add",
+        "--remove",
+        "--replace",
+        "-z",
+        "--stdin",
+    ]);
+    run(command, Some(&files.join(&0))).await.map(drop)
 }
 
 /// Take files out of the next commit, leaving them as they are on disk.
@@ -1117,6 +1153,42 @@ mod tests {
             patch.text.contains("\n@@ ") && patch.text.contains("+side"),
             "{}",
             patch.text
+        );
+    }
+
+    #[tokio::test]
+    async fn staging_everything_leaves_conflicts_and_nested_repositories() {
+        let dir = TempDir::conflict("stage-all");
+        dir.init("nested");
+        dir.write("nested/inner.txt", "x\n");
+        dir.write("[new].txt", "x\n");
+        stage(&dir.0, None).await.unwrap();
+        assert_eq!(
+            summary(&overview(&dir.0).await.unwrap().changes),
+            [
+                ('A', true, "[new].txt"),
+                ('U', false, "a.txt"),
+                ('?', false, "nested/")
+            ]
+        );
+
+        stage(&dir.0, Some(&paths(&["a.txt"]))).await.unwrap();
+        let after = overview(&dir.0).await.unwrap();
+        assert!(
+            after.changes.iter().all(|change| change.status != 'U'),
+            "naming the file settles its conflict"
+        );
+    }
+
+    #[tokio::test]
+    async fn staging_everything_follows_a_file_that_became_a_folder() {
+        let dir = TempDir::repo("folder");
+        fs::remove_file(dir.0.join("a.txt")).unwrap();
+        dir.write("a.txt/inner.txt", "x\n");
+        stage(&dir.0, None).await.unwrap();
+        assert_eq!(
+            summary(&overview(&dir.0).await.unwrap().changes),
+            [('D', true, "a.txt"), ('A', true, "a.txt/inner.txt")]
         );
     }
 
