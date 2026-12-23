@@ -25,29 +25,35 @@ export function AboutSettings() {
   }[phase]
 
   return (
-    <SettingGroup title="Version">
-      <SettingRow title={current ? `Agentcity ${current}` : "Agentcity"} description={found}>
-        {phase === "available" || phase === "downloading" ? (
-          <Button variant="primary" size="small" disabled={phase === "downloading"} onClick={() => void download()}>
-            Download
-          </Button>
-        ) : phase === "ready" ? (
-          <Button variant="primary" size="small" onClick={() => void restart()}>
-            Restart to update
-          </Button>
-        ) : (
-          <Button variant="secondary" size="small" disabled={phase === "checking"} onClick={() => void check()}>
-            Check for updates
-          </Button>
-        )}
-      </SettingRow>
-      {problem && <ProblemText>{problem}</ProblemText>}
-      <SwitchRow
-        title="Look for updates by itself"
-        description="Asks GitHub when the app starts and every six hours. Nothing is installed until you say so"
-        isSelected={checkForUpdates}
-        onChange={setCheckForUpdates}
-      />
-    </SettingGroup>
+    <div className="space-y-7">
+      <SettingGroup title="Version">
+        <SettingRow title={current ? `Agentcity ${current}` : "Agentcity"} description={found}>
+          {phase === "available" || phase === "downloading" ? (
+            <Button variant="primary" size="small" disabled={phase === "downloading"} onClick={() => void download()}>
+              Download
+            </Button>
+          ) : phase === "ready" ? (
+            <Button variant="primary" size="small" onClick={() => void restart()}>
+              Restart to update
+            </Button>
+          ) : (
+            <Button variant="secondary" size="small" disabled={phase === "checking"} onClick={() => void check()}>
+              Check for updates
+            </Button>
+          )}
+        </SettingRow>
+        {problem && <ProblemText>{problem}</ProblemText>}
+        <SwitchRow
+          title="Look for updates by itself"
+          description="Asks GitHub when the app starts and every six hours. Nothing is installed until you say so"
+          isSelected={checkForUpdates}
+          onChange={setCheckForUpdates}
+        />
+      </SettingGroup>
+      <SettingGroup title="Privacy">
+        <SettingRow title="No data is collected" description="No account, no analytics and no tracking. Your projects, chats and settings stay on this computer" />
+        <SettingRow title="When something is sent" description="GitHub is asked for the repositories you open or search, and for updates. A cloud model you choose for Cody gets your messages and the code it reads to answer. Links you follow open in your browser" />
+      </SettingGroup>
+    </div>
   )
 }

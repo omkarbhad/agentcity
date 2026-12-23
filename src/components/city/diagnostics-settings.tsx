@@ -84,7 +84,7 @@ export function DiagnosticsSettings() {
       {data && entries.length === 0 && <SettingRow title="Nothing has gone wrong" />}
       {entries.map((e) => (
         <details key={`${e.source}\n${e.message}\n${e.detail}`} className="group">
-          <summary className="flex cursor-pointer list-none items-start gap-3 px-4 py-3 text-[13px] hover:bg-(--hover)">
+          <summary className="flex cursor-pointer list-none items-start gap-3 rounded-[14px] px-4 py-2.5 text-[13px] transition-colors hover:bg-(--hover)">
             <span className="min-w-0 flex-1">
               <span className="line-clamp-2 break-words text-text-primary group-open:line-clamp-none">{e.message}</span>
               <span className="mt-0.5 block text-[12px] tabular-nums text-text-tertiary">
