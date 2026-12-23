@@ -14,6 +14,7 @@ import {
   type GitPatchSource,
 } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
+import { holdsUnsavedFiles } from "@/lib/unsaved-files"
 import { getFileKind } from "./editor-utils"
 import { isEditableText, loadFile } from "./load-file"
 
@@ -542,3 +543,5 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     reset: () => set({ tabs: [], active: null, clipboard: null }),
   }
 })
+
+holdsUnsavedFiles(() => useEditorStore.getState().tabs.some(isDirty))

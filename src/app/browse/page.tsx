@@ -40,6 +40,7 @@ import {
 import { FrameNav, SidebarToggle, WindowBar, WindowDragArea } from "@/components/window-frame"
 import { isTypingTarget } from "@/lib/keyboard"
 import { useSettings } from "@/lib/settings"
+import { holdsUnsavedFiles } from "@/lib/unsaved-files"
 import {
   readOpenedFile,
   statOpenedFile,
@@ -82,6 +83,7 @@ const isUnsaved = (tab: OpenFileTab) => !tab.loading && !tab.error && tab.conten
 
 /** Unsaved files, so going to another page and back does not lose an edit. */
 let unsavedTabs: OpenFileTab[] = []
+holdsUnsavedFiles(() => unsavedTabs.length > 0)
 
 function baseName(p: string) {
   return p.split("/").filter(Boolean).pop() ?? p

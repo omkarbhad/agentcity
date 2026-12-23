@@ -134,6 +134,9 @@ interface SettingsState {
   setIndentGuides: (on: boolean) => void
   setUiFont: (font: UiFont) => void
   setMonoFont: (font: MonoFont) => void
+  /** Ask GitHub for a newer version of the app by itself. */
+  checkForUpdates: boolean
+  setCheckForUpdates: (on: boolean) => void
 }
 
 /** UI preferences, kept on this device (localStorage). */
@@ -166,6 +169,8 @@ export const useSettings = create<SettingsState>()(
       setIndentGuides: (indentGuides) => set({ indentGuides }),
       setUiFont: (uiFont) => set({ uiFont }),
       setMonoFont: (monoFont) => set({ monoFont }),
+      checkForUpdates: true,
+      setCheckForUpdates: (checkForUpdates) => set({ checkForUpdates }),
     }),
     {
       name: "codecity-settings",

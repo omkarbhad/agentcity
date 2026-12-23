@@ -6,7 +6,7 @@ import { Button } from "@/components/base/buttons/button"
 import { AssistantMascot } from "@/components/logo"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ChoiceMenu } from "@/components/ui/choice-menu"
-import { AgentIcon, ChevronDownIcon, CircleAlertIcon, PaletteIcon, type AppIconType } from "@/components/ui/icons"
+import { AgentIcon, ChevronDownIcon, CircleAlertIcon, InfoIcon, PaletteIcon, type AppIconType } from "@/components/ui/icons"
 import { OPEN_SETTINGS, openSettings, type SettingsTab } from "@/lib/open-settings"
 import {
   APPEARANCES,
@@ -19,6 +19,7 @@ import {
   type IslandFolderDepth,
 } from "@/lib/settings"
 import { cx } from "@/utils/cx"
+import { AboutSettings } from "./about-settings"
 import { AgentsSettings } from "./agents-settings"
 import { AiSettings } from "./ai-settings"
 import { DiagnosticsSettings } from "./diagnostics-settings"
@@ -29,6 +30,7 @@ const TABS: readonly { id: SettingsTab; label: string; icon?: AppIconType }[] = 
   { id: "ai", label: "Cody" },
   { id: "agents", label: "Agents", icon: AgentIcon },
   { id: "diagnostics", label: "Diagnostics", icon: CircleAlertIcon },
+  { id: "about", label: "About", icon: InfoIcon },
 ]
 
 const DEPTHS = [
@@ -152,6 +154,7 @@ export function SettingsPanel({ tab }: { tab: SettingsTab }) {
       {tab === "agents" && <AgentsSettings />}
       {tab === "ai" && <AiSettings />}
       {tab === "diagnostics" && <DiagnosticsSettings />}
+      {tab === "about" && <AboutSettings />}
     </>
   )
 }

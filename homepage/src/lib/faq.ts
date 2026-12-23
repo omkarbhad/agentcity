@@ -46,7 +46,7 @@ export const FAQ = [
   },
   {
     q: "How do updates work?",
-    a: "The app checks GitHub Releases for new versions. When one is available, an update button appears in the sidebar, and the download is verified against a signing key before it installs.",
+    a: "The app checks GitHub Releases for new versions. When there is one, the sidebar offers it. Nothing is downloaded or installed until you click, and the download is verified against a signing key first. You can switch the check off in the settings.",
   },
   {
     q: "Why is the CLI still named codecity-cli?",

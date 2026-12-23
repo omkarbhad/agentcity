@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
+import { UpdateRow } from "@/components/app-update"
 import { SettingsRow } from "@/components/window-frame"
 import { cx } from "@/utils/cx"
 
@@ -17,6 +18,7 @@ export function SidebarFooter({ actions }: { actions?: ReactNode }) {
   return (
     <div className="shrink-0 border-t border-(--border-pixel) pt-1.5">
       {actions}
+      <UpdateRow />
       <SettingsRow />
     </div>
   )

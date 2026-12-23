@@ -2,7 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into the latest release. Update through the app or from the
+Security fixes go into the latest release. The app offers a new version in
+its sidebar; you can also take it from the
 [releases page](https://github.com/omkarbhad/agentcity/releases/latest).
 
 ## Reporting a vulnerability

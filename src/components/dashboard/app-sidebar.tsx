@@ -26,7 +26,7 @@ import {
   listTrendingGithubRepos,
   logoutGithub,
 } from "@/lib/tauri"
-import { UpdateButton } from "@/components/dashboard/update-button"
+import { UpdateRow } from "@/components/app-update"
 import { AppIcon } from "@/components/ui/app-icon"
 import { LogoMark } from "@/components/logo"
 import { ProjectIcon } from "@/components/project-icon"
@@ -200,6 +200,7 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
             ))}
           </nav>
           <div data-tauri-drag-region className="flex-1" />
+          <UpdateRow rail />
           <button type="button" title="Settings (⌘,)" aria-label="Settings" onClick={() => openSettings()} className={cx(SIDEBAR_RAIL_ITEM, "cursor-pointer")}>
             <AppIcon icon={SettingsIcon} className="size-[17px]" />
           </button>
@@ -316,12 +317,8 @@ export function AppSidebar({ activeGroupId }: { activeGroupId?: string | null })
 
       <div className="shrink-0 p-2">
         {sidebarError && <p className="px-3 pb-2 text-[12px] leading-snug text-(--sev-high)">{sidebarError}</p>}
-        <div className="flex items-center gap-0.5">
-          <div className="min-w-0 flex-1">
-            <SettingsRow />
-          </div>
-          <UpdateButton />
-        </div>
+        <UpdateRow />
+        <SettingsRow />
         <div className="group/gh flex items-center gap-0.5">
           <Link href="/repos" aria-current={isRepos ? "page" : undefined} className={cx(SIDEBAR_ROW, "min-w-0 flex-1")}>
             {accountIcon}

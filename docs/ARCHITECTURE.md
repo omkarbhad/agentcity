@@ -265,7 +265,7 @@ agentcity/
 │   ├── hooks/              # use-mobile.
 │   └── lib/
 │       ├── tauri.ts        # JSON-RPC client (single `invoke("rpc", …)` entry).
-│       ├── app-updater.ts  # Tauri updater glue.
+│       ├── app-updater.ts  # Finds, downloads and installs a newer version.
 │       ├── types/city.ts   # TS mirror of CitySnapshot.
 │       └── visualization/  # Building dimensions, city bounds, color utilities.
 ├── homepage/               # Separate Astro project for the marketing site.

@@ -1,4 +1,4 @@
-export type SettingsTab = "appearance" | "ai" | "agents" | "diagnostics"
+export type SettingsTab = "appearance" | "ai" | "agents" | "diagnostics" | "about"
 
 export const OPEN_SETTINGS = "codecity:open-settings"
 
