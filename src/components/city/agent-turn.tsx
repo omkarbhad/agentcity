@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useEffect, useMemo, useState } from "react"
-import { Renderer, type ActionEvent } from "@openuidev/react-lang"
+import { BuiltinActionType, Renderer, type ActionEvent } from "@openuidev/react-lang"
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -10,10 +10,12 @@ import {
   CopyIcon,
   FileTextIcon,
   GitBranchIcon,
+  RefreshCwIcon,
   SearchIcon,
   StopIcon,
   TerminalIcon,
 } from "@/components/ui/icons"
+import { Button } from "@/components/base/buttons/button"
 import { AppIcon } from "@/components/ui/app-icon"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
 import { library } from "@/lib/openui"
@@ -704,7 +706,19 @@ export const AgentTurn = memo(function AgentTurn({
             </MermaidStreamingProvider>
           </div>
         ) : failed ? (
-          <p className="text-[13px] break-words text-(--sev-high)">{turn.error || "No answer came back."}</p>
+          <div role="alert" className="glass-well flex flex-col items-start gap-2.5 rounded-[14px] px-4 py-3 text-[13px] leading-relaxed">
+            <p className="max-w-full break-words text-text-primary">{turn.error || "No answer came back."}</p>
+            {latest && (
+              <Button
+                variant="secondary"
+                size="xs"
+                leadingIcon={RefreshCwIcon}
+                onClick={() => onAction({ type: BuiltinActionType.ContinueConversation, params: { message: turn.question }, humanFriendlyMessage: turn.question })}
+              >
+                Try again
+              </Button>
+            )}
+          </div>
         ) : stopped ? (
           <p className="text-[13px] text-text-tertiary">Stopped before answering.</p>
         ) : null}
