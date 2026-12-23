@@ -80,8 +80,10 @@ discoverable in the source tree.
    with a JSON-RPC 2.0 envelope.
 2. **Tauri command dispatch.** `src-tauri/src/lib.rs::rpc` parses the envelope and routes via
    `dispatch_rpc`. Methods include `analysis.analyze`, `analysis.enqueue`,
-   `analysis.refresh`, `analysis.recomputeSnapshot`, `analysis.parseFile`, `analysis.analyzeCode`,
+   `analysis.refresh`, `analysis.parseFile`, `analysis.analyzeCode`,
    `projects.*`, `files.*`, `agents.*`, `git.*`, `github.*`, `openui.*` and `user.current`.
+   Three answers can be tens of megabytes, so they have commands of their own that hand their JSON
+   straight to the window: `get_project_snapshot`, `get_project_network` and `regroup_project`.
 3. **Pipeline orchestration.** `analysis::pipeline::analyze` (src-tauri/src/analysis/pipeline/mod.rs)
    auto-detects whether the input is a GitHub URL or a local path. For GitHub input it calls
    `download_or_clone_repo`, which first tries the zipball endpoint
@@ -99,19 +101,22 @@ discoverable in the source tree.
    call sites.
 6. **Import resolution.** `parser::resolve_internal_imports_full` cross-references imports
    against the global file index, using `TsConfigAliases` (built from `tsconfig*.json` /
-   `jsconfig.json`) and `ZigDeps` (built from `build.zig.zon`) to resolve aliased paths.
+   `jsconfig.json`) and `ZigDeps` (built from `build.zig.zon`) to resolve aliased paths. Re-exports,
+   `import()`, `require()` and the quoted and system `#include`s of C and C++ count as links too.
 7. **Network + layout.** `codecity_core::layout::create_snapshot_with_mode_and_source_tree`
    invokes `network::compute_network_analysis` (Louvain communities, top entry points, top hubs,
    FCoSE coordinates) and produces the `CitySnapshot` (districts, file positions, network nodes
    and edges, stats, source tree).
-8. **Persistence.** `analysis::db::Database` saves parsed files (`save_parsed_files`) and the
-   snapshot (`save_snapshot`) to SQLite. Progress is reported continuously via
+8. **Persistence.** `analysis::db::Database::save_snapshot` stores the city and its network
+   compressed, in two columns, so the city opens without reading the network. The network keeps the
+   6,000 best-linked nodes, since the view draws 1,200. Progress is reported continuously via
    `db.update_project_progress`.
-9. **Frontend render.** When the snapshot is ready the frontend calls `projects.getSnapshot`,
+9. **Frontend render.** When the snapshot is ready the frontend calls `get_project_snapshot`,
    hydrates the Zustand store (`use-city-store.tsx`), and `CityScene` renders the 3D city:
    `Ground`, `DistrictGround`, `DistrictLabels`, `InstancedBuildings`, `DependencyPipes`,
-   `CameraController`, `BuildingLabels`, `SelectionMarker`. Layout / filter changes call
-   `analysis.recomputeSnapshot` to re-derive positions without re-parsing.
+   `CameraController`, `BuildingLabels`, `SelectionMarker`. Grouping by
+   extension or cluster calls `regroup_project`, which returns only the new district and place of
+   each file, without parsing again.
 
 A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
 
@@ -139,6 +144,46 @@ A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
    `agents:event` and `agents:activity` push events so the 3D Sky-Arc trails, 2D map edges,
    Network canvas overlay, and `AgentsPanel` update immediately.
 
+The **Git view** (`src-tauri/src/git_view.rs`) runs the user's own `git` in a local project and parses
+its output. `git.repos`, `git.overview`, `git.log`, `git.commitDetail` and `git.patch` read, with hooks
+and helper programs switched off; `git.stage`, `git.unstage` and `git.commit` write, and only a commit
+runs the repository's hooks. Nothing discards work, rewrites history or talks to a remote. The frontend
+polls `git.overview` while the tab is open and reloads the log only when a branch or tag moved.
+`src/lib/git-graph.ts` places the commits in lanes.
+
+**Agent mascots** are faces, drawn once as a few outlines with flowing colours
+(`src/lib/visualization/mascots.ts`) and moved by one set of expressions (`mascot-pose.ts`).
+`mascot-shape.ts` blows the outlines up into one solid and `mascot-material.ts` paints it;
+`agent-workers.tsx` places it in the city. `agent-markers.tsx` shows the same outlines as SVG on the 2D
+map and the network view. `flight-trail.ts` is the light behind a flying agent, `glass-tower.ts` the
+rainbow glass around the buildings agents edited.
+
+**What an agent is doing** comes from the end of its log (`src-tauri/src/agents/turn.rs`): running a tool,
+thinking, waiting for an answer or done, and since when. Only Claude Code and Codex record where a turn
+ends; for the other agents the frontend falls back to the latest event (`agent-status.ts`).
+
+**Building motion** runs on the graphics card. Each building carries its old and new place and a start
+time, and the shader moves it (`building-motion.ts`), so a flight costs one uniform per frame.
+
+**Look.** `src/ui/styles/glass.css` holds the one material for bars, sheets and menus, and
+`src/ui/styles/globals.css` the colours. The accent red marks the main button, switches, progress and the
+current page. The moving light belongs to Cody's message box alone. A window is a pill with an optional
+sheet below it (`command-palette.tsx`, `dialog.tsx`). Pictures of the cities on the dashboard are taken once
+by `city-photographer.tsx` and stored, so the dashboard draws no 3D.
+
+## Large projects
+
+The Linux kernel (85,000 buildings) is the size the views are built for. What keeps it smooth:
+
+- **Neighbourhoods.** `building-tiles.ts` splits a city of more than 3,000 files into tiles. Each tile
+  has one instanced mesh per building shape, so what is off screen is not drawn, and tiles far from the
+  camera use simpler shapes (`createFarGeometries` in `building-archetypes.ts`).
+- **Shadows on demand.** The shadow map is drawn again only when something in the city changed.
+- **A painted 2D map.** `city-2d-tiles.tsx` paints all tiles on one canvas. Only headings, agents and
+  the ends of selection lines are elements.
+- **At most 40 islands.** More folders, file types or clusters than that share islands, and files that
+  link to nothing share one cluster called "other files".
+
 ## Key abstractions
 
 - `CitySnapshot` - `crates/codecity-core/src/layout/mod.rs`. The canonical data contract:
@@ -146,12 +191,12 @@ A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
   symbols, imports), network nodes and edges, communities, entry points, hubs, source tree, and
   stats. Serialized to JSON, persisted to SQLite, replayed to the frontend.
 - `ParsedFile` - `crates/codecity-core/src/parser.rs`. Per-file output of the tree-sitter pass:
-  functions, classes, types, symbols, imports, external imports, decorators, complexity, call
+  functions, classes, types, imports, external imports, decorators, complexity, call
   sites, frontend framework markers. Pre-layout structure.
 - `AnalysisParser` - `crates/codecity-core/src/parser.rs`. Owns the tree-sitter `Parser`
   instances; `parse_file` and `parse_file_batch` (rayon-parallel) are the public entry points.
 - `Database` - `src-tauri/src/analysis/db.rs`. Mutex-wrapped `rusqlite::Connection`. Owns
-  schema, projects, parsed files, snapshots, settings (GitHub token, ingest bearer token/config),
+  schema, projects, snapshots, settings (GitHub token, ingest bearer token/config),
   and agent tables (`agent_profiles`, `agent_sessions`, `agent_events`,
   `agent_cursors`).
 - `agents` - `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
@@ -192,10 +237,12 @@ agentcity/
 │   │   ├── files.rs        # Reading, writing and inspecting files for the viewers.
 │   │   ├── records.rs      # Any line of a huge text file by number, without loading it.
 │   │   ├── sqlite_view.rs  # Any row of a SQLite table by number, sorted or searched.
+│   │   ├── git_view.rs     # Branches, commits, diffs, staging and committing for the Git tab.
 │   │   ├── errors.rs       # Local record of crashes, failed requests and interface errors.
 │   │   ├── agents/         # Coding-agent trail engine & PC auto-discovery.
 │   │   │   ├── mod.rs      # Public facade (discover, activity, history, ingest, test_profile).
 │   │   │   ├── types.rs    # Canonical AgentEvent, AgentSession, AgentProfile, DiscoveredAgent.
+│   │   │   ├── turn.rs     # What an agent is doing now, read from the end of its log.
 │   │   │   ├── registry.rs # Built-in catalog merged with SQLite custom & drop-folder profiles.
 │   │   │   ├── ingest.rs   # Loopback 127.0.0.1 HTTP (/v1/agent-events) & OTLP (/v1/traces).
 │   │   │   ├── watcher.rs  # Debounced filesystem watcher emitting `agents:event`/`agents:activity`.
@@ -211,7 +258,7 @@ agentcity/
 │   ├── app/                # Routes: dashboard, project, analyze, browse, file, trending.
 │   ├── components/
 │   │   ├── city/           # 3D city scene + panels. Renders the snapshot.
-│   │   ├── dashboard/      # Sidebar, project list, GitHub repos, new-analysis dialog.
+│   │   ├── dashboard/      # Sidebar, city tiles, GitHub repos, New city window.
 │   │   └── ui/             # Shared low-level UI primitives.
 │   ├── hooks/              # use-mobile.
 │   └── lib/

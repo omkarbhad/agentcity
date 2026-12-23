@@ -58,7 +58,7 @@ This runs `tauri dev`, which:
 
 First-run flow inside the app:
 
-1. **Pick a repo.** On the dashboard, choose a local directory (file picker) or paste a Git URL.
+1. **Pick a repo.** On the dashboard, press **New city** and paste a GitHub link, type a folder or search for a repository.
 2. **Watch analysis.** The Rust pipeline walks the corpus, parses every supported file with tree-sitter, resolves imports, runs Louvain community detection, identifies hubs and entry points, then computes the city layout. Progress streams back over the Tauri RPC bridge. Larger repos take longer: analysis is parallelized via `rayon` but bounded by file count and parse cost.
 3. **Navigate the 3D city.** When the snapshot is ready, the Next.js frontend hands it to `@react-three/fiber`. Drag to orbit, scroll to zoom, click a building to inspect the file behind it. Districts are folders by default. Height is the number of lines, and the footprint grows with the number of functions.
 

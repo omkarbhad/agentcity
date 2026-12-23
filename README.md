@@ -1,9 +1,9 @@
 <div align="center">
-  <img src="public/brand/app-icon.png" width="88" height="88" alt="Agentcity logo" />
+  <img src="public/logo.webp" width="112" height="112" alt="Agentcity logo: three smiling characters, a red one with ears, an amber one with feelers and a blue one with a curl" />
   <h1>Agentcity</h1>
   <p><sub>(formerly codecity)</sub></p>
   <h3>See your codebase as a 3D city and watch AI coding agents edit it live.</h3>
-  <p>Every file is a building. Every agent is a builder on its roof.<br />Track Claude Code, Codex, Cursor and 11 more agents across 41 language grammars, then replay every file they touched before you merge.</p>
+  <p>Every file is a building. Every agent is a small face that jumps to the roof it is working on and leaves a glowing trail.<br />Track Claude Code, Codex, Cursor and 11 more agents across 41 language grammars, then replay every file they touched before you merge.</p>
 
   <p>
     <a href="https://github.com/omkarbhad/agentcity/releases/latest"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
@@ -30,7 +30,7 @@ Agentcity pairs a local, deterministic codebase map with live agent replay:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/agents-light.webp" />
-    <img src="docs/assets/agents-dark.webp" width="800" alt="Agent mode: step 8 of a replay selected on the city, with a panel listing the files Claude Code and Codex read and edited" />
+    <img src="docs/assets/agents-dark.webp" width="800" alt="Claude Code and Codex side by side on the roof of restore.ts, which stands in rainbow glass, and a panel listing the files each of them read and edited" />
   </picture>
 </p>
 
@@ -51,17 +51,19 @@ For the CLI and MCP server setup (`codecity-cli` and `codecity-mcp`), see [Getti
 
 Built-in profiles cover **Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed**.
 
-Click **Scan PC** to discover local sessions automatically, or add a custom JSONL, Regex, or read-only SQLite profile. One-click hook installation currently supports Claude Code, Codex, Cursor, and Gemini CLI; any other tool can post events over loopback HTTP/OTLP (`127.0.0.1`) or write JSONL files to `~/.agentcity/trails`.
+**Settings → Agents** lists the ones on your computer; or add a custom JSONL, Regex, or read-only SQLite profile. One-click hook installation currently supports Claude Code, Codex, Cursor, and Gemini CLI; any other tool can post events over loopback HTTP/OTLP (`127.0.0.1`) or write JSONL files to `~/.agentcity/trails`.
+
+Each agent is a small glowing face, drawn after its own logo. Its label says what it is doing right now, such as "Running pnpm test" or "Waiting for your answer", and its eyes show it: they run along the lines when it reads, look down at the work when it edits and laugh when it is done. It leaves a trail of light on its way to the next file, in the 3D city, the 2D map and the network view, and the buildings it edits stand in rainbow glass that shines until the edit is committed.
 
 ## Map a codebase before reading a line
 
 Open a local folder or paste a GitHub URL. Agentcity parses it with Rust and `tree-sitter`, then builds a city of islands:
 
 - **Height** is lines of code.
-- **Islands** are folders, types, or Louvain communities.
+- **Islands** are folders, file types, or groups of files that import each other.
 - **Arcs** show imports and calls between files.
 
-Switch to the network view to inspect hubs and entry points, or recolor by complexity, unused exports, file size, or type count.
+Switch to the network view to inspect hubs and entry points, or recolor by complexity, unused files, file size, or type count.
 
 <table>
   <tr><th></th><th>Dark</th><th>Light</th></tr>
@@ -82,7 +84,18 @@ Switch to the network view to inspect hubs and entry points, or recolor by compl
   </tr>
 </table>
 
-The app follows your system theme. You can also pick one in Settings.
+The app follows your system theme. The switch is beside Settings, at the bottom of the sidebar.
+
+## Follow the Git history in the city
+
+The sidebar's **Git** tab draws the branches and commits of a local project. Select a commit to read its message, open its diff and light up the buildings it changed. Stage files and commit from the same place; your own Git and its hooks do the work.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/git-light.webp" />
+    <img src="docs/assets/git-dark.webp" width="800" alt="The Git tab with the branch graph and one commit selected; the two files it changed are named in the city and everything else is dimmed" />
+  </picture>
+</p>
 
 ## Open any file in place
 
@@ -97,7 +110,7 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 
 ## Cody assistant, CLI, and MCP server
 
-- **Cody:** answers questions about the open project with clickable file links. Runs in built-in demo mode by default, via Thesys gateway, or against any local/OpenAI-compatible endpoint (such as `http://127.0.0.1:8080/v1`).
+- **Cody:** answers questions about the open project with clickable file links. Works offline with ready-made answers by default, or with your own server (llama-server, LM Studio, Ollama), Gemini, OpenUI Gateway, Qwen Cloud or Hermes. Pick another name, face and colour in Settings.
 - **`codecity-cli`:** runs headless `analyze`, `network`, `inspect`, and `hook` commands from the terminal.
 - **`codecity-mcp`:** exposes **12 MCP tools** over stdio (`overview`, `entry_points`, `hubs`, `explain`, `find_callers`, `find_callees`, `find_path`, `get_source`, `community`, `search_symbols`, `recent_changes`, `report_activity`).
 

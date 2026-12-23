@@ -5,11 +5,14 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 
 ## See the shape of a codebase
 
-- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Folders are districts, with streets between them.
+- **3D city.** Every file is a building. Height is its line count, and the footprint grows with its functions and its height. Each folder is an island, and the parts inside it have their own colour, plot and name. Settings can split islands by deeper folders or put everything on one.
 - **2D map.** The same files as a treemap: folders are blocks, and a bigger tile is a longer file.
-- **Three ways to group files.** By folder, by file type, or by clusters of files that import each other.
-- **Five colour modes.** Dependencies, complexity, unused exports, file size and type count. Keys `1` to `5` switch between them.
-- **Light and dark themes.** Daylight and dusk versions of the same city.
+- **Three ways to group files.** By folder, by file type, or by clusters of files that import each other; files without links stay together.
+- **Five colour modes.** Dependencies, complexity, unused exports, file size and type count. Keys `1` to `5` switch between them, and a legend shows what the colours mean.
+- **Trees on or off.** A button in the bar above the city hides the trees when you want only the buildings.
+- **A city that builds itself.** The ground appears first, then the buildings rise from the middle outwards. When you group the files another way, every building flies to its new place, so you can follow where your files went. With "Reduce motion" on, the city changes without the show.
+- **Light and dark themes.** Day and night versions of the same city. The switch is beside Settings, at the bottom of the sidebar.
+- **Very large repositories.** The Linux kernel, with 85,000 files on the map, takes about half a minute to analyse, then opens in seconds and stays smooth.
 
 ## Discover how files connect
 
@@ -24,27 +27,50 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 - **Built-in file viewer and editor.** Open any file in a tab beside the city, with syntax highlighting for 40+ languages. Markdown opens as a preview. Jump straight to a function.
 - **Files of any length.** Databases, CSV tables, logs and JSONL traces with millions of rows open in place: scroll, jump to a row, search or filter without loading the file into memory.
 - **Edit local projects.** Save, create, rename and delete files in projects opened from a folder. Deleted files go to the system Trash.
-- **Explorer.** A file tree with search, per-file and per-folder hide switches, and a filter by file type.
+- **Search.** `⌘K` or `/` finds files, folders and lines of code in one list, with switches for names only, content only and upper and lower case.
+- **Explorer.** A file tree with search and per-file and per-folder hide switches. Sidebars you close stay closed, also in the next project.
 
 ## Watch coding agents work
 
 - **Chronological agent trails.** Tracks ordered reads, edits, file creations/deletions, searches, shell commands, subagent branches, and file revisits across sessions, persisted locally in SQLite with incremental cursors for historical replay.
-- **3D Sky-Arc trails & playback scrubber.** Renders rooftop-to-rooftop Sky-Arcs with numbered waypoint badges (`#1`, `#2`, …), rooftop builders and coloured scaffolding on edited buildings, and a playback scrubber to play, pause, step through hops, or toggle read-only hops.
-- **2D map & Network trail overlays.** Displays directional, step-numbered trail edges (merging repeated hops cleanly without dropping revisits) and active/edited agent badges on the 2D map and Network canvas.
-- **PC Auto-Discovery (`Scan PC`).** Scans your machine for installed coding agents, Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed, with per-agent enable switches and session counts.
-- **Custom agent profiles.** Add any internal or new agent from Settings → Agents using declarative **JSONL** pointer mappings, **Regex** log tailers, or guarded read-only **SQLite** queries, with a live **Test on sample file** dry run.
+- **What each agent is doing.** The label in the city and the panel say it in words, with the time it has taken: "Running pnpm test", "Searching renderScene", "Thinking", "Waiting for your answer", "Failed: pnpm lint", "Done". Claude Code and Codex write all of this in their logs. The logs of the other agents do not say when a turn ends, so for those you see the latest step. An agent that waits for a permission still shows as running, because no log records that.
+- **A face for each agent.** Every built-in agent is a small glowing face drawn after its own logo: Claude Code's orange crab, Codex's blue prompt, Copilot's goggles, and so on; other agents get a robot in their colour. Settings → Agents gives any agent another name, face or colour. The face jumps to the file being worked on and leaves a glowing trail. Its look shows what it is doing there: its eyes run along the lines when it reads, look down when it edits, look up when it thinks and laugh when it is done, and it shakes its head when a command fails. With "Reduce motion" on, it stays still.
+- **3D Sky-Arc trails & playback scrubber.** Renders rooftop-to-rooftop Sky-Arcs, rainbow glass around edited buildings (bright until the edit is committed), and a playback scrubber to play, pause, step through hops, or toggle read-only hops. Steps are numbered (`#1`, `#2`, …) during a replay and when one session is selected.
+- **2D map & Network trail overlays.** The same mascots and trails on the 2D map and Network canvas, with repeated hops merged and revisits kept.
+- **Agents found for you.** Settings → Agents lists the coding agents installed on your computer: Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed. Each has a switch and its number of sessions.
+- **Your own agents.** Add any other agent in Settings → Agents using declarative **JSONL** pointer mappings, **Regex** log tailers, or guarded read-only **SQLite** queries, and try them on a file with **Test** before saving.
 - **Hooks, OTLP, drop folder & MCP.** Stream live trails over a loopback-only `127.0.0.1` HTTP & OTLP/HTTP (`/v1/traces`) receiver protected by a bearer token, pipe host agent hooks through `codecity-cli hook` (with automatic drop-folder fallback), append JSONL lines to `~/.agentcity/trails/<agent-id>/<session-id>.jsonl`, or let MCP-connected agents self-report via `codecity-mcp`'s `report_activity` tool.
 - **Private by design.** Reads transcripts and databases read-only on your computer, redacts common secrets from command summaries, and binds optional ingest strictly to `127.0.0.1`. Nothing is sent off your machine.
 
+## Ask Cody
+
+Cody is the assistant in the panel beside the city:
+
+- **Questions about the open project.** Cody searches the code, reads the files it needs and shows each step. File names in the answer open the file.
+- **Quick questions.** `/overview`, `/hubs`, `/startup` and `/risks`, or type `@` to add a file.
+- **Your choice of model.** Your own server (llama-server, LM Studio, Ollama or anything that speaks the OpenAI API), Gemini, OpenUI Gateway, Qwen Cloud or Hermes. Without a model, Cody gives ready-made answers from the project's own data and works offline.
+- **Your own assistant.** Settings → Cody changes the name, the face (cat, beetle, drop, bear, sprout or bunny) and the colour, which is also the colour of the light in the panel.
+
+## Follow the Git history
+
+For projects opened from a local folder, in the sidebar's **Git** tab:
+
+- **Branch graph.** Commits of every branch, or one branch, with tags and what is not pushed yet. Older commits load as you scroll.
+- **Commits in the city.** Select a commit to see its message and files. The buildings it changed stay lit while the rest of the city dims, in 3D, 2D and Network.
+- **Diffs in a tab.** Open a whole commit or one file next to the city.
+- **Stage and commit.** Stage files one by one or all at once, write a message and commit with `⌘Enter`. It runs your own Git, so hooks and signing work as in the terminal, and a failing hook's output is shown.
+- **Repositories inside folders.** When a project holds several repositories, a menu switches between them.
+
 ## Find problems
 
-- **Complexity and unused code.** Colour the city by complexity or by exports nothing imports, to see where to look first.
+- **Complexity and unused code.** Colour the city by complexity, or by files nothing imports, to see where to look first. Tests, scripts, configuration and other files that start on their own do not count as unused.
 
 ## Bring in a project
 
-- **Local folders and GitHub repositories.** Open a folder, or paste a repository URL. Sign in with GitHub's device flow to list your own repositories.
-- **A dashboard of cities.** Every project you have analysed, as a live preview you click to open. Progress is shown while a city is being built.
-- **Commit history.** For GitHub projects, a timeline of commits and the files each one touched.
+- **New city.** One field for everything: paste a GitHub link, type a folder such as `~/Code/app`, or type words to search your folders and GitHub. A repository shows its files before you build it.
+- **A dashboard of cities.** Every project is a picture of its own city that you click to open, as tiles or as a list. Put cities in coloured groups. A city that is being built rises in its tile while you wait.
+- **File explorer.** Walk through the folders on your computer, open files in the same viewers and build a city from any folder.
+- **Trending and your repositories.** Browse what is popular on GitHub, or sign in with GitHub's device flow to list your own repositories.
 - **40+ languages.** Parsed with tree-sitter grammars: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Emacs Lisp, HCL, Protobuf, CSS, HTML, JSON, YAML, Markdown and TOML.
 
 ## For terminals and agents
