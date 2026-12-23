@@ -14,7 +14,7 @@
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.0",
     "@fontsource/dm-mono": "^5.3.0",
-    "@phosphor-icons/core": "^2.1.1",
+    "@mingcute/svg": "^3.1.0",
     "astro": "^7.4.12"
   },
   "devDependencies": {

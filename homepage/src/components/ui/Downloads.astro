@@ -12,14 +12,14 @@ const { align = "center" } = Astro.props
 <div class:list={["downloads", `downloads--${align}`]}>
   <div class="downloads-row">
     <a class="button button--primary button-md" href={SITE.releases} rel="noopener" data-os="macos">
-      <Icon name="apple-logo" size={20} /> Download for macOS
+      <Icon name="apple" size={20} /> Download for macOS
     </a>
     <a class="button button--secondary button-md" href={SITE.releases} rel="noopener" data-os="windows">
-      <Icon name="windows-logo" size={20} /> Download for Windows
+      <Icon name="windows" size={20} /> Download for Windows
     </a>
   </div>
   <p class="downloads-note caption-2">
-    <Icon name="linux-logo" size={16} /> Linux is coming soon.
+    <Icon name="linux" size={16} /> Linux is coming soon.
     <a class="text-link" href={SITE.repo} rel="noopener">Build it from source today</a>
   </p>
 </div>

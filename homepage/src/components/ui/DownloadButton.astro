@@ -8,7 +8,7 @@ interface Props {
 const { size = "md" } = Astro.props
 ---
 <a class:list={["button", "button--primary", size === "sm" ? "button-sm" : "button-md"]} href={SITE.releases} rel="noopener">
-  <Icon name="download-simple" size={size === "sm" ? 16 : 20} />
+  <Icon name="download" size={size === "sm" ? 16 : 20} />
   <span data-download-label>{size === "sm" ? "Download" : "Download Agentcity"}</span>
 </a>
 
