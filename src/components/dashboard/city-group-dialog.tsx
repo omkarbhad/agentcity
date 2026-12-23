@@ -117,7 +117,7 @@ export function CityGroupDialog({
               >
                 <ProjectIcon name={shortName} repoUrl={project.repoUrl} className="size-5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                <AppIcon icon={CheckIcon} className={cx("shrink-0 text-(--brand-ink)", !checked && "invisible")} />
+                <AppIcon icon={CheckIcon} className={cx("shrink-0 text-(--cream)", !checked && "invisible")} />
               </button>
             )
           })}

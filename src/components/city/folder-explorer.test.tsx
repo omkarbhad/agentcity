@@ -26,16 +26,13 @@ const SAMPLE_ENTRIES: BrowseEntry[] = [
   { name: "notes.md", path: "/repo/notes.md", isDir: false, isRepo: false, isHidden: false, size: 1024 },
 ]
 
-describe("AppIcon weight default", () => {
-  it("defaults to bold weight, switches to fill when active, and respects explicit weight override", () => {
-    const defaultHtml = renderToStaticMarkup(<AppIcon icon={FolderIcon} />)
-    const activeHtml = renderToStaticMarkup(<AppIcon icon={FolderIcon} active />)
-    const regularHtml = renderToStaticMarkup(<AppIcon icon={FolderIcon} weight="regular" />)
-
-    // Phosphor emits distinct SVG paths per weight (bold != regular != fill).
-    expect(defaultHtml).not.toBe(regularHtml)
-    expect(defaultHtml).not.toBe(activeHtml)
-    expect(activeHtml).not.toBe(regularHtml)
+describe("AppIcon", () => {
+  it("draws in the colour of the text around it, or in the one its class asks for", () => {
+    const html = renderToStaticMarkup(<AppIcon icon={FolderIcon} className="text-(--dim)" />)
+    expect(html).toContain('class="text-(--dim)"')
+    // A colour in the style attribute would win over the class
+    expect(html).not.toMatch(/style="[^"]*color/)
+    expect(html).toContain('fill="currentColor"')
   })
 })
 

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { SidebarSimple } from "@phosphor-icons/react"
+import { PanelLeftIcon } from "@/components/ui/icons"
 import { Dialog } from "radix-ui"
 
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -119,7 +119,7 @@ function SidebarTrigger({ className, title }: { className?: string; title: strin
       variant="quiet"
       size="small"
       iconOnly
-      leadingIcon={SidebarSimple}
+      leadingIcon={PanelLeftIcon}
       className={className}
       title={title}
       aria-label={title}

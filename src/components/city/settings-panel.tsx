@@ -202,7 +202,7 @@ export function SettingsDialog({ initialTab }: { initialTab?: SettingsTab }) {
                       active ? "bg-(--selected) text-text-primary" : "text-text-secondary hover:bg-(--hover) hover:text-text-primary",
                     )}
                   >
-                    {icon ? <AppIcon icon={icon} active={active} className="size-4 shrink-0" /> : <AssistantMascot />}
+                    {icon ? <AppIcon icon={icon} className="size-4 shrink-0" /> : <AssistantMascot />}
                     <span className="truncate">{id === "ai" ? codyName : label}</span>
                   </button>
                 )

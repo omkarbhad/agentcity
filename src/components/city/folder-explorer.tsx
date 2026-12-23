@@ -627,7 +627,7 @@ export function FolderExplorer({
             className="shrink-0"
           >
             <SegmentedControlItem id="grid" aria-label="Grid" className="h-7 px-2.5">
-              <AppIcon icon={LayoutGridIcon} className="size-3.5" active={viewMode === "grid"} />
+              <AppIcon icon={LayoutGridIcon} className="size-3.5" />
             </SegmentedControlItem>
             <SegmentedControlItem id="list" aria-label="List" className="h-7 px-2.5">
               <AppIcon icon={ListIcon} className="size-3.5" />

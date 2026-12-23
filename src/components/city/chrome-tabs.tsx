@@ -91,7 +91,7 @@ export function ChromeTabs({
         onKeyDown={onTabKey(home.onActivate)}
         className={cx(tabClass(activeId === null), "gap-1.5 pl-2 pr-3")}
       >
-        <span aria-hidden="true" className={cx(activeId === null && "text-(--brand-ink)")}><home.icon className="size-4" /></span>
+        <home.icon className="size-4" aria-hidden="true" />
         {home.label}
       </div>
       <div ref={scrollRef} className="no-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto">

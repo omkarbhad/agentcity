@@ -109,7 +109,7 @@ export function ChoiceRow({
       )}
     >
       <RowText title={title} description={description} />
-      <AppIcon icon={CheckIcon} className={cx("size-4 shrink-0 text-(--brand-ink)", !selected && "invisible")} />
+      <AppIcon icon={CheckIcon} className={cx("size-4 shrink-0 text-(--cream)", !selected && "invisible")} />
     </button>
   )
 }

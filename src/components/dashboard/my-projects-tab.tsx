@@ -295,7 +295,7 @@ export function MyProjectsTab({ groupId, onCreateCity }: { groupId: string | nul
             }}
           >
             <SegmentedControlItem id="grid" className="h-7 px-2.5" aria-label="Grid view">
-              <AppIcon icon={LayoutGridIcon} className="size-3.5" active={view === "grid"} />
+              <AppIcon icon={LayoutGridIcon} className="size-3.5" />
             </SegmentedControlItem>
             <SegmentedControlItem id="list" className="h-7 px-2.5" aria-label="List view">
               <AppIcon icon={ListIcon} className="size-3.5" />

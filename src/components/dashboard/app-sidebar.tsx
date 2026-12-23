@@ -37,13 +37,13 @@ function normalizeUrl(url: string | undefined): string {
   return (url ?? "").trim().toLowerCase().replace(/\.git$/, "").replace(/\/+$/, "")
 }
 
-/** One line of the sidebar, for a link or a button. The page you are on keeps its pane, with a red icon. */
+/** One line of the sidebar, for a link or a button. The page you are on keeps its pane. */
 const row =
-  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-[13px] text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream) aria-[current=page]:[&>svg]:text-(--brand-ink) disabled:cursor-default disabled:opacity-60"
+  "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-[13px] text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream) disabled:cursor-default disabled:opacity-60"
 
 /** The same line as a round icon, in the closed sidebar. */
 const railItem =
-  "flex size-9 items-center justify-center rounded-full text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--brand-ink)"
+  "flex size-9 items-center justify-center rounded-full text-(--muted) transition-colors hover:bg-(--hover) hover:text-(--cream) aria-[current=page]:bg-(--selected) aria-[current=page]:text-(--cream)"
 
 const PAGES = [
   { href: "/dashboard", label: "My cities", icon: Building2Icon },

@@ -287,7 +287,7 @@ function CanvasToolbar() {
         >
           {VIEWS.map(({ key, label, icon }) => (
             <SegmentedControlItem key={key} id={key} className="h-7 gap-1.5 px-2.5 text-[12.5px]">
-              <AppIcon icon={icon} className="size-3.5" active={viewDimension === key} />
+              <AppIcon icon={icon} className="size-3.5" />
               <span className="hidden @[640px]:inline">{label}</span>
             </SegmentedControlItem>
           ))}

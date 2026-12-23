@@ -22,10 +22,10 @@ import type {
   MenuItemProps as AriaMenuItemProps,
   MenuProps as AriaMenuProps,
 } from "react-aria-components";
-import { RiArrowRightSLine, RiCheckLine } from "@remixicon/react";
 import { MENU_ITEM, MENU_ITEM_ACTIVE } from "@/components/base/dropdown/menu-styles";
 import { useDirection } from "@/components/foundations/direction/direction";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
+import { CheckIcon, ChevronRightIcon } from "@/components/ui/icons";
 import { cx } from "@/utils/cx";
 
 /**
@@ -35,10 +35,10 @@ import { cx } from "@/utils/cx";
  *   <ContextMenuTrigger>
  *     <FileCard />
  *     <ContextMenu aria-label="File actions" onAction={run}>
- *       <ContextMenuItem id="rename" icon={RiEditLine} shortcut="⌘R">Rename</ContextMenuItem>
- *       <ContextMenuSubmenu label="Move to" icon={RiFolderTransferLine}>…</ContextMenuSubmenu>
+ *       <ContextMenuItem id="rename" icon={PencilIcon} shortcut="⌘R">Rename</ContextMenuItem>
+ *       <ContextMenuSubmenu label="Move to" icon={FolderIcon}>…</ContextMenuSubmenu>
  *       <ContextMenuSeparator />
- *       <ContextMenuItem id="delete" icon={RiDeleteBinLine} variant="danger">Delete</ContextMenuItem>
+ *       <ContextMenuItem id="delete" icon={Trash2Icon} variant="danger">Delete</ContextMenuItem>
  *     </ContextMenu>
  *   </ContextMenuTrigger>
  *
@@ -334,10 +334,10 @@ export function ContextMenuItem({ icon: Icon, shortcut, variant = "default", cla
             />
           ) : null}
           <span className="min-w-0 flex-1 truncate">{children}</span>
-          {isSelected ? <RiCheckLine aria-hidden className="size-3.5 shrink-0" /> : null}
+          {isSelected ? <CheckIcon aria-hidden className="size-3.5 shrink-0" /> : null}
           {shortcut ? <kbd className="shrink-0 ps-3 font-sans text-[11px] text-text-tertiary">{shortcut}</kbd> : null}
           {hasSubmenu ? (
-            <RiArrowRightSLine aria-hidden className="-me-1 size-4 shrink-0 text-foreground-icon-secondary rtl:-scale-x-100" />
+            <ChevronRightIcon aria-hidden className="-me-1 size-4 shrink-0 text-foreground-icon-secondary rtl:-scale-x-100" />
           ) : null}
         </>
       )}

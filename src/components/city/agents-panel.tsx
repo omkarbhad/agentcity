@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { DropdownMenu } from "radix-ui"
-import { Pause, Play } from "@phosphor-icons/react"
 import type { CitySnapshot } from "@/lib/types/city"
 import type { AgentEvent, AgentEventKind, AgentSession } from "@/lib/tauri"
 import { Switch } from "@/components/base/switch/switch"
@@ -17,6 +16,8 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   MoreIcon,
+  PauseIcon,
+  PlayIcon,
   SearchIcon,
   TerminalIcon,
   WaypointsIcon,
@@ -550,7 +551,7 @@ export function AgentsPanel({
                 variant="secondary"
                 size="small"
                 iconOnly
-                leadingIcon={playing ? Pause : Play}
+                leadingIcon={playing ? PauseIcon : PlayIcon}
                 onClick={handleTogglePlay}
                 aria-label={playing ? "Pause" : "Replay"}
                 title={playing ? "Pause" : "Replay from the first step"}

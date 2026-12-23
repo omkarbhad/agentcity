@@ -336,7 +336,7 @@ const TreeNodeItem = memo(function TreeNodeItem({
         />
         <span className={`min-w-0 flex-1 truncate ${isHidden ? "line-through" : ""}`}>{node.name}</span>
         {isPinned && (
-          <AppIcon icon={PinIcon} className="size-3 shrink-0 text-(--dim)" active />
+          <AppIcon icon={PinIcon} className="size-3 shrink-0 text-(--dim)" />
         )}
         <FileRowActionsMenu
           path={node.path}

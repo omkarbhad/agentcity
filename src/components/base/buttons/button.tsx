@@ -6,7 +6,6 @@ import type {
   Ref,
 } from "react";
 import { cx, sortCx } from "@/utils/cx";
-import { directionalIconClass } from "@/utils/directional-icon";
 
 /**
  * Push button with round ends. `primary` is the red one: at most one on a screen.
@@ -115,12 +114,12 @@ export function Button({
       )}
       {...props}
     >
-      {Leading ? <Leading className={cx(styles.icon[size], directionalIconClass(Leading))} aria-hidden /> : null}
+      {Leading ? <Leading className={styles.icon[size]} aria-hidden /> : null}
       {!iconOnly && children !== undefined && children !== null && (
         <span className={cx("inline-flex items-center gap-1.5", styles.label[size])}>{children}</span>
       )}
       {!iconOnly && Trailing ? (
-        <Trailing className={cx(styles.icon[size], directionalIconClass(Trailing))} aria-hidden />
+        <Trailing className={styles.icon[size]} aria-hidden />
       ) : null}
     </button>
   );
@@ -150,12 +149,12 @@ export function ButtonLink({
       )}
       {...props}
     >
-      {Leading ? <Leading className={cx(styles.icon[size], directionalIconClass(Leading))} aria-hidden /> : null}
+      {Leading ? <Leading className={styles.icon[size]} aria-hidden /> : null}
       {!iconOnly && children !== undefined && children !== null && (
         <span className={cx("inline-flex items-center gap-1.5", styles.label[size])}>{children}</span>
       )}
       {!iconOnly && Trailing ? (
-        <Trailing className={cx(styles.icon[size], directionalIconClass(Trailing))} aria-hidden />
+        <Trailing className={styles.icon[size]} aria-hidden />
       ) : null}
     </a>
   );
