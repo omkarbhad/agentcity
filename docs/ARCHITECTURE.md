@@ -145,9 +145,10 @@ A parallel flow powers **live coding-agent trails** (`src-tauri/src/agents/`):
    Network canvas overlay, and `AgentsPanel` update immediately.
 
 The **Git view** (`src-tauri/src/git_view.rs`) runs the user's own `git` in a local project and parses
-its output. `git.repos`, `git.overview`, `git.log`, `git.commitDetail` and `git.patch` read, with hooks
-and helper programs switched off; `git.stage`, `git.unstage` and `git.commit` write, and only a commit
-runs the repository's hooks. Nothing discards work, rewrites history or talks to a remote. The frontend
+its output. `git.repos`, `git.overview`, `git.log`, `git.commitDetail` and `git.patch` read; `git.stage`,
+`git.unstage` and `git.commit` write, and only a commit runs the repository's hooks. The file watcher and
+external diff programs are off. Content filters such as Git LFS still run, because Git cannot compare or
+stage those files without them. Nothing discards work, rewrites history or talks to a remote. The frontend
 polls `git.overview` while the tab is open and reloads the log only when a branch or tag moved.
 `src/lib/git-graph.ts` places the commits in lanes.
 

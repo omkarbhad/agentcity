@@ -254,13 +254,8 @@ fn read_git_prefix(root: &Path) -> String {
 }
 
 fn run_git_status(root: &Path, prefix: &str) -> Vec<String> {
-    let Ok(output) = crate::analysis::pipeline::process::std_command("git")
-        .arg("-C")
-        .arg(root)
-        // A repository's own config must not run programs (fsmonitor) on our behalf.
+    let Ok(output) = crate::git_std_command(root)
         .args([
-            "-c",
-            "core.fsmonitor=false",
             "status",
             "--porcelain",
             "-z",

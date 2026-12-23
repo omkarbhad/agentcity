@@ -16,6 +16,12 @@ Analysis runs on your machine. Local folders are read in place; GitHub
 repositories are downloaded to a local cache. The GitHub token from sign-in is
 kept in the operating system keychain.
 
+For a local project the app runs your own Git, as your terminal does. It turns
+off the repository's hooks and file watcher unless you commit, but filters set in
+its `.git/config`, such as Git LFS, still run. A clone never brings that file
+along; a copied or unzipped folder can, so look at it first if you do not trust
+where the folder came from.
+
 The app keeps its last 200 errors in a file on your machine and sends them
 nowhere. Settings → Diagnostics shows them, clears them, and copies them if you
 want to add them to a bug report. Tokens and the path of your home folder are

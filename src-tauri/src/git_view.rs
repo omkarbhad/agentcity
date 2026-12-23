@@ -1,9 +1,10 @@
 //! The Git sidebar of a local project: its repositories, their changes,
 //! history and patches, and staging and committing.
 //!
-//! Reading runs `git` with the repository's hooks and helper programs switched
-//! off. Only `commit` runs hooks, because the person asked for that commit.
-//! Nothing here discards work, rewrites history or talks to a remote.
+//! Reading runs `git` with the repository's hooks, file watcher and diff
+//! programs switched off; content filters such as Git LFS still run. Only
+//! `commit` runs hooks, because the person asked for that commit. Nothing here
+//! discards work, rewrites history or talks to a remote.
 
 use crate::analysis::pipeline::process;
 use crate::{files, git_command};
@@ -325,8 +326,12 @@ pub async fn commit_detail(repo: &Path, sha: &str) -> Result<CommitDetail, Strin
     let range = commit_range(&sha, &parents);
     let names = compare(repo, &range, &["--name-status", "-z"]);
     let counts = compare(repo, &range, &["--numstat", "-z"]);
-    let (names, counts) = tokio::try_join!(names, counts)?;
-    let (mut files, counts) = (parse_name_status(&names), parse_numstat(&counts));
+    let (names, counts) = tokio::join!(names, counts);
+    // Counting needs both versions of each file, which a partial clone may lack.
+    let (mut files, counts) = (
+        parse_name_status(&names?),
+        parse_numstat(&counts.unwrap_or_default()),
+    );
     let total_files = files.len();
     files.truncate(MAX_CHANGES);
     for file in &mut files {
@@ -423,12 +428,10 @@ pub async fn commit(repo: &Path, message: &str) -> Result<(), String> {
         return Err("The commit message is too long.".to_string());
     }
     let mut command = process::command("git");
-    // Hooks call the person's own tools, such as node.
-    if let Ok(path) = std::env::join_paths(process::tool_dirs()) {
-        command.env("PATH", path);
-    }
     command
         .current_dir(repo)
+        // Hooks call the person's own tools, such as node.
+        .env("PATH", process::tool_path())
         .args(["commit", "--quiet", "--file=-"])
         .env("GIT_EDITOR", "true")
         .env("GIT_TERMINAL_PROMPT", "0");
@@ -554,7 +557,10 @@ async fn read_patch(repo: &Path, args: &[String]) -> Result<Patch, String> {
             .await
             .map_err(|error| format!("Could not run git: {error}"))?;
         if !matches!(status.code(), Some(0 | 1)) {
-            return Err("Git could not compare these versions.".to_string());
+            return Err(
+                "Git could not compare these versions. A partial clone may not have both."
+                    .to_string(),
+            );
         }
     }
     Ok(Patch {
@@ -791,6 +797,24 @@ mod tests {
             dir.write("a.txt", "one\ntwo\n");
             dir.git(&["add", "a.txt"]);
             dir.git(&["commit", "-q", "-m", "First commit"]);
+            dir
+        }
+
+        /// A repository in the middle of a merge that `a.txt` has a conflict in.
+        fn conflict(tag: &str) -> Self {
+            let dir = Self::repo(tag);
+            dir.git(&["switch", "-qc", "side"]);
+            dir.write("a.txt", "one\nside\n");
+            dir.git(&["commit", "-qam", "side"]);
+            dir.git(&["switch", "-q", "main"]);
+            dir.write("a.txt", "one\nmain\n");
+            dir.git(&["commit", "-qam", "main"]);
+            let merge = std::process::Command::new("git")
+                .args(["merge", "side"])
+                .current_dir(&dir.0)
+                .output()
+                .unwrap();
+            assert!(!merge.status.success());
             dir
         }
 
@@ -1080,19 +1104,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_conflict_shows_as_one_change_with_a_readable_patch() {
-        let dir = TempDir::repo("conflict");
-        dir.git(&["switch", "-qc", "side"]);
-        dir.write("a.txt", "one\nside\n");
-        dir.git(&["commit", "-qam", "side"]);
-        dir.git(&["switch", "-q", "main"]);
-        dir.write("a.txt", "one\nmain\n");
-        dir.git(&["commit", "-qam", "main"]);
-        let merge = std::process::Command::new("git")
-            .args(["merge", "side"])
-            .current_dir(&dir.0)
-            .output()
-            .unwrap();
-        assert!(!merge.status.success());
+        let dir = TempDir::conflict("conflict");
 
         assert_eq!(
             summary(&overview(&dir.0).await.unwrap().changes),
@@ -1106,6 +1118,37 @@ mod tests {
             "{}",
             patch.text
         );
+    }
+
+    #[tokio::test]
+    async fn a_partial_clone_is_read_without_fetching_the_rest() {
+        let dir = TempDir::repo("partial");
+        dir.write("a.txt", "one\n");
+        dir.git(&["commit", "-qam", "Second"]);
+        dir.write("a.txt", "");
+        dir.git(&["commit", "-qam", "Third"]);
+        dir.git(&["config", "uploadpack.allowFilter", "true"]);
+        let clone = TempDir::new("partial-clone");
+        let url = format!("file://{}", dir.0.display());
+        run_git(&clone.0, &["clone", "-q", "--filter=blob:none", &url, "."]);
+
+        let sha = dir.git(&["rev-parse", "HEAD~1"]);
+        let detail = commit_detail(&clone.0, &sha).await.unwrap();
+        assert_eq!(summary(&detail.files), [('M', false, "a.txt")]);
+        assert_eq!(detail.files[0].additions, None, "the old text is not here");
+        let commit = PatchSource::Commit { sha };
+        assert!(patch(&clone.0, &commit, &[]).await.is_err());
+    }
+
+    #[test]
+    fn git_finds_the_tools_it_calls_when_the_app_starts_from_the_dock() {
+        let command = git_command(Path::new("."));
+        let path = command
+            .as_std()
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value?))
+            .expect("PATH is set");
+        assert!(std::env::split_paths(path).any(|dir| dir == Path::new("/usr/local/bin")));
     }
 
     #[tokio::test]

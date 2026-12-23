@@ -4,7 +4,7 @@
 //! pops a terminal window for each call. Use these instead of
 //! `Command::new` everywhere the app shells out.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 #[cfg(windows)]
@@ -46,4 +46,10 @@ pub(crate) fn tool_dirs() -> Vec<PathBuf> {
         dirs.push(home.join("bin"));
     }
     dirs
+}
+
+/// `tool_dirs` as a PATH, for a program that calls other tools itself.
+pub(crate) fn tool_path() -> OsString {
+    std::env::join_paths(tool_dirs())
+        .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }

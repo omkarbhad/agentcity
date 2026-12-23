@@ -1360,10 +1360,11 @@ async fn dispatch_rpc(
         "git.repos" => {
             let params: RepoUrlParams = parse_params(params)?;
             // A GitHub project has no folder of its own to work in.
-            let repos = files::local_project_root(&state.db, &params.repo_url)
-                .map(|root| git_view::repos(&root))
-                .unwrap_or_default();
-            to_value(repos)
+            let Ok(root) = files::local_project_root(&state.db, &params.repo_url) else {
+                return to_value(Vec::<String>::new());
+            };
+            let repos = tokio::task::spawn_blocking(move || git_view::repos(&root));
+            to_value(repos.await.map_err(|error| internal_error(error.to_string()))?)
         }
         "git.overview" | "git.log" | "git.commitDetail" | "git.patch" | "git.stage" | "git.unstage" | "git.commit" => {
             let target: GitParams = parse_params(params.clone())?;
@@ -1747,18 +1748,8 @@ fn cached_repo_dir(repo_url: &str) -> Option<PathBuf> {
     analysis::pipeline::repo_cache_dir(&owner, &repo).ok()
 }
 
-/// `git` with repository settings that could run programs switched off.
 fn git_command(repo_dir: &Path) -> tokio::process::Command {
-    let mut command = analysis::pipeline::process::command("git");
-    command.current_dir(repo_dir).args([
-        "-c",
-        "core.quotepath=off",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-    ]);
-    command
+    git_std_command(repo_dir).into()
 }
 
 async fn dispatch_git(method: &str, repo: &Path, params: Value) -> Result<Value, JsonRpcError> {
@@ -1792,8 +1783,10 @@ async fn dispatch_git(method: &str, repo: &Path, params: Value) -> Result<Value,
     }
 }
 
-/// Synchronous `git` with the same hardened settings as `git_command`: repo
-/// settings that could run programs are switched off.
+/// `git` without the repository's hooks and file watcher, without password
+/// prompts, and without fetching what a partial clone left out. Content filters
+/// such as Git LFS still run, as Git cannot compare or stage those files
+/// without them.
 fn git_std_command(repo_dir: &Path) -> std::process::Command {
     let mut command = analysis::pipeline::process::std_command("git");
     command.current_dir(repo_dir).args([
@@ -1804,6 +1797,10 @@ fn git_std_command(repo_dir: &Path) -> std::process::Command {
         "-c",
         "core.hooksPath=/dev/null",
     ]);
+    command
+        .env("PATH", analysis::pipeline::process::tool_path())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1");
     command
 }
 
