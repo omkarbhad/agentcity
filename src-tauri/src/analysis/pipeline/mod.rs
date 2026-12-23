@@ -234,16 +234,6 @@ pub(crate) fn collect_dir_inventory_with_options(
     (source_files, entries)
 }
 
-#[cfg(test)]
-fn collect_source_files(dir: &Path) -> Vec<PathBuf> {
-    collect_dir_inventory(dir).0
-}
-
-#[cfg(test)]
-fn collect_source_tree_entries(base_dir: &Path) -> Vec<SourceTreeEntry> {
-    collect_dir_inventory(base_dir).1
-}
-
 /// Files bigger than this are kept in the city but not read (model weights,
 /// databases, generated bundles), so one huge file can't exhaust memory.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -1632,9 +1622,8 @@ mod tests {
         std::os::unix::fs::symlink(&dir, dir.join("src/loop")).unwrap();
         std::os::unix::fs::symlink(dir.join("src/main.rs"), dir.join("link.rs")).unwrap();
 
-        let files = collect_source_files(&dir);
+        let (files, tree) = collect_dir_inventory(&dir);
         assert_eq!(files, vec![dir.join("src/main.rs")]);
-        let tree = collect_source_tree_entries(&dir);
         assert!(tree.iter().all(|e| !e.path.contains("loop") && e.path != "link.rs"));
 
         std::fs::remove_dir_all(&dir).unwrap();

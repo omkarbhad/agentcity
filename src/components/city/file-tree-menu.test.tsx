@@ -86,6 +86,8 @@ const rows = (props: { path: string; isFile: boolean }) =>
 
 describe("FileMenuItems", () => {
   beforeEach(() => {
+    // What the row is called depends on the system the tests run on
+    vi.stubGlobal("navigator", { platform: "MacIntel" })
     mockState.editable = true
     mockState.pinnedByRepo = {}
     mockState.clipboard = null
