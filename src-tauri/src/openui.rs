@@ -1519,7 +1519,7 @@ pub(crate) fn format_reqwest_error(e: &reqwest::Error) -> String {
 pub(crate) fn build_http_client(timeout_secs: Option<u64>) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
-        .user_agent("Agentcity/0.1.2")
+        .user_agent(concat!("Agentcity/", env!("CARGO_PKG_VERSION")))
         .http1_only();
     if let Some(secs) = timeout_secs {
         b = b.timeout(std::time::Duration::from_secs(secs));
