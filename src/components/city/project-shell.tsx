@@ -29,6 +29,7 @@ import {
 import type { AppIconType } from "@/components/ui/icons"
 import { cx } from "@/utils/cx"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
+import { gitRepos, isTauri } from "@/lib/tauri"
 import { fetchProjects } from "@/lib/projects"
 import { isTypingTarget } from "@/lib/keyboard"
 import { COLOR_SCALES } from "@/lib/visualization/color-utils"
@@ -42,6 +43,7 @@ import { useAgentActivity } from "./use-agent-activity"
 import { useEditorStore } from "./use-editor-store"
 import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
+import { GitPanel } from "./git-panel"
 import { SearchModal } from "./search-modal"
 import { useCodyName, useSettings } from "@/lib/settings"
 import { SidePanel } from "./side-panel"
@@ -337,8 +339,12 @@ export function ProjectShell({
   const setSidebarOpen = useSettings((s) => s.setSidebarOpen)
   const detailsOpen = useSettings((s) => s.detailsOpen)
   const setDetailsOpen = useSettings((s) => s.setDetailsOpen)
+  const [sidebarView, setSidebarView] = useState<"files" | "git">("files")
   useEffect(() => {
-    const openSidebar = () => setSidebarOpen(true)
+    const openSidebar = () => {
+      setSidebarOpen(true)
+      setSidebarView("files")
+    }
     window.addEventListener("codecity:reveal-folder", openSidebar)
     window.addEventListener("codecity:reveal-file", openSidebar)
     return () => {
@@ -371,6 +377,14 @@ export function ProjectShell({
     staleTime: 30_000,
   })
 
+  const isDesktop = isTauri()
+  const { data: gitDirs = [] } = useQuery({
+    queryKey: ["git-repos", repoUrl],
+    queryFn: () => gitRepos(repoUrl!),
+    enabled: isDesktop && Boolean(repoUrl),
+    retry: false,
+  })
+  const showGit = sidebarView === "git" && gitDirs.length > 0
 
   const handleAgentsClick = useCallback(() => {
     setAgentsOpen((v) => {
@@ -391,7 +405,7 @@ export function ProjectShell({
   }, [])
 
   const recentSearchPaths = useMemo(
-    () => openTabs.map((t) => t.path),
+    () => openTabs.filter((t) => !t.diff).map((t) => t.path),
     [openTabs],
   )
 
@@ -577,9 +591,30 @@ export function ProjectShell({
               style={{ width: primaryWidth }}
               className="flex shrink-0 flex-col overflow-hidden"
             >
-              {/* The file tree */}
+              {/* The file tree, and Git for a folder with a repository */}
               <aside className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className="flex min-h-0 flex-1 flex-col">
+                {gitDirs.length > 0 && (
+                  <div className="shrink-0 pb-1.5">
+                    <SegmentedControl
+                      aria-label="Sidebar view"
+                      className="w-full"
+                      selectedKeys={new Set([showGit ? "git" : "files"])}
+                      onSelectionChange={(keys) => setSidebarView([...keys][0] === "git" ? "git" : "files")}
+                    >
+                      <SegmentedControlItem id="files" className="h-7 flex-1 text-[13px]">
+                        Files
+                      </SegmentedControlItem>
+                      <SegmentedControlItem id="git" className="h-7 flex-1 text-[13px]">
+                        Git
+                      </SegmentedControlItem>
+                    </SegmentedControl>
+                  </div>
+                )}
+                {showGit && repoUrl && (
+                  <GitPanel key={repoUrl} repoUrl={repoUrl} projectName={projectName} dirs={gitDirs} snapshot={snapshot} />
+                )}
+                {/* Hidden rather than removed, so open folders and the scroll position are kept */}
+                <div className={cx("flex min-h-0 flex-1 flex-col", showGit && "hidden")}>
                   <FileTree
                     snapshot={explorerSnapshot}
                     selectionSnapshot={snapshot}

@@ -170,15 +170,6 @@ pub async fn fetch_file_content(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CommitSummary {
-    pub sha: String,
-    pub message: String,
-    pub author: String,
-    pub date: String,
-    pub files: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubRepoSummary {
     pub id: i64,
     pub full_name: String,
@@ -208,34 +199,6 @@ struct RepoListItem {
     default_branch: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct CommitListItem {
-    sha: String,
-    commit: CommitInfo,
-}
-
-#[derive(Debug, Deserialize)]
-struct CommitInfo {
-    message: String,
-    author: CommitAuthor,
-}
-
-#[derive(Debug, Deserialize)]
-struct CommitAuthor {
-    name: String,
-    date: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CommitDetail {
-    files: Option<Vec<CommitFile>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CommitFile {
-    filename: String,
-}
-
 fn github_request(
     client: &reqwest::Client,
     url: String,
@@ -251,50 +214,6 @@ fn github_request(
     } else {
         builder
     }
-}
-
-pub async fn fetch_commits(
-    owner: &str,
-    repo: &str,
-    page: usize,
-    github_token: Option<&str>,
-) -> Result<Vec<CommitSummary>, GitHubError> {
-    let url = format!(
-        "https://api.github.com/repos/{}/{}/commits?per_page=30&page={}",
-        owner, repo, page
-    );
-
-    let client = crate::analysis::pipeline::http_client(std::time::Duration::from_secs(30));
-    let response = github_request(&client, url, github_token)
-        .send()
-        .await
-        .map_err(|e| GitHubError::HttpError(e.to_string()))?;
-
-    if !response.status().is_success() {
-        return Err(GitHubError::ApiError(response.status().to_string()));
-    }
-
-    let commits: Vec<CommitListItem> = response
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(e.to_string()))?;
-
-    Ok(commits
-        .into_iter()
-        .map(|commit| CommitSummary {
-            sha: commit.sha,
-            message: commit
-                .commit
-                .message
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
-            author: commit.commit.author.name,
-            date: commit.commit.author.date,
-            files: Vec::new(),
-        })
-        .collect())
 }
 
 pub async fn fetch_repositories(
@@ -550,40 +469,6 @@ fn parse_trending_developers(html: &str) -> Vec<TrendingDeveloper> {
         });
     }
     developers
-}
-
-pub async fn fetch_commit_files(
-    owner: &str,
-    repo: &str,
-    sha: &str,
-    github_token: Option<&str>,
-) -> Result<Vec<String>, GitHubError> {
-    let url = format!(
-        "https://api.github.com/repos/{}/{}/commits/{}",
-        owner, repo, sha
-    );
-
-    let client = crate::analysis::pipeline::http_client(std::time::Duration::from_secs(30));
-    let response = github_request(&client, url, github_token)
-        .send()
-        .await
-        .map_err(|e| GitHubError::HttpError(e.to_string()))?;
-
-    if !response.status().is_success() {
-        return Err(GitHubError::ApiError(response.status().to_string()));
-    }
-
-    let detail: CommitDetail = response
-        .json()
-        .await
-        .map_err(|e| GitHubError::ApiError(e.to_string()))?;
-
-    Ok(detail
-        .files
-        .unwrap_or_default()
-        .into_iter()
-        .map(|file| file.filename)
-        .collect())
 }
 
 #[cfg(test)]

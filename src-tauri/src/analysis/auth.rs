@@ -179,20 +179,10 @@ pub async fn get_github_user(token: &str) -> Result<GitHubUser, String> {
     Ok(user)
 }
 
-/// Where `gh` lives. Apps opened from Finder or the Dock get a minimal PATH
-/// (/usr/bin:/bin:…), which misses Homebrew and other install locations.
+/// Where `gh` lives.
 fn gh_program() -> std::path::PathBuf {
     let exe = if cfg!(windows) { "gh.exe" } else { "gh" };
-    let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"] {
-        dirs.push(dir.into());
-    }
-    if let Some(home) = dirs::home_dir() {
-        dirs.push(home.join(".local/bin"));
-        dirs.push(home.join("bin"));
-    }
+    let mut dirs = super::pipeline::process::tool_dirs();
     for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
         if let Some(base) = std::env::var_os(var) {
             dirs.push(std::path::PathBuf::from(&base).join("GitHub CLI"));

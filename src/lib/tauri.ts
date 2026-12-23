@@ -169,6 +169,76 @@ export interface GitHubRepoSummary {
   default_branch: string
 }
 
+/** One changed file. A file with staged and unstaged edits appears twice. */
+export interface GitChange {
+  path: string
+  /** The name before a rename or copy. */
+  oldPath: string | null
+  /** Git's letter: M, A, D, R, C, T, U (conflict) or ? (new). */
+  status: string
+  staged: boolean
+  /** Null for a binary or new file. */
+  additions: number | null
+  deletions: number | null
+}
+
+export interface GitBranch {
+  /** Full name, such as `refs/heads/main`. */
+  id: string
+  name: string
+  remote: boolean
+}
+
+export interface GitOverview {
+  /** Null when a commit is checked out directly. */
+  branch: string | null
+  /** Null before the first commit. */
+  head: string | null
+  upstream: string | null
+  ahead: number
+  behind: number
+  branches: GitBranch[]
+  changes: GitChange[]
+  /** Changes in total; `changes` stops at a limit. */
+  totalChanges: number
+  /** Differs whenever a branch or tag moves. */
+  refsKey: string
+}
+
+export interface GitRef {
+  kind: "head" | "branch" | "remote" | "tag"
+  name: string
+}
+
+export interface GitCommit {
+  sha: string
+  parents: string[]
+  author: string
+  date: string
+  subject: string
+  refs: GitRef[]
+}
+
+export interface GitCommitDetail {
+  sha: string
+  parents: string[]
+  author: string
+  date: string
+  message: string
+  files: GitChange[]
+  /** Files in total; `files` stops at a limit. */
+  totalFiles: number
+}
+
+/** Which two versions a patch compares. */
+export type GitPatchSource = { kind: "commit"; sha: string } | { kind: "staged" } | { kind: "unstaged" }
+
+/** A repository of a project: the project's folder (`dir` is "") or one inside it. */
+export interface GitRepo {
+  repoUrl: string
+  dir: string
+}
+
 // ── Analysis ──
 
 export async function enqueueAnalysis(
@@ -541,6 +611,54 @@ export async function deleteProject(id: string): Promise<void> {
 
 export async function cancelProject(id: string): Promise<void> {
   await rpc<null>("projects.cancel", { id })
+}
+
+// ── Git ──
+
+/** Folders of a local project that are repositories, as paths inside it; none for a GitHub project. */
+export async function gitRepos(repoUrl: string): Promise<string[]> {
+  return rpc<string[]>("git.repos", { repoUrl })
+}
+
+export async function gitOverview(repo: GitRepo): Promise<GitOverview> {
+  return rpc<GitOverview>("git.overview", { ...repo })
+}
+
+/** Commits, newest first. `ref` is a branch's full name; null means every branch and tag. */
+export async function gitLog(
+  repo: GitRepo,
+  ref: string | null,
+  skip: number,
+  limit: number,
+): Promise<{ commits: GitCommit[]; more: boolean }> {
+  return rpc("git.log", { ...repo, ref, skip, limit })
+}
+
+export async function gitCommitDetail(repo: GitRepo, sha: string): Promise<GitCommitDetail> {
+  return rpc<GitCommitDetail>("git.commitDetail", { ...repo, sha })
+}
+
+/** A unified diff of `paths`, or of everything when there are none. */
+export async function gitPatch(
+  repo: GitRepo,
+  source: GitPatchSource,
+  paths: string[],
+): Promise<{ text: string; truncated: boolean }> {
+  return rpc("git.patch", { ...repo, source, paths })
+}
+
+/** Stage files, or every change when `paths` is left out. */
+export async function gitStage(repo: GitRepo, paths?: string[]): Promise<void> {
+  await rpc<null>("git.stage", { ...repo, paths })
+}
+
+export async function gitUnstage(repo: GitRepo, paths?: string[]): Promise<void> {
+  await rpc<null>("git.unstage", { ...repo, paths })
+}
+
+/** Commit what is staged, running the repository's own hooks. */
+export async function gitCommit(repo: GitRepo, message: string): Promise<void> {
+  await rpc<null>("git.commit", { ...repo, message })
 }
 
 // ── GitHub Auth ──

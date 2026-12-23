@@ -14,8 +14,7 @@ pub mod pipeline;
 pub use auth::{get_github_cli_token, get_github_user, poll_for_token, request_device_code};
 pub use db::Database;
 pub use github::{
-    fetch_commit_files, fetch_commits, fetch_file_content, fetch_repositories,
+    fetch_file_content, fetch_repositories,
     fetch_trending, fetch_trending_developers, fetch_trending_repositories, parse_github_url,
-    CommitSummary,
 };
 pub use pipeline::{analyze, cancel_analysis, enqueue_analyze, enqueue_refresh, AnalyzeResult};

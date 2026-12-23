@@ -12,6 +12,7 @@ pub mod analysis;
 mod agents;
 mod errors;
 mod files;
+mod git_view;
 mod inspect_ml;
 mod openui;
 mod openui_trace;
@@ -228,18 +229,48 @@ struct RepoUrlParams {
     repo_url: String,
 }
 
+/// `dir` is the repository's folder inside the project, `""` for the project itself.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CommitsParams {
+struct GitParams {
     repo_url: String,
-    page: usize,
+    dir: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CommitFilesParams {
-    repo_url: String,
+struct GitLogParams {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    skip: usize,
+    limit: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitCommitParams {
     sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPatchParams {
+    source: git_view::PatchSource,
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+/// `paths` left out means every changed file.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitPathsParams {
+    paths: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitMessageParams {
+    message: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1326,15 +1357,20 @@ async fn dispatch_rpc(
                 .map_err(internal_error)?;
             to_value(updated)
         }
-        "git.getCommits" => {
-            let params: CommitsParams = parse_params(params)?;
-            let commits = get_commits_impl(&state.db, &params.repo_url, params.page).await?;
-            to_value(commits)
+        "git.repos" => {
+            let params: RepoUrlParams = parse_params(params)?;
+            // A GitHub project has no folder of its own to work in.
+            let repos = files::local_project_root(&state.db, &params.repo_url)
+                .map(|root| git_view::repos(&root))
+                .unwrap_or_default();
+            to_value(repos)
         }
-        "git.getCommitFiles" => {
-            let params: CommitFilesParams = parse_params(params)?;
-            let files = get_commit_files_impl(&state.db, &params.repo_url, &params.sha).await?;
-            to_value(files)
+        "git.overview" | "git.log" | "git.commitDetail" | "git.patch" | "git.stage" | "git.unstage" | "git.commit" => {
+            let target: GitParams = parse_params(params.clone())?;
+            let repo = files::local_project_root(&state.db, &target.repo_url)
+                .and_then(|root| git_view::repo_dir(&root, &target.dir))
+                .map_err(invalid_params)?;
+            dispatch_git(method, &repo, params).await
         }
         "github.loginStart" => to_value(
             analysis::request_device_code()
@@ -1711,16 +1747,6 @@ fn cached_repo_dir(repo_url: &str) -> Option<PathBuf> {
     analysis::pipeline::repo_cache_dir(&owner, &repo).ok()
 }
 
-/// The git checkout to read history from: an analysed local project or our own
-/// download of a GitHub repository. Never an arbitrary folder, because a
-/// repository's config can make git run programs.
-fn local_git_dir(db: &analysis::Database, repo_url: &str) -> Option<PathBuf> {
-    if let Ok(root) = files::local_project_root(db, repo_url) {
-        return root.join(".git").exists().then_some(root);
-    }
-    cached_repo_dir(repo_url).filter(|path| path.join(".git").exists())
-}
-
 /// `git` with repository settings that could run programs switched off.
 fn git_command(repo_dir: &Path) -> tokio::process::Command {
     let mut command = analysis::pipeline::process::command("git");
@@ -1735,130 +1761,35 @@ fn git_command(repo_dir: &Path) -> tokio::process::Command {
     command
 }
 
-async fn get_local_commits(
-    repo_dir: PathBuf,
-    page: usize,
-) -> Result<Vec<analysis::CommitSummary>, JsonRpcError> {
-    let skip = page.saturating_sub(1).saturating_mul(30);
-    let output = git_command(&repo_dir)
-        .args([
-            "log",
-            "--date=iso-strict",
-            "--pretty=format:%H%x1f%an%x1f%aI%x1f%s",
-            "--name-only",
-            "-n",
-            "30",
-            "--skip",
-            &skip.to_string(),
-        ])
-        .output()
-        .await
-        .map_err(|error| internal_error(format!("Failed to run git log: {error}")))?;
-
-    if !output.status.success() {
-        return Err(internal_error(format!(
-            "git log failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut commits = Vec::new();
-    let mut current: Option<analysis::CommitSummary> = None;
-
-    for line in text.lines() {
-        if line.contains('\x1f') {
-            if let Some(commit) = current.take() {
-                commits.push(commit);
-            }
-            let parts: Vec<&str> = line.split('\x1f').collect();
-            current = Some(analysis::CommitSummary {
-                sha: parts.first().copied().unwrap_or("").to_string(),
-                author: parts.get(1).copied().unwrap_or("").to_string(),
-                date: parts.get(2).copied().unwrap_or("").to_string(),
-                message: parts.get(3).copied().unwrap_or("").to_string(),
-                files: Vec::new(),
-            });
-        } else if let Some(commit) = current.as_mut() {
-            let path = line.trim();
-            if !path.is_empty() {
-                commit.files.push(path.to_string());
-            }
+async fn dispatch_git(method: &str, repo: &Path, params: Value) -> Result<Value, JsonRpcError> {
+    match method {
+        "git.overview" => to_value(git_view::overview(repo).await.map_err(internal_error)?),
+        "git.log" => {
+            let params: GitLogParams = parse_params(params)?;
+            let page = git_view::log(repo, params.reference.as_deref(), params.skip, params.limit).await;
+            to_value(page.map_err(internal_error)?)
+        }
+        "git.commitDetail" => {
+            let params: GitCommitParams = parse_params(params)?;
+            to_value(git_view::commit_detail(repo, &params.sha).await.map_err(internal_error)?)
+        }
+        "git.patch" => {
+            let params: GitPatchParams = parse_params(params)?;
+            to_value(git_view::patch(repo, &params.source, &params.paths).await.map_err(internal_error)?)
+        }
+        "git.stage" => {
+            let params: GitPathsParams = parse_params(params)?;
+            to_value(git_view::stage(repo, params.paths.as_deref()).await.map_err(internal_error)?)
+        }
+        "git.unstage" => {
+            let params: GitPathsParams = parse_params(params)?;
+            to_value(git_view::unstage(repo, params.paths.as_deref()).await.map_err(internal_error)?)
+        }
+        _ => {
+            let params: GitMessageParams = parse_params(params)?;
+            to_value(git_view::commit(repo, &params.message).await.map_err(internal_error)?)
         }
     }
-
-    if let Some(commit) = current {
-        commits.push(commit);
-    }
-
-    Ok(commits)
-}
-
-async fn get_local_commit_files(repo_dir: PathBuf, sha: &str) -> Result<Vec<String>, JsonRpcError> {
-    if !is_commit_sha(sha) {
-        return Err(invalid_params(format!("Invalid commit id: {sha}")));
-    }
-    let output = git_command(&repo_dir)
-        .args(["show", "--no-ext-diff", "--no-textconv", "--pretty=format:", "--name-only", "--end-of-options", sha])
-        .output()
-        .await
-        .map_err(|error| internal_error(format!("Failed to run git show: {error}")))?;
-
-    if !output.status.success() {
-        return Err(internal_error(format!(
-            "git show failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToString::to_string)
-        .collect())
-}
-
-async fn get_commits_impl(
-    db: &analysis::Database,
-    repo_url: &str,
-    page: usize,
-) -> Result<Vec<analysis::CommitSummary>, JsonRpcError> {
-    if let Some(repo_dir) = local_git_dir(db, repo_url) {
-        return get_local_commits(repo_dir, page).await;
-    }
-
-    let (owner, repo) =
-        analysis::parse_github_url(repo_url).map_err(|error| invalid_params(error.to_string()))?;
-    let token = db.github_token();
-    analysis::fetch_commits(&owner, &repo, page, token.as_deref())
-        .await
-        .map_err(|error| internal_error(error.to_string()))
-}
-
-async fn get_commit_files_impl(
-    db: &analysis::Database,
-    repo_url: &str,
-    sha: &str,
-) -> Result<Vec<String>, JsonRpcError> {
-    if !is_commit_sha(sha) {
-        return Err(invalid_params(format!("Invalid commit id: {sha}")));
-    }
-    if let Some(repo_dir) = local_git_dir(db, repo_url) {
-        return get_local_commit_files(repo_dir, sha).await;
-    }
-
-    let (owner, repo) =
-        analysis::parse_github_url(repo_url).map_err(|error| invalid_params(error.to_string()))?;
-    let token = db.github_token();
-    analysis::fetch_commit_files(&owner, &repo, sha, token.as_deref())
-        .await
-        .map_err(|error| internal_error(error.to_string()))
-}
-
-/// A git object id: hex only, so it can never be read as a `git` option.
-fn is_commit_sha(sha: &str) -> bool {
-    (4..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Synchronous `git` with the same hardened settings as `git_command`: repo

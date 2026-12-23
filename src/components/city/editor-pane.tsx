@@ -18,10 +18,11 @@ import { ChromeTabs, type ChromeTabItem } from "./chrome-tabs"
 import { cleanErrorMessage, findFunctionLine, getFileKind, getGitHubFileUrl, getLang, hasPreviewMode } from "./editor-utils"
 import { FileFrame } from "./file-frame"
 import { FileView } from "./file-view"
+import { GitDiffView } from "./git-diff-view"
 import { isEditableText } from "./load-file"
 import { PathBar } from "./path-bar"
 import { useCityStore } from "./use-city-store"
-import { isDirty, useEditorStore, type EditorTab } from "./use-editor-store"
+import { isDirty, useEditorStore, type EditorTab, type GitDiff } from "./use-editor-store"
 import { getRevealLabel, shouldShowPathActions } from "./file-tree-helpers"
 
 export { editorSyntax } from "./editor-syntax"
@@ -35,6 +36,8 @@ const ViewerLoading = () => (
 const CodeEditorView = dynamic(() => import("./code-editor-view").then((m) => ({ default: m.CodeEditorView })), { ssr: false, loading: ViewerLoading })
 
 const baseName = (path: string) => path.split("/").pop() ?? path
+const diffTabName = ({ file, source }: GitDiff) =>
+  file ? baseName(file.path) : source.kind === "commit" ? source.sha.slice(0, 7) : "Changes"
 const errorText = (e: unknown) => cleanErrorMessage(e instanceof Error ? e.message : String(e))
 
 // ── Bridge: anything that "opens source" opens a tab ─────────────────────────
@@ -87,8 +90,9 @@ export function EditorTabStrip() {
     () =>
       tabs.map((tab) => ({
         id: tab.path,
-        name: baseName(tab.path),
-        title: tab.path,
+        name: tab.diff ? diffTabName(tab.diff) : baseName(tab.path),
+        title: tab.diff ? tab.diff.file?.path ?? tab.diff.subject : tab.path,
+        diff: Boolean(tab.diff),
         pinned: Boolean(repoUrl) && pinnedSet.has(tab.path),
         dirty: isDirty(tab),
         loading: tab.loading,
@@ -119,6 +123,7 @@ export function EditorPane({ projectName }: { projectName?: string } = {}) {
   const active = useEditorStore((s) => s.active)
   const tab = tabs.find((t) => t.path === active)
   if (!tab) return null
+  if (tab.diff) return <GitDiffView diff={tab.diff} />
   return <FileEditor key={tab.path} tab={tab} projectName={projectName} />
 }
 

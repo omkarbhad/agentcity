@@ -16,7 +16,7 @@ vi.mock("@/lib/opened-files", () => ({
   statProjectFile: vi.fn(async () => null),
 }))
 
-import { useEditorStore } from "./use-editor-store"
+import { DIFF_TAB, useEditorStore } from "./use-editor-store"
 
 describe("useEditorStore file manager actions", () => {
   beforeEach(() => {
@@ -126,5 +126,31 @@ describe("useEditorStore file manager actions", () => {
       paths: ["src/fail.ts"],
     })
     expect(useEditorStore.getState().filesChanged).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("useEditorStore Git diff tab", () => {
+  const diff = (sha: string) => ({ dir: "", source: { kind: "commit" as const, sha }, file: null, subject: sha })
+  const tabPaths = () => useEditorStore.getState().tabs.map((tab) => tab.path)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useEditorStore.setState({ repoUrl: "/repo/demo", tabs: [], active: null })
+  })
+
+  it("shows every diff in one tab, so clicking through commits does not pile up tabs", () => {
+    const { open, openDiff } = useEditorStore.getState()
+    openDiff(diff("a"))
+    open("src/a.ts")
+    openDiff(diff("b"))
+    expect(tabPaths()).toEqual([DIFF_TAB, "src/a.ts"])
+    expect(useEditorStore.getState().active).toBe(DIFF_TAB)
+    expect(useEditorStore.getState().tabs[0].diff?.subject).toBe("b")
+  })
+
+  it("is never read from disk as a file", async () => {
+    useEditorStore.getState().openDiff(diff("a"))
+    await useEditorStore.getState().reloadCleanOpenTabs()
+    expect(tauriMocks.getSourceFile).not.toHaveBeenCalled()
   })
 })

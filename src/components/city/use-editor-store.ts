@@ -10,13 +10,31 @@ import {
   getSourceFile,
   renameFile,
   writeFile,
+  type GitChange,
+  type GitPatchSource,
 } from "@/lib/tauri"
 import { statProjectFile, type FileStat } from "@/lib/opened-files"
 import { getFileKind } from "./editor-utils"
 import { isEditableText, loadFile } from "./load-file"
 
+/** What the Git diff tab compares. */
+export interface GitDiff {
+  /** The repository's folder in the project. */
+  dir: string
+  source: GitPatchSource
+  /** The one file to show; null shows every file of the commit. */
+  file: GitChange | null
+  /** First line of the commit's message; empty for uncommitted changes. */
+  subject: string
+}
+
+/** Stands in for a file path in the one tab that shows a Git diff. */
+export const DIFF_TAB = "git:diff"
+
 export interface EditorTab {
   path: string
+  /** Set on the Git diff tab, which has no file of its own. */
+  diff?: GitDiff
   /** What the editor shows (may have unsaved edits). */
   content: string
   /** Last loaded or saved content; `content !== saved` means unsaved changes. */
@@ -93,6 +111,8 @@ interface EditorState {
   setClipboard: (clipboard: FileClipboard | null) => void
   setRepoUrl: (repoUrl: string) => void
   open: (path: string, revealFunction?: string | null) => void
+  /** Show a Git diff, in the tab of the one shown before. */
+  openDiff: (diff: GitDiff) => void
   /** Switch the active file tab in-place (for keyboard tree navigation) without flooding tabs. */
   switchTo: (path: string) => void
   activate: (path: string | null) => void
@@ -206,6 +226,12 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }))
       load(path)
     },
+    openDiff: (diff) =>
+      set((s) => {
+        const tab: EditorTab = { path: DIFF_TAB, diff, content: "", saved: "", loading: false, error: null, revealFunction: null }
+        const isOpen = s.tabs.some((t) => t.diff)
+        return { active: DIFF_TAB, tabs: isOpen ? s.tabs.map((t) => (t.diff ? tab : t)) : [...s.tabs, tab] }
+      }),
     switchTo: (path) => {
       const s = get()
       const pinned = s.pinnedByRepo[s.repoUrl] ?? []
@@ -494,6 +520,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!repoUrl || tabs.length === 0) return
       const cleanTabs = tabs.filter(
         (t) =>
+          !t.diff &&
           !t.loading &&
           !isDirty(t) &&
           isEditableText(getFileKind(t.path), t.stat)
