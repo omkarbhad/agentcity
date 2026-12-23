@@ -217,6 +217,7 @@ export function AssistantPanel({
   const cancelRun = useRef<(() => void) | null>(null)
   const wantedChat = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const lastTop = useRef(0)
   const turnRefs = useRef(new Map<string, HTMLElement>())
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -260,10 +261,19 @@ export function AssistantPanel({
     setTopTurn(Math.max(0, above.length - 1))
   }, [turns])
 
+  // Runs at once, and again when the chat grows by itself: a diagram is drawn after its text
   useEffect(() => {
     const el = scrollRef.current
-    if (el && follows) el.scrollTop = el.scrollHeight
-    measure()
+    if (!el) return
+    const settle = () => {
+      if (follows) el.scrollTop = el.scrollHeight
+      measure()
+    }
+    settle()
+    const grows = new ResizeObserver(settle)
+    grows.observe(el)
+    if (el.firstElementChild) grows.observe(el.firstElementChild)
+    return () => grows.disconnect()
   }, [follows, measure, view])
 
   const showChat = (id: string | null, next: AgentTurnData[]) => {
@@ -407,17 +417,18 @@ export function AssistantPanel({
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
-          onWheel={(e) => {
-            if (e.deltaY < 0) setFollows(false)
-          }}
           onScroll={(e) => {
             const el = e.currentTarget
-            setFollows(el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX)
+            const left = el.scrollHeight - el.scrollTop - el.clientHeight
+            const moved = el.scrollTop - lastTop.current
+            lastTop.current = el.scrollTop
+            // The smallest step up lets go of the end; only a way down to it takes hold again
+            setFollows((now) => left <= 1 || (moved > 0 ? now || left <= NEAR_END_PX : now && moved === 0))
             measure()
           }}
           role="log"
           aria-label={`Chat with ${name}`}
-          className={cx("scroll-thin h-full overflow-y-auto px-4 py-3", !follows && moreBelow && "cc-chat-has-more")}
+          className={cx("h-full overflow-y-auto px-4 py-3", turns.length > 1 ? "no-scrollbar" : "scroll-thin", !follows && moreBelow && "cc-chat-has-more")}
         >
           {turns.length === 0 ? (
             !activeId && <CodyStart projectName={projectName} onAsk={(prompt) => void sendMessage(prompt)} />

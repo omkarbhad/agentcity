@@ -48,7 +48,8 @@ jobs:
 
   desktop:
     name: Desktop app on macOS
-    runs-on: macos-latest
+    # Intel, because GitHub often has no Apple silicon machine free
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

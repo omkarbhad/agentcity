@@ -112,7 +112,7 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 
 ## Cody assistant, CLI, and MCP server
 
-- **Cody:** answers questions about the open project with clickable file links. Works offline with ready-made answers by default, or with your own server (llama-server, LM Studio, Ollama), Gemini, OpenUI Gateway, Qwen Cloud or Hermes. Pick another name, face and colour in Settings.
+- **Cody:** answers questions about the open project with clickable file links. Works offline with ready-made answers by default, with your own key for OpenAI, Anthropic, Gemini, OpenRouter and many more, or with your own server (llama-server, LM Studio, Ollama). Pick another name, face and colour in Settings.
 - **`codecity-cli`:** runs headless `analyze`, `network`, `inspect`, and `hook` commands from the terminal.
 - **`codecity-mcp`:** exposes **12 MCP tools** over stdio (`overview`, `entry_points`, `hubs`, `explain`, `find_callers`, `find_callees`, `find_path`, `get_source`, `community`, `search_symbols`, `recent_changes`, `report_activity`).
 

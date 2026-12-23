@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { open as openExternal } from "@tauri-apps/plugin-shell"
 import { Button } from "@/components/base/buttons/button"
 import { InputBase } from "@/components/base/input/input"
 import { SpinnerGlyph } from "@/components/base/spinner/spinner"
@@ -22,9 +21,6 @@ import { LookEditor } from "./look-editor"
 import { LiveMascot } from "./mascot-sprite"
 import { SpeechSettings } from "./speech-settings"
 import { ChoiceRow, ProblemText, SettingGroup, SettingRow } from "./setting-rows"
-
-const KEYS_PAGE = "https://console.thesys.dev/keys"
-const OWN_KEYS_PAGE = "https://console.thesys.dev/byok"
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -181,9 +177,10 @@ function ModelSettings() {
     setProblem(null)
     setModels([])
     setApiKey("")
-    if (next.baseUrl) setBaseUrl(next.baseUrl)
-    if (next.provider === "router") setModel(status?.provider === "router" ? status.model : "")
-    else if (next.model) setModel(next.model)
+    // Back to what is saved, or to the usual address and model
+    const inUse = status?.provider === next.provider ? status : next
+    if (next.provider === "direct") setBaseUrl(inUse.baseUrl ?? "")
+    if (next.provider !== "demo") setModel(inUse.model ?? "")
   }
 
   const chooseRouter = (next: string) => {
@@ -260,11 +257,7 @@ function ModelSettings() {
     (!takesModel || model.trim() === status.model) &&
     (provider.provider !== "direct" || baseUrl.trim() === status.baseUrl) &&
     (!routed || router === status.router)
-  const hasKey = routed
-    ? status?.hasRouterKey && router === status.router
-    : provider.provider === "gateway"
-      ? status?.hasGatewayKey
-      : status?.hasDirectKey
+  const hasKey = routed ? status?.hasRouterKey && router === status.router : status?.hasDirectKey
   const routers = status?.routers ?? []
   const routerLabel = routers.find((r) => r.id === router)?.label
   const note = routerLabel ? `Your messages and the code ${name} reads to answer go to ${routerLabel}.` : undefined
@@ -359,16 +352,6 @@ function ModelSettings() {
               }}
               placeholder={hasKey ? "Saved in your keychain. Paste to replace it" : routed ? "Paste a key, or leave empty to use one you saved before" : "Only if the server asks for one"}
             />
-            {provider.provider === "gateway" && (
-              <>
-                <Button variant="secondary" size="small" onClick={() => void openExternal(KEYS_PAGE)}>
-                  Get a key
-                </Button>
-                <Button variant="quiet" size="small" onClick={() => void openExternal(OWN_KEYS_PAGE)}>
-                  Use my own keys
-                </Button>
-              </>
-            )}
             {hasKey && (
               <Button
                 variant="danger"
