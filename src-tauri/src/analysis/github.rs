@@ -72,7 +72,7 @@ pub fn parse_github_url(url: &str) -> Result<(String, String), GitHubError> {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
 
     // Shorthand without a host must be exactly `owner/repo`, so local paths are not mistaken for repos.
-    if !had_host && segments.len() != 2 {
+    if !had_host && (path.starts_with('/') || segments.len() != 2) {
         return Err(GitHubError::InvalidUrl(format!(
             "Expected https://github.com/owner/repo or owner/repo. Got: \"{input}\""
         )));
@@ -527,6 +527,8 @@ mod parse_github_url_tests {
         assert!(msg("https://gitlab.com/a/b").contains("not a GitHub repository"));
         assert!(parse_github_url("./src").is_err());
         assert!(parse_github_url("/Users/me/project").is_err());
+        assert!(parse_github_url("/opt/project").is_err());
+        assert!(parse_github_url("~/project").is_err());
         assert!(parse_github_url("a/b/c").is_err());
     }
 }
