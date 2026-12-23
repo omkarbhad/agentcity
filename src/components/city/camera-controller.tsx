@@ -220,6 +220,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       // Typing in a search field, code editor, or navigating the file tree must not steer the camera
       if (
         e.defaultPrevented ||
+        useCityStore.getState().viewDimension !== "3d" ||
         isTypingTarget(e) ||
         (e.target instanceof Element && e.target.closest('[role="tree"]'))
       ) {

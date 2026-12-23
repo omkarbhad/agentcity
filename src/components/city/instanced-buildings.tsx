@@ -467,7 +467,7 @@ function IslandInstancedBuildings({ snapshot, onLoadProgress, onSettled }: Insta
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || isTypingTarget(e)) return
+      if (e.defaultPrevented || isTypingTarget(e) || useCityStore.getState().viewDimension !== "3d") return
       const target = e.target as HTMLElement | null
       if (e.key === "Escape" && selectedFile) {
         if (target?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return

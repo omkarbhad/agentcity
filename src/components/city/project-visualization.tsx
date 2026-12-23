@@ -1,7 +1,7 @@
 "use client"
 
 import { TriangleAlertIcon as AlertTriangle } from "@/components/ui/icons"
-import { Component, type ReactNode, useState, useEffect, useRef, useCallback } from "react"
+import { Component, memo, type ReactNode, useDeferredValue, useState, useEffect, useRef, useCallback } from "react"
 import dynamic from "next/dynamic"
 import type { CitySnapshot, LayoutMode } from "@/lib/types/city"
 import { regroupProject } from "@/lib/tauri"
@@ -13,6 +13,7 @@ import { LoadingStatus } from "@/components/ui/loader"
 import type { CitySceneProps } from "./city-scene"
 import type { BuildingLoadProgress } from "./instanced-buildings"
 import { LoadStrip } from "./load-strip"
+import { cx } from "@/utils/cx"
 
 function Opening({ text }: { text: string }) {
   return (
@@ -34,17 +35,21 @@ const CityNetworkCanvas = dynamic(() => import("./city-network-canvas").then((mo
   loading: () => <Opening text="Opening the network" />,
 })
 
-/** The 3D city, behind its loader until the first frame is drawn. */
-function CityStage(props: CitySceneProps) {
+/**
+ * The 3D city, behind its loader until the first frame is drawn. Building it is the slowest thing
+ * the app does, so it stays, still and out of sight, while another view is open. Hidden, it takes
+ * no updates; the latest ones arrive when it is shown again.
+ */
+const CityStage = memo(function CityStage({ hidden, ...props }: CitySceneProps & { hidden: boolean }) {
   const [drawn, setDrawn] = useState(false)
   const handleDrawn = useCallback(() => setDrawn(true), [])
   return (
-    <>
-      <CitySceneCanvas {...props} onDrawn={handleDrawn} />
+    <div className={cx("absolute inset-0", hidden && "invisible")}>
+      <CitySceneCanvas {...props} paused={hidden || props.paused} onDrawn={handleDrawn} />
       {!drawn && <Opening text="Opening the city" />}
-    </>
+    </div>
   )
-}
+}, (previous, next) => previous.hidden && next.hidden)
 
 class SceneErrorBoundary extends Component<
   { children: ReactNode },
@@ -132,6 +137,8 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const transitionStartRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Bumped by every recompute and project change; a result for an older id is dropped.
   const recomputeIdRef = useRef(0)
+  // Groupings of the current snapshot that were asked for before
+  const regroupedRef = useRef(new Map<LayoutMode, CitySnapshot>())
   const [isTransitioning, setIsTransitioning] = useState(false)
   const loadHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -141,6 +148,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
     recomputeIdRef.current++
     setIsTransitioning(false)
     originalRef.current = originalSnapshot
+    regroupedRef.current.clear()
     setCurrentSnapshot(originalSnapshot)
     setBuildingLoadProgress(null)
     setIsBuildingLoadLeaving(false)
@@ -160,8 +168,11 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         setCurrentSnapshot(originalRef.current)
         return
       }
-      const newSnapshot = await regroupProject(projectId, originalRef.current, mode)
-      if (id === recomputeIdRef.current) setCurrentSnapshot(newSnapshot)
+      const known = regroupedRef.current.get(mode)
+      const newSnapshot = known ?? (await regroupProject(projectId, originalRef.current, mode))
+      if (id !== recomputeIdRef.current) return
+      regroupedRef.current.set(mode, newSnapshot)
+      setCurrentSnapshot(newSnapshot)
     } catch (err) {
       // Keep the current layout; the strip still goes away below
       console.error("Layout recompute failed:", err)
@@ -195,6 +206,11 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   const selectedFile = useCityStore((s) => s.selectedFile)
   const selectFile = useCityStore((s) => s.selectFile)
   const viewDimension = useCityStore((s) => s.viewDimension)
+
+  // The toolbar shows the choice at once; the view itself follows when it is ready
+  const shownView = useDeferredValue(viewDimension)
+  const [cityOpened, setCityOpened] = useState(shownView === "3d")
+  if (shownView === "3d" && !cityOpened) setCityOpened(true)
 
   // A view switch drops the old view's load strip. Done during render, not in an
   // effect, so it runs before the new view's mount effects report their progress.
@@ -301,12 +317,20 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
         onRespectGitignoreChange={onRespectGitignoreChange}
       >
         <div className="absolute inset-0" aria-hidden="true">
-          <SceneErrorBoundary key={viewDimension}>
-            {viewDimension === "3d" && (
-              <CityStage snapshot={currentSnapshot} projectId={projectId} paused={editorInFront} onBuildingLoadProgress={handleBuildingLoadProgress} />
-            )}
-            {viewDimension === "2d" && <City2DCanvas snapshot={currentSnapshot} />}
-            {viewDimension === "network" && (
+          {cityOpened && (
+            <SceneErrorBoundary>
+              <CityStage
+                hidden={shownView !== "3d"}
+                snapshot={currentSnapshot}
+                projectId={projectId}
+                paused={editorInFront}
+                onBuildingLoadProgress={handleBuildingLoadProgress}
+              />
+            </SceneErrorBoundary>
+          )}
+          <SceneErrorBoundary key={shownView}>
+            {shownView === "2d" && <City2DCanvas snapshot={currentSnapshot} />}
+            {shownView === "network" && (
               <CityNetworkCanvas
                 snapshot={currentSnapshot}
                 projectId={projectId}
@@ -316,7 +340,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
           </SceneErrorBoundary>
         </div>
 
-        {buildingLoadProgress && <BuildingLoadStrip progress={buildingLoadProgress} leaving={isBuildingLoadLeaving} />}
+        {viewDimension === "3d" && buildingLoadProgress && <BuildingLoadStrip progress={buildingLoadProgress} leaving={isBuildingLoadLeaving} />}
         {networkProgress && (
           <LoadStrip
             label="Stabilizing network"

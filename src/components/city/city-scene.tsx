@@ -316,6 +316,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
       style={{ width: "100%", height: "100%" }}
       eventSource={containerRef as React.RefObject<HTMLElement>}
+      // Asking each shader for its errors makes the window wait for the graphics driver
+      onCreated={({ gl }) => { gl.debug.checkShaderErrors = process.env.NODE_ENV !== "production" }}
     >
       <ContextLossHandler onLost={handleContextLost} />
       <ReleaseOnClose />
