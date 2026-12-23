@@ -30,27 +30,28 @@ jobs:
       - run: pnpm build:homepage
 
   rust:
-    name: Rust engine, CLI and MCP
-    runs-on: ubuntu-latest
+    name: Rust crates on Linux
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # The desktop crate (codecity) needs WebKitGTK on Linux; it is tested in the job below.
-      - run: cargo test --workspace --exclude codecity
+      # The desktop crate needs WebKitGTK here.
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      # tauri::generate_context! embeds the static export, so the folder must exist.
+      - run: mkdir -p out
+      - run: cargo test --workspace
 
   desktop:
-    name: Desktop app crate
+    name: Desktop app on macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # tauri::generate_context! embeds the static export, so the folder must exist.
       - run: mkdir -p out
       - run: cargo test -p codecity
 
-  # Windows users get this app too, and nothing else compiles it there before a release.
   windows:
     name: Desktop app on Windows
     runs-on: windows-latest
@@ -59,4 +60,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: mkdir out
-      - run: cargo check --workspace --all-targets
+      - run: cargo test --workspace

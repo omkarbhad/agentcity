@@ -39,8 +39,8 @@ GitHub API and do not run by default.
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request: type check, frontend
-tests, the static export, the homepage build, and the Rust tests, with the
-desktop crate on macOS.
+tests, the static export, the homepage build, and the Rust tests on Linux, macOS
+and Windows.
 
 ## Check the desktop app by hand
 
