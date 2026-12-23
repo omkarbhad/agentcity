@@ -697,7 +697,6 @@
 .cc-github-md .cc-gh-img[height]:not([width]) {
   width: auto;
 }
-.cc-github-md p > a + a,
 .cc-github-md p > .cc-gh-img + .cc-gh-img {
   margin-left: 4px;
 }
@@ -710,12 +709,6 @@
 .cc-github-md [align="center"] img,
 .cc-github-md [align="center"] picture {
   display: inline-block;
-}
-.cc-github-md details > *:not(summary) {
-  padding: 0 14px;
-}
-.cc-github-md details > *:last-child:not(summary) {
-  padding-bottom: 12px;
 }
 
 /* ── VS Code Dark+ / Light+ syntax highlighting for Markdown code blocks ── */

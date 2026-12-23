@@ -1,20 +1,27 @@
 "use client"
 
-import { isValidElement, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { Children, isValidElement, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
+import type { Element as HtmlElement } from "hast"
+import "katex/dist/katex.min.css"
+import { all } from "lowlight"
+import rehypeKatex from "rehype-katex"
 import remarkGfm from "remark-gfm"
+import remarkMath from "remark-math"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
 import rehypeHighlight from "rehype-highlight"
-import { useSettings } from "@/lib/settings"
+import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { highlightPlainText, isPlainTextLang } from "./plain-text-highlight"
 import { getMarkdownPreviewMode } from "./editor-utils"
 import { Button } from "@/components/base/buttons/button"
-import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon } from "@/components/ui/icons"
+import { CheckIcon, CopyIcon, InfoIcon, TriangleAlertIcon, type AppIconType } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
+import { cx } from "@/utils/cx"
 import { mediaFileUrl } from "@/lib/media-url"
 import { getMarkdownDefaultStatus, setDefaultMarkdownApp } from "@/lib/opened-files"
 import { isTauri } from "@/lib/tauri"
+import { findAnchor, rehypeGithub, remarkGithub } from "./markdown-github"
 import { MermaidDiagram } from "./mermaid-diagram"
 
 const MD_DEFAULT_PROMPT_KEY = "codecity:md-default-prompt"
@@ -41,6 +48,8 @@ const GITHUB_SANITIZE_SCHEMA = {
   attributes: {
     ...defaultSchema.attributes,
     "*": [...(defaultSchema.attributes?.["*"] ?? []), "align"],
+    blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
+    code: [["className", /^language-./, "math-inline", "math-display"]],
     img: [...(defaultSchema.attributes?.img ?? []), "width", "height", "align", "loading"],
     source: ["srcSet", "srcset", "media", "type", "sizes"],
     div: [...(defaultSchema.attributes?.div ?? []), "align"],
@@ -49,8 +58,8 @@ const GITHUB_SANITIZE_SCHEMA = {
     h2: [...(defaultSchema.attributes?.h2 ?? []), "align"],
     h3: [...(defaultSchema.attributes?.h3 ?? []), "align"],
     table: [...(defaultSchema.attributes?.table ?? []), "align"],
-    td: [...(defaultSchema.attributes?.td ?? []), "align", "valign", "colSpan", "rowSpan", "width"],
-    th: [...(defaultSchema.attributes?.th ?? []), "align", "valign", "colSpan", "rowSpan", "width"],
+    td: [...(defaultSchema.attributes?.td ?? []), "align", "vAlign", "colSpan", "rowSpan", "width"],
+    th: [...(defaultSchema.attributes?.th ?? []), "align", "vAlign", "colSpan", "rowSpan", "width"],
   },
 }
 
@@ -187,22 +196,47 @@ function prepareMarkdownPreview(code: string, lang: string): string {
     .join("\n")
 }
 
-const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkGithub]
+// The sanitizer prefixes ids already.
+const REMARK_REHYPE_OPTIONS = { clobberPrefix: "" }
+/** Names in README code blocks for languages highlight.js calls something else, or has only a close one for. */
+const LANGUAGE_ALIASES = {
+  bash: ["fish", "makefile", "justfile", "env"],
+  shell: ["terminal", "shell-session", "cmdline"],
+  json: ["json5", "jsonl", "ndjson"],
+  ini: ["conf", "editorconfig", "dotenv"],
+  xml: ["vue", "svelte", "astro", "jsp"],
+  typescript: ["solidity", "sol", "graphqls"],
+  rust: ["zig", "wgsl", "move"],
+  ruby: ["hcl", "terraform", "tf"],
+  python: ["ipython", "ipython3", "mojo", "starlark", "bazel"],
+  cpp: ["cuda", "metal", "hlsl"],
+}
 export const REHYPE_PLUGINS_NO_HIGHLIGHT = [
   rehypeRaw,
   [rehypeSanitize, GITHUB_SANITIZE_SCHEMA] as [typeof rehypeSanitize, typeof GITHUB_SANITIZE_SCHEMA],
+  rehypeGithub,
+  rehypeKatex,
 ]
 const REHYPE_PLUGINS = [
   ...REHYPE_PLUGINS_NO_HIGHLIGHT,
-  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ["mermaid", "mmd", "text", "txt"] }] as [
+  [rehypeHighlight, { languages: all, aliases: LANGUAGE_ALIASES, plainText: ["mermaid", "mmd", "text", "txt"] }] as [
     typeof rehypeHighlight,
-    { detect: boolean; ignoreMissing: boolean; plainText: string[] },
+    { languages: typeof all; aliases: Record<string, string[]>; plainText: string[] },
   ],
 ]
 const allowKnownElement = (element: { tagName: string }) => KNOWN_HTML_TAGS.has(element.tagName)
 
 function isExternalUrl(url: string): boolean {
   return /^(?:https?:|data:|blob:|mailto:|tel:|codecity-media:|#)/i.test(url.trim())
+}
+
+function decodePath(path: string): string {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
 }
 
 function normalizePosixPath(parts: string[], leadingSlash: boolean): string {
@@ -219,19 +253,22 @@ function normalizePosixPath(parts: string[], leadingSlash: boolean): string {
   return (leadingSlash ? "/" : "") + stack.join("/")
 }
 
-function resolveRelativeFsPath(baseFileAbs: string, rel: string): string {
-  const cleanRel = rel.split(/[?#]/)[0]
+/** `/docs/logo.png` counts from the folder of the project when `filePath` tells which one that is. */
+function resolveRelativeFsPath(baseFileAbs: string, rel: string, filePath?: string): string {
+  const cleanRel = decodePath(rel.split(/[?#]/)[0])
   const normBase = baseFileAbs.replace(/\\/g, "/")
   const leadingSlash = normBase.startsWith("/")
   const baseParts = normBase.split("/").slice(0, -1)
   if (cleanRel.startsWith("/")) {
-    return normalizePosixPath(cleanRel.split("/"), true)
+    const inProject = filePath && normBase.endsWith(`/${filePath}`)
+    const root = inProject ? normBase.slice(0, -filePath.length) : "/"
+    return normalizePosixPath([...root.split("/"), ...cleanRel.split("/")], leadingSlash)
   }
   return normalizePosixPath([...baseParts, ...cleanRel.split("/")], leadingSlash)
 }
 
 function resolveRelativeRepoPath(baseFileRel: string, rel: string): string {
-  const cleanRel = rel.split(/[?#]/)[0]
+  const cleanRel = decodePath(rel.split(/[?#]/)[0])
   if (cleanRel.startsWith("/")) {
     return normalizePosixPath(cleanRel.slice(1).split("/"), false)
   }
@@ -245,10 +282,12 @@ function resolveAssetUrl(
 ): string | undefined {
   if (!rawUrl) return rawUrl
   const trimmed = rawUrl.trim()
+  // The page of a picture on GitHub; the picture itself is at /raw/.
+  if (/^https?:\/\/github\.com\/[^/]+\/[^/]+\/blob\//.test(trimmed)) return trimmed.replace("/blob/", "/raw/")
   if (!trimmed || isExternalUrl(trimmed)) return trimmed
 
   if (opts.absolutePath && isTauri()) {
-    const resolved = resolveRelativeFsPath(opts.absolutePath, trimmed)
+    const resolved = resolveRelativeFsPath(opts.absolutePath, trimmed, opts.filePath)
     return mediaFileUrl(resolved)
   }
 
@@ -256,11 +295,28 @@ function resolveAssetUrl(
     const match = opts.repoUrl.replace(/\.git$/, "").match(/github\.com\/([^/]+\/[^/]+)/)
     if (match) {
       const rel = resolveRelativeRepoPath(opts.filePath ?? "", trimmed)
-      return `https://raw.githubusercontent.com/${match[1]}/HEAD/${rel}`
+      return `https://raw.githubusercontent.com/${match[1]}/HEAD/${rel.split("/").map(encodeURIComponent).join("/")}`
     }
   }
 
   return trimmed
+}
+
+/** Every address of a `srcset`, which may list several sizes. */
+function resolveSrcSet(srcSet: string, opts: Parameters<typeof resolveAssetUrl>[1]): string {
+  if (srcSet.trim().startsWith("data:")) return srcSet
+  return srcSet
+    .split(/,\s+/)
+    .map((candidate) => {
+      const [url, ...size] = candidate.trim().split(/\s+/)
+      return [resolveAssetUrl(url, opts), ...size].join(" ")
+    })
+    .join(", ")
+}
+
+/** Whether a picture made for one theme belongs in the other, by the ending GitHub gives such addresses. */
+function isForOtherTheme(src: string | undefined, theme: "dark" | "light"): boolean {
+  return src?.endsWith(theme === "dark" ? "#gh-light-mode-only" : "#gh-dark-mode-only") ?? false
 }
 
 function extractText(node: ReactNode): string {
@@ -281,28 +337,16 @@ function getMermaidBlockCode(children: ReactNode): string | null {
 function getCodeBlockLang(children: ReactNode): string | null {
   const child = Array.isArray(children) ? children[0] : children
   if (!isValidElement<{ className?: string }>(child)) return null
-  const match = /\blanguage-([a-z0-9_+-]+)\b/i.exec(child.props.className ?? "")
+  const match = /\blanguage-([a-z0-9_+#.-]+)/i.exec(child.props.className ?? "")
   return match ? match[1] : null
 }
 
-type AlertKind = "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION"
-
-const ALERT_STYLES: Record<AlertKind, { label: string; color: string }> = {
-  NOTE: { label: "Note", color: "text-(--sev-low)" },
-  TIP: { label: "Tip", color: "text-(--sev-ok)" },
-  IMPORTANT: { label: "Important", color: "text-(--syn-keyword)" },
-  WARNING: { label: "Warning", color: "text-(--sev-med)" },
-  CAUTION: { label: "Caution", color: "text-(--sev-high)" },
-}
-
-function detectGithubAlert(children: ReactNode): { kind: AlertKind; body: string } | null {
-  const full = extractText(children).trim()
-  const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)/i.exec(full)
-  if (!match) return null
-  return {
-    kind: match[1].toUpperCase() as AlertKind,
-    body: match[2].trim(),
-  }
+const ALERTS: Record<string, { label: string; color: string; icon: AppIconType }> = {
+  note: { label: "Note", color: "text-(--sev-low)", icon: InfoIcon },
+  tip: { label: "Tip", color: "text-(--sev-ok)", icon: InfoIcon },
+  important: { label: "Important", color: "text-(--syn-keyword)", icon: InfoIcon },
+  warning: { label: "Warning", color: "text-(--sev-med)", icon: TriangleAlertIcon },
+  caution: { label: "Caution", color: "text-(--sev-high)", icon: TriangleAlertIcon },
 }
 
 function CodeBlock({ children }: { children: ReactNode }) {
@@ -353,17 +397,25 @@ function alignClass(align?: string): string {
   return ""
 }
 
+/** Sizes HTML tables give their cells with attributes React has no types for. */
+const cellOf = (props: object) => {
+  const { width, vAlign } = props as { width?: string; vAlign?: "top" | "middle" | "bottom" }
+  return { width, valign: vAlign }
+}
+const alignOf = (props: object) => ({ align: (props as { align?: "left" | "center" | "right" }).align })
+
 function buildComponents(opts: {
+  theme: "dark" | "light"
   absolutePath?: string
   filePath?: string
   repoUrl?: string
   onOpenRelativeFile?: (relativePath: string) => void
 }): Components {
   return {
-    div: ({ children, ...props }) => {
+    div: ({ children, node: _node, ...props }) => {
       const align = (props as { align?: string }).align
       return (
-        <div {...props} className={alignClass(align)}>
+        <div {...props} className={cx(props.className, alignClass(align))}>
           {children}
         </div>
       )
@@ -372,16 +424,20 @@ function buildComponents(opts: {
       const align = (props as { align?: string }).align
       return (
         <h1
+          id={props.id}
           className={`mt-5 mb-3 border-b border-separator-border pb-1.5 text-[1.4rem] leading-[1.25] font-semibold tracking-[-0.02em] text-(--md-heading) first:mt-0 ${alignClass(align)}`}
         >
           {children}
         </h1>
       )
     },
-    h2: ({ children, ...props }) => {
+    h2: ({ children, className, ...props }) => {
+      // The title of the footnotes is for screen readers only.
+      if (className?.includes("sr-only")) return <h2 id={props.id} className="sr-only">{children}</h2>
       const align = (props as { align?: string }).align
       return (
         <h2
+          id={props.id}
           className={`mt-6 mb-2.5 border-b border-separator-border pb-1 text-[1.15rem] leading-[1.28] font-semibold tracking-[-0.015em] text-(--md-heading) ${alignClass(align)}`}
         >
           {children}
@@ -392,24 +448,25 @@ function buildComponents(opts: {
       const align = (props as { align?: string }).align
       return (
         <h3
+          id={props.id}
           className={`mt-5 mb-2 text-[0.98rem] leading-[1.32] font-semibold tracking-[-0.01em] text-(--md-heading) ${alignClass(align)}`}
         >
           {children}
         </h3>
       )
     },
-    h4: ({ children }) => (
-      <h4 className="mt-4 mb-1.5 text-[0.875rem] leading-[1.35] font-semibold text-(--md-heading)">
+    h4: ({ children, id, ...props }) => (
+      <h4 id={id} {...alignOf(props)} className="mt-4 mb-1.5 text-[0.875rem] leading-[1.35] font-semibold text-(--md-heading)">
         {children}
       </h4>
     ),
-    h5: ({ children }) => (
-      <h5 className="mt-3.5 mb-1 text-[0.8125rem] leading-[1.4] font-semibold text-(--md-heading)">
+    h5: ({ children, id, ...props }) => (
+      <h5 id={id} {...alignOf(props)} className="mt-3.5 mb-1 text-[0.8125rem] leading-[1.4] font-semibold text-(--md-heading)">
         {children}
       </h5>
     ),
-    h6: ({ children }) => (
-      <h6 className="mt-3.5 mb-1 text-[0.78rem] leading-[1.4] font-semibold text-text-secondary">
+    h6: ({ children, id, ...props }) => (
+      <h6 id={id} {...alignOf(props)} className="mt-3.5 mb-1 text-[0.78rem] leading-[1.4] font-semibold text-text-secondary">
         {children}
       </h6>
     ),
@@ -421,7 +478,26 @@ function buildComponents(opts: {
         </p>
       )
     },
-    a: ({ href, children }) => {
+    a: ({ href, children, id, ...props }) => {
+      const name = (props as { name?: string }).name
+      // Only a place to jump to.
+      if (href === undefined) return <a id={id} {...{ name }}>{children}</a>
+      if (href.startsWith("#")) {
+        return (
+          <a
+            id={id}
+            href={href}
+            onClick={(e) => {
+              e.preventDefault()
+              const article = e.currentTarget.closest("article")
+              if (article) findAnchor(article, href)?.scrollIntoView({ block: "start" })
+            }}
+            className="text-(--md-link) no-underline hover:underline underline-offset-[3px]"
+          >
+            {children}
+          </a>
+        )
+      }
       const isRel = href && !isExternalUrl(href)
       if (isRel && opts.onOpenRelativeFile) {
         const target = resolveRelativeRepoPath(opts.filePath ?? "", href)
@@ -463,30 +539,29 @@ function buildComponents(opts: {
         </ul>
       )
     },
-    ol: ({ children }) => (
-      <ol className="mb-3 list-decimal space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) tabular-nums marker:text-text-tertiary">
+    ol: ({ children, start }) => (
+      <ol start={start} className="mb-3 list-decimal space-y-1 pl-5 text-[0.84375rem] leading-[1.6] text-(--md-prose) tabular-nums marker:text-text-tertiary">
         {children}
       </ol>
     ),
-    li: ({ children, className }) => {
+    li: ({ children, className, id }) => {
       const isTask = className?.includes("task-list-item")
       return (
-        <li className={isTask ? "list-none text-(--md-prose)" : "text-(--md-prose)"}>
+        <li id={id} className={isTask ? "list-none text-(--md-prose)" : "text-(--md-prose)"}>
           {children}
         </li>
       )
     },
-    blockquote: ({ children }) => {
-      const alert = detectGithubAlert(children)
+    blockquote: ({ children, ...props }) => {
+      const alert = ALERTS[(props as { "data-alert"?: string })["data-alert"] ?? ""]
       if (alert) {
-        const style = ALERT_STYLES[alert.kind]
         return (
-          <div className="glass-pane my-4 rounded-[10px] px-4 py-3 text-[0.9rem] leading-[1.6]">
-            <div className={`mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold ${style.color}`}>
-              <AppIcon icon={alert.kind === "WARNING" || alert.kind === "CAUTION" ? TriangleAlertIcon : InfoIcon} className="size-3.5" />
-              <span>{style.label}</span>
+          <div className="glass-pane my-4 rounded-[10px] px-4 pt-3 pb-1">
+            <div className={`mb-1.5 flex items-center gap-1.5 text-[12.5px] font-semibold ${alert.color}`}>
+              <AppIcon icon={alert.icon} className="size-3.5" />
+              <span>{alert.label}</span>
             </div>
-            <p className="m-0 whitespace-pre-wrap text-(--md-prose)">{alert.body}</p>
+            {children}
           </div>
         )
       }
@@ -542,22 +617,26 @@ function buildComponents(opts: {
         {children}
       </tr>
     ),
-    th: ({ children, style }) => (
-      <th style={style} className="px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) first:pl-0">
+    th: ({ children, style, colSpan, rowSpan, ...props }) => (
+      <th style={style} colSpan={colSpan} rowSpan={rowSpan} {...cellOf(props)} className="px-3 py-1.5 text-left text-[12px] font-semibold text-(--md-heading) first:pl-0">
         {children}
       </th>
     ),
-    td: ({ children, style }) => (
-      <td style={style} className="px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) first:pl-0">
+    td: ({ children, style, colSpan, rowSpan, ...props }) => (
+      <td style={style} colSpan={colSpan} rowSpan={rowSpan} {...cellOf(props)} className="px-3 py-1.5 text-[12.5px] leading-[1.5] text-(--md-prose) first:pl-0">
         {children}
       </td>
     ),
     picture: ({ children }) => <picture className="inline-block max-w-full">{children}</picture>,
-    source: ({ srcSet, ...props }) => {
-      const resolved = typeof srcSet === "string" ? resolveAssetUrl(srcSet, opts) : srcSet
-      return <source {...props} srcSet={resolved} />
+    source: ({ srcSet, media, node: _node, ...props }) => {
+      // The app has a theme of its own, which need not be the one of the system.
+      const wanted = /prefers-color-scheme:\s*(dark|light)/i.exec(media ?? "")?.[1].toLowerCase()
+      if (wanted && wanted !== opts.theme) return null
+      const resolved = typeof srcSet === "string" ? resolveSrcSet(srcSet, opts) : srcSet
+      return <source {...props} media={wanted ? undefined : media} srcSet={resolved} />
     },
-    img: ({ src, alt, width, height, style, ...props }) => {
+    img: ({ src, alt, width, height, style, node: _node, ...props }) => {
+      if (typeof src === "string" && isForOtherTheme(src, opts.theme)) return null
       const resolvedSrc = typeof src === "string" ? resolveAssetUrl(src, opts) : undefined
       const toLen = (v: string | number | undefined) => {
         if (v === undefined || v === null || v === "") return undefined
@@ -587,19 +666,25 @@ function buildComponents(opts: {
         />
       )
     },
-    input: ({ checked, ...props }) => {
+    input: ({ checked, node: _node, ...props }) => {
       if (props.type === "checkbox") {
         return <input type="checkbox" checked={checked} readOnly className="mr-2 align-middle accent-(--cream)" />
       }
       return <input {...props} />
     },
-    details: ({ children }) => (
-      <details className="glass-pane my-4 overflow-hidden rounded-[10px]">
-        {children}
-      </details>
-    ),
+    details: ({ children, open }) => {
+      const isSummary = (child: ReactNode) =>
+        isValidElement<{ node?: HtmlElement }>(child) && child.props.node?.tagName === "summary"
+      const parts = Children.toArray(children)
+      return (
+        <details open={open} className="glass-pane my-4 overflow-hidden rounded-[10px]">
+          {parts.filter(isSummary)}
+          <div className="px-3.5 pt-1 pb-1">{parts.filter((part) => !isSummary(part))}</div>
+        </details>
+      )
+    },
     summary: ({ children }) => (
-      <summary className="cursor-pointer px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-(--hover)">
+      <summary className="cursor-pointer px-3.5 py-2 text-[13.5px] font-medium text-(--md-heading) transition-colors hover:bg-(--hover) [&>*]:m-0 [&>*]:inline [&>*]:border-0 [&>*]:p-0">
         {children}
       </summary>
     ),
@@ -706,6 +791,7 @@ export function MarkdownPreview({
   repoUrl?: string
   onOpenRelativeFile?: (relativePath: string) => void
 }) {
+  const theme = useResolvedTheme()
   const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(source), [source])
   const [forceFull, setForceFull] = useState(false)
   useEffect(() => {
@@ -725,8 +811,8 @@ export function MarkdownPreview({
     [previewMode.tier, forceFull]
   )
   const components = useMemo(
-    () => buildComponents({ absolutePath, filePath, repoUrl, onOpenRelativeFile }),
-    [absolutePath, filePath, repoUrl, onOpenRelativeFile]
+    () => buildComponents({ theme, absolutePath, filePath, repoUrl, onOpenRelativeFile }),
+    [theme, absolutePath, filePath, repoUrl, onOpenRelativeFile]
   )
 
   return (
@@ -768,6 +854,7 @@ export function MarkdownPreview({
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={rehypePlugins}
+        remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
         unwrapDisallowed
         allowElement={allowKnownElement}
         components={components}

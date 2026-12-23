@@ -16,7 +16,8 @@ import {
   type FileTarget,
 } from "@/lib/tauri"
 import { formatBytes } from "@/lib/format-bytes"
-import { getFileKind, hasPreviewMode, languageFilenameFor } from "./editor-utils"
+import { getFileKind, hasPreviewMode } from "./editor-utils"
+import { languageFilenameFor } from "./file-language"
 import { FileFrame } from "./file-frame"
 import { FileIcon } from "./file-icons"
 import { FileView } from "./file-view"

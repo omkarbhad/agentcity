@@ -191,12 +191,6 @@ export function getLang(path: string): string {
   return map[ext] ?? "text"
 }
 
-export function languageFilenameFor(path: string): string {
-  const leaf = path.split("/").pop() ?? path
-  if (leaf.toLowerCase().endsWith(".ipynb")) return "notebook.json"
-  return leaf
-}
-
 // Find the line number where a function is defined
 export function findFunctionLine(code: string, functionName: string, lang: string): number | null {
   const lines = code.split("\n")

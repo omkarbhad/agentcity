@@ -1,5 +1,6 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useEffect, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/base/buttons/button"
@@ -178,6 +179,12 @@ export function RepoPreview({ name }: { name: string }) {
   )
 }
 
+const CodeEditorView = dynamic(() => import("@/components/city/code-editor-view").then((m) => m.CodeEditorView), {
+  ssr: false,
+  loading: () => <Loading />,
+})
+const noop = () => {}
+
 function Loading() {
   return (
     <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-text-tertiary">
@@ -248,15 +255,9 @@ function FilesBody({
   if (/\.(md|mdx|markdown)$/i.test(path)) {
     return <MarkdownPreview source={data.text} repoUrl={repoUrl} filePath={path} onOpenRelativeFile={onOpen} />
   }
-  const lines = data.text.split("\n")
   return (
-    <pre className="overflow-x-auto px-4 py-3 font-mono text-[13px] leading-[1.55] text-text-primary">
-      {lines.map((line, i) => (
-        <div key={i} className="flex">
-          <span className="w-10 shrink-0 select-none pr-3 text-right tabular-nums text-text-tertiary">{i + 1}</span>
-          <span className="whitespace-pre">{line || " "}</span>
-        </div>
-      ))}
-    </pre>
+    <div className="h-[calc(100%-40px)]">
+      <CodeEditorView path={path} value={data.text} editable={false} revealLine={null} onRevealHandled={noop} onChange={noop} />
+    </div>
   )
 }

@@ -19,7 +19,8 @@ import {
   DialogTitle,
 } from "@codecity/ui/components/dialog"
 import { editorSyntax } from "@/components/city/editor-pane"
-import { getFileKind, hasPreviewMode, languageFilenameFor } from "@/components/city/editor-utils"
+import { getFileKind, hasPreviewMode } from "@/components/city/editor-utils"
+import { languageFilenameFor } from "@/components/city/file-language"
 import { FileFrame } from "@/components/city/file-frame"
 import { FileView } from "@/components/city/file-view"
 import { isEditableText, loadFile } from "@/components/city/load-file"

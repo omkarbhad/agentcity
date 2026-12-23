@@ -5,7 +5,8 @@ import CodeMirror, { EditorView, type Extension } from "@uiw/react-codemirror"
 import { languages } from "@codemirror/language-data"
 import { LanguageDescription } from "@codemirror/language"
 import { editorSyntax } from "./editor-syntax"
-import { getCodeEditorPerfMode, languageFilenameFor } from "./editor-utils"
+import { getCodeEditorPerfMode } from "./editor-utils"
+import { languageFilenameFor } from "./file-language"
 
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--cream)", fontSize: "13px" },
@@ -25,7 +26,8 @@ const editorTheme = EditorView.theme({
   ".cm-tooltip": { backgroundColor: "var(--bg-card)", border: "1px solid var(--border-pixel)", borderRadius: "10px" },
 })
 
-function useLanguage(path: string, enabled: boolean): Extension[] {
+function useLanguage(path: string, text: string, enabled: boolean): Extension[] {
+  const filename = languageFilenameFor(path, text)
   const [ext, setExt] = useState<Extension[]>([])
   useEffect(() => {
     if (!enabled) {
@@ -34,12 +36,12 @@ function useLanguage(path: string, enabled: boolean): Extension[] {
     }
     let live = true
     setExt([])
-    const desc = LanguageDescription.matchFilename(languages, languageFilenameFor(path))
+    const desc = LanguageDescription.matchFilename(languages, filename)
     desc?.load().then((support) => live && setExt([support]))
     return () => {
       live = false
     }
-  }, [path, enabled])
+  }, [filename, enabled])
   return ext
 }
 
@@ -59,7 +61,7 @@ export function CodeEditorView({
   onChange: (value: string) => void
 }) {
   const perfMode = useMemo(() => getCodeEditorPerfMode(value), [value])
-  const language = useLanguage(path, !perfMode.lightweight)
+  const language = useLanguage(path, value, !perfMode.lightweight)
   const [view, setView] = useState<EditorView | null>(null)
   const extensions = useMemo(
     () =>
