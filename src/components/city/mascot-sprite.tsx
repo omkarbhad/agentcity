@@ -20,7 +20,7 @@ function Shape({ layer: { outline, colors, across, lift }, id }: { layer: Mascot
         </radialGradient>
       )}
       {/* The thin dark edge keeps a white face apart from a white page. */}
-      <path fill={`url(#${id})`} stroke="#1b1638" strokeOpacity={lift === undefined ? 0.2 : 0} strokeWidth={0.5} paintOrder="stroke" d={outlinePath(outline)} />
+      <path fill={`url(#${id})`} stroke={colors.at(-1)} strokeOpacity={lift === undefined ? 0.5 : 0} strokeWidth={0.5} paintOrder="stroke" d={outlinePath(outline)} />
     </>
   )
 }
@@ -105,8 +105,8 @@ export function MascotSprite({
 /** Pixels per face unit on the flat views. */
 export const SPRITE_PIXEL = 1.7
 
-/** A face that `poseMascot` moves. It stands on the origin of the parent, and a soft edge keeps it apart from the map. */
-export function MovingMascot({ ref, mascot }: { ref: Ref<SVGSVGElement>; mascot: Mascot }) {
+/** A face that `poseMascot` moves. It stands on the origin of the parent; `onMap` adds a soft edge that keeps it apart from the map. */
+export function MovingMascot({ ref, mascot, onMap = false }: { ref: Ref<SVGSVGElement>; mascot: Mascot; onMap?: boolean }) {
   const id = useId()
   return (
     <svg ref={ref} width={1} height={1} overflow="visible" className="absolute left-0 top-0">
@@ -117,10 +117,12 @@ export function MovingMascot({ ref, mascot }: { ref: Ref<SVGSVGElement>; mascot:
           ))}
         </g>
         <g data-move="figure">
-          <path
-            className="cc-mascot-edge"
-            d={mascot.layers.filter(({ lift }) => lift === undefined).map(({ outline }) => outlinePath(outline)).join("")}
-          />
+          {onMap && (
+            <path
+              className="cc-mascot-edge"
+              d={mascot.layers.filter(({ lift }) => lift === undefined).map(({ outline }) => outlinePath(outline)).join("")}
+            />
+          )}
           <Face mascot={mascot} id={id} />
         </g>
       </g>

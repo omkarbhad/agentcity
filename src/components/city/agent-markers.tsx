@@ -149,7 +149,7 @@ function AgentMarker(props: MarkerProps) {
       <div ref={root} className="cc-agent absolute left-0 top-0" style={{ opacity: 0 }}>
         <div ref={shadow} className="cc-agent-shadow" />
         <div ref={body} className="absolute left-0 top-0 size-0">
-          <MovingMascot ref={figure} mascot={mascot} />
+          <MovingMascot onMap ref={figure} mascot={mascot} />
           {showLabel && (
             <span
               ref={badge}
