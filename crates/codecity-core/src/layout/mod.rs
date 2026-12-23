@@ -55,7 +55,6 @@ pub struct FileData {
     pub functions: Vec<FunctionInfo>,
     pub types: Vec<TypeInfo>,
     pub classes: Vec<ClassInfo>,
-    #[serde(default)]
     pub imports: Vec<String>,
     pub imported_by: Vec<String>,
     pub external_imports: Vec<String>,
@@ -239,6 +238,40 @@ pub struct NetworkAnalysis {
     pub file_edges: Vec<NetworkEdge>,
 }
 
+impl NetworkAnalysis {
+    /// Most nodes the network view is given. It draws 1,200; the rest is there for
+    /// when folders are hidden.
+    const MAX_VIEW_NODES: usize = 6_000;
+
+    /// Keeps what the network view can draw: imports and calls, and the nodes they
+    /// touch, the best-connected files first. Most symbols of a repo are only
+    /// contained in their file, which is no link.
+    pub fn keep_for_view(&mut self) {
+        self.file_edges = Vec::new();
+        self.edges.retain(|edge| edge.kind != NetworkEdgeKind::Contains);
+        let linked: HashSet<&str> = self
+            .edges
+            .iter()
+            .flat_map(|edge| [edge.source.as_str(), edge.target.as_str()])
+            .collect();
+        self.nodes.retain(|node| linked.contains(node.id.as_str()));
+        if self.nodes.len() > Self::MAX_VIEW_NODES {
+            self.nodes.sort_by_key(|node| {
+                let is_file = node.kind == NetworkNodeKind::File;
+                std::cmp::Reverse((is_file, node.in_degree + node.out_degree))
+            });
+            self.nodes.truncate(Self::MAX_VIEW_NODES);
+        }
+
+        let kept: HashSet<&str> = self.nodes.iter().map(|node| node.id.as_str()).collect();
+        self.edges.retain(|edge| kept.contains(edge.source.as_str()) && kept.contains(edge.target.as_str()));
+        for community in &mut self.communities {
+            community.members.retain(|member| kept.contains(member.as_str()));
+        }
+        self.communities.retain(|community| !community.members.is_empty());
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CitySnapshot {
@@ -387,6 +420,11 @@ fn compute_extension_districts(files: &[ParsedFile]) -> Vec<DistrictData> {
     grouped_districts(groups, LayoutMode::Extension)
 }
 
+/// More clusters than this are too many to tell apart in the city.
+const MAX_CLUSTERS: usize = 39;
+/// The cluster of all files that link to nothing or are in a cluster too small to show.
+const OTHER_FILES: &str = "other files";
+
 fn compute_semantic_districts(files: &[ParsedFile]) -> Vec<DistrictData> {
     let path_set: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
     let mut graph: HashMap<&str, HashSet<&str>> = HashMap::new();
@@ -457,29 +495,29 @@ fn compute_semantic_districts(files: &[ParsedFile]) -> Vec<DistrictData> {
             .cmp(&a.len())
             .then_with(|| common_prefix(a).cmp(&common_prefix(b)))
     });
+    let shown = final_clusters
+        .iter()
+        .take(MAX_CLUSTERS)
+        .take_while(|cluster| cluster.len() > 1)
+        .count();
+    let other = final_clusters.split_off(shown).concat();
+
     let mut used_names: HashMap<String, usize> = HashMap::new();
-    final_clusters
+    let mut districts: Vec<DistrictData> = final_clusters
         .into_iter()
         .enumerate()
         .map(|(index, paths)| {
-            let base_name = {
-                let prefix = common_prefix(&paths);
-                if prefix.is_empty() {
-                    format!("cluster-{}", index + 1)
-                } else {
-                    prefix
-                }
-            };
+            let base_name = common_prefix(&paths);
             let count = used_names.entry(base_name.clone()).or_insert(0);
-            let name = if *count == 0 {
-                base_name
-            } else {
-                format!("{} ({})", base_name, *count + 1)
-            };
             *count += 1;
+            let name = if *count == 1 { base_name } else { format!("{base_name} ({count})") };
             new_district(name, paths, index, LayoutMode::Semantic)
         })
-        .collect()
+        .collect();
+    if !other.is_empty() {
+        districts.push(new_district(OTHER_FILES.to_string(), other, shown, LayoutMode::Semantic));
+    }
+    districts
 }
 
 pub fn compute_districts(files: &[ParsedFile], mode: LayoutMode) -> Vec<DistrictData> {
@@ -1351,29 +1389,7 @@ pub fn create_snapshot(parsed: Vec<ParsedFile>, warnings: Vec<String>) -> CitySn
     create_snapshot_with_mode(parsed, warnings, LayoutMode::Folder)
 }
 
-fn is_path_hidden(path: &str, hidden_paths: &HashSet<String>) -> bool {
-    if hidden_paths.contains(path) {
-        return true;
-    }
-
-    let mut current = String::new();
-    for segment in path
-        .split('/')
-        .take(path.split('/').count().saturating_sub(1))
-    {
-        if !current.is_empty() {
-            current.push('/');
-        }
-        current.push_str(segment);
-        if hidden_paths.contains(&current) {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn file_to_parsed(file: &FileData, visible_paths: &HashSet<String>) -> ParsedFile {
+fn file_to_parsed(file: &FileData) -> ParsedFile {
     ParsedFile {
         path: file.path.clone(),
         lines: file.lines,
@@ -1383,63 +1399,90 @@ fn file_to_parsed(file: &FileData, visible_paths: &HashSet<String>) -> ParsedFil
         functions: file.functions.clone(),
         types: file.types.clone(),
         classes: file.classes.clone(),
-        imports: file
-            .imports
-            .iter()
-            .filter(|import| visible_paths.contains(*import))
-            .cloned()
-            .collect(),
+        imports: file.imports.clone(),
         external_imports: file.external_imports.clone(),
         decorators: file.decorators.clone(),
         complexity: file.complexity,
         frontend_frameworks: file.frontend_frameworks.clone(),
         is_react_component: file.is_react_component,
         file_type: file.file_type.clone(),
-        // Keep call sites so a layout toggle or hide/show doesn't drop the
-        // caller→callee edges (and with them degrees, communities and hubs).
-        calls: file.calls.clone(),
+        calls: Vec::new(),
     }
 }
 
-pub fn recompute_snapshot(
-    original: CitySnapshot,
-    hidden_paths: Vec<String>,
-    hidden_extensions: Vec<String>,
-    mode: LayoutMode,
-) -> CitySnapshot {
-    let hidden_paths: HashSet<String> = hidden_paths.into_iter().collect();
-    let hidden_extensions: HashSet<String> = hidden_extensions.into_iter().collect();
+/// A city's files grouped another way: only what changes, so a huge project
+/// does not have to travel to the window a second time.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Regrouped {
+    pub districts: Vec<DistrictData>,
+    pub places: Vec<FilePlace>,
+}
 
-    let visible_files: Vec<FileData> = original
-        .files
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePlace {
+    pub path: String,
+    pub district: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_folder: Option<String>,
+    pub position: Position,
+}
+
+pub fn regroup(files: &[FileData], mode: LayoutMode) -> Regrouped {
+    let parsed: Vec<ParsedFile> = files.iter().map(file_to_parsed).collect();
+    let mut districts = compute_districts(&parsed, mode);
+    let places = layout_city(&parsed, &mut districts, mode)
         .into_iter()
-        .filter(|file| !is_path_hidden(&file.path, &hidden_paths))
-        .filter(|file| !hidden_extensions.contains(&extension(&file.path)))
+        .map(|file| FilePlace { path: file.path, district: file.district, sub_folder: file.sub_folder, position: file.position })
         .collect();
+    Regrouped { districts, places }
+}
 
-    if visible_files.is_empty() {
-        return CitySnapshot {
-            schema_version: original.schema_version,
-            files: Vec::new(),
-            districts: Vec::new(),
-            stats: compute_stats(&[]),
-            source_tree: original.source_tree,
-            warnings: original.warnings,
-            network: NetworkAnalysis::default(),
-        };
+#[cfg(test)]
+mod regroup_tests {
+    use super::*;
+
+    #[test]
+    fn regrouping_moves_every_file_to_the_district_of_its_extension() {
+        let files = [("src/a.rs", "fn a() {}"), ("web/b.ts", "export const b = 1"), ("web/c.rs", "fn c() {}")]
+            .map(|(path, content)| (path.to_string(), content.to_string()));
+        let city = create_snapshot(crate::parse_files(&files, None), vec![]);
+
+        let Regrouped { districts, places } = regroup(&city.files, LayoutMode::Extension);
+        let district_of = |path: &str| places.iter().find(|place| place.path == path).unwrap().district.clone();
+        assert_eq!(places.len(), 3);
+        assert_eq!(district_of("src/a.rs"), district_of("web/c.rs"));
+        assert_ne!(district_of("src/a.rs"), district_of("web/b.ts"));
+        assert!(places.iter().all(|place| districts.iter().any(|d| d.name == place.district && d.files.contains(&place.path))));
     }
 
-    let visible_paths: HashSet<String> =
-        visible_files.iter().map(|file| file.path.clone()).collect();
-    let parsed = visible_files
-        .iter()
-        .map(|file| file_to_parsed(file, &visible_paths))
-        .collect();
+    #[test]
+    fn files_without_links_share_one_cluster() {
+        let mut files = vec![
+            ("app/a.ts".to_string(), "import './b'".to_string()),
+            ("app/b.ts".to_string(), "export const b = 1".to_string()),
+        ];
+        files.extend((0..60).map(|i| (format!("notes/{i}.md"), "text".to_string())));
+        let clusters = compute_districts(&crate::parse_files(&files, None), LayoutMode::Semantic);
+        let sizes: Vec<_> = clusters.iter().map(|c| (c.name.as_str(), c.files.len())).collect();
+        assert_eq!(sizes, [("app", 2), (OTHER_FILES, 60)]);
+    }
 
-    let mut snapshot = create_snapshot_with_mode(parsed, Vec::new(), mode);
-    snapshot.warnings = original.warnings;
-    snapshot.source_tree = original.source_tree;
-    snapshot
+    #[test]
+    fn only_the_largest_clusters_stand_alone() {
+        let files: Vec<_> = (0..100)
+            .flat_map(|i| {
+                [
+                    (format!("pair{i}/a.ts"), "import './b'".to_string()),
+                    (format!("pair{i}/b.ts"), "export const b = 1".to_string()),
+                ]
+            })
+            .collect();
+        let clusters = compute_districts(&crate::parse_files(&files, None), LayoutMode::Semantic);
+        assert_eq!(clusters.len(), MAX_CLUSTERS + 1);
+        assert_eq!(clusters.iter().map(|c| c.files.len()).sum::<usize>(), 200);
+    }
 }
 
 #[cfg(test)]
@@ -1496,5 +1539,53 @@ mod packing_tests {
         assert_eq!(pack_rects(&sizes, 2.6), pack_rects(&sizes, 2.6));
         assert!(pack_rects(&[], 1.0).is_empty());
         assert_eq!(pack_rects(&[(3.0, 2.0)], 1.0), vec![(0.0, 0.0)]);
+    }
+}
+
+#[cfg(test)]
+mod network_view_tests {
+    use super::*;
+
+    fn node(id: String, kind: NetworkNodeKind, in_degree: u32) -> NetworkNode {
+        NetworkNode { label: id.clone(), file_path: id.clone(), id, kind, in_degree, out_degree: 0, community: 0, network_x: None, network_y: None }
+    }
+
+    fn edge(source: &str, target: &str, kind: NetworkEdgeKind) -> NetworkEdge {
+        NetworkEdge { source: source.into(), target: target.into(), kind }
+    }
+
+    #[test]
+    fn only_linked_nodes_reach_the_network_view() {
+        let mut network = NetworkAnalysis {
+            nodes: ["a.c", "b.h", "alone.c"].map(|id| node(id.into(), NetworkNodeKind::File, 1)).into(),
+            edges: vec![edge("a.c", "b.h", NetworkEdgeKind::Imports), edge("alone.c", "alone.c::fn::x", NetworkEdgeKind::Contains)],
+            communities: [vec!["b.h", "a.c", "a.c::fn::y"], vec!["alone.c"]]
+                .map(|members| CommunitySummary { id: 0, rank: 0, size: 3, members: members.into_iter().map(String::from).collect(), hubs: vec![] })
+                .into(),
+            ..Default::default()
+        };
+        network.keep_for_view();
+        assert_eq!(network.communities.len(), 1);
+        assert_eq!(network.communities[0].members, ["b.h", "a.c"]);
+        assert_eq!(network.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a.c", "b.h"]);
+        assert_eq!(network.edges.len(), 1);
+    }
+
+    #[test]
+    fn huge_networks_keep_their_best_connected_files() {
+        let count = NetworkAnalysis::MAX_VIEW_NODES as u32 + 500;
+        let mut network = NetworkAnalysis::default();
+        for i in 0..count {
+            network.nodes.push(node(format!("{i}.c"), NetworkNodeKind::File, i));
+            network.edges.push(edge(&format!("{i}.c"), &format!("{}.c", (i + 1) % count), NetworkEdgeKind::Imports));
+        }
+        network.nodes.push(node("0.c::fn::busy".into(), NetworkNodeKind::Function, u32::MAX));
+        network.edges.push(edge("1.c", "0.c::fn::busy", NetworkEdgeKind::Calls));
+
+        network.keep_for_view();
+        assert_eq!(network.nodes.len(), NetworkAnalysis::MAX_VIEW_NODES);
+        assert_eq!(network.nodes[0].id, format!("{}.c", count - 1));
+        let kept: HashSet<&str> = network.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert!(network.edges.iter().all(|e| kept.contains(e.source.as_str()) && kept.contains(e.target.as_str())));
     }
 }

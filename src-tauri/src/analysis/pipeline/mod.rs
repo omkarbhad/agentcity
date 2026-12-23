@@ -1306,7 +1306,7 @@ async fn save_parsed(
         return fail_project(db, &project.id, msg, 0, 0);
     }
 
-    const PARSE_CHUNK_SIZE: usize = 256;
+    const PARSE_CHUNK_SIZE: usize = 1024;
     let total_chunks = file_paths.len().div_ceil(PARSE_CHUNK_SIZE).max(1);
     let mut parsed = Vec::with_capacity(file_paths.len());
     let mut tsconfigs: Vec<(String, String)> = Vec::new();
@@ -1433,45 +1433,6 @@ async fn save_parsed(
     report_progress(
         db,
         &project.id,
-        77.0,
-        "persist",
-        "Saving parsed file data",
-        files_discovered,
-        files_parsed,
-    );
-
-    let db_clone = db.clone();
-    let pid = project.id.clone();
-    let (parsed, save_parsed_res) = match tokio::task::spawn_blocking(move || {
-        let res = db_clone.save_parsed_files(&pid, &parsed);
-        (parsed, res)
-    })
-    .await
-    {
-        Ok(pair) => pair,
-        Err(e) => {
-            return fail_project(
-                db,
-                &project.id,
-                format!("Failed to save parsed file data: {e}"),
-                files_discovered,
-                files_parsed,
-            );
-        }
-    };
-    if let Err(error) = save_parsed_res {
-        return fail_project(
-            db,
-            &project.id,
-            format!("Failed to save parsed file data: {}", error),
-            files_discovered,
-            files_parsed,
-        );
-    }
-
-    report_progress(
-        db,
-        &project.id,
         78.0,
         "layout",
         &format!("Creating city layout from {} parsed files", files_parsed),
@@ -1517,24 +1478,11 @@ async fn save_parsed(
 
     let db_clone = db.clone();
     let pid = project.id.clone();
-    let (snapshot, save_snap_res) = match tokio::task::spawn_blocking(move || {
-        let res = db_clone.save_snapshot(&pid, &snapshot);
-        (snapshot, res)
-    })
-    .await
-    {
-        Ok(pair) => pair,
-        Err(e) => {
-            return fail_project(
-                db,
-                &project.id,
-                format!("Failed to save analysis snapshot: {e}"),
-                files_discovered,
-                files_parsed,
-            );
-        }
-    };
-    if let Err(error) = save_snap_res {
+    let (total_files, total_lines) = (snapshot.stats.total_files, snapshot.stats.total_lines);
+    let saved = tokio::task::spawn_blocking(move || db_clone.save_snapshot(&pid, snapshot))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    if let Err(error) = saved {
         return fail_project(
             db,
             &project.id,
@@ -1553,8 +1501,8 @@ async fn save_parsed(
     if let Err(error) = db.update_project_status(
         &project.id,
         "COMPLETED",
-        snapshot.stats.total_files as i64,
-        snapshot.stats.total_lines as i64,
+        total_files as i64,
+        total_lines as i64,
         None,
     ) {
         return fail_project(
@@ -1589,7 +1537,8 @@ async fn save_parsed(
     AnalyzeResult {
         success: true,
         project_id: Some(project.id.clone()),
-        snapshot: Some(snapshot),
+        // Saved; the window loads it when the project opens.
+        snapshot: None,
         error: None,
     }
 }

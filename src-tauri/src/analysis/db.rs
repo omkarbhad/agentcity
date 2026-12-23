@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use codecity_core::layout::{
     Bounds, CitySnapshot, DistrictData, NetworkAnalysis, Position, SubDistrictData,
 };
-use codecity_core::parser::ParsedFile;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +34,23 @@ pub struct ThumbnailData {
     pub files: Vec<ThumbnailFile>,
 }
 
-fn thumbnail_file(f: &codecity_core::layout::FileData) -> ThumbnailFile {
+/// The few snapshot fields a thumbnail draws; the rest is skipped while parsing.
+#[derive(Deserialize)]
+struct ThumbnailSource {
+    districts: Vec<DistrictData>,
+    files: Vec<ThumbnailSourceFile>,
+}
+
+#[derive(Deserialize)]
+struct ThumbnailSourceFile {
+    position: codecity_core::layout::Position,
+    lines: usize,
+    width: Option<f32>,
+    functions: Vec<serde::de::IgnoredAny>,
+    district: String,
+}
+
+fn thumbnail_file(f: &ThumbnailSourceFile) -> ThumbnailFile {
     ThumbnailFile {
         position: f.position.clone(),
         lines: f.lines,
@@ -136,6 +151,10 @@ pub struct ProjectRecord {
     pub created_at: String,
     pub updated_at: String,
 }
+
+/// The compressed city and network JSON of a project. The network is `None` in
+/// snapshots saved before it had its own column; there it is still inside the city.
+type StoredSnapshot = (Vec<u8>, Option<Vec<u8>>);
 
 #[derive(Clone)]
 pub struct Database {
@@ -282,9 +301,23 @@ fn configure(conn: &Connection) -> SqlResult<()> {
 }
 
 fn gzip_json<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, String> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    serde_json::to_writer(&mut encoder, value).map_err(|e| e.to_string())?;
-    encoder.finish().map_err(|e| e.to_string())
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    // serde_json writes a few bytes at a time; gather them so the encoder isn't called for each.
+    let mut writer = std::io::BufWriter::with_capacity(1 << 16, encoder);
+    serde_json::to_writer(&mut writer, value).map_err(|e| e.to_string())?;
+    writer.into_inner().map_err(|e| e.to_string())?.finish().map_err(|e| e.to_string())
+}
+
+fn gunzip(compressed: &[u8]) -> Result<Vec<u8>, String> {
+    let mut json = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(compressed), &mut json)
+        .map_err(|e| format!("Failed to unzip snapshot: {e}"))?;
+    Ok(json)
+}
+
+/// Parsing a slice is many times faster than `serde_json::from_reader` on the gzip stream.
+fn parse_json<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(json).map_err(|e| format!("Failed to parse snapshot: {e}"))
 }
 
 impl Database {
@@ -362,19 +395,15 @@ impl Database {
                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                 name TEXT NOT NULL DEFAULT 'default',
                 data_compressed BLOB,
+                network_compressed BLOB,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
-            CREATE TABLE IF NOT EXISTS parsed_files (
-                id TEXT PRIMARY KEY,
-                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-                data_compressed BLOB NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            );
+            -- A second copy of every analysis that nothing read.
+            DROP TABLE IF EXISTS parsed_files;
 
             CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id);
             CREATE INDEX IF NOT EXISTS idx_snapshots_project_id ON snapshots(project_id);
-            CREATE INDEX IF NOT EXISTS idx_parsed_files_project_id ON parsed_files(project_id);
 
 
             CREATE TABLE IF NOT EXISTS settings (
@@ -529,8 +558,7 @@ impl Database {
             "DELETE FROM security_findings WHERE scan_id NOT IN (SELECT id FROM security_scans)
                 OR project_id NOT IN (SELECT id FROM projects);
              DELETE FROM security_scans WHERE project_id NOT IN (SELECT id FROM projects);
-             DELETE FROM snapshots WHERE project_id NOT IN (SELECT id FROM projects);
-             DELETE FROM parsed_files WHERE project_id NOT IN (SELECT id FROM projects);",
+             DELETE FROM snapshots WHERE project_id NOT IN (SELECT id FROM projects);",
         )?;
         Ok(())
     }
@@ -762,123 +790,87 @@ impl Database {
         }
     }
 
-    pub fn save_snapshot(&self, project_id: &str, snapshot: &CitySnapshot) -> Result<(), String> {
-        // Serialize and compress before taking the lock: it can take a while on big repos.
-        let compressed = gzip_json(snapshot)?;
-        self.replace_blob(
-            "DELETE FROM snapshots WHERE project_id = ?1",
-            "INSERT INTO snapshots (id, project_id, name, data_compressed, created_at) VALUES (?1, ?2, 'default', ?3, ?4)",
-            project_id,
-            compressed,
-        )
-    }
+    /// Stores the city and its network apart, each as the JSON the window asks for,
+    /// so opening a project only has to unzip it.
+    pub fn save_snapshot(&self, project_id: &str, mut snapshot: CitySnapshot) -> Result<(), String> {
+        let mut network = std::mem::take(&mut snapshot.network);
+        network.keep_for_view();
+        for file in &mut snapshot.files {
+            file.calls = Vec::new();
+        }
+        // Compress before taking the lock: it can take a while on big repos.
+        let (city, network) = rayon::join(|| gzip_json(&snapshot), || gzip_json(&network));
+        let (city, network) = (city?, network?);
 
-    pub fn save_parsed_files(&self, project_id: &str, files: &[ParsedFile]) -> Result<(), String> {
-        let compressed = gzip_json(files)?;
-        self.replace_blob(
-            "DELETE FROM parsed_files WHERE project_id = ?1",
-            "INSERT INTO parsed_files (id, project_id, data_compressed, created_at) VALUES (?1, ?2, ?3, ?4)",
-            project_id,
-            compressed,
-        )
-    }
-
-    /// Swap a project's stored blob in one transaction, so a failed insert keeps the old one.
-    fn replace_blob(
-        &self,
-        delete_sql: &str,
-        insert_sql: &str,
-        project_id: &str,
-        compressed: Vec<u8>,
-    ) -> Result<(), String> {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // One transaction, so a failed insert keeps the old snapshot.
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        tx.execute(delete_sql, params![project_id])
+        tx.execute("DELETE FROM snapshots WHERE project_id = ?1", params![project_id])
             .map_err(|e| e.to_string())?;
-        tx.execute(insert_sql, params![id, project_id, compressed, now])
-            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO snapshots (id, project_id, name, data_compressed, network_compressed, created_at)
+             VALUES (?1, ?2, 'default', ?3, ?4, ?5)",
+            params![id, project_id, city, network, now],
+        )
+        .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
 
-    pub fn get_parsed_files(&self, project_id: &str) -> Result<Option<Vec<ParsedFile>>, String> {
-        let result = {
-            let conn = self.conn.lock().map_err(|e| e.to_string())?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT data_compressed FROM parsed_files WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
-                )
-                .map_err(|e| e.to_string())?;
-
-            stmt.query_row(params![project_id], |row| {
-                let compressed: Vec<u8> = row.get(0)?;
-                Ok(compressed)
-            })
-        };
-
-        match result {
-            Ok(compressed) => {
-                let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
-                let files = serde_json::from_reader(decoder).map_err(|e| e.to_string())?;
-                Ok(Some(files))
-            }
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn load_snapshot_compressed(&self, project_id: &str) -> Result<Option<Vec<u8>>, String> {
-        let result = {
-            let conn = self.conn.lock().map_err(|e| e.to_string())?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT data_compressed FROM snapshots WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
-                )
-                .map_err(|e| e.to_string())?;
-
-            stmt.query_row(params![project_id], |row| {
-                let compressed: Vec<u8> = row.get(0)?;
-                Ok(compressed)
-            })
-        };
-
-        match result {
-            Ok(compressed) => Ok(Some(compressed)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+    fn load_snapshot(&self, project_id: &str) -> Result<Option<StoredSnapshot>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT data_compressed, network_compressed FROM snapshots
+             WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            params![project_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
     }
 
     pub fn get_snapshot(&self, project_id: &str) -> Result<Option<CitySnapshot>, String> {
-        let Some(compressed) = self.load_snapshot_compressed(project_id)? else {
+        let Some((city, network)) = self.load_snapshot(project_id)? else {
             return Ok(None);
         };
-        let decoder = flate2::read::GzDecoder::new(compressed.as_slice());
-        let snapshot: CitySnapshot = serde_json::from_reader(decoder)
-            .map_err(|e| format!("Failed to decompress/parse snapshot: {e}"))?;
+        let mut snapshot: CitySnapshot = parse_json(&gunzip(&city)?)?;
+        if let Some(network) = network {
+            snapshot.network = parse_json(&gunzip(&network)?)?;
+        }
         Ok(Some(snapshot))
     }
 
-    /// Returns snapshot JSON with `network` and `files[].calls` cleared,
-    /// serialized directly to a string so IPC avoids a `serde_json::Value` DOM tree.
+    /// The city as JSON text, without its network, ready to hand to the window.
     pub fn get_snapshot_slim_json(&self, project_id: &str) -> Result<Option<String>, String> {
-        let Some(mut snapshot) = self.get_snapshot(project_id)? else {
+        let Some((city, network)) = self.load_snapshot(project_id)? else {
             return Ok(None);
         };
+        let city = gunzip(&city)?;
+        if network.is_some() {
+            return String::from_utf8(city).map(Some).map_err(|e| e.to_string());
+        }
+        let mut snapshot: CitySnapshot = parse_json(&city)?;
         snapshot.network = NetworkAnalysis::default();
         for file in &mut snapshot.files {
             file.calls.clear();
         }
-        serde_json::to_string(&snapshot)
-            .map(Some)
-            .map_err(|e| format!("Failed to serialize slim snapshot: {e}"))
+        serde_json::to_string(&snapshot).map(Some).map_err(|e| e.to_string())
     }
 
-    pub fn get_snapshot_network(&self, project_id: &str) -> Result<Option<NetworkAnalysis>, String> {
-        Ok(self.get_snapshot(project_id)?.map(|snapshot| snapshot.network))
+    /// The network view's data as JSON text.
+    pub fn get_snapshot_network_json(&self, project_id: &str) -> Result<Option<String>, String> {
+        let Some((city, network)) = self.load_snapshot(project_id)? else {
+            return Ok(None);
+        };
+        if let Some(network) = network {
+            return String::from_utf8(gunzip(&network)?).map(Some).map_err(|e| e.to_string());
+        }
+        let mut snapshot: CitySnapshot = parse_json(&gunzip(&city)?)?;
+        snapshot.network.keep_for_view();
+        serde_json::to_string(&snapshot.network).map(Some).map_err(|e| e.to_string())
     }
 
     pub fn get_snapshot_thumbnail(
@@ -886,22 +878,14 @@ impl Database {
         project_id: &str,
         max_buildings: usize,
     ) -> Result<Option<ThumbnailData>, String> {
-        let Some(snapshot) = self.get_snapshot(project_id)? else {
+        let Some((city, _)) = self.load_snapshot(project_id)? else {
             return Ok(None);
         };
-        let districts = snapshot.districts.into_iter().map(map_district).collect();
-        let total = snapshot.files.len();
-        let files = if max_buildings == 0 || total == 0 {
-            Vec::new()
-        } else if total <= max_buildings {
-            snapshot.files.iter().map(thumbnail_file).collect()
-        } else {
-            let step = total as f64 / max_buildings as f64;
-            (0..max_buildings)
-                .map(|i| thumbnail_file(&snapshot.files[((i as f64 * step) as usize).min(total - 1)]))
-                .collect()
-        };
-        Ok(Some(ThumbnailData { districts, files }))
+        let ThumbnailSource { districts, files } = parse_json(&gunzip(&city)?)?;
+        let shown = files.len().min(max_buildings);
+        // Evenly spread over the whole city.
+        let files = (0..shown).map(|i| thumbnail_file(&files[i * files.len() / shown])).collect();
+        Ok(Some(ThumbnailData { districts: districts.into_iter().map(map_district).collect(), files }))
     }
 
     /// The GitHub token lives in the OS keychain, never in the database file or the
@@ -2109,6 +2093,10 @@ mod security_schema_tests {
 mod security_db_tests {
     use super::*;
 
+    fn empty_snapshot() -> CitySnapshot {
+        codecity_core::layout::create_snapshot(vec![], vec![])
+    }
+
     fn seed_project(db: &Database) -> ProjectRecord {
         db.create_project("p", "local:/tmp", "PRIVATE", "COMPLETED", "local")
             .unwrap()
@@ -2210,14 +2198,14 @@ mod security_db_tests {
     fn delete_project_cascades_to_everything_stored_for_it() {
         let db = Database::new_in_memory().unwrap();
         let proj = seed_project(&db);
-        db.save_parsed_files(&proj.id, &[]).unwrap();
-        db.save_parsed_files(&proj.id, &[]).unwrap();
+        db.save_snapshot(&proj.id, empty_snapshot()).unwrap();
+        db.save_snapshot(&proj.id, empty_snapshot()).unwrap();
         db.insert_security_scan("scan1", &proj.id, "auto").unwrap();
         db.delete_project(&proj.id).unwrap();
-        assert!(db.get_parsed_files(&proj.id).unwrap().is_none());
+        assert!(db.get_snapshot(&proj.id).unwrap().is_none());
         assert!(db.get_latest_security_scan(&proj.id).unwrap().is_none());
         // Foreign keys are enforced: nothing can be stored for a missing project.
-        assert!(db.save_parsed_files("missing", &[]).is_err());
+        assert!(db.save_snapshot("missing", empty_snapshot()).is_err());
     }
 
     #[test]
@@ -2523,6 +2511,15 @@ mod snapshot_slim_tests {
         Database::new_in_memory().expect("in-memory db")
     }
 
+    /// A row as older versions wrote it: one blob, no network column.
+    fn store_blob(db: &Database, project_id: &str, blob: Vec<u8>) {
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO snapshots (id, project_id, data_compressed) VALUES ('old', ?1, ?2)", params![project_id, blob])
+            .unwrap();
+    }
+
     fn sample_file(path: &str, lines: usize, width: Option<f32>, fn_count: usize, calls: usize) -> FileData {
         FileData {
             path: path.into(), lines, size_bytes: lines * 20, extension: "rs".into(), language: "Rust".into(),
@@ -2560,7 +2557,7 @@ mod snapshot_slim_tests {
     fn snapshot_slim_strips_network_and_calls_preserving_city_data() {
         let db = test_db();
         let proj = db.create_project("slim", "/tmp/slim", "PRIVATE", "COMPLETED", "local").unwrap();
-        db.save_snapshot(&proj.id, &sample_snapshot(3)).unwrap();
+        db.save_snapshot(&proj.id, sample_snapshot(3)).unwrap();
 
         let json = db.get_snapshot_slim_json(&proj.id).unwrap().expect("slim json");
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -2578,39 +2575,43 @@ mod snapshot_slim_tests {
     }
 
     #[test]
-    fn snapshot_slim_leaves_get_snapshot_full() {
-        let db = test_db();
-        let proj = db.create_project("full", "/tmp/full", "PRIVATE", "COMPLETED", "local").unwrap();
-        db.save_snapshot(&proj.id, &sample_snapshot(2)).unwrap();
-
-        let _ = db.get_snapshot_slim_json(&proj.id).unwrap();
-        let full = db.get_snapshot(&proj.id).unwrap().expect("full snapshot");
-        assert_eq!(full.network.nodes.len(), 1);
-        assert_eq!(full.network.edges.len(), 1);
-        assert_eq!(full.files[0].calls.len(), 2);
-    }
-
-    #[test]
-    fn snapshot_slim_network_roundtrips_and_handles_missing() {
+    fn snapshot_keeps_its_network_beside_the_city() {
         let db = test_db();
         assert!(db.get_snapshot_slim_json("missing").unwrap().is_none());
-        assert!(db.get_snapshot_network("missing").unwrap().is_none());
+        assert!(db.get_snapshot_network_json("missing").unwrap().is_none());
         assert!(db.get_snapshot_thumbnail("missing", 10).unwrap().is_none());
 
         let proj = db.create_project("net", "/tmp/net", "PRIVATE", "COMPLETED", "local").unwrap();
-        db.save_snapshot(&proj.id, &sample_snapshot(2)).unwrap();
-        let net = db.get_snapshot_network(&proj.id).unwrap().expect("network");
-        assert_eq!(net.nodes.len(), 1);
-        assert_eq!(net.edges.len(), 1);
-        assert_eq!(net.communities.len(), 1);
-        assert_eq!(net.file_edges.len(), 1);
+        db.save_snapshot(&proj.id, sample_snapshot(2)).unwrap();
+        let network: NetworkAnalysis = parse_json(db.get_snapshot_network_json(&proj.id).unwrap().unwrap().as_bytes()).unwrap();
+        let full = db.get_snapshot(&proj.id).unwrap().expect("full snapshot");
+        for network in [network, full.network] {
+            assert_eq!(network.nodes.len(), 1);
+            assert_eq!(network.edges.len(), 1);
+            assert_eq!(network.communities.len(), 1);
+        }
+    }
+
+    #[test]
+    fn snapshots_saved_with_the_network_inside_still_open() {
+        let db = test_db();
+        let proj = db.create_project("old", "/tmp/old", "PRIVATE", "COMPLETED", "local").unwrap();
+        store_blob(&db, &proj.id, gzip_json(&sample_snapshot(2)).unwrap());
+
+        let slim: CitySnapshot = parse_json(db.get_snapshot_slim_json(&proj.id).unwrap().unwrap().as_bytes()).unwrap();
+        assert_eq!(slim.files.len(), 2);
+        assert!(slim.network.nodes.is_empty() && slim.files[0].calls.is_empty());
+        let network: NetworkAnalysis = parse_json(db.get_snapshot_network_json(&proj.id).unwrap().unwrap().as_bytes()).unwrap();
+        assert_eq!(network.nodes.len(), 1);
+        assert_eq!(db.get_snapshot(&proj.id).unwrap().unwrap().network.nodes.len(), 1);
+        assert_eq!(db.get_snapshot_thumbnail(&proj.id, 10).unwrap().unwrap().files.len(), 2);
     }
 
     #[test]
     fn snapshot_slim_thumbnail_subsamples_and_computes_width() {
         let db = test_db();
         let proj = db.create_project("thumb", "/tmp/thumb", "PRIVATE", "COMPLETED", "local").unwrap();
-        db.save_snapshot(&proj.id, &sample_snapshot(10)).unwrap();
+        db.save_snapshot(&proj.id, sample_snapshot(10)).unwrap();
 
         let empty = db.get_snapshot_thumbnail(&proj.id, 0).unwrap().expect("zero cap");
         assert!(empty.files.is_empty());
@@ -2629,16 +2630,10 @@ mod snapshot_slim_tests {
     fn snapshot_slim_errors_on_corrupt_blob() {
         let db = test_db();
         let proj = db.create_project("bad", "/tmp/bad", "PRIVATE", "COMPLETED", "local").unwrap();
-        db.replace_blob(
-            "DELETE FROM snapshots WHERE project_id = ?1",
-            "INSERT INTO snapshots (id, project_id, name, data_compressed, created_at) VALUES (?1, ?2, 'default', ?3, ?4)",
-            &proj.id,
-            b"not gzip data".to_vec(),
-        )
-        .unwrap();
+        store_blob(&db, &proj.id, b"not gzip data".to_vec());
 
         assert!(db.get_snapshot_slim_json(&proj.id).is_err());
-        assert!(db.get_snapshot_network(&proj.id).is_err());
+        assert!(db.get_snapshot_network_json(&proj.id).is_err());
         assert!(db.get_snapshot_thumbnail(&proj.id, 10).is_err());
     }
 }

@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use codecity_core::{
-    create_snapshot, parse_files, recompute_snapshot, AnalysisParser, CitySnapshot, LayoutMode,
-};
+use codecity_core::{create_snapshot, parse_files, regroup, AnalysisParser, LayoutMode};
 
 pub mod analysis;
 mod agents;
@@ -147,15 +145,6 @@ struct RefreshAnalysisParams {
     project_id: String,
     #[serde(default)]
     respect_gitignore: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RecomputeSnapshotParams {
-    snapshot: CitySnapshot,
-    hidden_paths: Vec<String>,
-    hidden_extensions: Vec<String>,
-    layout_mode: LayoutMode,
 }
 
 #[derive(Debug, Deserialize)]
@@ -358,21 +347,54 @@ struct ThumbnailParams {
     max_buildings: Option<usize>,
 }
 
-/// Returns slimmed snapshot JSON (`network` and `files[].calls` stripped) directly
-/// as a UTF-8 string so IPC never allocates a `serde_json::Value` DOM tree.
-#[tauri::command]
-async fn get_project_snapshot_slim(
-    state: State<'_, AppState>,
-    project_id: String,
-) -> Result<Option<String>, String> {
-    let db = state.db.clone();
-    tokio::task::spawn_blocking(move || db.get_snapshot_slim_json(&project_id))
+/// Hands stored JSON to the window as it is: no second parse here, and the web
+/// view reads the response body straight into objects.
+async fn stored_json(
+    load: impl FnOnce() -> Result<Option<String>, String> + Send + 'static,
+) -> Result<tauri::ipc::Response, String> {
+    let json = tokio::task::spawn_blocking(load)
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| {
-            log::error!("get_project_snapshot_slim failed: {}", error);
-            format!("snapshot load failed: {}", error)
-        })
+            log::error!("Reading a stored snapshot failed: {error}");
+            format!("snapshot load failed: {error}")
+        })?;
+    Ok(tauri::ipc::Response::new(json.unwrap_or_else(|| "null".to_string())))
+}
+
+/// The city of a project, without its network.
+#[tauri::command]
+async fn get_project_snapshot(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let db = state.db.clone();
+    stored_json(move || db.get_snapshot_slim_json(&project_id)).await
+}
+
+/// The network view's data, fetched when that view opens.
+#[tauri::command]
+async fn get_project_network(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<tauri::ipc::Response, String> {
+    let db = state.db.clone();
+    stored_json(move || db.get_snapshot_network_json(&project_id)).await
+}
+
+/// Where every file of a project goes when the city is grouped by `mode`.
+#[tauri::command]
+async fn regroup_project(
+    state: State<'_, AppState>,
+    project_id: String,
+    mode: LayoutMode,
+) -> Result<tauri::ipc::Response, String> {
+    let db = state.db.clone();
+    stored_json(move || {
+        let Some(snapshot) = db.get_snapshot(&project_id)? else { return Ok(None) };
+        serde_json::to_string(&regroup(&snapshot.files, mode)).map(Some).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -474,20 +496,6 @@ async fn dispatch_rpc(
             .await
             .map_err(|error| internal_error(error.to_string()))?;
             to_value(parsed)
-        }
-        "analysis.recomputeSnapshot" => {
-            let params: RecomputeSnapshotParams = parse_params(params)?;
-            let recomputed = tokio::task::spawn_blocking(move || {
-                recompute_snapshot(
-                    params.snapshot,
-                    params.hidden_paths,
-                    params.hidden_extensions,
-                    params.layout_mode,
-                )
-            })
-            .await
-            .map_err(|error| internal_error(error.to_string()))?;
-            to_value(recomputed)
         }
         "analysis.getSourceFile" => {
             let params: SourceFileParams = parse_params(params)?;
@@ -1220,39 +1228,6 @@ async fn dispatch_rpc(
             analysis::cancel_analysis(&state.db, &params.id).map_err(internal_error)?;
             Ok(Value::Null)
         }
-        "projects.getSnapshot" => {
-            let params: ProjectIdParams = parse_params(params)?;
-            // Don't swallow errors: schema mismatches and serde failures here
-            // surface as silent "Snapshot not found" on the frontend, which is
-            // brutal to debug. Log + propagate so the failure is visible.
-            let db = state.db.clone();
-            let project_id = params.project_id;
-            let res = tokio::task::spawn_blocking(move || db.get_snapshot(&project_id))
-                .await
-                .map_err(|error| internal_error(error.to_string()))?;
-            match res {
-                Ok(snap) => to_value(snap),
-                Err(e) => {
-                    log::error!("get_snapshot failed: {}", e);
-                    Err(internal_error(format!("snapshot load failed: {}", e)))
-                }
-            }
-        }
-        "projects.getNetwork" => {
-            let params: ProjectIdParams = parse_params(params)?;
-            let db = state.db.clone();
-            let project_id = params.project_id;
-            let res = tokio::task::spawn_blocking(move || db.get_snapshot_network(&project_id))
-                .await
-                .map_err(|error| internal_error(error.to_string()))?;
-            match res {
-                Ok(network) => to_value(network),
-                Err(e) => {
-                    log::error!("get_snapshot_network failed: {}", e);
-                    Err(internal_error(format!("network load failed: {}", e)))
-                }
-            }
-        }
         "projects.getThumbnailData" => {
             let params: ThumbnailParams = parse_params(params)?;
             let db = state.db.clone();
@@ -1268,15 +1243,6 @@ async fn dispatch_rpc(
                     Err(internal_error(format!("thumbnail load failed: {}", e)))
                 }
             }
-        }
-        "projects.getParsedFiles" => {
-            let params: ProjectIdParams = parse_params(params)?;
-            let db = state.db.clone();
-            let project_id = params.project_id;
-            let parsed = tokio::task::spawn_blocking(move || db.get_parsed_files(&project_id).ok().flatten())
-                .await
-                .map_err(|error| internal_error(error.to_string()))?;
-            to_value(parsed)
         }
         "projects.checkStatus" => {
             let params: ProjectIdParams = parse_params(params)?;
@@ -2733,7 +2699,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![rpc, get_project_snapshot_slim])
+        .invoke_handler(tauri::generate_handler![rpc, get_project_snapshot, get_project_network, regroup_project])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -3005,7 +2971,7 @@ mod check_project_status_tests {
         assert_eq!(clamp_thumbnail_cap(Some(0)), 0);
 
         let db = Database::new_in_memory().expect("in-memory db");
-        assert!(db.get_snapshot_network("missing").unwrap().is_none());
+        assert!(db.get_snapshot_network_json("missing").unwrap().is_none());
         assert!(db
             .get_snapshot_thumbnail("missing", clamp_thumbnail_cap(None))
             .unwrap()
