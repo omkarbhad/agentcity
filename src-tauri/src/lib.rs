@@ -2700,6 +2700,15 @@ mod check_project_status_tests {
         }
     }
 
+    /// Writes a file that is clearly newer than everything before it. Linux
+    /// stamps files in steps of a few milliseconds, so two quick writes can
+    /// carry the same time.
+    fn write_later(path: PathBuf, text: &str) {
+        fs::write(&path, text).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(1);
+        fs::File::options().write(true).open(path).unwrap().set_modified(later).unwrap();
+    }
+
     fn fresh_cache() -> StatusCache {
         Mutex::new(HashMap::new())
     }
@@ -2728,7 +2737,7 @@ mod check_project_status_tests {
         let dir = temp_repo("files");
         let saved = git_fingerprint::capture(&dir).expect("capture");
 
-        fs::write(dir.join("a.txt"), "hello\n").unwrap();
+        write_later(dir.join("a.txt"), "hello\n");
         let project = record(&dir, "files");
 
         let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
@@ -2748,7 +2757,7 @@ mod check_project_status_tests {
         git(&dir, &["add", ".gitignore"]);
         git(&dir, &["commit", "-q", "--no-verify", "-m", "ignore"]);
         let saved = git_fingerprint::capture(&dir).expect("capture");
-        fs::write(dir.join("ignored.txt"), "x\n").unwrap();
+        write_later(dir.join("ignored.txt"), "x\n");
         let project = record(&dir, "ignored_edit");
 
         let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());
@@ -2768,10 +2777,10 @@ mod check_project_status_tests {
         git(&dir, &["add", ".hidden/keep.txt"]);
         git(&dir, &["commit", "-q", "--no-verify", "-m", "hidden"]);
         let saved = git_fingerprint::capture(&dir).expect("capture");
-        fs::write(dir.join(".hidden/keep.rs"), "fn main() {}\n").unwrap();
+        write_later(dir.join(".hidden/keep.rs"), "fn main() {}\n");
         // Remove again so git status stays clean; only mtimes could differ.
         fs::remove_file(dir.join(".hidden/keep.rs")).unwrap();
-        fs::write(dir.join(".hidden/keep.txt"), "x\n").unwrap();
+        write_later(dir.join(".hidden/keep.txt"), "x\n");
         let project = record(&dir, "hidden_edit");
 
         let result = check_project_status_impl(&project, Some(saved), &fresh_cache(), Instant::now());

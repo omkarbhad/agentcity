@@ -442,7 +442,10 @@ mod tests {
             "skipped directories must not change the snapshot"
         );
 
-        fs::write(dir.join("src/main.ts"), "export const a = 2;\n").unwrap();
+        // The time is set by hand: Linux stamps files in steps of a few
+        // milliseconds, so two quick writes can carry the same time.
+        let source = fs::File::options().write(true).open(dir.join("src/main.ts")).unwrap();
+        source.set_modified(std::time::SystemTime::now() + Duration::from_secs(1)).unwrap();
         assert_ne!(
             snapshot_dir(&dir, no_git),
             base,
