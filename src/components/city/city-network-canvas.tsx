@@ -35,10 +35,8 @@ const PANEL_RESERVED_PX = 316
 
 interface NodeRecord {
   id: string
-  label: string
   color: { background: string; border: string; highlight: { background: string; border: string } }
   size: number
-  font: { size: number; color: string }
   title?: string
   baseColor: string
   x?: number
@@ -85,8 +83,10 @@ const PANEL_VIEWS: Record<PanelView, { title: string; hint: string }> = {
 
 const panelRow = "flex h-8 items-center gap-2 rounded-[8px] px-2.5 text-left text-[13px] text-(--cream-dark) transition-colors hover:text-(--cream)"
 
-/** How many of the best-connected files get a name tag large enough to read from the overview. */
+/** How many of the best-connected files are named in the overview. */
 const LANDMARK_LABELS = 14
+/** Zoomed in further than this, every name that has room is drawn. */
+const ALL_NAMES_SCALE = 0.85
 /** Communities smaller than this are drawn in a neutral colour. */
 const MIN_COLOURED_COMMUNITY = 3
 /** Files in a smaller cluster than this are drawn with the cluster they link to most. */
@@ -115,6 +115,20 @@ function commonFolder(paths: string[], taken: Set<string>): string | undefined {
     counts.set(folder, (counts.get(folder) ?? 0) + 1)
   }
   return [...counts].sort((a, b) => b[1] - a[1]).find(([folder]) => !taken.has(folder))?.[0]
+}
+
+interface Box {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+}
+
+/** Takes the space for a label, or returns false when something is already drawn there. */
+export function claimSpace(box: Box, taken: Box[]): boolean {
+  if (taken.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) return false
+  taken.push(box)
+  return true
 }
 
 interface NetworkAgentOverlay {
@@ -314,22 +328,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       return Math.min(30, 8 + Math.sqrt(degree) * 2.4)
     }
 
-    // The best-connected files get a name tag that stays readable from the overview
-    // (drawn after the graph, at a constant size on screen; see the mount effect).
-    const fileDegrees = symbolNodes
-      .filter((n) => n.kind === "file")
-      .map((n) => (n.inDegree ?? 0) + (n.outDegree ?? 0))
-      .sort((a, b) => b - a)
-    const landmarkDegree = Math.max(3, fileDegrees[Math.min(fileDegrees.length - 1, LANDMARK_LABELS - 1)] ?? 3)
-    const landmarks: { id: string; label: string; size: number }[] = []
-
-    // Function/type/class symbols stay anonymous in the rendered view (no
-    // label text) to keep the canvas readable; file nodes get their basename.
-    const labelFor = (n: { kind: string; label: string; filePath: string }): string => {
-      if (n.kind !== "file") return ""
-      return shortLabel(n.filePath)
-    }
-
     const nodeFileOf = new Map(symbolNodes.map((n) => [n.id, n.filePath]))
     type CandidateNode = {
       sn: (typeof symbolNodes)[number]
@@ -426,24 +424,22 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     })
 
     const nodes: NodeRecord[] = []
+    // Functions and types stay unnamed; the names are drawn after the graph, see the mount effect.
+    const names: { id: string; label: string; size: number }[] = []
     for (const { sn, total, cid } of kept) {
       const color = cid >= 0 ? colorForCommunity(cid) : UNKNOWN_COLOR
       nodes.push({
         id: sn.id,
-        label: labelFor(sn),
         color: {
           background: color,
           border: color,
           highlight: { background: palette.cream, border: color },
         },
         size: sizeFor(sn.kind, total),
-        font: { size: sn.kind === "file" ? 11 : 0, color: palette.cream },
         baseColor: color,
         ...positionById.get(sn.id),
       })
-      if (sn.kind === "file" && total >= landmarkDegree) {
-        landmarks.push({ id: sn.id, label: shortLabel(sn.filePath), size: sizeFor(sn.kind, total) })
-      }
+      if (sn.kind === "file") names.push({ id: sn.id, label: shortLabel(sn.filePath), size: sizeFor(sn.kind, total) })
     }
     const visibleIds = new Set(nodes.map((n) => n.id))
     const nodeDegree = new Map(kept.map((k) => [k.sn.id, k.total]))
@@ -546,7 +542,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       nodeIdToPath.set(sn.id, sn.filePath)
     }
 
-    landmarks.sort((a, b) => b.size - a.size)
+    names.sort((a, b) => b.size - a.size)
     const landmarkFileCount = new Set(nodes.map((n) => nodeFileOf.get(n.id) ?? n.id)).size
     const nodeSizeById = new Map(nodes.map((n) => [n.id, n.size]))
 
@@ -554,7 +550,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       nodes,
       edges,
       clusterLabels,
-      landmarks,
+      names,
       landmarkFileCount,
       communityCount: communitySummaries.length,
       communitySummaries,
@@ -629,6 +625,9 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentTrailActive, trailKey, profilesKey, dataset.visibleIds])
 
+  /** While something is followed only its files are named, `main` first. */
+  const namedRef = useRef<{ main: string | null; ids: ReadonlySet<string> | null }>({ main: null, ids: null })
+
   const agentOverlayRef = useRef<NetworkAgentOverlay>(agentOverlay)
   agentOverlayRef.current = agentOverlay
 
@@ -674,7 +673,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     edgesDsRef.current = edgesDs
     paintedModeRef.current = { mode: "rest", palette: paletteRef.current, nodesDs }
 
-    const landmarkIds = dataset.landmarks.map((l) => l.id)
+    const nameIds = dataset.names.map((n) => n.id)
     const textWidthCache = new Map<string, number>()
     const measureTextCached = (ctx: CanvasRenderingContext2D, fontSizeKey: string, label: string): number => {
       const key = `${fontSizeKey}:${label}`
@@ -700,7 +699,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         navigationButtons: false,
         keyboard: false,
       },
-      nodes: { shape: "dot", borderWidth: 1.5, font: { face: UI_FONT, strokeWidth: 3, strokeColor: palette.bgDeep } },
+      nodes: { shape: "dot", borderWidth: 1.5 },
       edges: {
         arrows: { to: { scaleFactor: 0.45 } },
         smooth: isLarge ? false : { enabled: true, type: "continuous", roundness: 0.2 },
@@ -728,53 +727,58 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
       setProgress(100)
     })
 
-    // Name tags for the landmark files, at a constant size on screen. Once the
-    // view is zoomed in far enough for the built-in labels to read, those take over.
+    // Names at a constant size on screen: first those of the files being followed, then the
+    // clusters, then the best-linked files. A name without room is left out.
     // Also draws the chronological agent trail overlay when Agent Mode & trails are on.
     network.on("afterDrawing", (ctx: CanvasRenderingContext2D) => {
       const palette = paletteRef.current
       const scale = network.getScale()
-      if (scale <= 0.85 && dataset.landmarks.length > 0) {
-        const positions = network.getPositions(landmarkIds)
-        const landmarkFontSize = 11.5 / scale
-        const landmarkFontKey = landmarkFontSize.toFixed(2)
+      const { main, ids: followed } = namedRef.current
+      if (dataset.names.length > 0) {
+        const positions = network.getPositions(nameIds)
+        const fontSize = 11.5 / scale
+        const gap = 5 / scale
+        const taken: Box[] = []
         ctx.save()
-        ctx.font = `600 ${landmarkFontSize}px ${UI_FONT}`
         ctx.textAlign = "center"
-        ctx.textBaseline = "top"
         ctx.lineJoin = "round"
         ctx.lineWidth = 3.5 / scale
         ctx.strokeStyle = palette.bgDeep
-        ctx.fillStyle = palette.cream
-        // Biggest hubs first; a tag that would cover one already drawn is left out
-        const placed: { x0: number; x1: number; y0: number; y1: number }[] = []
-        const lineHeight = 15 / scale
-        ctx.save()
+
+        const drawNames = (names: typeof dataset.names, weight: number, color: string) => {
+          ctx.font = `${weight} ${fontSize}px ${UI_FONT}`
+          ctx.textBaseline = "top"
+          ctx.fillStyle = color
+          for (const { id, label, size } of names) {
+            const at = positions[id]
+            if (!at) continue
+            const half = measureTextCached(ctx, `${weight} ${fontSize.toFixed(2)}`, label) / 2 + gap
+            const y = at.y + size + 3 / scale
+            if (!claimSpace({ x0: at.x - half, x1: at.x + half, y0: y, y1: y + 16 / scale }, taken)) continue
+            ctx.strokeText(label, at.x, y)
+            ctx.fillText(label, at.x, y)
+          }
+        }
+
+        if (followed) {
+          drawNames(dataset.names.filter((n) => n.id === main), 600, palette.cream)
+          drawNames(dataset.names.filter((n) => n.id !== main && followed.has(n.id)), 500, palette.cream)
+        }
+
         const clusterFontSize = 15 / scale
         ctx.font = `600 ${clusterFontSize}px ${UI_FONT}`
         ctx.textBaseline = "bottom"
+        ctx.fillStyle = followed ? palette.dim : palette.cream
         for (const { label, x, y } of dataset.clusterLabels) {
-          const half = measureTextCached(ctx, `cluster${clusterFontSize.toFixed(2)}`, label) / 2 + 6 / scale
+          const half = measureTextCached(ctx, `cluster ${clusterFontSize.toFixed(2)}`, label) / 2 + gap
           const bottom = y - 4 / scale
-          const box = { x0: x - half, x1: x + half, y0: bottom - 18 / scale, y1: bottom }
-          if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
-          placed.push(box)
+          if (!claimSpace({ x0: x - half, x1: x + half, y0: bottom - 18 / scale, y1: bottom }, taken)) continue
           ctx.strokeText(label, x, bottom)
           ctx.fillText(label, x, bottom)
         }
-        ctx.restore()
-        ctx.font = `500 ${landmarkFontSize}px ${UI_FONT}`
-        ctx.fillStyle = palette.creamDark
-        for (const landmark of dataset.landmarks) {
-          const at = positions[landmark.id]
-          if (!at) continue
-          const half = measureTextCached(ctx, landmarkFontKey, landmark.label) / 2 + 4 / scale
-          const y = at.y + landmark.size + 3 / scale
-          const box = { x0: at.x - half, x1: at.x + half, y0: y, y1: y + lineHeight }
-          if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
-          placed.push(box)
-          ctx.strokeText(landmark.label, at.x, y)
-          ctx.fillText(landmark.label, at.x, y)
+
+        if (!followed) {
+          drawNames(scale > ALL_NAMES_SCALE ? dataset.names : dataset.names.slice(0, LANDMARK_LABELS), 500, palette.creamDark)
         }
         ctx.restore()
       }
@@ -867,7 +871,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
         ctx.font = `600 ${badgeFontSize}px ${UI_FONT}`
         ctx.textAlign = "center"
         ctx.textBaseline = "middle"
-        const placedBadges: { x0: number; x1: number; y0: number; y1: number }[] = []
+        const placedBadges: Box[] = []
         const padX = 5 * invScale
         const pillH = 15 * invScale
 
@@ -881,14 +885,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
             y0: my - pillH / 2,
             y1: my + pillH / 2,
           }
-          if (
-            placedBadges.some(
-              (b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0,
-            )
-          ) {
-            continue
-          }
-          placedBadges.push(box)
+          if (!claimSpace(box, placedBadges)) continue
 
           ctx.save()
           ctx.globalAlpha = seg.isEdit ? 0.96 : 0.85
@@ -949,16 +946,6 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     }
   }, [dataset, pathIndex])
 
-  // Theme switch: recolour labels in place. Node and edge fills are repainted by
-  // the paint effect below; neither touches positions or restarts the layout.
-  useEffect(() => {
-    const network = networkRef.current
-    const nodes = nodesDsRef.current
-    if (!network || !nodes) return
-    network.setOptions({ nodes: { font: { strokeColor: palette.bgDeep } } })
-    nodes.update(nodes.map((n) => ({ id: n.id, font: { ...n.font, color: palette.cream } })))
-  }, [palette])
-
   // Trace set: BFS from selected entry point through the visible adjacency.
   // Cheap (just runtime traversal: no algorithms here, no computation per render).
   const traceSet = useMemo(() => {
@@ -992,6 +979,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
 
     if (traceSet) {
       const { nodes: traced } = traceSet
+      namedRef.current = { main: traceFrom, ids: traced }
       const nodeUpdates: Partial<NodeRecord>[] = []
       nodes.forEach((n) => {
         if (n.id === traceFrom) {
@@ -1030,6 +1018,7 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     // No selection: paint everything at rest state, with search non-matches dimmed.
     if (!selectedFile) {
       const nextMode = pickedFiles ? "search" : "rest"
+      namedRef.current = { main: null, ids: pickedFiles }
       const prev = paintedModeRef.current
       if (nextMode === "rest" && prev.mode === "rest" && prev.palette === palette && prev.nodesDs === nodes) {
         return
@@ -1084,6 +1073,8 @@ export function CityNetworkCanvas({ snapshot, projectId, onStabilizationProgress
     nodes.forEach((n) => {
       if ((idToPath.get(n.id) ?? n.id) === selectedFile) touchedNodes.add(n.id)
     })
+
+    namedRef.current = { main: selectedFile, ids: touchedNodes }
 
     // Paint nodes: bright for touched, dimmed but visible for the rest
     // (~25% alpha: high enough to keep architectural context, low enough
