@@ -667,7 +667,7 @@ export function ProjectShell({
         {showDockedAssistant ? (
           <>
             <ResizeHandle side="right" width={assistantWidth} onWidthChange={clampAssistant} label="Resize the chat" />
-            <div key="dock-assistant" style={{ width: assistantWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden md:flex">
+            <div key="dock-assistant" style={{ width: assistantWidth }} className="cc-drill-in hidden shrink-0 flex-col overflow-hidden rounded-[18px] md:flex">
               <AssistantPanel
                 projectId={projectId}
                 projectName={projectName}
