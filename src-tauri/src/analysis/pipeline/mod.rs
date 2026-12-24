@@ -205,16 +205,21 @@ pub(crate) fn collect_dir_inventory_with_options(
 fn inventory_entry(base_dir: &Path, entry: &ignore::DirEntry) -> Option<(Option<PathBuf>, SourceTreeEntry)> {
     let file_type = entry.file_type().filter(|kind| entry.depth() > 0 && (kind.is_dir() || kind.is_file()))?;
     let path = entry.path();
-    let name = path.file_name()?.to_str()?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let parsed = file_type.is_file()
-        && (is_supported_extension(ext) || is_supported_filename(name))
-        && !should_skip_file(path);
+    path.file_name()?.to_str()?;
+    let parsed = file_type.is_file() && is_source(path);
     let relative = relative_path(base_dir, path);
-    let in_hidden_dir = relative.starts_with('.') && relative.contains('/')
-        || relative.rsplit_once('/').is_some_and(|(parent, _)| parent.contains("/."));
-    let source = (parsed && !in_hidden_dir).then(|| path.to_path_buf());
+    let source = (parsed && !in_hidden_folder(&relative)).then(|| path.to_path_buf());
     Some((source, SourceTreeEntry { path: relative, is_file: file_type.is_file(), parsed }))
+}
+
+fn is_source(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    (is_supported_extension(ext) || is_supported_filename(name)) && !should_skip_file(path)
+}
+
+fn in_hidden_folder(relative: &str) -> bool {
+    relative.rsplit_once('/').is_some_and(|(parent, _)| parent.starts_with('.') || parent.contains("/."))
 }
 
 /// Files bigger than this are kept in the city but not read (model weights,
@@ -244,14 +249,35 @@ fn read_source_text(path: &Path) -> Option<String> {
         log::warn!("Skipping {}: {}", path.display(), e);
         return None;
     }
-    if bytes.len() as u64 > MAX_FILE_BYTES || is_probably_binary(&bytes) {
-        return Some(UNDISPLAYABLE_FILE_CONTENT.to_string());
-    }
-    Some(
-        String::from_utf8(bytes)
-            .unwrap_or_else(|_| UNDISPLAYABLE_FILE_CONTENT.to_string()),
-    )
+    Some(source_text(bytes))
 }
+
+fn source_text(bytes: Vec<u8>) -> String {
+    if bytes.len() as u64 > MAX_FILE_BYTES || is_probably_binary(&bytes) {
+        return UNDISPLAYABLE_FILE_CONTENT.to_string();
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| UNDISPLAYABLE_FILE_CONTENT.to_string())
+}
+
+/// A parsed file, and its text if it configures how others are resolved: true for a tsconfig,
+/// false for a build.zig.zon.
+type ParsedSource = (parser::ParsedFile, Option<(bool, String, String)>);
+
+fn parse_source(parser: &mut parser::AnalysisParser, relative: String, content: String) -> ParsedSource {
+    let parsed_file = parser.parse_file(&relative, &content);
+    let name = relative.rsplit('/').next().unwrap_or(&relative);
+    let extra_config = if is_tsconfig_name(name) {
+        Some((true, relative, content))
+    } else if name == "build.zig.zon" {
+        Some((false, relative, content))
+    } else {
+        None
+    };
+    (parsed_file, extra_config)
+}
+
+/// Files that were parsed while the repository still downloaded, by their path in it.
+type ParsedEarly = HashMap<String, ParsedSource>;
 
 fn safe_archive_path(name: &str) -> Option<PathBuf> {
     let path = PathBuf::from(name);
@@ -295,12 +321,12 @@ fn sibling_temp_path(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Unpacks a `.tar.gz` while it still arrives, and returns the commit it was made from, which
-/// git names in the first entry.
-fn extract_tar_archive(reader: impl Read, destination: &Path) -> Result<Option<String>, String> {
+/// git names in the first entry, and its source files parsed.
+fn extract_tar_archive(reader: impl Read, destination: &Path) -> Result<(Option<String>, ParsedEarly), String> {
     // Extract next to the destination, then swap it in, so readers never see a
     // half-written repo and a failed extraction leaves the old cache intact.
     let staging = sibling_temp_path(destination, "extract");
-    let result = extract_into(reader, &staging).and_then(|commit| {
+    let result = extract_into(reader, &staging).and_then(|unpacked| {
         repo_place::check_replaceable(destination)?;
         if destination.exists() {
             let old = sibling_temp_path(destination, "old");
@@ -312,7 +338,7 @@ fn extract_tar_archive(reader: impl Read, destination: &Path) -> Result<Option<S
         }
         std::fs::rename(&staging, destination)
             .map_err(|e| format!("Failed to move extracted repo into place: {}", e))?;
-        Ok(commit)
+        Ok(unpacked)
     });
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
@@ -321,22 +347,29 @@ fn extract_tar_archive(reader: impl Read, destination: &Path) -> Result<Option<S
 }
 
 /// Creating a file is slow on Windows, where each one is also scanned, so all threads write.
-fn extract_into(reader: impl Read, destination: &Path) -> Result<Option<String>, String> {
+/// They parse too: it takes about as long as the download, which leaves them little to do.
+fn extract_into(reader: impl Read, destination: &Path) -> Result<(Option<String>, ParsedEarly), String> {
     std::fs::create_dir_all(destination)
         .map_err(|e| format!("Failed to create repo cache {}: {}", destination.display(), e))?;
 
-    let (files, waiting) = std::sync::mpsc::sync_channel::<(PathBuf, Vec<u8>)>(256);
+    let (files, waiting) = std::sync::mpsc::sync_channel::<(PathBuf, Vec<u8>)>(64);
     let waiting = std::sync::Mutex::new(waiting);
     let failed = AtomicBool::new(false);
     let write_waiting = || {
         let mut result = Ok(());
+        let mut parser = parser::AnalysisParser::new();
+        let mut parsed = Vec::new();
         loop {
             let next = waiting.lock().unwrap_or_else(|e| e.into_inner()).recv();
-            let Ok((path, content)) = next else { return result };
+            let Ok((path, content)) = next else { return result.map(|()| parsed) };
             // After a failure the rest is only taken away, so the reader never waits for room.
             if result.is_ok() {
                 result = write_new(&path, &mut content.as_slice());
                 failed.fetch_or(result.is_err(), Ordering::Relaxed);
+                let relative = relative_path(destination, &path);
+                if is_source(&path) && !in_hidden_folder(&relative) {
+                    parsed.push((relative.clone(), parse_source(&mut parser, relative, source_text(content))));
+                }
             }
         }
     };
@@ -345,10 +378,11 @@ fn extract_into(reader: impl Read, destination: &Path) -> Result<Option<String>,
         let writers: Vec<_> = (0..threads).map(|_| scope.spawn(write_waiting)).collect();
         // Takes `files` along, so the writers end when it does.
         let commit = read_entries(reader, destination, files, &failed);
+        let mut parsed = ParsedEarly::new();
         for writer in writers {
-            writer.join().map_err(|_| "Archive extraction panicked".to_string())??;
+            parsed.extend(writer.join().map_err(|_| "Archive extraction panicked".to_string())??);
         }
-        commit
+        Ok((commit?, parsed))
     })
 }
 
@@ -392,7 +426,7 @@ fn read_entries(
             // Never a real link, which could point out of the folder: a file that says where to.
             let target = entry.link_name_bytes().map(|name| name.into_owned()).unwrap_or_default();
             let _ = files.send((path, target));
-        } else if entry.size() > 1024 * 1024 {
+        } else if entry.size() > MAX_FILE_BYTES {
             write_new(&path, &mut entry.take(MAX_ENTRY_BYTES))?;
         } else {
             let mut content = Vec::with_capacity(entry.size() as usize);
@@ -459,7 +493,7 @@ fn repo_lock(owner: &str, repo: &str) -> Arc<tokio::sync::Mutex<()>> {
 async fn download_repo_archive(
     repo_url: &str,
     github_token: Option<&str>,
-) -> Result<(PathBuf, Option<GitFingerprint>), String> {
+) -> Result<(PathBuf, Option<GitFingerprint>, ParsedEarly), String> {
     let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
 
     let archive_dir = repo_cache_dir(&owner, &repo, true)?;
@@ -534,13 +568,13 @@ async fn download_repo_archive(
         }
     }
     drop(arrived);
-    let commit = unpacked.await.map_err(|e| format!("Archive extraction panicked: {}", e))??;
+    let (commit, parsed) = unpacked.await.map_err(|e| format!("Archive extraction panicked: {}", e))??;
     let fingerprint = commit.map(|head| GitFingerprint {
         head: Some(head),
         status_hash: String::new(),
         started_at: chrono::Utc::now().to_rfc3339(),
     });
-    Ok((archive_dir, fingerprint))
+    Ok((archive_dir, fingerprint, parsed))
 }
 
 /// Standard base64 (with padding), for the git Basic auth header.
@@ -697,11 +731,11 @@ fn format_git_clone_error(owner: &str, repo: &str, stderr: &str) -> String {
     )
 }
 
-/// The repo's folder and the commit it is at, when known.
+/// The repo's folder, the commit it is at, when known, and what is already parsed.
 async fn download_or_clone_repo(
     repo_url: &str,
     github_token: Option<&str>,
-) -> Result<(PathBuf, Option<GitFingerprint>), String> {
+) -> Result<(PathBuf, Option<GitFingerprint>, ParsedEarly), String> {
     let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
     let target = repo_cache_dir(&owner, &repo, true)?;
     repo_place::check_replaceable(&target)?;
@@ -725,7 +759,7 @@ async fn download_or_clone_repo(
             repo_place::check_replaceable(&target)?;
             let dir = clone_repo(repo_url, github_token).await?;
             let fingerprint = git_fingerprint::capture(&dir);
-            (dir, fingerprint)
+            (dir, fingerprint, ParsedEarly::new())
         }
     };
     repo_place::note(&downloaded.0)?;
@@ -1226,7 +1260,7 @@ async fn run_github_analysis(
     let _cache_guard = lock.lock().await;
 
     // Download the repo locally first so analysis runs against the filesystem.
-    let (repo_dir, fingerprint) = match download_or_clone_repo(repo_url, github_token).await {
+    let (repo_dir, fingerprint, parsed_early) = match download_or_clone_repo(repo_url, github_token).await {
         Ok(downloaded) => downloaded,
         Err(e) => {
             return fail_project(db, &project.id, e.to_string(), 0, 0);
@@ -1253,7 +1287,7 @@ async fn run_github_analysis(
         Err(result) => return *result,
     };
     drop(_cache_guard);
-    save_parsed(db, project, inputs, fingerprint.as_ref()).await
+    save_parsed(db, project, inputs, parsed_early, fingerprint.as_ref()).await
 }
 
 /// Analyze a local directory directly: no cloning needed
@@ -1371,7 +1405,7 @@ async fn parse_and_save(
     start_fp: Option<&GitFingerprint>,
 ) -> AnalyzeResult {
     match read_dir_inputs(db, project, dir).await {
-        Ok(inputs) => save_parsed(db, project, inputs, start_fp).await,
+        Ok(inputs) => save_parsed(db, project, inputs, ParsedEarly::new(), start_fp).await,
         Err(result) => *result,
     }
 }
@@ -1383,6 +1417,7 @@ async fn save_parsed(
     db: &Database,
     project: &super::db::ProjectRecord,
     (base_dir, file_paths, source_tree): DirInputs,
+    parsed_early: ParsedEarly,
     start_fp: Option<&GitFingerprint>,
 ) -> AnalyzeResult {
     let files_discovered = file_paths.len() as i64;
@@ -1400,6 +1435,7 @@ async fn save_parsed(
     // One batch for all threads: smaller ones each wait for their slowest file.
     let done = Arc::new(AtomicUsize::new(0));
     let (done_by_threads, project_id) = (Arc::clone(&done), project.id.clone());
+    let parsed_early = std::sync::Mutex::new(parsed_early);
     let mut parsing = tokio::task::spawn_blocking(move || {
         file_paths
             .par_iter()
@@ -1407,20 +1443,11 @@ async fn save_parsed(
                 if is_cancelled(&project_id) {
                     return None;
                 }
-                let content = read_source_text(abs_path);
-                done_by_threads.fetch_add(1, Ordering::Relaxed);
-                let content = content?;
                 let relative = relative_path(&base_dir, abs_path);
-                let parsed_file = parser_inst.parse_file(&relative, &content);
-                let name = relative.rsplit('/').next().unwrap_or(&relative);
-                let extra_config = if is_tsconfig_name(name) {
-                    Some((true, relative, content))
-                } else if name == "build.zig.zon" {
-                    Some((false, relative, content))
-                } else {
-                    None
-                };
-                Some((parsed_file, extra_config))
+                let early = parsed_early.lock().unwrap_or_else(|e| e.into_inner()).remove(&relative);
+                let parsed = early.or_else(|| Some(parse_source(parser_inst, relative, read_source_text(abs_path)?)));
+                done_by_threads.fetch_add(1, Ordering::Relaxed);
+                parsed
             })
             .collect::<Vec<_>>()
     });
@@ -1740,6 +1767,8 @@ mod tests {
         let about = format!("52 comment={commit}\n");
         add("pax_global_header", tar::EntryType::XGlobalHeader, about.len() as u64, &mut about.as_bytes());
         add("repo-abc/small.txt", tar::EntryType::Regular, 5, &mut &b"hello"[..]);
+        add("repo-abc/src/main.rs", tar::EntryType::Regular, 12, &mut &b"fn main() {}"[..]);
+        add("repo-abc/.github/hidden.rs", tar::EntryType::Regular, 12, &mut &b"fn main() {}"[..]);
         add("repo-abc/../escape.txt", tar::EntryType::Regular, 4, &mut &b"nope"[..]);
         add("repo-abc/link", tar::EntryType::Symlink, 0, &mut std::io::empty());
         let big = MAX_ENTRY_BYTES + 1024 * 1024;
@@ -1751,7 +1780,14 @@ mod tests {
         // A download that breaks off leaves nothing behind.
         assert!(extract_tar_archive(&archive[..archive.len() - 20], &dest).is_err());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-        assert_eq!(extract_tar_archive(archive.as_slice(), &dest).unwrap().as_deref(), Some(commit));
+        let (found, parsed) = extract_tar_archive(archive.as_slice(), &dest).unwrap();
+        assert_eq!(found.as_deref(), Some(commit));
+        // What is parsed early is what the city would read from the folder, but for the big one.
+        let (sources, _) = collect_dir_inventory(&dest);
+        let mut early: Vec<_> = parsed.into_keys().map(|path| dest.join(path)).collect();
+        early.push(dest.join("big.bin"));
+        early.sort();
+        assert_eq!(early, sources);
 
         assert_eq!(std::fs::read_to_string(dest.join("link")).unwrap(), "../../secret");
         assert!(!dest.join("link").is_symlink());
