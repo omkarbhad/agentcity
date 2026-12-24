@@ -29,7 +29,7 @@ graph TD
     end
 
     subgraph Backend["src-tauri (agentcity_lib)"]
-        Dispatch[rpc / dispatch_rpc<br/>src-tauri/src/lib.rs]
+        Dispatch[rpc::dispatch<br/>src-tauri/src/rpc.rs]
         Pipeline[analysis::pipeline<br/>analyze / enqueue / refresh]
         Agents[agents::<br/>registry, providers, custom,<br/>ingest HTTP/OTLP, fs watcher]
         DB[(SQLite Database<br/>analysis::db<br/>projects + agent_* tables)]
@@ -78,8 +78,8 @@ discoverable in the source tree.
 1. **User triggers analysis.** The frontend (an `app/analyze` page or the dashboard) calls
    `enqueueAnalysis` in `src/lib/tauri.ts`, which wraps `invoke("rpc", …)`
    with a JSON-RPC 2.0 envelope.
-2. **Tauri command dispatch.** `src-tauri/src/lib.rs::rpc` parses the envelope and routes via
-   `dispatch_rpc`. Methods include `analysis.analyze`, `analysis.enqueue`,
+2. **Tauri command dispatch.** `src-tauri/src/rpc.rs::rpc` parses the envelope and hands the
+   request to the file of its namespace in `src-tauri/src/rpc/`. Methods include `analysis.analyze`, `analysis.enqueue`,
    `analysis.refresh`, `analysis.parseFile`, `analysis.analyzeCode`,
    `projects.*`, `files.*`, `agents.*`, `git.*`, `github.*`, `openui.*` and `user.current`.
    Three answers can be tens of megabytes, so they have commands of their own that hand their JSON
@@ -205,9 +205,9 @@ The Linux kernel (85,000 buildings) is the size the views are built for. What ke
 - `agents` - `src-tauri/src/agents/`. Agent trail engine: built-in & custom provider parsers,
   profile `registry`, loopback HTTP/OTLP `ingest` server, and debounced filesystem `watcher`
   emitting `agents:event` / `agents:activity`.
-- `dispatch_rpc` - `src-tauri/src/lib.rs`. Single function that maps every JSON-RPC method
-  name (`analysis.*`, `projects.*`, `git.*`, `github.*`, `files.*`, `agents.*`) to backend
-  handlers. The frontend's entire backend contract lives here.
+- `rpc::dispatch` - `src-tauri/src/rpc.rs`. Sends every JSON-RPC method to the file of its
+  namespace: `rpc/analysis.rs`, `rpc/projects.rs`, `rpc/files.rs` and so on. The frontend's
+  entire backend contract lives in those files.
 - `AppState` - `src-tauri/src/lib.rs`. Tauri-managed state holding the `Database`, `AppHandle`,
   `AgentTracker`, and loopback `IngestServer` handle. Injected into RPC handlers via `tauri::State`.
 - `useCityStore` - `src/components/city/use-city-store.tsx`. Zustand store holding selection,
@@ -236,7 +236,9 @@ agentcity/
 ├── src-tauri/              # Desktop app crate. Owns SQLite, HTTP, OAuth, RPC, agents.
 │   ├── src/
 │   │   ├── main.rs         # Boot: `agentcity_lib::run()`.
-│   │   ├── lib.rs          # Tauri builder, AppState, JSON-RPC dispatcher.
+│   │   ├── lib.rs          # Tauri builder, AppState, project status check.
+│   │   ├── rpc.rs          # JSON-RPC envelope, errors, and the route to each namespace.
+│   │   ├── rpc/            # One file per namespace: reads parameters, calls the feature.
 │   │   ├── files.rs        # Reading, writing and inspecting files for the viewers.
 │   │   ├── records.rs      # Any line of a huge text file by number, without loading it.
 │   │   ├── sqlite_view.rs  # Any row of a SQLite table by number, sorted or searched.

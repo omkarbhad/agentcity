@@ -37,7 +37,8 @@ restarts the app. Restart `pnpm desktop` yourself after you edit `Cargo.toml`,
 | `crates/agentcity-core/` | Analysis engine: file discovery, tree-sitter parsing, import resolution, network analysis, city layout. No database, network or Tauri code |
 | `crates/agentcity-cli/` | `analyze`, `network`, `inspect` and `hook` commands |
 | `crates/agentcity-mcp/` | MCP server over the same snapshot |
-| `src-tauri/src/lib.rs` | App setup and `dispatch_rpc`, which routes every backend call |
+| `src-tauri/src/lib.rs` | App setup and shared state |
+| `src-tauri/src/rpc.rs`, `rpc/` | Every backend call, one file per namespace |
 | `src-tauri/src/analysis/` | Database, GitHub access and the analysis pipeline |
 | `src-tauri/src/agents/` | Coding-agent discovery, transcript readers, event receiver |
 | `src-tauri/src/files.rs`, `search.rs`, `inspect_ml.rs` | File operations, workspace search, tensor inspection |
@@ -53,10 +54,10 @@ Import icons from `src/components/ui/icons.ts`.
 
 ## Add an RPC method
 
-1. Add a params struct in `src-tauri/src/lib.rs` with
+1. Add a params struct in `src-tauri/src/rpc/<namespace>.rs` with
    `#[derive(Deserialize)]` and `#[serde(rename_all = "camelCase")]`.
 2. Write the handler in the module it belongs to.
-3. Add an arm to `dispatch_rpc`, named `namespace.action`:
+3. Add an arm to `dispatch` in that file, named `namespace.action`:
 
    ```rust
    "projects.rename" => {
