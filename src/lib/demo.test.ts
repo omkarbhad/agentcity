@@ -62,7 +62,7 @@ it("is linked from the homepage and the README, and leads back to the download",
 })
 
 it("opens on a phone with the city in front, and keeps the visitor's other choices", () => {
-  expect(JSON.parse(stored["codecity-settings"])).toEqual({ version: 7, state: { appearance: "light", sidebarOpen: false } })
+  expect(JSON.parse(stored["codecity-settings"])).toEqual({ version: 7, state: { appearance: "light", sidebarOpen: false, detailsOpen: false } })
 })
 
 it("names one version everywhere", async () => {

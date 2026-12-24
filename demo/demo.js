@@ -132,15 +132,26 @@
   const phone = matchMedia("(max-width: 767px)")
   if (phone.matches && !preview) {
     const saved = JSON.parse(localStorage.getItem("codecity-settings") ?? '{"version":7}')
-    localStorage.setItem("codecity-settings", JSON.stringify({ ...saved, state: { ...saved.state, sidebarOpen: false } }))
+    localStorage.setItem("codecity-settings", JSON.stringify({ ...saved, state: { ...saved.state, sidebarOpen: false, detailsOpen: false } }))
+  }
+  const PANEL = 'section.\\@container ~ :is(aside, div):not([role="separator"])'
+  const closePanel = () => {
+    const close = document.querySelector(`:is(${PANEL}) [aria-label^="Close"]`)
+    close?.click()
+    return Boolean(close)
   }
   const openTab = () => document.querySelector('[role="tab"][aria-selected="true"]')?.innerText
   addEventListener("click", ({ target }) => {
-    if (!phone.matches || !target.closest("div:has(+ [role=separator] + section)")) return
+    if (!phone.matches || !target.closest("div:has(+ [role=separator] + section), " + PANEL)) return
     const before = openTab()
     // One tap opens a file, as phones have no double click.
     target.closest('[role="treeitem"]:not([aria-expanded])')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
-    setTimeout(() => { if (openTab() !== before) document.querySelector('[aria-label="Hide sidebar"]')?.click() }, 300)
+    setTimeout(() => {
+      // The city shows the step or file that was chosen in the agents' list.
+      if (openTab() === before && !target.closest("aside button.min-h-8.w-full")) return
+      document.querySelector('[aria-label="Hide sidebar"]')?.click()
+      closePanel()
+    }, 300)
   }, true) // before the app, which may open the file at once
   // A graphics chip stops while it prepares the city. The picture stays until it has drawn without a stop for 1.5 seconds.
   function whenSteady(done) {
@@ -156,6 +167,12 @@
   addEventListener("DOMContentLoaded", () => {
     // Open the agents once the city stands.
     const steps = ["Agents", "Show agents"]
+    // On a phone their panel closes again, unseen, so the city has the whole screen.
+    const cityOnly = phone.matches && !preview
+    if (cityOnly) {
+      steps.push("Agents")
+      document.documentElement.classList.add("opening")
+    }
     const timer = setInterval(() => {
       if (!steps.length || !location.pathname.includes("/project")) return clearInterval(timer)
       if (!document.querySelector("canvas")) return
@@ -163,12 +180,14 @@
       if (!button) return
       button.click()
       steps.shift()
+      if (!steps.length) document.documentElement.classList.remove("opening")
       if (preview && !steps.length) whenSteady(() => parent.postMessage("city-ready", location.origin))
     }, 100)
     if (preview) return
     const note = document.createElement("div")
     note.className = "demo-note"
-    note.innerHTML = '<span>Demo<span class="long">: Excalidraw with a sample agent session</span></span> <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
+    note.innerHTML = '<span class="long">Demo: Excalidraw with a sample agent session</span><button type="button"></button> <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
+    note.querySelector("button").onclick = () => { if (!closePanel()) document.querySelector('header [aria-label="Agents"]')?.click() }
     document.body.append(note)
   })
 })()

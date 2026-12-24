@@ -4,19 +4,24 @@ header.h-11 { padding-left: 12px !important; }
 
 .demo-note { position: fixed; left: 50%; bottom: 24px; z-index: 60; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 18px; border-radius: 999px; background: rgba(10, 10, 10, .92); color: #d6d6d6; font-size: 14px; line-height: 1.4; white-space: nowrap; }
 .demo-note a { padding: 7px 14px; border-radius: 999px; background: #fff; color: #0a0a0a; font-weight: 600; }
+.demo-note button { display: none; }
 
 @media (max-width: 767px) {
   body > .demo-note { inset: auto 0 0; transform: none; justify-content: space-between; gap: 8px; height: calc(52px + env(safe-area-inset-bottom)); padding: 0 8px env(safe-area-inset-bottom) 16px; border-radius: 0; background: #000; font-size: 13px; }
-  .demo-note a { padding: 9px 14px; }
+  .demo-note a, .demo-note button { display: block; padding: 9px 14px; }
+  .demo-note button { border: 1px solid #3a3a43; border-radius: 999px; background: none; color: #fff; font: inherit; font-weight: 600; }
+  .demo-note button::after { content: "Agents"; }
+  body:has(section.\@container ~ :is(aside, div):not([role="separator"])) .demo-note button::after { content: "Back to the city"; }
+  .opening div:has(> section.\@container) > aside { display: none !important; }
   .demo-note .long { display: none; }
   .h-screen { height: calc(100dvh - 52px - env(safe-area-inset-bottom)) !important; }
 
-  /* The city on top, the open panel below it, and the files over both */
+  /* One thing at a time: the city, or an open panel or the files over all of it */
   div:has(> section.\@container) { position: relative; flex-direction: column; }
   div:has(> section.\@container) > [role="separator"] { display: none; }
   div:has(> section.\@container) > section { flex: 1 1 0; min-height: 0; }
-  div:has(> section.\@container) > section ~ :is(aside, div):not([role="separator"]) { display: flex; width: auto !important; height: 44%; margin-top: 8px; }
-  div:has(> section.\@container) > div:has(+ [role="separator"] + section) { position: absolute; inset: 0 8px 8px; z-index: 40; width: auto !important; background: var(--bg-deep); }
+  div:has(> section.\@container) > section ~ :is(aside, div):not([role="separator"]),
+  div:has(> section.\@container) > div:has(+ [role="separator"] + section) { display: flex; position: absolute; inset: 0 8px 8px; z-index: 40; width: auto !important; background: var(--bg-deep); }
 
   /* The whole toolbar of the city fits: its menus go without their arrows */
   .glass-float.overflow-x-auto { justify-content: center; gap: 2px; }
@@ -38,6 +43,7 @@ header.h-11 { padding-left: 12px !important; }
   header [role="tablist"] button { min-width: 28px; height: 28px; opacity: 1; }
 
   [data-theme="light"] .demo-note { border-top: 1px solid #e4e4e8; background: #fff; color: #3a3a43; }
+  [data-theme="light"] .demo-note button { border-color: #c9c9d0; color: #0a0a0a; }
   [data-theme="light"] .demo-note a { background: #0a0a0a; color: #fff; }
 }
 
