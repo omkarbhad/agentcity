@@ -324,6 +324,9 @@ const TreeNodeItem = memo(function TreeNodeItem({
         title={node.path}
         data-file-path={node.path}
         data-selected-file={isRowActive ? "true" : undefined}
+        // Its name comes up in the city. Without the path: the card at the pointer would cover the list.
+        onPointerEnter={() => useCityStore.getState().hoverFile(null, selectableIndex)}
+        onPointerLeave={() => useCityStore.getState().hoverFile(null)}
         {...drag.source(() => items().map((item) => item.path))}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true })

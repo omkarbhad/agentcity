@@ -15,17 +15,11 @@ import { getCityPicture, loadCityThumbnail, type CityPicture } from "@/lib/city-
 import type { Project } from "@/lib/projects"
 import { useResolvedTheme } from "@/lib/settings"
 import { getProject } from "@/lib/tauri"
+import { shortNumber } from "@/lib/short-number"
 import { timeAgo } from "@/lib/time-ago"
 import { cx } from "@/utils/cx"
 
 export const LIST_COLUMNS = "grid grid-cols-[minmax(0,1fr)_72px_72px_96px_184px] items-center gap-4"
-
-/** 1240 as "1.2k", 346_000 as "346k". */
-export function shortNumber(n: number): string {
-  if (n < 1000) return n.toString()
-  const [value, unit] = n < 999_500 ? [n / 1000, "k"] : [n / 1_000_000, "M"]
-  return `${value < 99.95 ? +value.toFixed(1) : Math.round(value)}${unit}`
-}
 
 /** The owner and name of a repository, or a folder and the one it is in. */
 export function cityLabel({ repoUrl, name }: Pick<Project, "repoUrl" | "name">) {

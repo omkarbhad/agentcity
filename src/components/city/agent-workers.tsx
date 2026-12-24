@@ -31,6 +31,7 @@ import { useSettings } from "@/lib/settings"
 import { resolveAgentMeta } from "./use-agent-activity"
 import { useAgentCrew, useReducedMotion } from "./use-agent-crew"
 import { useCityStore } from "./use-city-store"
+import { cx } from "@/utils/cx"
 
 interface AgentWorkersProps {
   snapshot: CitySnapshot
@@ -56,6 +57,8 @@ const MIN_UNIT_SIZE = 2
 const MAX_GROWTH = 14
 /** The room one face needs, in its own units. */
 const ELBOW_ROOM = { x: 19, y: 16 }
+/** More agents than this and their full names cover each other. */
+const CROWD = 5
 /** How far above the face its name is, in face units. */
 const NAME_GAP = 2.4
 /** Half the width of the trail behind a flying agent, in face units. */
@@ -111,6 +114,8 @@ interface AgentWorkerProps {
   name: string
   sites: ReadonlyMap<string, WorkerSite>
   showBadge: boolean
+  /** With many at work, each face wears only the short name of its task. */
+  crowded: boolean
   /** Where each agent stands on screen, by slot. A later slot makes room for the earlier ones. */
   taken: Map<number, { x: number; y: number }>
   /** Where the name of each agent is on screen, by slot. */
@@ -121,7 +126,7 @@ interface AgentWorkerProps {
  * An agent in the city: its face as a small solid that floats above the roof and turns to
  * the camera. It flies from roof to roof, and its look shows what it does.
  */
-function AgentMascot({ member, live, color, icon, name, sites, showBadge, taken, names }: AgentWorkerProps) {
+function AgentMascot({ member, live, color, icon, name, sites, showBadge, crowded, taken, names }: AgentWorkerProps) {
   const { walker, slot } = member
   const agentId = member.session.agent
   const [text, setText] = useState(() => crewText(member, live))
@@ -286,9 +291,9 @@ function AgentMascot({ member, live, color, icon, name, sites, showBadge, taken,
           zIndexRange={[14, 14]}
           style={{ pointerEvents: "none", visibility: showBadge ? "visible" : "hidden" }}
         >
-          <div ref={badge} className="cc-agent-label w-max max-w-64 truncate">
-            {name}
-            <span className="ml-1 font-normal opacity-75">{text}</span>
+          <div ref={badge} className={cx("cc-agent-label w-max truncate", crowded ? "max-w-32" : "max-w-64")}>
+            {crowded ? member.session.title || name : name}
+            {!crowded && <span className="ml-1 font-normal opacity-75">{text}</span>}
           </div>
         </Html>
       </group>
@@ -343,6 +348,7 @@ export function AgentWorkers({ snapshot, sessions, profiles = [] }: AgentWorkers
           {...resolveAgentMeta(member.session.agent, profiles)}
           sites={sites}
           showBadge={showBuildingLabels}
+          crowded={crew.length > CROWD}
           taken={taken}
           names={names}
         />

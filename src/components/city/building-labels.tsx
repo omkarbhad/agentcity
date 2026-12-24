@@ -9,6 +9,7 @@ import { getBuildingWidth, getRooftopY } from "@/lib/visualization/building-dime
 import { isCode } from "@/lib/unused-files"
 import { getFileColor, getFolderAreas, getFolderColor, getInternalFolderKey } from "@/lib/district-colors"
 import { shortFolderNames } from "@/lib/folder-names"
+import { shortNumber } from "@/lib/short-number"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { FileIcon } from "./file-icons"
@@ -39,6 +40,8 @@ export interface ProjectedDistrictBadge {
   key: string
   display: string
   color: string
+  /** Its lines of code, as text. */
+  size: string
   at: Place
 }
 
@@ -46,6 +49,8 @@ export interface ProjectedFolderLabel {
   key: string
   name: string
   color: string
+  /** Its lines of code, as text. */
+  size: string
   at: Place
 }
 
@@ -85,6 +90,7 @@ interface DistrictAnchor {
   key: string
   display: string
   color: string
+  lines: string
   x: number
   y: number
   z: number
@@ -184,6 +190,9 @@ export function BuildingLabelsProjector({
     const gcx = (minX + maxX) * 0.5
     const gcz = (minZ + maxZ) * 0.5
 
+    const lines = new Map<string, number>()
+    for (const f of snapshot.files) lines.set(f.district, (lines.get(f.district) ?? 0) + f.lines)
+
     return valid.map((d) => {
       const display = d.name === "(root)" ? "root" : d.name
 
@@ -204,11 +213,12 @@ export function BuildingLabelsProjector({
         }
       }
 
-      const estWidthPx = display.length * 7.2 + 38
+      const inDistrict = shortNumber(lines.get(d.name) ?? 0)
+      const estWidthPx = (display.length + inDistrict.length) * 7.2 + 44
       const size = Math.sqrt(d.bounds.width * d.bounds.depth)
-      return { key: d.name, display, color: d.color, x: px, y: 0.9, z: pz, size, estWidthPx }
+      return { key: d.name, display, color: d.color, lines: inDistrict, x: px, y: 0.9, z: pz, size, estWidthPx }
     }).sort((a, b) => b.size - a.size)
-  }, [snapshot.districts])
+  }, [snapshot])
 
   // Every folder and every large part of the project, named above the tallest of its buildings
   const folderAnchors = useMemo(() => {
@@ -227,7 +237,7 @@ export function BuildingLabelsProjector({
     })
     const names = shortFolderNames(new Set([...groups.values()].map(({ folder }) => folder)))
     return [...groups].map(([key, { folder, indices }]) => {
-      let [x0, x1, z0, z1, top] = [Infinity, -Infinity, Infinity, -Infinity, 0]
+      let [x0, x1, z0, z1, top, lines] = [Infinity, -Infinity, Infinity, -Infinity, 0, 0]
       for (const i of indices) {
         const { x, z } = snapshot.files[i].position
         x0 = Math.min(x0, x)
@@ -235,12 +245,14 @@ export function BuildingLabelsProjector({
         z0 = Math.min(z0, z)
         z1 = Math.max(z1, z)
         top = Math.max(top, heights[i])
+        lines += snapshot.files[i].lines
       }
       return {
         key,
         name: names.get(folder)!,
         color: getFolderColor(snapshot, folder, snapshot.files[indices[0]].district) ?? getFileColor(snapshot, snapshot.files[indices[0]]),
         indices,
+        lines: shortNumber(lines),
         x: (x0 + x1) / 2,
         y: top + 0.6,
         z: (z0 + z1) / 2,
@@ -296,8 +308,14 @@ export function BuildingLabelsProjector({
   }, [snapshot.files, fileNames, visible, heights, fileWeights, agentMode, highlightedFiles])
 
   useEffect(() => {
-    return () => channel.emit(EMPTY_FRAME)
-  }, [channel])
+    // Infinite only draws when something changes, and names alone do not ask for a frame
+    invalidate()
+    return () => {
+      // Mounted again (React does so in development), it has to name everything anew
+      last.current.shown = false
+      channel.emit(EMPTY_FRAME)
+    }
+  }, [channel, invalidate])
 
   useFrame(() => {
     channel.pins.follow(camera, size.width, size.height)
@@ -457,7 +475,7 @@ export function BuildingLabelsProjector({
     }
 
     // 2. District waterfront badges, the largest first. Landmark labels avoid them.
-    for (const db of isPlain ? [] : districtAnchors) {
+    for (const db of districtAnchors) {
       const distance = scratch.set(db.x, db.y, db.z).distanceTo(cam)
       if (db.size * pixelsPerUnit < MIN_DISTRICT_PX * distance) continue
       scratch.set(db.x, db.y, db.z).project(camera)
@@ -475,12 +493,13 @@ export function BuildingLabelsProjector({
         key: db.key,
         display: db.display,
         color: db.color,
+        size: db.lines,
         at: db,
       })
     }
 
-    // 3. Folders, the largest on screen first. Agents and the files of a commit need that room.
-    const sized = agentMode || highlightedFiles.size > 0 ? [] : folderAnchors.map((folder) => ({
+    // 3. Folders, the largest on screen first. The files of a commit need that room; agents stand in front.
+    const sized = highlightedFiles.size > 0 ? [] : folderAnchors.map((folder) => ({
       folder,
       px: (folder.size * pixelsPerUnit) / (scratch.set(folder.x, folder.y, folder.z).distanceTo(cam) || 1),
     }))
@@ -492,12 +511,12 @@ export function BuildingLabelsProjector({
       if (scratch.z > 1) continue
       const sx = (scratch.x * 0.5 + 0.5) * size.width
       const sy = (-scratch.y * 0.5 + 0.5) * size.height
-      const half = (folder.name.length * 6.8 + 30) / 2 + 6
+      const half = ((folder.name.length + folder.lines.length) * 6.8 + 36) / 2 + 6
       const box = { x0: sx - half, x1: sx + half, y0: sy - 30, y1: sy + 6 }
       if (box.x0 < 4 || box.x1 > size.width - 4 || box.y0 < TOOLBAR_CLEARANCE_PX || box.y1 > size.height - 4) continue
       if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue
       placed.push(box)
-      outFolders.push({ key: folder.key, name: folder.name, color: folder.color, at: folder })
+      outFolders.push({ key: folder.key, name: folder.name, color: folder.color, size: folder.lines, at: folder })
     }
 
     // 4. The landmarks close enough to tell apart: one per district, then the best of the rest
@@ -584,6 +603,7 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
             <path d="M1.75 2.5A1.25 1.25 0 0 0 .5 3.75v8.5c0 .69.56 1.25 1.25 1.25h12.5c.69 0 1.25-.56 1.25-1.25v-6.5c0-.69-.56-1.25-1.25-1.25H7.64l-1.2-1.5A1.25 1.25 0 0 0 5.46 2.5H1.75Z" />
           </svg>}
           {db.display}
+          <span className="font-normal tabular-nums opacity-65">{db.size}</span>
         </Pinned>
       ))}
 
@@ -597,6 +617,7 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
         >
           <span className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: byGroup ? folder.color : "var(--dim)" }} aria-hidden="true" />
           {folder.name}
+          <span className="font-normal tabular-nums opacity-65">{folder.size}</span>
         </Pinned>
       ))}
 

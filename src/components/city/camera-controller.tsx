@@ -20,6 +20,8 @@ const OVERLAY_BOTTOM_PX = 20
 const SIDE_MARGIN = 0.94
 /** Spires and their needles rise above the roof of the tallest towers. */
 const SKYLINE_HEADROOM = 1.35
+/** The shore of an island reaches this far past its district. */
+const SHORE = 5
 
 interface CityBox {
   minX: number
@@ -29,26 +31,29 @@ interface CityBox {
   height: number
 }
 
-/** The city's footprint (district blocks, not just building centres) and skyline height. */
-export function getCityBox(snapshot: CitySnapshot, bounds: CityBounds, maxHeight: number): CityBox {
-  const box = { minX: bounds.minX, maxX: bounds.maxX, minZ: bounds.minZ, maxZ: bounds.maxZ, height: maxHeight * SKYLINE_HEADROOM }
-  for (const { bounds: b } of snapshot.districts) {
-    if (!(b.width > 0 && b.depth > 0)) continue
-    box.minX = Math.min(box.minX, b.x)
-    box.maxX = Math.max(box.maxX, b.x + b.width)
-    box.minZ = Math.min(box.minZ, b.z)
-    box.maxZ = Math.max(box.maxZ, b.z + b.depth)
-  }
-  return box
+/**
+ * The footprint of every district with the height of its tallest building. One box around all of
+ * them would leave the empty corners of the city on screen. `skyline` is the part of the height that counts.
+ */
+export function getCityBoxes(snapshot: CitySnapshot, bounds: CityBounds, skyline = 1): CityBox[] {
+  const heights = new Map<string, number>()
+  for (const file of snapshot.files) heights.set(file.district, Math.max(heights.get(file.district) ?? 0, getBuildingHeight(file)))
+  const boxes = snapshot.districts.flatMap(({ name, bounds: b }) =>
+    b.width > 0 && b.depth > 0
+      ? { minX: b.x - SHORE, maxX: b.x + b.width + SHORE, minZ: b.z - SHORE, maxZ: b.z + b.depth + SHORE, height: (heights.get(name) ?? 0) * SKYLINE_HEADROOM * skyline }
+      : []
+  )
+  const { minX, maxX, minZ, maxZ } = bounds
+  return boxes.length > 0 ? boxes : [{ minX, maxX, minZ, maxZ, height: Math.max(0, ...heights.values()) * SKYLINE_HEADROOM * skyline }]
 }
 
 /**
  * Camera position + target on the ground that put the whole city on screen: every corner of the
- * city's box is projected and the camera backs off until all of them clear the
+ * districts' boxes is projected and the camera backs off until all of them clear the
  * side margins and the toolbar.
  */
 export function getOverview(
-  box: CityBox,
+  boxes: CityBox[],
   camera: THREE.Camera,
   size: { width: number; height: number },
   /** Pixels kept clear at the top and bottom of the canvas (the toolbar, by default). */
@@ -70,9 +75,10 @@ export function getOverview(
   const up = new THREE.Vector3().crossVectors(right, forward)
 
   const corners: THREE.Vector3[] = []
-  for (const x of [box.minX, box.maxX]) for (const z of [box.minZ, box.maxZ]) for (const y of [0, box.height]) corners.push(new THREE.Vector3(x, y, z))
+  for (const box of boxes)
+    for (const x of [box.minX, box.maxX]) for (const z of [box.minZ, box.maxZ]) for (const y of [0, box.height]) corners.push(new THREE.Vector3(x, y, z))
 
-  const target = new THREE.Vector3((box.minX + box.maxX) / 2, box.height * 0.3, (box.minZ + box.maxZ) / 2)
+  const target = new THREE.Box3().setFromPoints(corners).getCenter(new THREE.Vector3())
   const rel = new THREE.Vector3()
   let distance = 30
   // Fit, re-centre the projected city below the toolbar, fit again
@@ -154,9 +160,9 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     () => snapshot.files.reduce((max, file) => Math.max(max, getBuildingHeight(file)), 0),
     [snapshot.files]
   )
-  const cityBox = useMemo(() => getCityBox(snapshot, currentBounds, maxHeight), [snapshot, currentBounds, maxHeight])
-  const cityBoxRef = useRef(cityBox)
-  cityBoxRef.current = cityBox
+  const cityBoxes = useMemo(() => getCityBoxes(snapshot, currentBounds), [snapshot, currentBounds])
+  const cityBoxesRef = useRef(cityBoxes)
+  cityBoxesRef.current = cityBoxes
   const sizeRef = useRef(size)
   sizeRef.current = size
 
@@ -166,7 +172,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     const first = fittedSnapshot.current === null
     fittedSnapshot.current = snapshot
 
-    const view = getOverview(cityBox, camera, sizeRef.current)
+    const view = getOverview(cityBoxes, camera, sizeRef.current)
     if (first) {
       camera.position.copy(view.position)
       camera.lookAt(view.target)
@@ -182,7 +188,22 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     fly.startTarget.copy(getControlsTarget())
     fly.endTarget.copy(view.target)
     invalidate()
-  }, [camera, currentBounds, cityBox, getControlsTarget, invalidate, snapshot])
+  }, [camera, currentBounds, cityBoxes, getControlsTarget, invalidate, snapshot])
+
+  // While nobody has moved the camera, the whole city stays in view when a panel opens beside it
+  const overview = useRef({ position: new THREE.Vector3(), size })
+  useEffect(() => {
+    const last = overview.current
+    const view = getOverview(cityBoxes, camera, size)
+    const untouched = last.size !== size && !flyState.current.active && camera.position.distanceTo(last.position) < 0.01 * view.position.distanceTo(view.target)
+    last.position.copy(view.position)
+    last.size = size
+    if (!untouched) return
+    camera.position.copy(view.position)
+    camera.lookAt(view.target)
+    getControlsTarget().copy(view.target)
+    invalidate()
+  }, [camera, cityBoxes, size, getControlsTarget, invalidate])
 
   // Fly-to when a building is selected
   useEffect(() => {
@@ -247,7 +268,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
         const bounds = cityBoundsRef.current
         if (!bounds.hasFiles) return
 
-        const view = getOverview(cityBoxRef.current, cameraRef.current, sizeRef.current)
+        const view = getOverview(cityBoxesRef.current, cameraRef.current, sizeRef.current)
         const fly = flyState.current
         fly.active = true
         fly.t = 0
@@ -344,9 +365,9 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   })
 
   const maxDist = useMemo(() => {
-    const { position, target } = getOverview(cityBox, camera, size)
+    const { position, target } = getOverview(cityBoxes, camera, size)
     return farthestView(currentBounds.spread, position.distanceTo(target))
-  }, [cityBox, camera, size, currentBounds.spread])
+  }, [cityBoxes, camera, size, currentBounds.spread])
 
   return (
     <OrbitControls

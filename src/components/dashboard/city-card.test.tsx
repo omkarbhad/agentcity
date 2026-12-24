@@ -5,7 +5,8 @@ import type { Project } from "@/lib/projects"
 
 vi.mock("@/lib/tauri", () => ({ getProject: vi.fn(), getProjectThumbnailData: vi.fn(), isTauri: () => false }))
 
-import { CityCard, cityLabel, shortNumber } from "./city-card"
+import { shortNumber } from "@/lib/short-number"
+import { CityCard, cityLabel } from "./city-card"
 
 const project: Project = {
   id: "p1",

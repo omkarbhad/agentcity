@@ -1,4 +1,4 @@
-import { useResolvedTheme } from "@/lib/settings"
+import { useResolvedTheme, type TerrainStyle } from "@/lib/settings"
 import { DISTRICT_COLORS } from "@/lib/district-colors"
 
 // Theme values for code that cannot read CSS variables: canvas, WebGL and
@@ -80,9 +80,8 @@ export interface SceneLook {
   island: {
     deck: string
     deckGrain: string
-    waterDeep: string
-    waterShallow: string
-    waterOrganicShallow: string
+    /** Each island theme has its own sea: harbor blue, a turquoise coast, deep ink around the cliffs. */
+    sea: Record<Exclude<TerrainStyle, "plain">, { deep: string; shallow: string }>
     waterFoam: string
     waterSpecular: string
     waterCityGlow: string
@@ -101,7 +100,7 @@ export interface SceneLook {
 export const DUSK_SCENE: SceneLook = {
   sky: { zenith: "#050914", horizon: "#101b30", glow: "#1e375a" },
   fog: "#101b30",
-  fogScale: 0.78,
+  fogScale: 0.45,
   ground: "#21252e",
   groundLine: "#565f70",
   hemi: { sky: "#c6d6ee", ground: "#2a2f3b", intensity: 1.25 },
@@ -114,18 +113,20 @@ export const DUSK_SCENE: SceneLook = {
   island: {
     deck: "#44464c",
     deckGrain: "#4c4e54",
-    waterDeep: "#08182c",
-    waterShallow: "#12324c",
-    waterOrganicShallow: "#144257",
+    sea: {
+      seawall: { deep: "#0d2540", shallow: "#1f4f70" },
+      organic: { deep: "#0a3344", shallow: "#25909a" },
+      plinth: { deep: "#10193a", shallow: "#2b3a6c" },
+    },
     waterFoam: "#b8d8ee",
     waterSpecular: "#dbeeff",
     waterCityGlow: "#f5c07a",
-    seawall: "#242f42",
-    promenade: "#4c5463",
-    sand: "#726149",
-    grass: "#254835",
+    seawall: "#3b4961",
+    promenade: "#5d6678",
+    sand: "#a08a63",
+    grass: "#2f5c43",
     tree: "#1d553a",
-    cliff: "#343f55",
+    cliff: "#565f80",
     bridge: "#313c52",
     bridgeRail: "#7485a3",
     bridgeGlow: "#38bdf8",
@@ -148,9 +149,11 @@ const DAY_SCENE: SceneLook = {
   island: {
     deck: "#aab3c0",
     deckGrain: "#9da7b5",
-    waterDeep: "#1d5d8f",
-    waterShallow: "#2587a3",
-    waterOrganicShallow: "#249aa8",
+    sea: {
+      seawall: { deep: "#1d5d8f", shallow: "#2587a3" },
+      organic: { deep: "#1b7fa6", shallow: "#3cc4bd" },
+      plinth: { deep: "#173f73", shallow: "#2f689c" },
+    },
     waterFoam: "#f4f9ff",
     waterSpecular: "#fffdf6",
     waterCityGlow: "#e8f4ff",

@@ -82,8 +82,8 @@ export function OceanWater({
       toneMapped: false,
       uniforms: {
         uTime: { value: 1.5 },
-        uDeep: { value: new THREE.Color(look.island.waterDeep) },
-        uShallow: { value: new THREE.Color(look.island.waterShallow) },
+        uDeep: { value: new THREE.Color(look.island.sea[terrainStyle].deep) },
+        uShallow: { value: new THREE.Color(look.island.sea[terrainStyle].shallow) },
         uFoam: { value: new THREE.Color(look.island.waterFoam) },
         uSpecular: { value: new THREE.Color(look.island.waterSpecular) },
         uCityGlow: { value: new THREE.Color(look.island.waterCityGlow) },
@@ -276,10 +276,8 @@ export function OceanWater({
 
   useEffect(() => {
     const u = material.uniforms
-    u.uDeep.value.set(look.island.waterDeep)
-    u.uShallow.value.set(
-      terrainStyle === "organic" ? look.island.waterOrganicShallow : look.island.waterShallow
-    )
+    u.uDeep.value.set(look.island.sea[terrainStyle].deep)
+    u.uShallow.value.set(look.island.sea[terrainStyle].shallow)
     u.uFoam.value.set(look.island.waterFoam)
     u.uSpecular.value.set(look.island.waterSpecular)
     u.uCityGlow.value.set(look.island.waterCityGlow)
