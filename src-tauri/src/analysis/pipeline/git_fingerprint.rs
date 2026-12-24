@@ -31,8 +31,8 @@ pub fn status_hash(bytes: &[u8]) -> String {
     format!("{:016x}", fnv1a64(bytes))
 }
 
-fn run_git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let output = super::process::git(dir).args(args).output().ok()?;
+fn run_git_bytes(mut git: std::process::Command, args: &[&str]) -> Option<Vec<u8>> {
+    let output = git.args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -46,9 +46,15 @@ pub fn status_fingerprint_in_dir(dir: &Path) -> Option<(Option<String>, String)>
     if !dir.is_dir() {
         return None;
     }
-    let status = run_git_bytes(dir, &["status", "--porcelain=v1", "-z"])?;
+    use super::process::{git, git_without_content};
+    // Side by side: starting a process is slow on Windows.
+    let (status, head) = rayon::join(
+        || run_git_bytes(git(dir), &["status", "--porcelain=v1", "-z"]),
+        || run_git_bytes(git_without_content(dir), &["rev-parse", "HEAD"]),
+    );
+    let status = status?;
     // An empty repository (no commits yet) still has a status; `head` is None.
-    let head = run_git_bytes(dir, &["rev-parse", "HEAD"])
+    let head = head
         .and_then(|out| String::from_utf8(out).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());

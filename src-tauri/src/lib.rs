@@ -163,7 +163,7 @@ fn git_command(repo_dir: &Path) -> tokio::process::Command {
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = analysis::pipeline::process::git(dir).args(args).output().ok()?;
+    let output = analysis::pipeline::process::git_without_content(dir).args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }

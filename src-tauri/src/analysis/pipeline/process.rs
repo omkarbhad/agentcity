@@ -37,6 +37,19 @@ pub(crate) fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
 /// which writes its known commands into the folder. No password prompts, and no fetching of what
 /// a partial clone left out.
 pub(crate) fn git(dir: &Path) -> std::process::Command {
+    let mut command = git_without_content(dir);
+    for (key, _) in own_filters(dir) {
+        command.args(["-c", &format!("{key}=")]);
+        if let Some((filter, _)) = key.rsplit_once('.') {
+            command.args(["-c", &format!("{filter}.required=false")]);
+        }
+    }
+    command
+}
+
+/// [`git`] for commands that never read a file's content, such as `rev-parse`: no filter can run,
+/// so the folder's own are not looked up. That saves a process, which is slow to start on Windows.
+pub(crate) fn git_without_content(dir: &Path) -> std::process::Command {
     let mut command = std_command("git");
     command.current_dir(dir).args([
         "-c",
@@ -46,12 +59,6 @@ pub(crate) fn git(dir: &Path) -> std::process::Command {
         "-c",
         "core.hooksPath=/dev/null",
     ]);
-    for (key, _) in own_filters(dir) {
-        command.args(["-c", &format!("{key}=")]);
-        if let Some((filter, _)) = key.rsplit_once('.') {
-            command.args(["-c", &format!("{filter}.required=false")]);
-        }
-    }
     command
         .env("PATH", tool_path())
         .env("GIT_TERMINAL_PROMPT", "0")
