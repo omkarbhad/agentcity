@@ -1,4 +1,4 @@
-//! `codecity-cli hook`: universal coding-agent hook ingestor.
+//! `agentcity-cli hook`: universal coding-agent hook ingestor.
 //!
 //! Reads a hook JSON payload from stdin (Claude Code `PreToolUse`/`PostToolUse`,
 //! Cursor `~/.cursor/hooks.json`, Codex `.codex/hooks.json`, Gemini CLI
@@ -80,7 +80,7 @@ pub enum DeliveryOutcome {
     DropFolder(PathBuf),
 }
 
-/// Top-level CLI entry point for `codecity-cli hook`.
+/// Top-level CLI entry point for `agentcity-cli hook`.
 /// Logs errors to stderr only and never fails so the host coding agent always sees exit code 0.
 pub fn run_hook(config: HookConfig) {
     let _ = run_hook_from_reader(config, io::stdin());
@@ -92,14 +92,14 @@ pub fn run_hook_from_reader<R: Read>(config: HookConfig, reader: R) -> i32 {
     let mut raw = String::new();
     let mut limited = reader.take(MAX_STDIN_BYTES);
     if let Err(err) = limited.read_to_string(&mut raw) {
-        eprintln!("codecity-cli hook: failed to read stdin: {err}");
+        eprintln!("agentcity-cli hook: failed to read stdin: {err}");
         return 0;
     }
     if raw.trim().is_empty() {
         return 0;
     }
     if let Err(err) = process_hook_payload(&config, &raw) {
-        eprintln!("codecity-cli hook: {err}");
+        eprintln!("agentcity-cli hook: {err}");
     }
     0
 }
@@ -1023,7 +1023,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "codecity-cli-hook-test-{label}-{}-{nanos}",
+            "agentcity-cli-hook-test-{label}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

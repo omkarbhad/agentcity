@@ -59,8 +59,8 @@ pub fn record(
         guard.1.push_back(event.clone());
         event
     };
-    eprintln!(
-        "[trace] {} {} {} {}ms {}",
+    log::debug!(
+        "{} {} {} {}ms {}",
         &request_id[..request_id.len().min(8)],
         event.kind,
         event.name,

@@ -2,7 +2,7 @@ use crate::openui_trace as trace;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use codecity_core::CitySnapshot;
+use agentcity_core::CitySnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
@@ -624,7 +624,7 @@ fn tool_declarations() -> Value {
     ])
 }
 
-fn find_file<'a>(snap: &'a CitySnapshot, query: &str) -> Option<&'a codecity_core::layout::FileData> {
+fn find_file<'a>(snap: &'a CitySnapshot, query: &str) -> Option<&'a agentcity_core::layout::FileData> {
     let trimmed = query.trim().trim_start_matches("./");
     snap.files
         .iter()
@@ -702,7 +702,7 @@ fn run_tool(
                 return json!({ "error": "Could not locate one or both files in snapshot." })
                     .to_string();
             };
-            let by_path: HashMap<&str, &codecity_core::layout::FileData> =
+            let by_path: HashMap<&str, &agentcity_core::layout::FileData> =
                 snap.files.iter().map(|f| (f.path.as_str(), f)).collect();
             let mut visited: HashSet<&str> = HashSet::new();
             let mut prev: HashMap<&str, &str> = HashMap::new();
@@ -1647,6 +1647,12 @@ impl Endpoint {
     }
 }
 
+fn save_messages(thread_id: &str, messages: &[Value]) {
+    if let Err(error) = Database::new().and_then(|db| db.append_openui_messages(thread_id, messages)) {
+        log::error!("The chat could not be saved: {error}");
+    }
+}
+
 pub fn spawn_chat_stream(
     app_handle: AppHandle,
     db: &Database,
@@ -1739,12 +1745,8 @@ pub fn spawn_chat_stream(
                     }]
                 });
                 let _ = app_handle.emit(&event_name, json!({ "kind": "chunk", "data": stop_chunk }));
-                if let Ok(write_db) = Database::new() {
-                    let _ = write_db.append_openui_messages(
-                        &thread_id,
-                        &[user_message, json!({ "role": "assistant", "content": full })],
-                    );
-                }
+                let messages = [user_message, json!({ "role": "assistant", "content": full })];
+                save_messages(&thread_id, &messages);
             }
             streams.remove(&request_id);
             let _ = app_handle.emit(&event_name, json!({ "kind": "done" }));
@@ -1886,7 +1888,7 @@ pub fn spawn_chat_stream(
             // Dropping the round closes its connection.
             let answer = tokio::select! {
                 _ = &mut cancel_rx => {
-                    eprintln!("[openui] cancelled by client");
+                    log::debug!("Stopped by the user");
                     break 'rounds;
                 }
                 answer = async {
@@ -2045,9 +2047,7 @@ pub fn spawn_chat_stream(
         }
 
         if completed_ok {
-            if let Ok(write_db) = Database::new() {
-                let _ = write_db.append_openui_messages(&thread_id, &turn_messages);
-            }
+            save_messages(&thread_id, &turn_messages);
         }
 
         trace::record(
@@ -2132,7 +2132,7 @@ mod tests {
     }
 
     fn make_temp_repo() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("codecity_openui_test_{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("agentcity_openui_test_{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("readme.md"), "# Test Repo\nLine 2\nLine 3\n").unwrap();
         fs::write(
@@ -2145,12 +2145,12 @@ mod tests {
     }
 
     fn make_test_snapshot() -> CitySnapshot {
-        let parsed = codecity_core::parser::parse_file_batch(&[(
+        let parsed = agentcity_core::parser::parse_file_batch(&[(
             "src/engine.py".to_string(),
             "class TraceEngine:\n    def evaluate_span(self, span_id: str) -> bool:\n        return bool(span_id)\n"
                 .to_string(),
         )]);
-        codecity_core::layout::create_snapshot(parsed, Vec::new())
+        agentcity_core::layout::create_snapshot(parsed, Vec::new())
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! codecity-mcp binary. Speaks MCP over stdio.
+//! agentcity-mcp binary. Speaks MCP over stdio.
 //!
 //! Logging goes to stderr: stdout is reserved for the JSON-RPC protocol
 //! frames rmcp sends. Mixing log lines into stdout corrupts the wire and
@@ -6,14 +6,14 @@
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use codecity_mcp::{loader, server::CodecityMcp};
+use agentcity_mcp::{loader, server::AgentcityMcp};
 use rmcp::{transport::stdio, ServiceExt};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "codecity-mcp",
-    about = "MCP server exposing codecity snapshot queries to LLM agents."
+    name = "agentcity-mcp",
+    about = "MCP server exposing Agentcity snapshot queries to LLM agents."
 )]
 struct Args {
     /// Path to a pre-baked CitySnapshot JSON file. Mutually exclusive with --repo.
@@ -80,13 +80,13 @@ async fn main() -> Result<()> {
     };
 
     log::info!(
-        "codecity-mcp ready: {} files, {} network nodes, {} edges",
+        "agentcity-mcp ready: {} files, {} network nodes, {} edges",
         snapshot.stats.total_files,
         snapshot.network.nodes.len(),
         snapshot.network.edges.len()
     );
 
-    let service = CodecityMcp::new(snapshot, source).serve(stdio()).await?;
+    let service = AgentcityMcp::new(snapshot, source).serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

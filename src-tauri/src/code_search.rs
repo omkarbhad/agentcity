@@ -5,8 +5,8 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use codecity_core::layout::FileData;
-use codecity_core::CitySnapshot;
+use agentcity_core::layout::FileData;
+use agentcity_core::CitySnapshot;
 use rayon::prelude::*;
 use serde_json::{json, Value};
 
@@ -205,7 +205,7 @@ mod tests {
 
     fn city(files: &[(&str, &str)]) -> CitySnapshot {
         let files: Vec<(String, String)> = files.iter().map(|(path, text)| (path.to_string(), text.to_string())).collect();
-        codecity_core::layout::create_snapshot(codecity_core::parser::parse_file_batch(&files), Vec::new())
+        agentcity_core::layout::create_snapshot(agentcity_core::parser::parse_file_batch(&files), Vec::new())
     }
 
     fn sample() -> CitySnapshot {

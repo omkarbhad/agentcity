@@ -13,7 +13,7 @@
 //! know or care which path produced it.
 
 use anyhow::{Context, Result};
-use codecity_core::{
+use agentcity_core::{
     create_snapshot, parse_file_batch, resolve_internal_imports_full, CitySnapshot, TsConfigAliases,
     ZigDeps,
 };
@@ -49,7 +49,7 @@ impl SnapshotSource {
 /// Load a snapshot from a pre-baked JSON file.
 ///
 /// The file must be a serialized `CitySnapshot` (the same shape
-/// `codecity-cli analyze --json` writes). Schema version is checked
+/// `agentcity-cli analyze --json` writes). Schema version is checked
 /// implicitly via serde: a mismatched shape fails fast on deserialization.
 pub fn load_from_file(path: &Path) -> Result<CitySnapshot> {
     let bytes = fs::read(path)
@@ -60,23 +60,23 @@ pub fn load_from_file(path: &Path) -> Result<CitySnapshot> {
 
 /// Build a snapshot from scratch by analyzing the given repo directory.
 ///
-/// Mirrors `codecity-cli analyze`'s pipeline: walk the corpus respecting
+/// Mirrors `agentcity-cli analyze`'s pipeline: walk the corpus respecting
 /// the shared discovery rules, parse via tree-sitter, resolve imports,
 /// then emit the snapshot. No DB writes, no network: pure in-memory.
 ///
 /// Cache: when the repo is a git repo and its working tree is clean (no
 /// uncommitted changes), we look in the user's cache dir for a snapshot
 /// keyed on `(absolute_repo_path, HEAD_sha)`. Hit → load instantly. Miss
-/// → analyze and write back. Set `CODECITY_MCP_NO_CACHE=1` to disable.
+/// → analyze and write back. Set `AGENTCITY_MCP_NO_CACHE=1` to disable.
 pub fn load_from_repo(repo_dir: &Path, respect_gitignore: bool) -> Result<CitySnapshot> {
-    if std::env::var("CODECITY_MCP_NO_CACHE").is_err() {
+    if std::env::var("AGENTCITY_MCP_NO_CACHE").is_err() {
         if let Some(cached) = try_load_cached(repo_dir, respect_gitignore) {
             log::info!("snapshot cache hit for {}", repo_dir.display());
             return Ok(cached);
         }
     }
     let snap = analyze_repo_inner(repo_dir, respect_gitignore)?;
-    if std::env::var("CODECITY_MCP_NO_CACHE").is_err() {
+    if std::env::var("AGENTCITY_MCP_NO_CACHE").is_err() {
         if let Err(e) = try_save_cached(repo_dir, &snap, respect_gitignore) {
             // Cache write failures are non-fatal: log and continue.
             log::warn!("snapshot cache write failed: {e}");
@@ -131,11 +131,11 @@ fn analyze_repo_inner(repo_dir: &Path, respect_gitignore: bool) -> Result<CitySn
 /// Collect `(relative_path, content)` pairs via the shared corpus walker.
 /// `respect_gitignore` mirrors `--no-gitskip` on the CLI; default true.
 fn collect_files(repo_dir: &Path, respect_gitignore: bool) -> Result<Vec<(String, String)>> {
-    let opts = codecity_core::discovery::WalkOptions {
+    let opts = agentcity_core::discovery::WalkOptions {
         respect_gitignore,
         ..Default::default()
     };
-    Ok(codecity_core::discovery::walk_corpus(repo_dir, opts)
+    Ok(agentcity_core::discovery::walk_corpus(repo_dir, opts)
         .into_iter()
         .map(|f| (f.rel_path, f.content))
         .collect())
@@ -156,7 +156,7 @@ fn cache_dir() -> Option<PathBuf> {
     // cache something on systems without a cache home.
     dirs::cache_dir()
         .or_else(|| Some(std::env::temp_dir()))
-        .map(|d| d.join("codecity-mcp/snapshots"))
+        .map(|d| d.join("agentcity-mcp/snapshots"))
 }
 
 /// Compute the cache key for a repo: lowercase the absolute path then hash
@@ -252,7 +252,7 @@ mod tests {
     /// before the alias-aware pass ever saw it.
     #[test]
     fn repo_analysis_resolves_tsconfig_aliases() {
-        let dir = std::env::temp_dir().join(format!("codecity-mcp-alias-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentcity-mcp-alias-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(

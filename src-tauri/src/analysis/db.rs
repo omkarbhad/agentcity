@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use codecity_core::layout::{
+use agentcity_core::layout::{
     Bounds, CitySnapshot, DistrictData, FileData, Position, SubDistrictData,
 };
 
@@ -43,7 +43,7 @@ struct ThumbnailSource {
 
 #[derive(Deserialize)]
 struct ThumbnailSourceFile {
-    position: codecity_core::layout::Position,
+    position: agentcity_core::layout::Position,
     lines: usize,
     width: Option<f32>,
     functions: Vec<serde::de::IgnoredAny>,
@@ -1658,12 +1658,11 @@ impl Database {
             let mut stmt = conn
                 .prepare("SELECT id, repo_url FROM projects ORDER BY updated_at DESC")
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
+            stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            rows
+                .map_err(|e| e.to_string())?
         };
 
         let mut roots = Vec::new();
@@ -1963,7 +1962,7 @@ impl Database {
                       LIMIT ?3",
                 )
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
+            stmt
                 .query_map(params![project_id, min_ts, max_rows], |r| {
                     Ok(AgentSessionRecord {
                         id: r.get(0)?,
@@ -1979,8 +1978,7 @@ impl Database {
                 })
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            rows
+                .map_err(|e| e.to_string())?
         } else {
             let mut stmt = conn
                 .prepare(
@@ -1992,7 +1990,7 @@ impl Database {
                       LIMIT ?2",
                 )
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
+            stmt
                 .query_map(params![project_id, max_rows], |r| {
                     Ok(AgentSessionRecord {
                         id: r.get(0)?,
@@ -2008,8 +2006,7 @@ impl Database {
                 })
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            rows
+                .map_err(|e| e.to_string())?
         };
 
         let mut event_stmt = conn
@@ -2068,12 +2065,11 @@ impl Database {
             let mut stmt = conn
                 .prepare("SELECT DISTINCT source_path FROM agent_cursors")
                 .map_err(|e| e.to_string())?;
-            let rows = stmt
+            stmt
                 .query_map([], |r| r.get::<_, String>(0))
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            rows
+                .map_err(|e| e.to_string())?
         };
 
         let missing_paths: Vec<String> = source_paths
@@ -2152,7 +2148,7 @@ mod security_db_tests {
     use super::*;
 
     fn empty_snapshot() -> CitySnapshot {
-        codecity_core::layout::create_snapshot(vec![], vec![])
+        agentcity_core::layout::create_snapshot(vec![], vec![])
     }
 
     fn seed_project(db: &Database) -> ProjectRecord {
@@ -2442,12 +2438,12 @@ mod agents_db_tests {
         .unwrap();
 
         let existing_file = std::env::temp_dir().join(format!(
-            "codecity-agent-keep-{}.jsonl",
+            "agentcity-agent-keep-{}.jsonl",
             uuid::Uuid::new_v4()
         ));
         std::fs::write(&existing_file, "{}\n").unwrap();
         let missing_path = format!(
-            "/tmp/codecity-agent-missing-{}.jsonl",
+            "/tmp/agentcity-agent-missing-{}.jsonl",
             uuid::Uuid::new_v4()
         );
 
@@ -2579,11 +2575,11 @@ mod agents_db_tests {
 #[cfg(test)]
 mod snapshot_slim_tests {
     use super::*;
-    use codecity_core::layout::{
+    use agentcity_core::layout::{
         Bounds, CityStats, CommunitySummary, DistrictData, FileData, NetworkAnalysis, NetworkEdge,
         NetworkEdgeKind, NetworkNode, NetworkNodeKind, Position, SubDistrictData,
     };
-    use codecity_core::parser::{CallSite, FileType, FunctionInfo};
+    use agentcity_core::parser::{CallSite, FileType, FunctionInfo};
 
     fn test_db() -> Database {
         Database::new_in_memory().expect("in-memory db")

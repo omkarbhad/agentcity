@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use codecity_core::{create_snapshot, parse_files, regroup, regroup_folder, AnalysisParser, LayoutMode};
+use agentcity_core::{create_snapshot, parse_files, regroup, regroup_folder, AnalysisParser, LayoutMode};
 
 pub mod analysis;
 mod agents;
@@ -15,6 +15,7 @@ mod errors;
 mod files;
 mod git_view;
 mod inspect_ml;
+mod log_file;
 mod openui;
 mod openui_trace;
 mod project_watcher;
@@ -452,6 +453,9 @@ async fn regroup_project(
     .await
 }
 
+/// A request that takes longer than this is worth a line in the log.
+const SLOW_REQUEST: Duration = Duration::from_secs(1);
+
 #[tauri::command]
 async fn rpc(state: State<'_, AppState>, request: Value) -> Result<JsonRpcResponse, String> {
     let id = request.get("id").cloned().unwrap_or(Value::Null);
@@ -468,7 +472,14 @@ async fn rpc(state: State<'_, AppState>, request: Value) -> Result<JsonRpcRespon
         ));
     }
 
-    let response = match dispatch_rpc(&state, &state.app_handle.clone(), &parsed.method, parsed.params).await {
+    let started = Instant::now();
+    let answer = dispatch_rpc(&state, &state.app_handle.clone(), &parsed.method, parsed.params).await;
+    let took = started.elapsed();
+    // Only the name: the parameters can hold keys and file contents.
+    let level = if took > SLOW_REQUEST { log::Level::Info } else { log::Level::Debug };
+    log::log!(level, "{} took {took:.1?}", parsed.method);
+
+    let response = match answer {
         Ok(result) => rpc_result(parsed.id, result),
         Err(error) => {
             if error.message != turns::SUPERSEDED {
@@ -2546,7 +2557,7 @@ fn rpc_error(id: Value, code: i64, message: String) -> JsonRpcResponse {
 }
 
 /// Files passed on a command line (a file association on Windows and Linux, or
-/// `codecity file.md`), relative to `cwd`. The first argument is the program.
+/// `agentcity file.md`), relative to `cwd`. The first argument is the program.
 fn paths_from_args(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
     args.into_iter()
         .skip(1)
@@ -2777,7 +2788,7 @@ mod check_project_status_tests {
 
     fn temp_repo(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "codecity_status_{}_{}_{}",
+            "agentcity_status_{}_{}_{}",
             tag,
             std::process::id(),
             SystemTime::now()

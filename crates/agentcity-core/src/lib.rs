@@ -1,4 +1,4 @@
-//! # codecity-core
+//! # agentcity-core
 //!
 //! Pure code-analysis engine. Given a corpus of source files, produces a
 //! [`CitySnapshot`] containing:
@@ -13,7 +13,7 @@
 //! ## Quick start
 //!
 //! ```no_run
-//! use codecity_core::{
+//! use agentcity_core::{
 //!     create_snapshot, parse_files, resolve_internal_imports_full, TsConfigAliases, ZigDeps,
 //! };
 //!
@@ -40,7 +40,7 @@ pub mod parser;
 //
 // Top-level re-exports cover the common intake path: parse files, resolve
 // imports, build a snapshot. Less-common types stay reachable via their
-// owning module (e.g. `codecity_core::layout::Bounds`) but are not promoted
+// owning module (e.g. `agentcity_core::layout::Bounds`) but are not promoted
 // to the root surface: keeping the root narrow makes the contract clearer.
 
 pub use layout::{create_snapshot, regroup, regroup_folder, CitySnapshot, LayoutMode};

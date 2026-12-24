@@ -16,9 +16,9 @@ pnpm test src/lib/city-thumbnail   # tests whose path matches
 pnpm type-check                    # tsc --noEmit
 
 cargo test --workspace             # all Rust crates
-cargo test -p codecity-core        # one crate
-cargo test -p codecity             # the desktop crate in src-tauri/
-cargo test -p codecity-core skip_dir   # tests whose name matches
+cargo test -p agentcity-core        # one crate
+cargo test -p agentcity             # the desktop crate in src-tauri/
+cargo test -p agentcity-core skip_dir   # tests whose name matches
 ```
 
 The desktop crate embeds the static export, so `out/` must exist. Run

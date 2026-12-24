@@ -10,7 +10,7 @@ export const FAQ = [
   },
   {
     q: "Which languages does it understand?",
-    a: "It parses 41 languages with tree-sitter grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
+    a: "It reads functions, types and imports from 31 languages with tree-sitter grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
   },
   {
     q: "Which file formats can I open in the viewer?",
@@ -18,7 +18,7 @@ export const FAQ = [
   },
   {
     q: "Which coding agents can Agentcity track?",
-    a: "Agentcity detects 14 local coding agents (Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed), supports custom JSONL, Regex, and read-only SQLite profiles, and accepts live events over loopback HTTP/OTLP, codecity-cli hook, and MCP report_activity.",
+    a: "Agentcity detects 14 local coding agents (Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed), supports custom JSONL, Regex, and read-only SQLite profiles, and accepts live events over loopback HTTP/OTLP, agentcity-cli hook, and MCP report_activity.",
   },
   {
     q: "Can I analyze private repositories?",
@@ -53,7 +53,7 @@ export const FAQ = [
     a: "The app checks GitHub Releases for new versions. When there is one, the sidebar offers it. Nothing is downloaded or installed until you click, and the download is verified against a signing key first. You can switch the check off in the settings.",
   },
   {
-    q: "Why is the CLI still named codecity-cli?",
-    a: "Agentcity was formerly called Codecity. The repository moved from omkarbhad/codecity to omkarbhad/agentcity, and GitHub redirects the old link. The CLI binary (codecity-cli), npm package name (codecity), and desktop app ID (com.codecity.desktop) keep their original names for compatibility.",
+    q: "What happened to Codecity?",
+    a: "Agentcity was formerly called Codecity. The repository moved from omkarbhad/codecity to omkarbhad/agentcity, and GitHub redirects the old link. The command-line tools are now agentcity-cli and agentcity-mcp. The desktop app keeps its ID (com.codecity.desktop) and its data folder, so your saved cities stay where they are.",
   },
 ] as const

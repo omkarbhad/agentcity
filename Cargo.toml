@@ -1,31 +1,35 @@
 # Cargo workspace root.
 #
-# `codecity-core`: pure code-analysis library (tree-sitter parsing, import
+# `agentcity-core`: pure code-analysis library (tree-sitter parsing, import
 #   resolution, network analysis, city layout). Zero I/O, zero app deps.
 #   Reusable from anywhere: the Tauri app, the CLI, future MCP servers,
 #   GitHub Actions, etc.
 #
-# `codecity-cli` : thin CLI wrapper (`codecity analyze ...`).
+# `agentcity-cli` : thin CLI wrapper (`agentcity-cli analyze ...`).
 #
-# `codecity-mcp` : MCP server exposing snapshot queries to LLM agents.
+# `agentcity-mcp` : MCP server exposing snapshot queries to LLM agents.
 #   Same data shape graphify uses; talks rmcp over stdio.
 #
-# `src-tauri`    : desktop app. Owns DB/HTTP/RPC, depends on codecity-core.
+# `src-tauri`    : desktop app. Owns DB/HTTP/RPC, depends on agentcity-core.
 
 [workspace]
 resolver = "2"
 members = [
-    "crates/codecity-core",
-    "crates/codecity-cli",
-    "crates/codecity-mcp",
+    "crates/agentcity-core",
+    "crates/agentcity-cli",
+    "crates/agentcity-mcp",
     "src-tauri",
 ]
 default-members = ["src-tauri"]
 
 [workspace.package]
-version = "0.2.0"
-edition = "2021"
+version = "0.2.1"
+edition = "2024"
 license = "MIT"
+
+# Edition 2024 can fold `if a { if let b = c {` into one line. Style only: 159 places.
+[workspace.lints.clippy]
+collapsible_if = "allow"
 
 # Shared dependency versions: pin once here, reference with `.workspace = true`
 # from each member. Avoids drift between core / cli / app.
@@ -50,40 +54,29 @@ tree-sitter-rust = "0.24"
 tree-sitter-go = "0.25"
 tree-sitter-java = "0.23"
 tree-sitter-css = "0.25"
-tree-sitter-html = "0.23"
-tree-sitter-json = "0.24"
-tree-sitter-yaml = "0.7"
-tree-sitter-markdown = "0.7"
 tree-sitter-c = "0.24"
 tree-sitter-cpp = "0.23"
 tree-sitter-ruby = "0.23"
-tree-sitter-php = "0.24"
+tree-sitter-php = "0.26"
 tree-sitter-swift = "0.7"
 tree-sitter-kotlin-ng = "1"
 tree-sitter-bash = "0.25"
-tree-sitter-toml = "0.20"
 tree-sitter-zig = "1"
 tree-sitter-lua = "0.5"
-tree-sitter-haskell = "0.23"
-tree-sitter-dart = "0.2"
+tree-sitter-haskell = "0.24"
+tree-sitter-dart = "0.3"
 tree-sitter-elixir = "0.3"
 tree-sitter-scala = "0.26"
 tree-sitter-r = "1.2"
 tree-sitter-julia = "0.23"
 tree-sitter-perl = "1.1"
-tree-sitter-c-sharp = "0.23"
-tree-sitter-erlang = "0.16"
-tree-sitter-dockerfile = "0.2"
+tree-sitter-c-sharp = "0.25"
+tree-sitter-erlang = "0.23"
 tree-sitter-nix = "0.3"
 tree-sitter-glsl = "0.2"
-tree-sitter-make = "1.1"
-tree-sitter-ocaml = "0.24"
-tree-sitter-wgsl = "0.0.6"
+tree-sitter-ocaml = "0.26"
 tree-sitter-groovy = "0.1"
-tree-sitter-graphql = "0.1"
 tree-sitter-elisp = "1.6"
-tree-sitter-hcl = "1.1"
-tree-sitter-proto = "0.4"
 
 # CLI
 clap = { version = "4", features = ["derive"] }
@@ -98,11 +91,21 @@ anyhow = "1"
 # Debug builds (`tauri dev`): optimise dependencies (tree-sitter grammars etc.)
 # and the analysis core so large repos analyse at near-release speed, while the
 # app crate itself stays unoptimised for fast rebuilds.
+# Debug info is most of a `target` folder. Ours keeps file and line numbers for
+# backtraces, libraries keep none. For a debugger: `cargo build --profile debugging`.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
-[profile.dev.package.codecity-core]
+[profile.dev.package.agentcity-core]
 opt-level = 3
+
+[profile.debugging]
+inherits = "dev"
+debug = true
 
 [profile.release]
 strip = true

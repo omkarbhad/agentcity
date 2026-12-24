@@ -120,7 +120,7 @@ pub fn search_workspace(
     case_sensitive: bool,
 ) -> WorkspaceSearchResult {
     let started = Instant::now();
-    let gen = SEARCH_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let generation = SEARCH_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return WorkspaceSearchResult {
@@ -164,7 +164,7 @@ pub fn search_workspace(
         want_files: bool,
         want_content: bool,
         started: Instant,
-        gen: u64,
+        generation: u64,
         scanned_files: AtomicUsize,
         content_count: AtomicUsize,
         truncated: AtomicBool,
@@ -244,7 +244,7 @@ pub fn search_workspace(
 
             let count = self.ctx.scanned_files.fetch_add(1, Ordering::Relaxed) + 1;
             if count.is_multiple_of(64)
-                && (SEARCH_GENERATION.load(Ordering::Relaxed) != self.ctx.gen
+                && (SEARCH_GENERATION.load(Ordering::Relaxed) != self.ctx.generation
                     || self.ctx.started.elapsed() > SEARCH_TIME_BUDGET)
             {
                 self.ctx.truncated.store(true, Ordering::Relaxed);
@@ -364,7 +364,7 @@ pub fn search_workspace(
         want_files,
         want_content,
         started,
-        gen,
+        generation,
         scanned_files: AtomicUsize::new(0),
         content_count: AtomicUsize::new(0),
         truncated: AtomicBool::new(false),

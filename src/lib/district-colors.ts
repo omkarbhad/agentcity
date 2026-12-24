@@ -1,4 +1,4 @@
-// District colours. The palette lives in Rust (crates/codecity-core/src/layout/color.rs);
+// District colours. The palette lives in Rust (crates/agentcity-core/src/layout/color.rs);
 // snapshots saved before a palette change carry older colours, so they are
 // remapped here as they load, keeping each sub-district's hue/lightness offset.
 

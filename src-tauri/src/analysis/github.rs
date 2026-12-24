@@ -144,7 +144,7 @@ pub async fn fetch_file_content(
     );
 
     let client = crate::analysis::pipeline::http_client(std::time::Duration::from_secs(30));
-    let mut builder = client.get(&url).header("User-Agent", "Codecity-Desktop");
+    let mut builder = client.get(&url).header("User-Agent", "Agentcity-Desktop");
 
     if let Some(token) = github_token {
         builder = builder.header("Authorization", format!("Bearer {}", token));
@@ -207,7 +207,7 @@ fn github_request(
     let builder = client
         .get(url)
         .header("Accept", "application/vnd.github.v3+json")
-        .header("User-Agent", "Codecity-Desktop");
+        .header("User-Agent", "Agentcity-Desktop");
 
     if let Some(token) = github_token {
         builder.header("Authorization", format!("Bearer {}", token))
@@ -319,7 +319,7 @@ async fn fetch_trending_html(url: &str) -> Result<String, GitHubError> {
     let response = client
         .get(url)
         .header("Accept", "text/html")
-        .header("User-Agent", "Codecity-Desktop")
+        .header("User-Agent", "Agentcity-Desktop")
         .send()
         .await
         .map_err(|error| GitHubError::HttpError(error.to_string()))?;

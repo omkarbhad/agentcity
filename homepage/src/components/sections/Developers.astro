@@ -18,8 +18,8 @@ const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "f
       <a class="text-link body-2" href={SITE.repo} rel="noopener">Read the setup on GitHub <Icon name="arrow-right" size={16} /></a>
     </div>
     <div class="terminal shot" role="img" aria-label="Terminal output of the Agentcity command line tool analyzing a repository: 176 files parsed into 28 districts, 156 communities and 9 entry points">
-      <div class="terminal-bar caption-5 subtle"><Icon name="terminal" size={16} /> codecity-cli</div>
-      <pre class="body-6 mono"><code><span class="accent">$</span> codecity-cli analyze .
+      <div class="terminal-bar caption-5 subtle"><Icon name="terminal" size={16} /> agentcity-cli</div>
+      <pre class="body-6 mono"><code><span class="accent">$</span> agentcity-cli analyze .
 scanning .
 discovered 176 files
 parsed 176 files in 4.74s
@@ -27,7 +27,7 @@ resolved imports in 0.01s
 built snapshot (layout + network + FCoSE) in 0.07s
 <span class="accent">snapshot: 176 files, 28 districts, 156 communities, 9 entry points</span>
 
-<span class="accent">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' | codecity-cli hook --agent claude</code></pre>
+<span class="accent">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' | agentcity-cli hook --agent claude</code></pre>
     </div>
   </div>
 </section>

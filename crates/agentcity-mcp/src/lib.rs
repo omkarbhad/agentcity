@@ -1,6 +1,6 @@
-//! # codecity-mcp
+//! # agentcity-mcp
 //!
-//! MCP server exposing codecity snapshot queries to LLM agents over stdio.
+//! MCP server exposing Agentcity snapshot queries to LLM agents over stdio.
 //!
 //! Same data shape graphify uses (file + symbol nodes, call edges,
 //! Louvain communities). Tools are graphify-style primitives the agent

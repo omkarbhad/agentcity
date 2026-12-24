@@ -7,7 +7,7 @@
 //! locality, `find_path` for connectivity questions, and `report_activity`
 //! to self-report trail events into Agentcity's local drop folder.
 
-use codecity_core::layout::CitySnapshot;
+use agentcity_core::layout::CitySnapshot;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::*,
@@ -25,7 +25,7 @@ use crate::loader::SnapshotSource;
 use crate::query::{AmbiguousResponse, NetworkIndex, RecentChangesError, Resolution, SourceError};
 
 #[derive(Clone)]
-pub struct CodecityMcp {
+pub struct AgentcityMcp {
     snapshot: Arc<CitySnapshot>,
     /// Lookup tables over `snapshot`, built once since the snapshot never changes.
     index: Arc<NetworkIndex>,
@@ -39,7 +39,7 @@ pub struct CodecityMcp {
     // doesn't see through the macro, so suppress the warning rather than
     // pretend the field is optional.
     #[allow(dead_code)]
-    tool_router: ToolRouter<CodecityMcp>,
+    tool_router: ToolRouter<AgentcityMcp>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -133,7 +133,7 @@ pub struct ReportActivityArg {
 }
 
 #[tool_router]
-impl CodecityMcp {
+impl AgentcityMcp {
     pub fn new(snapshot: CitySnapshot, source: SnapshotSource) -> Self {
         let source_label = match &source {
             SnapshotSource::File { snapshot, .. } => {
@@ -347,22 +347,22 @@ impl CodecityMcp {
 }
 
 #[tool_handler]
-impl ServerHandler for CodecityMcp {
+impl ServerHandler for AgentcityMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder().enable_tools().build(),
         )
-        // Identify ourselves as `codecity-mcp` rather than rmcp's default
+        // Identify ourselves as `agentcity-mcp` rather than rmcp's default
         // `from_build_env()` which reports `rmcp` (the SDK crate name).
         // Clients route, cache, and display by serverInfo.name; they
         // need to see *our* identity, not the transport library's.
         .with_server_info(Implementation::new(
-            "codecity-mcp",
+            "agentcity-mcp",
             env!("CARGO_PKG_VERSION"),
         ))
         .with_protocol_version(ProtocolVersion::V_2024_11_05)
         .with_instructions(format!(
-            "codecity-mcp: query a code-graph snapshot of {}. \
+            "agentcity-mcp: query a code-graph snapshot of {}. \
              Start with `overview` for orientation, then use `entry_points` / `hubs` to find architecturally important files. \
              For specific files or symbols, use `explain` (one-shot context), `find_callers` / `find_callees` (focused lists), or `get_source` (read the actual code). \
              Use `find_path` (directed by default; tagged with `calls` / `imports` per step) to ask connectivity questions. \
@@ -762,16 +762,16 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "codecity-mcp-test-{label}-{}-{nanos}",
+            "agentcity-mcp-test-{label}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn dummy_server(repo_root: PathBuf) -> CodecityMcp {
-        let snapshot = codecity_core::create_snapshot(vec![], vec![]);
-        CodecityMcp::new(snapshot, SnapshotSource::Repo(repo_root))
+    fn dummy_server(repo_root: PathBuf) -> AgentcityMcp {
+        let snapshot = agentcity_core::create_snapshot(vec![], vec![]);
+        AgentcityMcp::new(snapshot, SnapshotSource::Repo(repo_root))
     }
 
     #[tokio::test]
@@ -779,7 +779,8 @@ mod tests {
         let _guard = ENV_LOCK.lock().await;
         let trails_dir = unique_temp_dir("trails");
         let repo_root = unique_temp_dir("repo");
-        std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir);
+        // SAFETY: only these tests touch the variable, and they hold ENV_LOCK.
+        unsafe { std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir) };
 
         let server = dummy_server(repo_root.clone());
         let first = server
@@ -812,7 +813,8 @@ mod tests {
             .expect("second report_activity should append");
         assert!(!second.content.is_empty());
 
-        std::env::remove_var("AGENTCITY_TRAILS_DIR");
+        // SAFETY: only these tests touch the variable, and they hold ENV_LOCK.
+        unsafe { std::env::remove_var("AGENTCITY_TRAILS_DIR") };
 
         let path = trails_dir.join("my-mcp-agent").join("sess_01.jsonl");
         let raw = fs::read_to_string(&path).expect("jsonl file should exist");
@@ -846,7 +848,8 @@ mod tests {
         let _guard = ENV_LOCK.lock().await;
         let trails_dir = unique_temp_dir("trails-reject");
         let repo_root = unique_temp_dir("repo-reject");
-        std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir);
+        // SAFETY: only these tests touch the variable, and they hold ENV_LOCK.
+        unsafe { std::env::set_var("AGENTCITY_TRAILS_DIR", &trails_dir) };
 
         let server = dummy_server(repo_root.clone());
 
@@ -898,7 +901,8 @@ mod tests {
             .await;
         assert!(err_kind.is_err(), "expected error for invalid kind");
 
-        std::env::remove_var("AGENTCITY_TRAILS_DIR");
+        // SAFETY: only these tests touch the variable, and they hold ENV_LOCK.
+        unsafe { std::env::remove_var("AGENTCITY_TRAILS_DIR") };
 
         assert_eq!(
             fs::read_dir(&trails_dir).unwrap().count(),

@@ -1,6 +1,6 @@
 //! Corpus discovery rules: which directories to skip, which files to include.
 //!
-//! Pure data + predicates. No I/O. Lives in `codecity-core` so every consumer
+//! Pure data + predicates. No I/O. Lives in `agentcity-core` so every consumer
 //! (desktop pipeline, CLI, future MCP server) walks the corpus the same way.
 //! Previously these rules were inlined in the desktop pipeline and the CLI
 //! had its own ad-hoc fork: drift between the two caused the CLI to ingest
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn walk_corpus_skips_unsupported_and_oversized_files() {
-        let dir = std::env::temp_dir().join(format!("codecity-walk-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agentcity-walk-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("main.rs"), "fn main() {}").unwrap();

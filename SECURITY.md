@@ -23,10 +23,11 @@ its `.git/config`, such as Git LFS, still run. A clone never brings that file
 along; a copied or unzipped folder can, so look at it first if you do not trust
 where the folder came from.
 
-The app keeps its last 200 errors in a file on your machine and sends them
-nowhere. Settings → Diagnostics shows them, clears them, and copies them if you
-want to add them to a bug report. Tokens and the path of your home folder are
-taken out before an error is saved.
+The app keeps its last 200 errors and a log of what it did in two files on your
+machine and sends them nowhere. Settings → Diagnostics shows the errors, clears
+them, and copies them if you want to add them to a bug report. The log names the
+projects you open, so read it before you share it. Tokens and the path of your
+home folder are taken out before anything is saved.
 
 The AI assistant and Markdown translation are optional. If you set them up with
 a cloud provider, they send your messages and the text or code they work on to

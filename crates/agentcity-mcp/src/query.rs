@@ -10,7 +10,7 @@
 //! The agent shouldn't need to know our internal node-id format
 //! (`path::fn::name`); the resolver below figures it out.
 
-use codecity_core::layout::{
+use agentcity_core::layout::{
     CitySnapshot, EntryPoint, HubRef, NetworkEdgeKind, NetworkNode, NetworkNodeKind,
 };
 use serde::Serialize;
@@ -677,7 +677,7 @@ fn read_source_file(root: &Path, rel_path: &str) -> Result<String, SourceError> 
 }
 
 fn find_symbol_span(
-    file: &codecity_core::layout::FileData,
+    file: &agentcity_core::layout::FileData,
     label: &str,
 ) -> Option<(usize, usize)> {
     let bare = label.trim_end_matches("()");
@@ -876,7 +876,7 @@ pub fn recent_changes(
     }
 
     // Index snapshot file paths so we can mark hits and attach degrees.
-    let in_snap: HashMap<&str, &codecity_core::layout::FileData> = snap
+    let in_snap: HashMap<&str, &agentcity_core::layout::FileData> = snap
         .files
         .iter()
         .map(|f| (f.path.as_str(), f))
@@ -1060,7 +1060,7 @@ mod read_source_tests {
 
     #[test]
     fn rejects_escapes_and_oversized_files() {
-        let base = std::env::temp_dir().join(format!("codecity-src-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("agentcity-src-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("repo");
         fs::create_dir_all(root.join("src")).unwrap();
@@ -1085,7 +1085,7 @@ mod read_source_tests {
 #[cfg(test)]
 mod network_index_tests {
     use super::NetworkIndex;
-    use codecity_core::layout::NetworkEdgeKind;
+    use agentcity_core::layout::NetworkEdgeKind;
     use std::collections::HashMap;
 
     #[test]

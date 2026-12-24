@@ -1,4 +1,4 @@
-//! `codecity`: command-line interface for the codecity-core analysis engine.
+//! `agentcity-cli`: command-line interface for the agentcity-core analysis engine.
 //!
 //! Subcommands:
 //!   analyze <path> [--json] [-o out.json]
@@ -25,13 +25,13 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 
-use codecity_core::{
+use agentcity_core::{
     create_snapshot, parse_file_batch, resolve_internal_imports_full, CitySnapshot,
     TsConfigAliases, ZigDeps,
 };
 
 #[derive(Parser)]
-#[command(name = "codecity-cli", version, about = "Analyze a codebase as a 3D city / dependency network.")]
+#[command(name = "agentcity-cli", version, about = "Analyze a codebase as a 3D city / dependency network.")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -57,7 +57,7 @@ enum Command {
         #[arg(long, default_value_t = 60)]
         timeout: u64,
         /// Disable `.gitignore` honoring. Default: gitignore is respected so
-        /// codecity sees the same files `git status` would. Pass this when
+        /// agentcity sees the same files `git status` would. Pass this when
         /// you genuinely want to analyze generated/vendored code.
         #[arg(long)]
         no_gitskip: bool,
@@ -422,12 +422,12 @@ fn read_local_files(
     respect_gitignore: bool,
     exclude_globs: Vec<String>,
 ) -> Vec<(String, String)> {
-    let opts = codecity_core::discovery::WalkOptions {
+    let opts = agentcity_core::discovery::WalkOptions {
         respect_gitignore,
         exclude_globs,
         ..Default::default()
     };
-    codecity_core::discovery::walk_corpus(base_dir, opts)
+    agentcity_core::discovery::walk_corpus(base_dir, opts)
         .into_iter()
         .map(|f| (f.rel_path, f.content))
         .collect()

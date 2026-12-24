@@ -16,7 +16,7 @@ const HEIGHT_KNEE_SLOPE = 0.4
  * (A linear scale turned large files into needles 20x taller than they are wide.)
  * Very large files are compressed further so one generated file does not dwarf the city.
  * Order is preserved: more lines is always taller. ~100 lines = 2.2, ~1000 = 10.8, ~2900 = 18.8, ~5000 = 21.
- * Keep in sync with `building_height` in crates/codecity-core/src/layout/mod.rs.
+ * Keep in sync with `building_height` in crates/agentcity-core/src/layout/mod.rs.
  */
 export function getBuildingHeight(file: Pick<FileData, "lines">, minHeight = MIN_BUILDING_HEIGHT): number {
   let height = Math.pow(Math.max(file.lines, 0), HEIGHT_EXPONENT) / HEIGHT_DIVISOR

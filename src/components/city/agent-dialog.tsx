@@ -186,7 +186,7 @@ export function AgentDialog({ profile, repoUrl, receiver, onSave, onClose }: Age
       )}
 
       {kind === "hook" && (
-        <CodeBlock code={`codecity-cli hook --agent ${id} --url ${address} --token ${token}`} secret={token} label="Copy the command" />
+        <CodeBlock code={`agentcity-cli hook --agent ${id} --url ${address} --token ${token}`} secret={token} label="Copy the command" />
       )}
       {kind === "otlp" && (
         <CodeBlock

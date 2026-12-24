@@ -12,7 +12,7 @@
     &nbsp;
     <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.AppImage"><img src="https://img.shields.io/badge/Download-Linux-F2B705?style=for-the-badge&logo=linux&logoColor=111111" alt="Download for Linux" /></a>
   </p>
-  <p><sub>Active beta &middot; v0.2.0 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
+  <p><sub>Active beta &middot; v0.2.1 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
 </div>
 
 <p align="center">
@@ -28,7 +28,7 @@ Coding agents finish multi-file changes in seconds. Reviewing a 30-file diff wit
 Agentcity pairs a local, deterministic codebase map with live agent replay:
 
 - **Unlike plain diffs:** you see which files changed, in what order, and which modules depend on them before you merge.
-- **Unlike file-tree-only diagram generators:** layouts come from real `tree-sitter` grammars across **41 languages** and Louvain dependency clustering, running offline on your machine.
+- **Unlike file-tree-only diagram generators:** layouts come from real `tree-sitter` grammars across **31 languages** and Louvain dependency clustering, running offline on your machine.
 - **Unlike cloud map SaaS:** repositories stay in local SQLite with no account, no analytics, and no upload required.
 
 <p align="center">
@@ -49,7 +49,7 @@ pnpm install
 pnpm desktop
 ```
 
-For the CLI and MCP server setup (`codecity-cli` and `codecity-mcp`), see [Getting Started](docs/GETTING-STARTED.md).
+For the CLI and MCP server setup (`agentcity-cli` and `agentcity-mcp`), see [Getting Started](docs/GETTING-STARTED.md).
 
 ## Track 14+ coding agents
 
@@ -115,12 +115,12 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 ## Cody assistant, CLI, and MCP server
 
 - **Cody:** answers questions about the open project with clickable file links. Works offline with ready-made answers by default, with your own key for OpenAI, Anthropic, Gemini, OpenRouter and many more, or with your own server (llama-server, LM Studio, Ollama). Pick another name, face and colour in Settings.
-- **`codecity-cli`:** runs headless `analyze`, `network`, `inspect`, and `hook` commands from the terminal.
-- **`codecity-mcp`:** exposes **12 MCP tools** over stdio (`overview`, `entry_points`, `hubs`, `explain`, `find_callers`, `find_callees`, `find_path`, `get_source`, `community`, `search_symbols`, `recent_changes`, `report_activity`).
+- **`agentcity-cli`:** runs headless `analyze`, `network`, `inspect`, and `hook` commands from the terminal.
+- **`agentcity-mcp`:** exposes **12 MCP tools** over stdio (`overview`, `entry_points`, `hubs`, `explain`, `find_callers`, `find_callees`, `find_path`, `get_source`, `community`, `search_symbols`, `recent_changes`, `report_activity`).
 
 ## Status, license, and non-goals
 
-Agentcity is in **active beta (`v0.2.0`)**.
+Agentcity is in **active beta (`v0.2.1`)**.
 
 - **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Not notarized yet:** macOS warns about the app if a browser downloaded it. Click **Done**, then **System Settings -> Privacy & Security -> Open Anyway**. Or install it from Terminal, without the warning:
@@ -131,7 +131,6 @@ Agentcity is in **active beta (`v0.2.0`)**.
 - **Windows:** The button above is for 64-bit Intel and AMD, which is most computers. There is also an installer for [ARM64](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64-setup.exe) (Snapdragon) and for [32-bit Windows](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_x86-setup.exe).
 - **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb). For ARM64: [AppImage](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_aarch64.AppImage), [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64.deb).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.
-- **Legacy CLI name:** Because the repository moved from `omkarbhad/codecity` to `omkarbhad/agentcity`, the CLI binary and npm package still use `codecity-cli` and `codecity` for compatibility.
 
 ## Contributing
 

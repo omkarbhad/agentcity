@@ -334,7 +334,7 @@ pub fn list_dir_entries(root: &Path, relative_dir: &str) -> Result<Vec<OpenedTre
 }
 
 fn is_heavy_dir(name: &str) -> bool {
-    name.eq_ignore_ascii_case(".git") || codecity_core::discovery::should_skip_dir(name)
+    name.eq_ignore_ascii_case(".git") || agentcity_core::discovery::should_skip_dir(name)
 }
 
 fn path_is_inside_allowed_root(canonical: &Path, roots: &HashSet<PathBuf>) -> bool {
@@ -1797,7 +1797,7 @@ pub fn read_binary_base64(canonical: &Path) -> Result<String, String> {
 
 /// Deterministic temporary cache directory for binary entries extracted from archives.
 pub fn archive_cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("codecity-archive-cache");
+    let dir = std::env::temp_dir().join("agentcity-archive-cache");
     let _ = std::fs::create_dir_all(&dir);
     dunce::canonicalize(&dir).unwrap_or(dir)
 }
@@ -3359,7 +3359,7 @@ mod macos_defaults {
     const MARKDOWN_UTIS: &[&str] = &[PRIMARY_MARKDOWN_UTI, "public.markdown"];
 
     #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn CFStringCreateWithCString(
             alloc: CFAllocatorRef,
             c_str: *const c_char,
@@ -3375,7 +3375,7 @@ mod macos_defaults {
     }
 
     #[link(name = "CoreServices", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn LSCopyDefaultRoleHandlerForContentType(
             in_content_type: CFStringRef,
             in_role: LSRolesMask,
@@ -3532,7 +3532,7 @@ mod tests {
     }
 
     fn temp_root() -> (TempDir, PathBuf) {
-        let base = std::env::temp_dir().join(format!("codecity-files-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("agentcity-files-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(base.join("project/src")).unwrap();
         std::fs::create_dir_all(base.join("project/.git")).unwrap();
         std::fs::create_dir_all(base.join("outside")).unwrap();

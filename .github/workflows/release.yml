@@ -188,7 +188,7 @@ jobs:
           set -euo pipefail
           app=target/universal-apple-darwin/release/bundle/macos/Agentcity.app
           codesign --verify --deep --strict --verbose=2 "$app"
-          "$app/Contents/MacOS/codecity" & pid=$!
+          "$app/Contents/MacOS/agentcity" & pid=$!
           sleep 15
           kill "$pid"
 

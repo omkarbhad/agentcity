@@ -1751,7 +1751,7 @@ mod tests {
 
     fn temp_path(name: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
-        p.push(format!("codecity_inspect_ml_test_{name}"));
+        p.push(format!("agentcity_inspect_ml_test_{name}"));
         p
     }
 

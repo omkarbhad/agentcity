@@ -19,8 +19,8 @@ Start with [Getting Started](GETTING-STARTED.md) for the tools you need. See
 | `pnpm icons:material` | Refreshes the file icons in `public/icons/material/` |
 | `cargo test --workspace` | Runs the Rust tests |
 | `cargo clippy --workspace --all-targets` | Lints the Rust code |
-| `cargo run -p codecity-cli -- analyze <path>` | Analyzes a folder without the app |
-| `cargo run -p codecity-mcp -- --repo <path>` | Starts the MCP server on stdio |
+| `cargo run -p agentcity-cli -- analyze <path>` | Analyzes a folder without the app |
+| `cargo run -p agentcity-mcp -- --repo <path>` | Starts the MCP server on stdio |
 
 Release bundles are signed for the updater. Without
 `TAURI_SIGNING_PRIVATE_KEY`, `pnpm bundle:desktop` builds the app and then stops
@@ -34,9 +34,9 @@ restarts the app. Restart `pnpm desktop` yourself after you edit `Cargo.toml`,
 
 | Path | Contents |
 | --- | --- |
-| `crates/codecity-core/` | Analysis engine: file discovery, tree-sitter parsing, import resolution, network analysis, city layout. No database, network or Tauri code |
-| `crates/codecity-cli/` | `analyze`, `network`, `inspect` and `hook` commands |
-| `crates/codecity-mcp/` | MCP server over the same snapshot |
+| `crates/agentcity-core/` | Analysis engine: file discovery, tree-sitter parsing, import resolution, network analysis, city layout. No database, network or Tauri code |
+| `crates/agentcity-cli/` | `analyze`, `network`, `inspect` and `hook` commands |
+| `crates/agentcity-mcp/` | MCP server over the same snapshot |
 | `src-tauri/src/lib.rs` | App setup and `dispatch_rpc`, which routes every backend call |
 | `src-tauri/src/analysis/` | Database, GitHub access and the analysis pipeline |
 | `src-tauri/src/agents/` | Coding-agent discovery, transcript readers, event receiver |
@@ -77,8 +77,8 @@ snapshots still load, and update `src/lib/types/city.ts`.
 ## Add a language
 
 1. Add the `tree-sitter-<language>` crate to `[workspace.dependencies]` in
-   `Cargo.toml`, and to `crates/codecity-core/Cargo.toml`.
-2. In `crates/codecity-core/src/parser.rs`, add a `FileType` variant, map its
+   `Cargo.toml`, and to `crates/agentcity-core/Cargo.toml`.
+2. In `crates/agentcity-core/src/parser.rs`, add a `FileType` variant, map its
    extensions in `FileType::from_path`, and register the grammar in
    `language_table()`.
 3. Extend `walk_tree` to extract functions, types and imports. Without this the
@@ -91,8 +91,8 @@ that never parses usually means a version mismatch.
 ## Look inside a snapshot
 
 ```bash
-cargo run -p codecity-cli -- analyze . --json --pretty
-cargo run -p codecity-cli -- inspect snapshot.json --node src/lib/tauri.ts
+cargo run -p agentcity-cli -- analyze . --json --pretty
+cargo run -p agentcity-cli -- inspect snapshot.json --node src/lib/tauri.ts
 ```
 
 ## Common problems

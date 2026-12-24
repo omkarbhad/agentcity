@@ -63,6 +63,11 @@ export function DiagnosticsSettings() {
               Agentcity {data.version} on {data.platform}, {data.path}
             </span>
           )}
+          {data?.logPath && (
+            <span title={data.logPath} className="block truncate">
+              Full log: {data.logPath}
+            </span>
+          )}
         </>
       }
       action={

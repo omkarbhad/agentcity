@@ -11,6 +11,7 @@ describe("reportText", () => {
         { ...entry, source: "crash", message: "The window stopped", detail: "", count: 3 },
       ],
       path: "~/errors.jsonl",
+      logPath: "~/agentcity.log",
       version: "1.0.0",
       platform: "macos aarch64",
     })

@@ -2,7 +2,7 @@
 
 /**
  * Single files opened with Agentcity from the OS (Finder "Open With", a file
- * association, `codecity file.md`, a second launch). Rust keeps the list of
+ * association, `agentcity file.md`, a second launch). Rust keeps the list of
  * which files may be read; the page only asks for them, it can never add one.
  */
 import { useEffect } from "react"

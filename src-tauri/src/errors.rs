@@ -1,16 +1,19 @@
 //! What went wrong: crashes, failed requests and interface errors.
 //!
 //! Kept in one small file on this computer and never sent anywhere. Settings →
-//! Diagnostics shows it and copies it for a bug report.
+//! Diagnostics shows it and copies it for a bug report. `log_file` keeps the
+//! lines around it.
 
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use log::Log;
 use regex::{NoExpand, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::agents::providers::redact_secrets;
+use crate::log_file;
 
 const MAX_ENTRIES: usize = 200;
 const MAX_CHARS: usize = 4_000;
@@ -47,6 +50,7 @@ pub struct Report {
     /// Newest first.
     entries: Vec<Entry>,
     path: String,
+    log_path: String,
     version: &'static str,
     platform: String,
 }
@@ -59,6 +63,7 @@ struct ErrorLog {
 }
 
 static LOG: Mutex<Option<ErrorLog>> = Mutex::new(None);
+static LOG_FILE: OnceLock<(PathBuf, env_logger::Logger)> = OnceLock::new();
 static HOME: LazyLock<Option<Regex>> = LazyLock::new(|| folder_pattern(&dirs::home_dir()?));
 
 /// The log, also after a panic while it was held: that is when it is needed most.
@@ -66,17 +71,27 @@ fn log() -> MutexGuard<'static, Option<ErrorLog>> {
     LOG.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Starts recording: errors the backend logs, and panics.
+/// Starts recording: what the backend logs, and panics.
 pub fn start() {
     let Some(data) = dirs::data_dir() else { return };
-    *log() = Some(ErrorLog::open(data.join("codecity").join("errors.jsonl")));
+    let data = data.join("codecity");
+    *log() = Some(ErrorLog::open(data.join("errors.jsonl")));
+    let path = data.join("agentcity.log");
+    match log_file::open(&path) {
+        Ok(file) => drop(LOG_FILE.set((path, file))),
+        Err(error) => eprintln!("No log file: {error}"),
+    }
 
     let console =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).build();
-    let level = console.filter().max(log::LevelFilter::Error);
+    let level = LOG_FILE
+        .get()
+        .map_or(log::LevelFilter::Error, |(_, file)| file.filter())
+        .max(console.filter());
     if log::set_boxed_logger(Box::new(Logger(console))).is_ok() {
         log::set_max_level(level);
     }
+    log::info!("Agentcity {} started on {}", env!("CARGO_PKG_VERSION"), platform());
 
     let print = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -93,6 +108,7 @@ pub fn start() {
                 log.add(Source::Crash, &message, &place);
             }
         }
+        to_file("crash", &message, &place);
         print(info);
     }));
 }
@@ -101,6 +117,29 @@ pub fn record(source: Source, message: &str, detail: &str) {
     if let Some(log) = log().as_mut() {
         log.add(source, message, detail);
     }
+    match source {
+        Source::Crash => to_file("crash", message, detail),
+        Source::Interface => to_file("interface", message, detail),
+        Source::Request => to_file("request", message, detail),
+        // Came from a log line, which the logger writes itself.
+        Source::Backend => {}
+    }
+}
+
+fn to_file(target: &str, message: &str, detail: &str) {
+    if let Some((_, file)) = LOG_FILE.get() {
+        file.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .target(target)
+                .args(format_args!("{message} ({detail})"))
+                .build(),
+        );
+    }
+}
+
+fn platform() -> String {
+    format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 pub fn report() -> Report {
@@ -113,8 +152,12 @@ pub fn report() -> Report {
         path: log
             .map(|log| tidy(&log.path.to_string_lossy()))
             .unwrap_or_default(),
+        log_path: LOG_FILE
+            .get()
+            .map(|(path, _)| tidy(&path.to_string_lossy()))
+            .unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION"),
-        platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        platform: platform(),
     }
 }
 
@@ -128,12 +171,14 @@ pub fn clear() -> Result<(), String> {
     }
 }
 
-/// Prints like `env_logger`, and records errors.
+/// Prints like `env_logger`, writes to the log file, and records errors.
 struct Logger(env_logger::Logger);
 
-impl log::Log for Logger {
+impl Log for Logger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() == log::Level::Error || self.0.enabled(metadata)
+        metadata.level() == log::Level::Error
+            || self.0.enabled(metadata)
+            || LOG_FILE.get().is_some_and(|(_, file)| file.enabled(metadata))
     }
 
     fn log(&self, line: &log::Record) {
@@ -141,6 +186,9 @@ impl log::Log for Logger {
             record(Source::Backend, &line.args().to_string(), line.target());
         }
         self.0.log(line);
+        if let Some((_, file)) = LOG_FILE.get() {
+            file.log(line);
+        }
     }
 
     fn flush(&self) {
@@ -157,7 +205,7 @@ fn folder_pattern(folder: &Path) -> Option<Regex> {
 }
 
 /// Without secrets, the name of the home folder, or more text than anyone reads.
-fn tidy(text: &str) -> String {
+pub fn tidy(text: &str) -> String {
     let mut text = redact_secrets(text.trim());
     if let Some(home) = HOME.as_ref() {
         text = home.replace_all(&text, NoExpand("~")).into_owned();
@@ -241,7 +289,7 @@ mod tests {
 
     fn log_in(name: &str) -> ErrorLog {
         let folder =
-            std::env::temp_dir().join(format!("codecity-errors-{name}-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("agentcity-errors-{name}-{}", uuid::Uuid::new_v4()));
         ErrorLog::open(folder.join("errors.jsonl"))
     }
 

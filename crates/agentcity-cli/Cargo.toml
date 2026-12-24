@@ -1,0 +1,21 @@
+[package]
+name = "agentcity-cli"
+description = "Command-line interface for the agentcity-core analysis engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agentcity-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+agentcity-core = { path = "../agentcity-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+env_logger.workspace = true

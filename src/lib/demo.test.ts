@@ -63,6 +63,15 @@ it("opens on a phone with the city in front, and keeps the visitor's other choic
   expect(JSON.parse(stored["codecity-settings"])).toEqual({ version: 7, state: { appearance: "light", sidebarOpen: false } })
 })
 
+it("names one version everywhere", async () => {
+  const { SITE } = await import("../../homepage/src/lib/site")
+  const { version } = JSON.parse(readFileSync("package.json", "utf8"))
+  expect(SITE.version).toBe(version)
+  expect(JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8")).version).toBe(version)
+  expect(readFileSync("Cargo.toml", "utf8")).toContain(`version = "${version}"`)
+  expect(readFileSync("README.md", "utf8")).toContain(`v${version}`)
+})
+
 it("offers the same Terminal command for the Mac on the homepage and in the README", async () => {
   const { MAC_INSTALL } = await import("../../homepage/src/lib/site")
   expect(readFileSync("README.md", "utf8")).toContain(MAC_INSTALL)

@@ -1,15 +1,17 @@
 [package]
-name = "codecity"
+name = "agentcity"
 description = "Agentcity desktop app"
 authors = ["Omkar Bhad"]
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "codecity"
+default-run = "agentcity"
 
 [lib]
-name = "codecity_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+name = "agentcity_lib"
+
+[lints]
+workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -17,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Pure analysis engine: moved to its own crate. Tauri app is now a thin
 # wrapper that handles RPC, persistence, and HTTP fetches.
-codecity-core = { path = "../crates/codecity-core" }
+agentcity-core = { path = "../crates/agentcity-core" }
 ignore = { workspace = true }
 globset = { workspace = true }
 
@@ -33,13 +35,14 @@ serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
 rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
-reqwest = { version = "0.12", features = ["json", "stream"] }
+# `native-tls` keeps the system's own TLS as the default; without it reqwest picks rustls.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "form", "json", "stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 flate2 = "1"
-zstd = "0.13"
-dirs = "6"
+zstd = "0.14"
+dirs = "7"
 # std::fs::canonicalize gives `\\?\C:\...` on Windows, which git, Explorer and web views refuse.
 dunce = "1"
 once_cell.workspace = true
@@ -53,7 +56,7 @@ trash = "5"
 # in-memory mock and the GitHub token is lost on restart.
 keyring = "3"
 octocrab = { version = "0.55", default-features = false, features = ["default-client", "follow-redirect", "retry", "rustls", "rustls-ring", "timeout"] }
-jiff = "0.2"
+jiff = "1"
 genai = { version = "0.7.7", default-features = false, features = ["native-tls", "system-proxy"] }
 futures-util = { version = "0.3", default-features = false }
 

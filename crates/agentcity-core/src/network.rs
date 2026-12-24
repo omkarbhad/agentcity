@@ -36,22 +36,12 @@ pub fn compute_network_analysis(files: &mut [FileData]) -> NetworkAnalysis {
         return NetworkAnalysis::default();
     }
 
-    // Per-phase timing, opt-in via CODECITY_TIMING=1. Off by default so
-    // we don't spam stderr in production; on for benchmarking + profiling
-    // before deciding what to parallelize. Cheap when off (one env lookup
-    // per `phase!()` call).
-    let timing = std::env::var("CODECITY_TIMING").is_ok();
+    // How long each phase took, shown with `RUST_LOG=debug`.
     let mut phase_start = std::time::Instant::now();
     macro_rules! phase {
         ($label:expr) => {
-            if timing {
-                eprintln!(
-                    "  [network] {:<24} {:>7.1}ms",
-                    $label,
-                    phase_start.elapsed().as_secs_f64() * 1000.0
-                );
-                phase_start = std::time::Instant::now();
-            }
+            log::debug!("{} took {:.1?}", $label, phase_start.elapsed());
+            phase_start = std::time::Instant::now();
         };
     }
 

@@ -1015,14 +1015,14 @@ pub fn hook_snippet(agent_id: &str, port: u16, token: &str) -> AgentHookSnippet 
                         "matcher": ".*",
                         "hooks": [{
                             "type": "command",
-                            "command": format!("codecity-cli hook --agent claude --url {url} --token {token}")
+                            "command": format!("agentcity-cli hook --agent claude --url {url} --token {token}")
                         }]
                     }],
                     "PostToolUse": [{
                         "matcher": ".*",
                         "hooks": [{
                             "type": "command",
-                            "command": format!("codecity-cli hook --agent claude --url {url} --token {token}")
+                            "command": format!("agentcity-cli hook --agent claude --url {url} --token {token}")
                         }]
                     }]
                 }
@@ -1038,7 +1038,7 @@ pub fn hook_snippet(agent_id: &str, port: u16, token: &str) -> AgentHookSnippet 
                 "hooks": {
                     "PostToolUse": [{
                         "type": "command",
-                        "command": format!("codecity-cli hook --agent codex --url {url} --token {token}")
+                        "command": format!("agentcity-cli hook --agent codex --url {url} --token {token}")
                     }]
                 }
             }))
@@ -1053,10 +1053,10 @@ pub fn hook_snippet(agent_id: &str, port: u16, token: &str) -> AgentHookSnippet 
                 "version": 1,
                 "hooks": {
                     "afterFileEdit": [{
-                        "command": format!("codecity-cli hook --agent cursor --url {url} --token {token}")
+                        "command": format!("agentcity-cli hook --agent cursor --url {url} --token {token}")
                     }],
                     "afterShellExecution": [{
-                        "command": format!("codecity-cli hook --agent cursor --url {url} --token {token}")
+                        "command": format!("agentcity-cli hook --agent cursor --url {url} --token {token}")
                     }]
                 }
             }))
@@ -1073,14 +1073,14 @@ pub fn hook_snippet(agent_id: &str, port: u16, token: &str) -> AgentHookSnippet 
                         "matcher": ".*",
                         "hooks": [{
                             "type": "command",
-                            "command": format!("codecity-cli hook --agent gemini-cli --url {url} --token {token}")
+                            "command": format!("agentcity-cli hook --agent gemini-cli --url {url} --token {token}")
                         }]
                     }],
                     "AfterTool": [{
                         "matcher": ".*",
                         "hooks": [{
                             "type": "command",
-                            "command": format!("codecity-cli hook --agent gemini-cli --url {url} --token {token}")
+                            "command": format!("agentcity-cli hook --agent gemini-cli --url {url} --token {token}")
                         }]
                     }]
                 }
@@ -1127,7 +1127,7 @@ pub fn hook_snippet(agent_id: &str, port: u16, token: &str) -> AgentHookSnippet 
             snippet: format!(
                 "export AGENTCITY_INGEST_URL=\"{url}\"\n\
                  export AGENTCITY_INGEST_TOKEN=\"{token}\"\n\
-                 codecity-cli hook --agent {other}"
+                 agentcity-cli hook --agent {other}"
             ),
         },
     }

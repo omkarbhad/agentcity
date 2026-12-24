@@ -1,16 +1,16 @@
 ---
-name: codecity-mcp
+name: agentcity-mcp
 description: "Query a code-graph snapshot of a repo through 12 MCP tools (overview, hubs, entry_points, explain, find_callers, find_callees, find_path, get_source, community, search_symbols, recent_changes, report_activity). Use when the user asks structural/architectural questions about a codebase ('how does X work?', 'what depends on Y?', 'is it safe to refactor Z?'). Cheaper than reading files directly."
-trigger: codecity-mcp
+trigger: agentcity-mcp
 ---
 
-# codecity-mcp
+# agentcity-mcp
 
 A stdio MCP server exposing a `CitySnapshot` (files + symbol graph + Louvain communities) to LLM agents. Tools are small primitives the agent **composes**, there's no single "answer my question" endpoint. Same architectural metaphor: hubs, entry points, communities.
 
 ## When to use this
 
-Reach for codecity-mcp when the user's question is about **structure**, not a specific known file:
+Reach for agentcity-mcp when the user's question is about **structure**, not a specific known file:
 
 - "What does this codebase do?" / "Walk me through it"
 - "Is it safe to delete / refactor / change `X`?"
@@ -23,19 +23,19 @@ Don't use it for: small/known-shape questions (one file the user named), syntax/
 
 ## Bootstrap
 
-If `codecity-mcp` is not already attached as an MCP server in this session, the user needs to add it. Suggest one of:
+If `agentcity-mcp` is not already attached as an MCP server in this session, the user needs to add it. Suggest one of:
 
 ```bash
 # Live analysis on the user's current repo (~2-15s startup, depending on size)
-claude mcp add codecity /path/to/agentcity/target/release/codecity-mcp -- --repo /path/to/repo
+claude mcp add agentcity /path/to/agentcity/target/release/agentcity-mcp -- --repo /path/to/repo
 
 # Or against a pre-baked snapshot (instant startup, frozen view)
-claude mcp add codecity /path/to/agentcity/target/release/codecity-mcp -- --snapshot /tmp/snap.json --source-root /path/to/repo
+claude mcp add agentcity /path/to/agentcity/target/release/agentcity-mcp -- --snapshot /tmp/snap.json --source-root /path/to/repo
 ```
 
-Pass `--no-gitskip` after `--repo` if the user wants vendored/generated code analyzed too. By default codecity respects `.gitignore`.
+Pass `--no-gitskip` after `--repo` if the user wants vendored/generated code analyzed too. By default agentcity respects `.gitignore`.
 
-If the binary doesn't exist, build it once: `cargo build -p codecity-mcp --release` from the Agentcity repo root.
+If the binary doesn't exist, build it once: `cargo build -p agentcity-mcp --release` from the Agentcity repo root.
 
 ## Tools
 
@@ -129,8 +129,8 @@ Synthesize: name the dominant language, top entry, top 2-3 hubs, observation abo
 
 ## Anti-patterns
 
-- **Don't `Read` 50 files** to understand a codebase you can `overview` + `explain` in 4 calls. Use codecity-mcp first; reach for `Read` only on specific source you've identified as relevant.
-- **Don't grep for callers** if codecity-mcp is attached. `find_callers` is precise where grep has false positives.
+- **Don't `Read` 50 files** to understand a codebase you can `overview` + `explain` in 4 calls. Use agentcity-mcp first; reach for `Read` only on specific source you've identified as relevant.
+- **Don't grep for callers** if agentcity-mcp is attached. `find_callers` is precise where grep has false positives.
 - **Don't trust degree numbers from `network.nodes`** for file kinds; those are the symbol-graph numbers, not the file-pair rollup. The MCP tools return the rolled-up version automatically; don't go around them.
 - **Don't ignore the `community` field on every node ref**. When two nodes share a community, they're probably part of the same subsystem, that's signal worth using.
 
@@ -142,7 +142,7 @@ Synthesize: name the dominant language, top entry, top 2-3 hubs, observation abo
 
 ## Reference
 
-- Tool source: `crates/codecity-mcp/src/server.rs`
-- Query implementations: `crates/codecity-mcp/src/query.rs`
-- Snapshot loader (`--snapshot` / `--repo` / cache): `crates/codecity-mcp/src/loader.rs`
-- Snapshot data model (`CitySnapshot`, `Network`, file/symbol types): `crates/codecity-core/src/lib.rs`
+- Tool source: `crates/agentcity-mcp/src/server.rs`
+- Query implementations: `crates/agentcity-mcp/src/query.rs`
+- Snapshot loader (`--snapshot` / `--repo` / cache): `crates/agentcity-mcp/src/loader.rs`
+- Snapshot data model (`CitySnapshot`, `Network`, file/symbol types): `crates/agentcity-core/src/lib.rs`

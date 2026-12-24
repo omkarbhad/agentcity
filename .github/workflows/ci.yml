@@ -55,7 +55,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: mkdir -p out
-      - run: cargo test -p codecity
+      - run: cargo test -p agentcity
 
   windows:
     name: Desktop app on Windows ${{ matrix.target }}

@@ -5,7 +5,7 @@
 ## How it was tested
 
 - [ ] `pnpm type-check`
-- [ ] `cargo test --workspace --exclude codecity`
+- [ ] `cargo test --workspace --exclude agentcity`
 - [ ] `pnpm build:homepage` (if the homepage changed)
 - [ ] Tried it in the desktop app (`pnpm desktop`) for UI changes
 

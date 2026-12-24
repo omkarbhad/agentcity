@@ -85,6 +85,8 @@ export interface ErrorReport {
   entries: RecordedError[]
   /** The file they are kept in. */
   path: string
+  /** What the app did, line by line. Empty if it could not be opened. */
+  logPath: string
   version: string
   platform: string
 }

@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use super::db::Database;
 use super::github;
-use codecity_core::discovery::{
+use agentcity_core::discovery::{
     is_probably_binary, is_supported_extension, is_supported_filename, should_skip_dir,
     should_skip_file,
 };
-use codecity_core::layout::{CitySnapshot, SourceTreeEntry};
-use codecity_core::parser;
+use agentcity_core::layout::{CitySnapshot, SourceTreeEntry};
+use agentcity_core::parser;
 
 pub mod cancellation;
 pub mod git_fingerprint;
@@ -429,7 +429,7 @@ async fn download_repo_archive(
     let client = http_client(std::time::Duration::from_secs(600));
     let mut request = client
         .get(&archive_url)
-        .header("User-Agent", "codecity")
+        .header("User-Agent", "Agentcity-Desktop")
         .header("Accept", "application/vnd.github+json");
 
     if let Some(token) = github_token {
@@ -702,7 +702,7 @@ pub async fn newest_commit(repo_url: &str, github_token: Option<&str>) -> Result
     let (owner, repo) = github::parse_github_url(repo_url).map_err(|e| e.to_string())?;
     let mut request = http_client(std::time::Duration::from_secs(20))
         .get(format!("https://api.github.com/repos/{owner}/{repo}/commits/HEAD"))
-        .header("User-Agent", "codecity")
+        .header("User-Agent", "Agentcity-Desktop")
         .header("Accept", "application/vnd.github.sha");
     if let Some(token) = github_token {
         request = request.bearer_auth(token);
@@ -1087,9 +1087,13 @@ async fn run_queued_analysis(
     };
 
     if let (true, Some(old_id)) = (result.success, supersedes) {
-        if let Err(error) = db.replace_project(&old_id, &project.id) {
-            log::warn!("Failed to replace project {}: {}", old_id, error);
-        }
+        replace_project(db, &old_id, &project.id);
+    }
+}
+
+fn replace_project(db: &Database, old_id: &str, new_id: &str) {
+    if let Err(error) = db.replace_project(old_id, new_id) {
+        log::warn!("Failed to replace project {old_id}: {error}");
     }
 }
 
@@ -1150,7 +1154,7 @@ async fn analyze_github(
         }
     };
     if let Some(old_id) = superseded {
-        let _ = db.replace_project(&old_id, &project.id);
+        replace_project(db, &old_id, &project.id);
     }
 
     let _tracked = track(&project.id);
@@ -1258,7 +1262,7 @@ async fn analyze_from_dir(
         }
     };
     if let Some(old_id) = superseded {
-        let _ = db.replace_project(&old_id, &project.id);
+        replace_project(db, &old_id, &project.id);
     }
 
     let _tracked = track(&project.id);
@@ -1312,6 +1316,7 @@ async fn read_dir_inputs(
         0,
     );
 
+    log::info!("Reading {}", project.repo_url);
     let dir_owned = dir.to_path_buf();
     let respect_gitignore = project.respect_gitignore;
     tokio::task::spawn_blocking(move || {
@@ -1342,6 +1347,7 @@ async fn save_parsed(
     start_fp: Option<&GitFingerprint>,
 ) -> AnalyzeResult {
     let files_discovered = file_paths.len() as i64;
+    let started = std::time::Instant::now();
 
     if file_paths.is_empty() {
         let msg = "No supported source files found";
@@ -1422,6 +1428,7 @@ async fn save_parsed(
     if parsed.is_empty() {
         return fail_project(db, &project.id, "No readable source files found", 0, 0);
     }
+    let parsed_at = started.elapsed();
 
     report_progress(
         db,
@@ -1471,6 +1478,7 @@ async fn save_parsed(
         }
     };
     let files_parsed = parsed.len() as i64;
+    let resolved_at = started.elapsed();
 
     report_progress(
         db,
@@ -1487,10 +1495,10 @@ async fn save_parsed(
     }
 
     let snapshot = match tokio::task::spawn_blocking(move || {
-        codecity_core::layout::create_snapshot_with_mode_and_source_tree(
+        agentcity_core::layout::create_snapshot_with_mode_and_source_tree(
             parsed,
             vec![],
-            codecity_core::layout::LayoutMode::Folder,
+            agentcity_core::layout::LayoutMode::Folder,
             source_tree,
         )
     })
@@ -1508,6 +1516,7 @@ async fn save_parsed(
         }
     };
 
+    let laid_out_at = started.elapsed();
     report_progress(
         db,
         &project.id,
@@ -1566,6 +1575,15 @@ async fn save_parsed(
         }
     }
 
+    log::info!(
+        "Analyzed {}: {total_files} files, {total_lines} lines in {:.1?} (parse {:.1?}, imports {:.1?}, layout {:.1?}, save {:.1?})",
+        project.repo_url,
+        started.elapsed(),
+        parsed_at,
+        resolved_at - parsed_at,
+        laid_out_at - resolved_at,
+        started.elapsed() - laid_out_at,
+    );
     report_progress(
         db,
         &project.id,
@@ -1622,7 +1640,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refresh_replaces_the_city_but_keeps_its_chats() {
-        let dir = temp_dir("codecity-refresh");
+        let dir = temp_dir("agentcity-refresh");
         std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
         let url = dir.to_string_lossy().into_owned();
         let db = Database::new_in_memory().unwrap();
@@ -1650,7 +1668,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn walks_skip_symlink_cycles() {
-        let dir = temp_dir("codecity-symlink-cycle");
+        let dir = temp_dir("agentcity-symlink-cycle");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
         std::os::unix::fs::symlink(&dir, dir.join("src/loop")).unwrap();
@@ -1684,7 +1702,7 @@ mod tests {
         }
         buf.set_position(0);
 
-        let root = temp_dir("codecity-zip");
+        let root = temp_dir("agentcity-zip");
         let dest = root.join("next.js");
         extract_zip_archive(buf, &dest).unwrap();
 
@@ -1699,7 +1717,7 @@ mod tests {
 
     #[test]
     fn gitignore_excludes_root_and_nested_ignored_paths() {
-        let dir = temp_dir("codecity-gitignore");
+        let dir = temp_dir("agentcity-gitignore");
         std::fs::create_dir_all(dir.join("src/nested")).unwrap();
         std::fs::create_dir_all(dir.join("scratch/deep")).unwrap();
         std::fs::create_dir_all(dir.join("trash/old")).unwrap();
@@ -1736,7 +1754,7 @@ mod tests {
 
     #[test]
     fn gitignore_false_includes_ignored_files_while_keeping_safety() {
-        let dir = temp_dir("codecity-gitignore-off");
+        let dir = temp_dir("agentcity-gitignore-off");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::create_dir_all(dir.join("scratch")).unwrap();
         std::fs::create_dir_all(dir.join("node_modules/pkg")).unwrap();

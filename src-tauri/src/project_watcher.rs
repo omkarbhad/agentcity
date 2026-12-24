@@ -397,7 +397,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "codecity_watch_{}_{}_{}",
+            "agentcity_watch_{}_{}_{}",
             tag,
             std::process::id(),
             std::time::SystemTime::now()

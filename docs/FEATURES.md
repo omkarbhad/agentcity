@@ -43,7 +43,7 @@ What Agentcity does today, grouped the way the app is laid out. Items marked
 - **2D map & Network trail overlays.** The same mascots and trails on the 2D map and Network canvas, with repeated hops merged and revisits kept.
 - **Agents found for you.** Settings → Agents lists the coding agents installed on your computer: Claude Code, Codex, Cursor, OpenCode, Antigravity, Gemini CLI, Cline, Roo Code, Windsurf, GitHub Copilot CLI, Aider, Goose, Amp, and Zed. Threads in T3 Code are read as well, with their titles, for every agent it runs. Each has a switch and its number of sessions.
 - **Your own agents.** Add any other agent in Settings → Agents using declarative **JSONL** pointer mappings, **Regex** log tailers, or guarded read-only **SQLite** queries, and try them on a file with **Test** before saving.
-- **Hooks, OTLP, drop folder & MCP.** Stream live trails over a loopback-only `127.0.0.1` HTTP & OTLP/HTTP (`/v1/traces`) receiver protected by a bearer token, pipe host agent hooks through `codecity-cli hook` (with automatic drop-folder fallback), append JSONL lines to `~/.agentcity/trails/<agent-id>/<session-id>.jsonl`, or let MCP-connected agents self-report via `codecity-mcp`'s `report_activity` tool.
+- **Hooks, OTLP, drop folder & MCP.** Stream live trails over a loopback-only `127.0.0.1` HTTP & OTLP/HTTP (`/v1/traces`) receiver protected by a bearer token, pipe host agent hooks through `agentcity-cli hook` (with automatic drop-folder fallback), append JSONL lines to `~/.agentcity/trails/<agent-id>/<session-id>.jsonl`, or let MCP-connected agents self-report via `agentcity-mcp`'s `report_activity` tool.
 - **Private by design.** Reads transcripts and databases read-only on your computer, redacts common secrets from command summaries, and binds optional ingest strictly to `127.0.0.1`. Nothing is sent off your machine.
 
 ## Ask Cody
@@ -78,18 +78,18 @@ For projects opened from a local folder, in the sidebar's **Git** tab:
 - **Your folder for GitHub copies.** Settings → Appearance → Files chooses where repositories are saved. The app replaces a copy only if nothing in it was changed.
 - **Ignored files in or out.** The project menu switches "Respect .gitignore" for each city.
 - **Automatic updates of a city.** With Auto on, a folder is followed as it changes, and a GitHub repository is checked for new commits every five minutes.
-- **40+ languages.** Parsed with tree-sitter grammars: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Emacs Lisp, HCL, Protobuf, CSS, HTML, JSON, YAML, Markdown and TOML.
+- **31 languages.** Functions, types and imports are read with tree-sitter grammars from TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, Erlang, Nix, GLSL, CUDA, OCaml, Groovy, Emacs Lisp and CSS. Other files, such as HTML, JSON, YAML, Markdown and Dockerfiles, stand in the city with their size and language.
 
 ## For terminals and agents
 
-- **Command line.** `codecity-cli` analyses a project and writes the full snapshot as JSON, prints its network of entry points, hubs and communities, or ingests coding-agent hook payloads via `codecity-cli hook` (posting to the local loopback listener with automatic drop-folder fallback).
-- **MCP server.** `codecity-mcp` gives an LLM agent the same snapshot over MCP, with tools to find callers, callees, paths between files, and `report_activity` to self-report live agent trail events to `~/.agentcity/trails/`.
+- **Command line.** `agentcity-cli` analyses a project and writes the full snapshot as JSON, prints its network of entry points, hubs and communities, or ingests coding-agent hook payloads via `agentcity-cli hook` (posting to the local loopback listener with automatic drop-folder fallback).
+- **MCP server.** `agentcity-mcp` gives an LLM agent the same snapshot over MCP, with tools to find callers, callees, paths between files, and `report_activity` to self-report live agent trail events to `~/.agentcity/trails/`.
 
 ## Built to stay on your machine
 
 - **Runs locally.** Analysis happens on your computer. No account is needed for local folders or public repositories.
 - **No data is collected.** No analytics and no tracking. GitHub is asked for the repositories you open and for updates, and a cloud model you choose for Cody gets your messages and the code it reads, and the files you ask it to translate or read aloud. Settings → About says the same.
-- **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report. If macOS stops the window because memory ran out, it loads again by itself.
+- **Errors stay with you.** Crashes and failed requests are recorded on your computer and never sent. Settings → Diagnostics lists them and copies them for a bug report, and shows where the full log is. If macOS stops the window because memory ran out, it loads again by itself.
 - **Open source.** Free to use, change and share under the MIT License.
 - **Updates you decide on.** The app looks for a newer version on GitHub and offers it in the sidebar. It downloads and installs only when you say so, and never restarts over a file you have not saved. Settings → About checks by hand and switches the search off.
 - **macOS, Windows and Linux.** A desktop app with verified updates. On Linux it is an AppImage that updates itself, or a .deb.

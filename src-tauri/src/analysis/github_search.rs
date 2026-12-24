@@ -729,7 +729,7 @@ async fn search_once(token: Option<&str>, input: &str) -> Result<SearchResult, S
         return Err("Describe the repository you want, for example \"rust http server\".".to_string());
     }
     let now = jiff::Timestamp::now();
-    let today = now.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = now.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let query = github_query(&parsed, today);
     let gh = client(token)?;
     let page = gh

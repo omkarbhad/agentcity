@@ -96,7 +96,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "codecity_git_fp_{}_{}_{}",
+            "agentcity_git_fp_{}_{}_{}",
             tag,
             std::process::id(),
             std::time::SystemTime::now()

@@ -2,7 +2,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, Parser, TreeCursor};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -382,10 +382,12 @@ impl FileType {
     }
 }
 
-/// One row per `(FileType, tree-sitter Language)` binding. The list is the
-/// single source of truth for which file types have a parser; `new()` walks
-/// it once at startup. Adding a language is a single-line append here plus
-/// a dispatch arm in `walk_tree`: no struct fields, no `match`/init pair.
+/// One row per `(FileType, tree-sitter Language)` binding: the single source of
+/// truth for which file types have a parser. Adding a language is a line here
+/// plus a dispatch arm in `walk_tree`.
+///
+/// Formats without functions, types or imports (JSON, YAML, HTML and the like)
+/// are left out: `walk_tree` finds nothing in them, so parsing is wasted time.
 fn language_table() -> Vec<(FileType, Language)> {
     vec![
         (FileType::TypeScript, tree_sitter_typescript::LANGUAGE_TSX.into()),
@@ -395,18 +397,6 @@ fn language_table() -> Vec<(FileType, Language)> {
         (FileType::Go, tree_sitter_go::LANGUAGE.into()),
         (FileType::Java, tree_sitter_java::LANGUAGE.into()),
         (FileType::Css, tree_sitter_css::LANGUAGE.into()),
-        // Markup + the HTML-templated frameworks share the HTML grammar.
-        (FileType::Markup, tree_sitter_html::LANGUAGE.into()),
-        (FileType::Vue, tree_sitter_html::LANGUAGE.into()),
-        (FileType::Svelte, tree_sitter_html::LANGUAGE.into()),
-        (FileType::Astro, tree_sitter_html::LANGUAGE.into()),
-        (FileType::Json, tree_sitter_json::LANGUAGE.into()),
-        (FileType::Graphql, tree_sitter_graphql::LANGUAGE.into()),
-        (FileType::Makefile, tree_sitter_make::LANGUAGE.into()),
-        (FileType::Terraform, tree_sitter_hcl::LANGUAGE.into()),
-        (FileType::Proto, tree_sitter_proto::LANGUAGE.into()),
-        // Generic Config gets parsed as YAML (the most common case).
-        (FileType::Config, tree_sitter_yaml::LANGUAGE.into()),
         (FileType::C, tree_sitter_c::LANGUAGE.into()),
         // CUDA is C++ with extensions: reuse the C++ grammar.
         (FileType::Cuda, tree_sitter_cpp::LANGUAGE.into()),
@@ -438,9 +428,16 @@ fn language_table() -> Vec<(FileType, Language)> {
 pub struct AnalysisParser {
     /// Parser instance per file type, created on first use from
     /// [`language_table`] so a batch only pays for the grammars it meets.
-    /// `None` caches "no grammar" (text-only formats like Markdown, binary
+    /// `None` caches "no grammar" (formats like Markdown and JSON, binary
     /// blobs, or an ABI mismatch); those produce an empty `ParsedFile`.
-    parsers: HashMap<FileType, Option<Parser>>,
+    parsers: HashMap<FileType, Option<Grammar>>,
+}
+
+struct Grammar {
+    parser: Parser,
+    /// The name of every node kind by its id. `Node::kind` measures and checks
+    /// a C string on each call, which adds up over millions of nodes.
+    kinds: Vec<&'static str>,
 }
 
 impl AnalysisParser {
@@ -448,7 +445,7 @@ impl AnalysisParser {
         Self { parsers: HashMap::new() }
     }
 
-    fn get_parser_for_type(&mut self, file_type: &FileType) -> Option<&mut Parser> {
+    fn get_parser_for_type(&mut self, file_type: &FileType) -> Option<&mut Grammar> {
         self.parsers
             .entry(file_type.clone())
             .or_insert_with(|| {
@@ -458,7 +455,10 @@ impl AnalysisParser {
                 // incompatible with the runtime: a build-time issue, not a
                 // user-input one. The type just produces an empty `ParsedFile`.
                 parser.set_language(&language).ok()?;
-                Some(parser)
+                let kinds = (0..language.node_kind_count() as u16)
+                    .map(|id| language.node_kind_for_id(id).unwrap_or_default())
+                    .collect();
+                Some(Grammar { parser, kinds })
             })
             .as_mut()
     }
@@ -477,8 +477,8 @@ impl AnalysisParser {
         };
         let language = file_type.language_name().to_string();
 
-        if let Some(parser) = self.get_parser_for_type(&file_type) {
-            if let Some(tree) = parser.parse(content, None) {
+        if let Some(grammar) = self.get_parser_for_type(&file_type) {
+            if let Some(tree) = grammar.parser.parse(content, None) {
                 return self.analyze_tree(
                     path,
                     content,
@@ -524,33 +524,34 @@ impl AnalysisParser {
         extension: String,
         language: String,
     ) -> ParsedFile {
-        let mut functions = Vec::new();
-        let mut types = Vec::new();
-        let mut classes = Vec::new();
-        let mut imports = Vec::new();
-        let mut external_imports = Vec::new();
-        let mut decorators = Vec::new();
-        let mut complexity = 1;
-        let mut is_react_component = false;
-
-        self.walk_tree(
-            root,
+        let mut walk = Walk {
+            parser: self,
+            kinds: self.parsers.get(&file_type).and_then(Option::as_ref).map_or(&[], |grammar| &grammar.kinds),
             content,
-            &mut functions,
-            &mut types,
-            &mut classes,
-            &mut imports,
-            &mut external_imports,
-            &mut decorators,
-            &mut complexity,
-            &mut is_react_component,
-            0,
-        );
-
-        // Per-language call extraction (Tier A). Walks function bodies for
-        // call_expression / call nodes and records (caller, callee, line).
-        // Resolution to specific symbols happens in the network analysis pass.
-        let calls = self.extract_calls(root, content, &file_type);
+            call_rules: call_rules(&file_type),
+            functions: vec![],
+            types: vec![],
+            classes: vec![],
+            imports: vec![],
+            external_imports: vec![],
+            decorators: vec![],
+            calls: vec![],
+            complexity: 1,
+            is_react_component: false,
+        };
+        walk.visit(&mut root.walk(), "", 0);
+        let Walk {
+            functions,
+            types,
+            classes,
+            imports,
+            external_imports,
+            decorators,
+            calls,
+            complexity,
+            is_react_component,
+            ..
+        } = walk;
 
         // Only JS/TS import specifiers name npm packages; `imports` keeps the
         // full specifier (`@remix-run/react`), unlike the first-segment
@@ -582,314 +583,6 @@ impl AnalysisParser {
             is_react_component,
             file_type,
             calls,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn walk_tree(
-        &self,
-        node: &Node,
-        content: &str,
-        functions: &mut Vec<FunctionInfo>,
-        types: &mut Vec<TypeInfo>,
-        classes: &mut Vec<ClassInfo>,
-        imports: &mut Vec<String>,
-        external_imports: &mut Vec<String>,
-        decorators: &mut Vec<String>,
-        complexity: &mut usize,
-        is_react_component: &mut bool,
-        depth: usize,
-    ) {
-        // Generated or minified files can nest thousands deep; stop before the
-        // recursion can overflow the thread's stack and abort the app.
-        if depth > MAX_AST_DEPTH {
-            return;
-        }
-        let kind = node.kind();
-
-        match kind {
-            // Functions (all languages: grouped by shared node kind names)
-            "function_declaration" | "function_expression" | "arrow_function" => {
-                // JS/TS/Swift/Kotlin/Zig share this node kind. Arrow functions and
-                // function expressions are named by what they're assigned to; their
-                // own identifier child is a parameter (`x => x * 2`), not a name.
-                let name = if kind == "function_declaration" {
-                    self.get_function_name(node, content)
-                } else {
-                    self.assigned_function_name(node, content)
-                };
-                if let Some(name) = name {
-                    let exported = self.has_export_keyword(node);
-                    self.push_function(node, name, exported, functions);
-                }
-            }
-            "function_definition" => {
-                // Python/C/C++/PHP/Bash share this node kind
-                let name = c_declared_name(node, content).or_else(|| self.get_function_name(node, content));
-                if let Some(name) = name {
-                    self.push_function(node, name, !is_c_static(node, content), functions);
-                }
-            }
-            "function_item" => {
-                // Rust
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, self.has_pub_keyword(node), functions);
-                }
-            }
-            "method_declaration" => {
-                // Go/Java/PHP methods
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            "constructor_declaration" => {
-                // Java
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            "method" | "singleton_method" => {
-                // Ruby
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            // Scala
-            "def_definition" => {
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            // Perl
-            "subroutine_declaration" | "subroutine_definition" => {
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            // Erlang
-            "function_clause" => {
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            // OCaml
-            "value_definition" | "let_binding" => {
-                if let Some(name) = self.get_function_name(node, content) {
-                    self.push_function(node, name, true, functions);
-                }
-            }
-            // Classes (all languages)
-            "class_declaration" | "class_definition" => {
-                if let Some(name) = self.get_class_name(node, content) {
-                    self.push_class(node, name, classes);
-                }
-            }
-            "class" | "module" => {
-                // Ruby
-                if let Some(name) = self.get_class_name(node, content) {
-                    self.push_class(node, name, classes);
-                }
-            }
-            // Types: TS/JS/C# (share enum_declaration, interface_declaration)
-            "type_alias_declaration"
-            | "interface_declaration"
-            | "enum_declaration"
-            | "delegate_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "type_alias_declaration" => "type",
-                        "interface_declaration" => "interface",
-                        "enum_declaration" => "enum",
-                        "delegate_declaration" => "delegate",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types: Rust
-            "struct_item" | "enum_item" | "trait_item" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "struct_item" => "struct",
-                        "enum_item" => "enum",
-                        "trait_item" => "trait",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types: Go
-            "type_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "type", types);
-                }
-            }
-            // Types: C/C++
-            "struct_specifier" | "union_specifier" | "enum_specifier" | "class_specifier"
-                // Without a body it only mentions a type declared elsewhere: `struct device *dev`.
-                if node.child_by_field_name("body").is_some() =>
-            {
-                let typedef = node.parent().filter(|parent| parent.kind() == "type_definition");
-                let name = self
-                    .get_type_name(node, content)
-                    .or_else(|| c_declared_name(&typedef?, content));
-                if let Some(name) = name {
-                    let kind_str = match kind {
-                        "struct_specifier" => "struct",
-                        "union_specifier" => "union",
-                        "enum_specifier" => "enum",
-                        "class_specifier" => "class",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types: PHP
-            "trait_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "trait", types);
-                }
-            }
-            // Types: Swift/Zig (share struct_declaration)
-            "struct_declaration" | "protocol_declaration" | "opaque_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "struct_declaration" => "struct",
-                        "protocol_declaration" => "protocol",
-                        "opaque_declaration" => "opaque",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types: Kotlin
-            "object_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "object", types);
-                }
-            }
-            // Types: Haskell
-            "data_type" | "newtype" | "type_signature" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "data_type" => "data",
-                        "newtype" => "newtype",
-                        "type_signature" => "type",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types, Scala (class_definition also used as class, handled in classes section)
-            "trait_definition" | "object_definition" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "trait_definition" => "trait",
-                        "object_definition" => "object",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types: Dart
-            "mixin_declaration" | "extension_declaration" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    let kind_str = match kind {
-                        "mixin_declaration" => "mixin",
-                        "extension_declaration" => "extension",
-                        _ => "type",
-                    };
-                    self.push_type(node, name, kind_str, types);
-                }
-            }
-            // Types, Elixir (defmodule, module is used by Ruby classes above)
-            "defmodule" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "module", types);
-                }
-            }
-            // Types: OCaml
-            "type_binding" => {
-                if let Some(name) = self.get_type_name(node, content) {
-                    self.push_type(node, name, "type", types);
-                }
-            }
-            // Imports
-            "import_statement" | "import_from_statement" | "import_clause"
-            | "import_declaration" | "use_declaration" | "import_spec" | "require_call"
-            | "include_statement" | "load_statement" | "using_declaration" | "extern_declaration" => {
-                self.extract_imports(node, content, imports, external_imports);
-            }
-            // C/C++: kept as written, because `"x.h"` and `<x.h>` are looked up differently.
-            "preproc_include" => {
-                if let Some(path) = node.child_by_field_name("path") {
-                    imports.push(self.get_node_text(&path, content));
-                }
-            }
-            // JS/TS: `export { a } from "./a"`, `import("./a")` and `require("./a")`
-            "export_statement" | "call_expression" => {
-                if let Some(module) = self.js_module_source(node, content) {
-                    self.push_module(&module, imports, external_imports);
-                }
-            }
-            // Zig: imports are `@import("foo.zig")`; a builtin_function call.
-            "builtin_function" => {
-                self.extract_zig_import(node, content, imports, external_imports);
-            }
-            // Decorators
-            "decorator" => {
-                if let Some(name) = self.get_decorator_name(node, content) {
-                    decorators.push(name);
-                }
-            }
-            // Complexity (all languages)
-            "if_statement"
-            | "for_statement"
-            | "for_in_statement"
-            | "for_of_statement"
-            | "while_statement"
-            | "do_statement"
-            | "case_clause"
-            | "switch_statement"
-            | "if_expression"
-            | "for_expression"
-            | "while_expr"
-            | "if_expr"
-            | "match_expression"
-            | "match_arm"
-            | "try_statement"
-            | "catch_clause"
-            | "elif_clause"
-            | "conditional_expression"
-            | "ternary_expression"
-            | "unless_expression"
-            | "until_statement"
-            | "guard_statement"
-            | "defer_if" => {
-                *complexity += 1;
-            }
-            // React detection
-            "jsx_element" | "jsx_self_closing_element" | "jsx_fragment" => {
-                *is_react_component = true;
-            }
-            _ => {}
-        }
-
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            self.walk_tree(
-                &child,
-                content,
-                functions,
-                types,
-                classes,
-                imports,
-                external_imports,
-                decorators,
-                complexity,
-                is_react_component,
-                depth + 1,
-            );
         }
     }
 
@@ -1147,93 +840,6 @@ impl AnalysisParser {
         path
     }
 
-    // ────────────────────────────────────────────────────────────────────
-    // Call-site extraction (Tier A languages).
-    //
-    // For each language we walk function/method bodies, find call expressions,
-    // and record the bare callee name plus the function we're inside (so the
-    // network pass can build proper caller→callee edges instead of just
-    // file→file). The same approach graphify uses.
-    //
-    // What gets extracted:
-    //   `foo()`                → callee = "foo"
-    //   `obj.bar()`            → callee = "bar"
-    //   `foo::bar::baz()` (Rs) → callee = "baz"
-    //   `Vec::new()`           → callee = "new"
-    //
-    // Module/scope is intentionally collapsed: graphify proves bare-name
-    // matching is good enough at this scale and dramatically simpler than
-    // proper resolution.
-    // ────────────────────────────────────────────────────────────────────
-    fn extract_calls(&self, root: &Node, content: &str, file_type: &FileType) -> Vec<CallSite> {
-        let mut calls = Vec::new();
-        match file_type {
-            FileType::TypeScript | FileType::JavaScript | FileType::Vue | FileType::Svelte => {
-                walk_calls_generic(
-                    root,
-                    content,
-                    "",
-                    &mut calls,
-                    &["function_declaration", "method_definition", "arrow_function", "function_expression"],
-                    &["call_expression", "new_expression"],
-                    callee_from_ts_js,
-                    function_name_ts_js,
-                );
-            }
-            FileType::Python => {
-                walk_calls_generic(
-                    root,
-                    content,
-                    "",
-                    &mut calls,
-                    &["function_definition"],
-                    &["call"],
-                    callee_from_python,
-                    function_name_python,
-                );
-            }
-            FileType::Rust => {
-                walk_calls_generic(
-                    root,
-                    content,
-                    "",
-                    &mut calls,
-                    &["function_item"],
-                    &["call_expression", "macro_invocation"],
-                    callee_from_rust,
-                    function_name_rust,
-                );
-            }
-            FileType::Go => {
-                walk_calls_generic(
-                    root,
-                    content,
-                    "",
-                    &mut calls,
-                    &["function_declaration", "method_declaration"],
-                    &["call_expression"],
-                    callee_from_go,
-                    function_name_go,
-                );
-            }
-            FileType::Zig => {
-                walk_calls_generic(
-                    root,
-                    content,
-                    "",
-                    &mut calls,
-                    &["function_declaration"],
-                    &["call_expression"],
-                    callee_from_zig,
-                    function_name_zig,
-                );
-            }
-            // Tier B / C / D; no call extraction yet. They still get
-            // import + symbol nodes; the network just lacks calls edges.
-            _ => {}
-        }
-        calls
-    }
 
     /// The module a re-export, `import()` or `require()` names, when it is written out as a string.
     fn js_module_source(&self, node: &Node, content: &str) -> Option<String> {
@@ -2821,97 +2427,386 @@ fn assignment_rhs_string(node: &Node, src: &str) -> Option<String> {
 
 fn first_child_of_kind<'a>(node: &Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
-    let found = node.children(&mut cursor).find(|&child| child.kind() == kind);
-    found
+    node.children(&mut cursor).find(|&child| child.kind() == kind)
 }
 
-// ────────────────────────────────────────────────────────────────────────────
-// Call-graph extraction helpers (free functions: used by `extract_calls`)
-//
-// `walk_calls_generic` is a parameterised tree walker. It pushes each
-// function/method declaration onto a stack so call sites know the caller,
-// then for every call expression it asks the language-specific `callee_fn`
-// to extract a bare identifier.
-// ────────────────────────────────────────────────────────────────────────────
-
-#[allow(clippy::too_many_arguments)]
-fn walk_calls_generic(
-    node: &Node,
-    content: &str,
-    caller: &str,
-    out: &mut Vec<CallSite>,
-    function_decl_kinds: &[&str],
-    call_kinds: &[&str],
-    callee_fn: fn(&Node, &str) -> Option<String>,
-    func_name_fn: fn(&Node, &str) -> Option<String>,
-) {
-    walk_calls_at(node, content, caller, out, function_decl_kinds, call_kinds, callee_fn, func_name_fn, 0);
+/// How calls look in a language's syntax tree.
+struct CallRules {
+    functions: &'static [&'static str],
+    calls: &'static [&'static str],
+    /// The bare name a call refers to: `foo()` → foo, `obj.bar()` → bar,
+    /// `foo::baz()` → baz. The scope is dropped on purpose: matching bare names
+    /// is good enough at this scale and far simpler than resolving them.
+    callee: fn(&Node, &str) -> Option<String>,
+    function_name: fn(&Node, &str) -> Option<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn walk_calls_at(
-    node: &Node,
-    content: &str,
-    caller: &str,
-    out: &mut Vec<CallSite>,
-    function_decl_kinds: &[&str],
-    call_kinds: &[&str],
-    callee_fn: fn(&Node, &str) -> Option<String>,
-    func_name_fn: fn(&Node, &str) -> Option<String>,
-    depth: usize,
-) {
-    if depth > MAX_AST_DEPTH {
-        return;
-    }
-    let kind = node.kind();
+/// None for languages whose calls are not extracted yet: they still get
+/// symbols and imports, the network just lacks their call edges.
+fn call_rules(file_type: &FileType) -> Option<CallRules> {
+    Some(match file_type {
+        FileType::TypeScript | FileType::JavaScript => CallRules {
+            functions: &["function_declaration", "method_definition", "arrow_function", "function_expression"],
+            calls: &["call_expression", "new_expression"],
+            callee: callee_from_ts_js,
+            function_name: function_name_ts_js,
+        },
+        FileType::Python => CallRules {
+            functions: &["function_definition"],
+            calls: &["call"],
+            callee: callee_from_python,
+            function_name: function_name_python,
+        },
+        FileType::Rust => CallRules {
+            functions: &["function_item"],
+            calls: &["call_expression", "macro_invocation"],
+            callee: callee_from_rust,
+            function_name: function_name_rust,
+        },
+        FileType::Go => CallRules {
+            functions: &["function_declaration", "method_declaration"],
+            calls: &["call_expression"],
+            callee: callee_from_go,
+            function_name: function_name_go,
+        },
+        FileType::Zig => CallRules {
+            functions: &["function_declaration"],
+            calls: &["call_expression"],
+            callee: callee_from_zig,
+            function_name: function_name_zig,
+        },
+        _ => return None,
+    })
+}
 
-    // Entering a function / method body, switch the caller name for descendants.
-    if function_decl_kinds.contains(&kind) {
-        let new_caller = func_name_fn(node, content).unwrap_or_default();
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            walk_calls_at(
-                &child,
-                content,
-                &new_caller,
-                out,
-                function_decl_kinds,
-                call_kinds,
-                callee_fn,
-                func_name_fn,
-                depth + 1,
-            );
+/// One pass over a file's syntax tree, and what it found.
+struct Walk<'a> {
+    parser: &'a AnalysisParser,
+    kinds: &'a [&'static str],
+    content: &'a str,
+    call_rules: Option<CallRules>,
+    functions: Vec<FunctionInfo>,
+    types: Vec<TypeInfo>,
+    classes: Vec<ClassInfo>,
+    imports: Vec<String>,
+    external_imports: Vec<String>,
+    decorators: Vec<String>,
+    /// Which function calls which; the network pass finds the exact symbols.
+    calls: Vec<CallSite>,
+    complexity: usize,
+    is_react_component: bool,
+}
+
+impl Walk<'_> {
+    /// Visits the node under `cursor` and everything below it, and leaves the
+    /// cursor where it was. One cursor serves the whole tree: making one per
+    /// node costs an allocation each. `caller` is the function around the node.
+    fn visit(&mut self, cursor: &mut TreeCursor, caller: &str, depth: usize) {
+        // Generated or minified files can nest thousands deep; stop before the
+        // recursion can overflow the thread's stack and abort the app.
+        if depth > MAX_AST_DEPTH {
+            return;
         }
-        return;
-    }
+        let (parser, content) = (self.parser, self.content);
+        let node = &cursor.node();
+        // Error nodes have an id outside the table.
+        let kind = self.kinds.get(node.kind_id() as usize).copied().unwrap_or_else(|| node.kind());
 
-    // Call site: record (caller, callee, line). Self-calls are still recorded;
-    // network pass will dedupe edges.
-    if call_kinds.contains(&kind) {
-        if let Some(callee) = callee_fn(node, content) {
-            if !callee.is_empty() {
-                out.push(CallSite {
-                    caller: caller.to_string(),
-                    callee,
-                    line: node.start_position().row + 1,
-                });
+        match kind {
+            // Functions (all languages: grouped by shared node kind names)
+            "function_declaration" | "function_expression" | "arrow_function" => {
+                // JS/TS/Swift/Kotlin/Zig share this node kind. Arrow functions and
+                // function expressions are named by what they're assigned to; their
+                // own identifier child is a parameter (`x => x * 2`), not a name.
+                let name = if kind == "function_declaration" {
+                    parser.get_function_name(node, content)
+                } else {
+                    parser.assigned_function_name(node, content)
+                };
+                if let Some(name) = name {
+                    let exported = parser.has_export_keyword(node);
+                    parser.push_function(node, name, exported, &mut self.functions);
+                }
+            }
+            "function_definition" => {
+                // Python/C/C++/PHP/Bash share this node kind
+                let name = c_declared_name(node, content).or_else(|| parser.get_function_name(node, content));
+                if let Some(name) = name {
+                    parser.push_function(node, name, !is_c_static(node, content), &mut self.functions);
+                }
+            }
+            "function_item" => {
+                // Rust
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, parser.has_pub_keyword(node), &mut self.functions);
+                }
+            }
+            "method_declaration" => {
+                // Go/Java/PHP methods
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            "constructor_declaration" => {
+                // Java
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            "method" | "singleton_method" => {
+                // Ruby
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            // Scala
+            "def_definition" => {
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            // Perl
+            "subroutine_declaration" | "subroutine_definition" => {
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            // Erlang
+            "function_clause" => {
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            // OCaml
+            "value_definition" | "let_binding" => {
+                if let Some(name) = parser.get_function_name(node, content) {
+                    parser.push_function(node, name, true, &mut self.functions);
+                }
+            }
+            // Classes (all languages)
+            "class_declaration" | "class_definition" => {
+                if let Some(name) = parser.get_class_name(node, content) {
+                    parser.push_class(node, name, &mut self.classes);
+                }
+            }
+            "class" | "module" => {
+                // Ruby
+                if let Some(name) = parser.get_class_name(node, content) {
+                    parser.push_class(node, name, &mut self.classes);
+                }
+            }
+            // Types: TS/JS/C# (share enum_declaration, interface_declaration)
+            "type_alias_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "delegate_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "type_alias_declaration" => "type",
+                        "interface_declaration" => "interface",
+                        "enum_declaration" => "enum",
+                        "delegate_declaration" => "delegate",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types: Rust
+            "struct_item" | "enum_item" | "trait_item" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "struct_item" => "struct",
+                        "enum_item" => "enum",
+                        "trait_item" => "trait",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types: Go
+            "type_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    parser.push_type(node, name, "type", &mut self.types);
+                }
+            }
+            // Types: C/C++
+            "struct_specifier" | "union_specifier" | "enum_specifier" | "class_specifier"
+                // Without a body it only mentions a type declared elsewhere: `struct device *dev`.
+                if node.child_by_field_name("body").is_some() =>
+            {
+                let typedef = node.parent().filter(|parent| parent.kind() == "type_definition");
+                let name = parser
+                    .get_type_name(node, content)
+                    .or_else(|| c_declared_name(&typedef?, content));
+                if let Some(name) = name {
+                    let kind_str = match kind {
+                        "struct_specifier" => "struct",
+                        "union_specifier" => "union",
+                        "enum_specifier" => "enum",
+                        "class_specifier" => "class",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types: PHP
+            "trait_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    parser.push_type(node, name, "trait", &mut self.types);
+                }
+            }
+            // Types: Swift/Zig (share struct_declaration)
+            "struct_declaration" | "protocol_declaration" | "opaque_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "struct_declaration" => "struct",
+                        "protocol_declaration" => "protocol",
+                        "opaque_declaration" => "opaque",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types: Kotlin
+            "object_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    parser.push_type(node, name, "object", &mut self.types);
+                }
+            }
+            // Types: Haskell
+            "data_type" | "newtype" | "type_signature" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "data_type" => "data",
+                        "newtype" => "newtype",
+                        "type_signature" => "type",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types, Scala (class_definition also used as class, handled in classes section)
+            "trait_definition" | "object_definition" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "trait_definition" => "trait",
+                        "object_definition" => "object",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types: Dart
+            "mixin_declaration" | "extension_declaration" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    let kind_str = match kind {
+                        "mixin_declaration" => "mixin",
+                        "extension_declaration" => "extension",
+                        _ => "type",
+                    };
+                    parser.push_type(node, name, kind_str, &mut self.types);
+                }
+            }
+            // Types, Elixir (defmodule, module is used by Ruby classes above)
+            "defmodule" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    parser.push_type(node, name, "module", &mut self.types);
+                }
+            }
+            // Types: OCaml
+            "type_binding" => {
+                if let Some(name) = parser.get_type_name(node, content) {
+                    parser.push_type(node, name, "type", &mut self.types);
+                }
+            }
+            // Imports
+            "import_statement" | "import_from_statement" | "import_clause"
+            | "import_declaration" | "use_declaration" | "import_spec" | "require_call"
+            | "include_statement" | "load_statement" | "using_declaration" | "extern_declaration" => {
+                parser.extract_imports(node, content, &mut self.imports, &mut self.external_imports);
+            }
+            // C/C++: kept as written, because `"x.h"` and `<x.h>` are looked up differently.
+            "preproc_include" => {
+                if let Some(path) = node.child_by_field_name("path") {
+                    self.imports.push(parser.get_node_text(&path, content));
+                }
+            }
+            // JS/TS: `export { a } from "./a"`, `import("./a")` and `require("./a")`
+            "export_statement" | "call_expression" => {
+                if let Some(module) = parser.js_module_source(node, content) {
+                    parser.push_module(&module, &mut self.imports, &mut self.external_imports);
+                }
+            }
+            // Zig: imports are `@import("foo.zig")`; a builtin_function call.
+            "builtin_function" => {
+                parser.extract_zig_import(node, content, &mut self.imports, &mut self.external_imports);
+            }
+            // Decorators
+            "decorator" => {
+                if let Some(name) = parser.get_decorator_name(node, content) {
+                    self.decorators.push(name);
+                }
+            }
+            // Complexity (all languages)
+            "if_statement"
+            | "for_statement"
+            | "for_in_statement"
+            | "for_of_statement"
+            | "while_statement"
+            | "do_statement"
+            | "case_clause"
+            | "switch_statement"
+            | "if_expression"
+            | "for_expression"
+            | "while_expr"
+            | "if_expr"
+            | "match_expression"
+            | "match_arm"
+            | "try_statement"
+            | "catch_clause"
+            | "elif_clause"
+            | "conditional_expression"
+            | "ternary_expression"
+            | "unless_expression"
+            | "until_statement"
+            | "guard_statement"
+            | "defer_if" => {
+                self.complexity += 1;
+            }
+            // React detection
+            "jsx_element" | "jsx_self_closing_element" | "jsx_fragment" => {
+                self.is_react_component = true;
+            }
+            _ => {}
+        }
+
+        let own_name;
+        let mut caller = caller;
+        if let Some(rules) = &self.call_rules {
+            if rules.functions.contains(&kind) {
+                own_name = (rules.function_name)(node, content).unwrap_or_default();
+                caller = &own_name;
+            } else if rules.calls.contains(&kind) {
+                // Self-calls are recorded too; the network pass dedupes edges.
+                if let Some(callee) = (rules.callee)(node, content).filter(|callee| !callee.is_empty()) {
+                    self.calls.push(CallSite {
+                        caller: caller.to_string(),
+                        callee,
+                        line: node.start_position().row + 1,
+                    });
+                }
             }
         }
-    }
 
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        walk_calls_at(
-            &child,
-            content,
-            caller,
-            out,
-            function_decl_kinds,
-            call_kinds,
-            callee_fn,
-            func_name_fn,
-            depth + 1,
-        );
+        if cursor.goto_first_child() {
+            loop {
+                self.visit(cursor, caller, depth + 1);
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+            cursor.goto_parent();
+        }
     }
 }
 
@@ -2938,10 +2833,9 @@ fn c_declared_name(node: &Node, content: &str) -> Option<String> {
 /// `static` hides a C function from every other file.
 fn is_c_static(node: &Node, content: &str) -> bool {
     let mut cursor = node.walk();
-    let is_static = node
+    node
         .children(&mut cursor)
-        .any(|child| child.kind() == "storage_class_specifier" && node_text(&child, content) == "static");
-    is_static
+        .any(|child| child.kind() == "storage_class_specifier" && node_text(&child, content) == "static")
 }
 
 fn node_text<'a>(node: &Node, content: &'a str) -> &'a str {

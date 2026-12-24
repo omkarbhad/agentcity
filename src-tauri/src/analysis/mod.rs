@@ -1,6 +1,6 @@
-//! App-layer wrappers around the pure `codecity-core` analysis engine.
+//! App-layer wrappers around the pure `agentcity-core` analysis engine.
 //!
-//! Pure analysis (parsing, network, layout) lives in `codecity-core`. This
+//! Pure analysis (parsing, network, layout) lives in `agentcity-core`. This
 //! module owns the persistence (db), GitHub HTTP fetches (github),
 //! OAuth (auth), and pipeline orchestration (pipeline) that the desktop
 //! app needs.
