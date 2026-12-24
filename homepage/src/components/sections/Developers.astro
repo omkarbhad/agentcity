@@ -1,25 +1,19 @@
 ---
-import Icon from "../ui/Icon.astro"
 import { SITE } from "../../lib/site"
 
 const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "find_callees", "find_path", "get_source", "community", "search_symbols", "recent_changes", "report_activity"]
 ---
-<section id="developers" class="section section--band" aria-labelledby="dev-title">
-  <div class="container dev">
-    <div class="dev-copy">
-      <h2 id="dev-title" class="heading-2">Give your terminal and your agent the same map</h2>
-      <p class="body-3 muted">
-        The repository ships a command line tool that writes a JSON snapshot of any folder, and an MCP server that
-        answers questions about the code for your agent.
+<section id="developers" class="section" aria-labelledby="dev-title">
+  <div class="wrap">
+    <div class="lead">
+      <h2 id="dev-title">Give your terminal and your agent the same map</h2>
+      <p class="quiet">
+        A command line tool writes a JSON snapshot of any folder. An MCP server answers your agent's questions about
+        the code. <a class="link" href={SITE.repo} rel="noopener">Read the setup on GitHub</a>.
       </p>
-      <ul class="tools" aria-label="MCP tools">
-        {tools.map((t) => <li class="caption-4 mono">{t}</li>)}
-      </ul>
-      <a class="text-link body-2" href={SITE.repo} rel="noopener">Read the setup on GitHub <Icon name="arrow-right" size={16} /></a>
     </div>
-    <div class="terminal shot" role="img" aria-label="Terminal output of the Agentcity command line tool analyzing a repository: 176 files parsed into 28 districts, 156 communities and 9 entry points">
-      <div class="terminal-bar caption-5 subtle"><Icon name="terminal" size={16} /> agentcity-cli</div>
-      <pre class="body-6 mono"><code><span class="accent">$</span> agentcity-cli analyze .
+    <div class="desk">
+      <pre tabindex="0"><code><span class="accent">$</span> agentcity-cli analyze .
 scanning .
 discovered 176 files
 parsed 176 files in 4.74s
@@ -28,17 +22,22 @@ built snapshot (layout + network + FCoSE) in 0.07s
 <span class="accent">snapshot: 176 files, 28 districts, 156 communities, 9 entry points</span>
 
 <span class="accent">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' | agentcity-cli hook --agent claude</code></pre>
+      <div>
+        <h3>The 12 tools your agent gets</h3>
+        <ul>{tools.map((tool) => <li><code>{tool}</code></li>)}</ul>
+      </div>
     </div>
   </div>
 </section>
 
 <style>
-  .dev { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-700); align-items: center; }
-  .dev-copy { display: grid; gap: var(--s-300); align-content: start; }
-  .tools { display: flex; flex-wrap: wrap; gap: var(--s-75); margin: 0; padding: 0; list-style: none; }
-  .tools li { padding: var(--s-50) var(--s-75); border: 1px solid var(--surface-4); border-radius: var(--r-sm); background: var(--surface-1); color: var(--text-2); }
-  .terminal { overflow: hidden; }
-  .terminal-bar { display: flex; align-items: center; gap: var(--s-75); padding: var(--s-75) var(--s-200); border-bottom: 1px solid var(--surface-3); background: var(--surface-2); }
-  .terminal pre { margin: 0; padding: var(--s-300); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); background: var(--bg); }
-  @media (max-width: 899px) { .dev { grid-template-columns: 1fr; gap: var(--s-500); } }
+  .desk { display: grid; gap: 32px; }
+  pre { margin: 0; padding: 20px; overflow-x: auto; border-radius: var(--r); background: var(--paint); color: #c9ced2; font-size: 0.875rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre .accent { color: #ffffff; }
+  ul { columns: 2; margin-top: 12px; }
+  li { break-inside: avoid; padding-block: 4px; font-size: 0.9375rem; }
+  @media (min-width: 900px) {
+    .desk { grid-template-columns: 8fr 4fr; gap: 64px; align-items: center; }
+    pre { padding: 36px; font-size: 1rem; }
+  }
 </style>

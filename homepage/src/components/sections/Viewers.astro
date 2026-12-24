@@ -1,39 +1,39 @@
 ---
-import Shot from "../ui/Shot.astro"
+import Picture from "../ui/Picture.astro"
 
 const formats = [
-  ["Code", "Edit with syntax highlighting, tabs and search"],
+  ["Code", "Edit with highlighting, tabs and search"],
   ["Documents", "Markdown, Mermaid, PDF, Word, PowerPoint, Excel, EPUB"],
   ["Data", "Jupyter, CSV, JSON, JSONL, SQLite, logs, HAR"],
   ["Models", "GGUF, safetensors, NumPy, Parquet, 3D models"],
   ["Archives and media", "ZIP, TAR, fonts, images, audio, video"],
 ] as const
 ---
-<section id="viewers" class="section section--band" aria-labelledby="viewers-title">
-  <div class="container viewers">
-    <div class="viewers-copy">
-      <h2 id="viewers-title" class="heading-2">Open any file in the same window</h2>
-      <p class="body-3 muted">Double-click a building to open the file in a tab. Agentcity has 19 built-in viewers.</p>
+<section id="viewers" class="section" aria-labelledby="viewers-title">
+  <div class="wrap">
+    <h2 id="viewers-title">Open any file in the same window</h2>
+    <div class="rows">
+      <p>Double-click a building and its file opens in a tab. Agentcity has 19 built-in viewers.</p>
       <dl>
         {formats.map(([name, list]) => (
-          <div>
-            <dt class="title-3">{name}</dt>
-            <dd class="body-6 muted">{list}</dd>
-          </div>
+          <div><dt class="sign">{name}</dt><dd>{list}</dd></div>
         ))}
       </dl>
     </div>
-    <Shot name="viewer" sizes="(min-width: 1200px) 635px, (min-width: 900px) 53vw, calc(100vw - 48px)" alt="A TypeScript file open in the editor, with the project file tree on the left and tabs on top" />
+    <div class="shot">
+      <Picture name="screens/viewer" phone="screens/viewer-phone" alt="A TypeScript file open in the editor, with its path above and the project's file tree beside it" />
+    </div>
   </div>
 </section>
 
 <style>
-  .viewers { display: grid; grid-template-columns: 5fr 7fr; align-items: center; gap: var(--s-700); }
-  .viewers > :global(*) { min-width: 0; }
-  .viewers-copy { display: grid; gap: var(--s-300); }
-  dl { margin: 0; }
-  dl > div { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-200); padding: var(--s-100) 0; border-top: 1px solid var(--surface-4); }
-  dd { margin: 0; align-self: center; }
-  @media (max-width: 899px) { .viewers { grid-template-columns: 1fr; gap: var(--s-500); } }
-  @media (max-width: 479px) { dl > div { grid-template-columns: 1fr; gap: var(--s-50); } }
+  .rows { display: grid; gap: 28px; margin-block: 20px 40px; }
+  dl div { display: grid; gap: 4px; padding-block: 16px; border-top: 1px solid var(--line); }
+  dt { font-size: 1.875rem; }
+  dd { color: var(--ink-2); }
+  @media (min-width: 900px) {
+    .rows { grid-template-columns: 4fr 8fr; gap: 64px; margin-block: 40px 56px; }
+    dl div { grid-template-columns: 17rem 1fr; align-items: baseline; }
+    dt { font-size: 2.25rem; }
+  }
 </style>

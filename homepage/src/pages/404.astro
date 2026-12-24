@@ -3,13 +3,9 @@ import BaseLayout from "../layouts/BaseLayout.astro"
 import Icon from "../components/ui/Icon.astro"
 ---
 <BaseLayout title="Page not found: Agentcity" description="This page is not on the map." path="/404" noindex>
-  <section class="section container lost">
-    <h1 class="heading-2">Page not found</h1>
-    <p class="body-3 muted">The page you were looking for moved or never existed.</p>
-    <a class="button button--primary button-md" href="/"><Icon name="building" /> Back to the homepage</a>
+  <section class="wrap doc">
+    <h1>Page not found</h1>
+    <p class="quiet">The page you were looking for moved or never existed.</p>
+    <a class="button" href="/"><Icon name="building" /> Back to the homepage</a>
   </section>
 </BaseLayout>
-
-<style>
-  .lost { display: grid; justify-items: center; text-align: center; gap: var(--s-300); padding-top: calc(var(--s-900) + var(--s-500)); }
-</style>

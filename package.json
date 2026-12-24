@@ -8,7 +8,7 @@
     "dev:fast": "NODE_OPTIONS='--max-old-space-size=4096' next dev --port 3000",
     "dev:homepage": "pnpm --dir homepage dev --port 3001",
     "desktop": "tauri dev",
-    "build": "next build",
+    "build": "next build && node scripts/fix-windows-export.mjs",
     "build:demo": "next build && node scripts/build-demo.mjs",
     "build:homepage": "pnpm --dir homepage build",
     "build:desktop": "tauri build --debug --no-bundle",

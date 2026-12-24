@@ -5,23 +5,17 @@ import Icon from "./Icon.astro"
 ---
 <div class="film">
   <slot />
-  <a class="film-play body-4" href="/film/agentcity.mp4"><Icon name="play" size={20} /> Watch the film, 29 seconds</a>
+  <a class="button" href="/film/agentcity.mp4"><Icon name="play" size={22} /> Watch the film, 29 seconds</a>
 </div>
 
 <script>
   document.querySelectorAll<HTMLElement>(".film").forEach((film) => {
-    film.querySelector(".film-play")?.addEventListener("click", (event) => {
+    film.querySelector("a")?.addEventListener("click", (event) => {
       event.preventDefault()
       const video = document.createElement("video")
-      video.src = "/film/agentcity.mp4"
-      video.controls = true
-      video.autoplay = true
-      video.playsInline = true
+      Object.assign(video, { src: "/film/agentcity.mp4", controls: true, autoplay: true, playsInline: true })
       const captions = document.createElement("track")
-      captions.kind = "captions"
-      captions.src = "/film/agentcity.vtt"
-      captions.srclang = "en"
-      captions.label = "English"
+      Object.assign(captions, { kind: "captions", src: "/film/agentcity.vtt", srclang: "en", label: "English" })
       video.append(captions)
       film.replaceChildren(video)
       video.focus()
@@ -30,24 +24,11 @@ import Icon from "./Icon.astro"
 </script>
 
 <style>
-  .film { position: relative; }
-  .film-play {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-75);
-    padding: var(--s-100) var(--s-200);
-    border-radius: var(--r);
-    background: rgba(10, 10, 10, 0.86);
-    color: #ffffff;
-    text-decoration: none;
-    white-space: nowrap;
-    transform: translate(-50%, -50%);
-    transition: background-color var(--t-fade) var(--ease);
-  }
-  .film-play:hover { background: #000000; }
-  .film :global(video) { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-lg); background: #000000; }
-  @media (max-width: 767px) { .film-play { padding: var(--s-75) var(--s-100); } }
+  /* A window cut through the boards: the edge above throws its shadow on the picture. */
+  .film { position: relative; overflow: hidden; border-radius: var(--r); background: #000000; }
+  .film :global(img) { width: 100%; }
+  .film::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 14px 18px -10px rgb(0 0 0 / 0.6); pointer-events: none; }
+  .film:has(video)::after { display: none; }
+  .film :global(video) { width: 100%; aspect-ratio: 16 / 9; }
+  .film .button { position: absolute; left: 0; bottom: 0; z-index: 1; border-radius: 0 var(--r) 0 0; }
 </style>

@@ -314,6 +314,7 @@ export function CommandPalette({
     >
       <div
         aria-hidden
+        data-dims-window
         className="absolute inset-0 bg-black/55 transition-opacity duration-150 ease-out group-data-[entering]/palette:opacity-0 group-data-[exiting]/palette:opacity-0"
       />
       <AriaModal

@@ -2,72 +2,40 @@
 import Logo from "./Logo.astro"
 import { SITE } from "../../lib/site"
 
-const columns = [
-  {
-    title: "Product",
-    links: [
-      { label: "Download", href: "/#download" },
-      { label: "Agent replay", href: "/#agents" },
-      { label: "File viewers", href: "/#viewers" },
-      { label: "Git", href: "/#git" },
-      { label: "FAQ", href: "/#faq" },
-    ],
-  },
-  {
-    title: "Project",
-    links: [
-      { label: "Source on GitHub", href: SITE.repo },
-      { label: "Releases", href: SITE.releases },
-      { label: "Contributing", href: SITE.contributing },
-      { label: "Report an issue", href: SITE.issues },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      { label: "Privacy", href: "/privacy" },
-      { label: "Terms", href: "/terms" },
-      { label: "License", href: SITE.license },
-    ],
-  },
+const links = [
+  { label: "Live demo", href: SITE.demo },
+  { label: "Source on GitHub", href: SITE.repo },
+  { label: "Releases", href: SITE.releases },
+  { label: "Contributing", href: SITE.contributing },
+  { label: "Report an issue", href: SITE.issues },
+  { label: "License", href: SITE.license },
+  { label: "Privacy", href: "/privacy" },
+  { label: "Terms", href: "/terms" },
 ]
 ---
-<footer class="footer">
-  <div class="container footer-grid">
-    <div class="footer-brand">
-      <a href="/" class="footer-home" aria-label="Agentcity home"><Logo size={28} /></a>
-      <p class="body-6 muted">Agentcity (formerly Codecity) turns any repository into a 3D city and replays AI coding agents on your desktop.</p>
+<footer>
+  <div class="wrap">
+    <div class="about">
+      <Logo />
+      <p>Formerly Codecity. © {SITE.year} {SITE.owner}, released under the MIT License. Version {SITE.version}.</p>
     </div>
-    {columns.map((col) => (
-      <nav aria-label={col.title}>
-        <p class="caption-3 subtle footer-title">{col.title}</p>
-        <ul>
-          {col.links.map((link) => (
-            <li><a class="text-link body-6" href={link.href} rel={link.href.startsWith("http") ? "noopener" : undefined}>{link.label}</a></li>
-          ))}
-        </ul>
-      </nav>
-    ))}
-  </div>
-  <div class="container footer-bottom caption-5 subtle">
-    <p>© {SITE.year} {SITE.owner}. Released under the MIT License.</p>
-    <p class="mono">v{SITE.version}</p>
+    <nav aria-label="Footer">
+      <ul>
+        {links.map((link) => <li><a class="link" href={link.href} rel={link.href.startsWith("http") ? "noopener" : undefined}>{link.label}</a></li>)}
+      </ul>
+    </nav>
   </div>
 </footer>
 
 <style>
-  .footer { border-top: 1px solid var(--surface-3); padding-block: var(--s-700) var(--s-400); }
-  .footer-grid { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: var(--s-500); }
-  .footer-brand { display: grid; gap: var(--s-200); max-width: 320px; align-content: start; }
-  .footer-home { text-decoration: none; }
-  .footer-title { margin-bottom: var(--s-200); text-transform: uppercase; letter-spacing: 0.06em; }
-  .footer ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-100); }
-  .footer ul .text-link { color: var(--text-2); }
-  .footer ul .text-link:hover { color: var(--brand-ink); }
-  .footer-bottom { display: flex; justify-content: space-between; gap: var(--s-200); margin-top: var(--s-700); padding-top: var(--s-300); border-top: 1px solid var(--surface-3); }
-  @media (max-width: 767px) {
-    .footer-grid { grid-template-columns: 1fr 1fr; }
-    .footer-brand { grid-column: 1 / -1; }
-    .footer-bottom { flex-direction: column; }
+  footer { background: var(--paint); color: #f1f3f4; padding-block: 48px; }
+  .wrap { display: grid; gap: 32px; }
+  .about { display: grid; gap: 12px; }
+  .about p { max-width: 44ch; color: #b3b9be; }
+  ul { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 24px; }
+  li a { display: inline-block; padding: 8px 0; }
+  @media (min-width: 900px) {
+    .wrap { grid-template-columns: 5fr 7fr; }
+    ul { grid-template-columns: repeat(4, auto); justify-content: space-between; }
   }
 </style>

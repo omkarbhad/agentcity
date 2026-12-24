@@ -10,6 +10,7 @@ import { openSettings } from "@/lib/open-settings"
 import { isTauri } from "@/lib/tauri"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { useKeyLabel } from "@/lib/use-key-label"
+import { useDrawsWindowButtons, WINDOW_BUTTONS_WIDTH } from "./window-buttons"
 import { cx } from "@/utils/cx"
 
 /**
@@ -46,10 +47,11 @@ export function useReserveTrafficLights() {
  */
 export function WindowBar({ children }: { children?: ReactNode }) {
   const reserveLights = useReserveTrafficLights()
+  const ownButtons = useDrawsWindowButtons()
   return (
     <header
-      className="flex h-11 shrink-0 items-center gap-1.5 pr-2.5"
-      style={{ paddingLeft: reserveLights ? BESIDE_WINDOW_BUTTONS : 12 }}
+      className="flex h-11 shrink-0 items-center gap-1.5"
+      style={{ paddingLeft: reserveLights ? BESIDE_WINDOW_BUTTONS : 12, paddingRight: ownButtons ? WINDOW_BUTTONS_WIDTH + 6 : 10 }}
     >
       {children}
     </header>
@@ -133,9 +135,14 @@ export function SidebarPage({ title, facts, tools, children }: {
   tools?: ReactNode
   children: ReactNode
 }) {
+  const ownButtons = useDrawsWindowButtons()
   return (
     <SidebarInset>
-      <header data-tauri-drag-region className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-8 pt-3">
+      <header
+        data-tauri-drag-region
+        className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-8 pt-3"
+        style={ownButtons ? { paddingRight: WINDOW_BUTTONS_WIDTH + 12 } : undefined}
+      >
         <h1 className="text-[22px] font-medium tracking-[-0.02em] text-(--cream)">{title}</h1>
         {facts && <p className="flex min-w-0 items-center gap-4 truncate pt-1 text-[13px] tabular-nums text-(--dim)">{facts}</p>}
         {tools && <div className="ml-auto flex flex-wrap items-center gap-2">{tools}</div>}

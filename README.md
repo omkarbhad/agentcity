@@ -3,7 +3,7 @@
   <h1>Agentcity</h1>
   <p><sub>(formerly codecity)</sub></p>
   <h3>See your codebase as a 3D city and watch AI coding agents edit it live.</h3>
-  <p>Every file is a building. Every agent is a small face that jumps to the roof it is working on and leaves a glowing trail.<br />Track Claude Code, Codex, Cursor and 11 more agents across 41 language grammars, then replay every file they touched before you merge.</p>
+  <p>Every file is a building. Every agent is a small face that jumps to the roof it is working on and leaves a glowing trail.<br />Track Claude Code, Codex, Cursor and 11 more agents across 31 language grammars, then replay every file they touched before you merge.</p>
 
   <p>
     <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_universal.dmg"><img src="https://img.shields.io/badge/Download-macOS-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" /></a>
@@ -127,7 +127,7 @@ Agentcity is in **active beta (`v0.2.1`)**.
   ```sh
   curl -fLo /tmp/agentcity.tgz https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_universal.app.tar.gz && rm -rf /Applications/Agentcity.app && tar xzf /tmp/agentcity.tgz -C /Applications && open -a Agentcity
   ```
-- **Windows warning:** Click **More info -> Run anyway** if SmartScreen appears.
+- **Windows warning:** Click **More info -> Run anyway** if SmartScreen appears. If Smart App Control is on, Windows 11 blocks unsigned apps such as this one and offers no way past it for a single app.
 - **Windows:** The button above is for 64-bit Intel and AMD, which is most computers. There is also an installer for [ARM64](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64-setup.exe) (Snapdragon) and for [32-bit Windows](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_x86-setup.exe).
 - **Linux:** The AppImage needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). Make it executable, then start it. For Debian and Ubuntu there is also a [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.deb). For ARM64: [AppImage](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_aarch64.AppImage), [.deb](https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_arm64.deb).
 - **Local lexical search:** File and text search is heuristic and parallel in Rust (capped at 45,000 files / 900 ms), with no vector or embedding index.

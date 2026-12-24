@@ -72,6 +72,25 @@ pub fn persist_incoming_event(
     all_projects: &[(String, PathBuf)],
     payload: &IncomingEventPayload,
 ) -> Result<bool, String> {
+    let result = persist_matched_event(db, app_handle, explicit_project, all_projects, payload);
+    if result.is_err() && explicit_project.is_none() {
+        // A refresh can replace the matched project after `all_projects` was read; the
+        // write then fails on its foreign key. Match against the projects as they are now.
+        let now = db.local_project_roots().unwrap_or_default();
+        if now != all_projects {
+            return persist_matched_event(db, app_handle, None, &now, payload);
+        }
+    }
+    result
+}
+
+fn persist_matched_event(
+    db: &Database,
+    app_handle: Option<&AppHandle>,
+    explicit_project: Option<(&str, &Path)>,
+    all_projects: &[(String, PathBuf)],
+    payload: &IncomingEventPayload,
+) -> Result<bool, String> {
     let agent_id = payload.agent_id.trim();
     let external_id = payload.session_id.trim();
     if agent_id.is_empty() || external_id.is_empty() {

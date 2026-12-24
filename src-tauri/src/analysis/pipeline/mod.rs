@@ -1157,14 +1157,17 @@ async fn run_queued_analysis(
     };
 
     if let (true, Some(old_id)) = (result.success, supersedes) {
-        replace_project(db, &old_id, &project.id);
+        if let Err(message) = replace_project(db, &old_id, &project.id) {
+            let _ = fail_project(db, &project.id, message, 0, 0);
+        }
     }
 }
 
-fn replace_project(db: &Database, old_id: &str, new_id: &str) {
-    if let Err(error) = db.replace_project(old_id, new_id) {
-        log::warn!("Failed to replace project {old_id}: {error}");
-    }
+/// Replaces `old_id` by `new_id`. On an error nothing has moved, and the caller marks
+/// `new_id` failed, so the window keeps showing the old project with its agents' steps.
+fn replace_project(db: &Database, old_id: &str, new_id: &str) -> Result<(), String> {
+    db.replace_project(old_id, new_id)
+        .map_err(|error| format!("Could not replace the previous version, which is kept: {error}"))
 }
 
 fn normalize_visibility(visibility: Option<&str>) -> &str {
@@ -1224,7 +1227,9 @@ async fn analyze_github(
         }
     };
     if let Some(old_id) = superseded {
-        replace_project(db, &old_id, &project.id);
+        if let Err(message) = replace_project(db, &old_id, &project.id) {
+            return fail_project(db, &project.id, message, 0, 0);
+        }
     }
 
     let _tracked = track(&project.id);
@@ -1332,7 +1337,9 @@ async fn analyze_from_dir(
         }
     };
     if let Some(old_id) = superseded {
-        replace_project(db, &old_id, &project.id);
+        if let Err(message) = replace_project(db, &old_id, &project.id) {
+            return fail_project(db, &project.id, message, 0, 0);
+        }
     }
 
     let _tracked = track(&project.id);
@@ -1729,6 +1736,128 @@ mod tests {
         assert!(db.get_project(&old.id).unwrap().is_none());
         assert!(db.get_snapshot(&id).unwrap().is_some());
         assert_eq!(db.list_openui_threads(&id).unwrap()[0].id, chat.id);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Sends one hook step for `url` the way the hook server does, and says whether it
+    /// was stored.
+    fn send_hook(db: &Database, url: &str, tool: &str) -> bool {
+        let payload = serde_json::from_value(serde_json::json!({
+            "agentId": "claude", "sessionId": "s1", "cwd": url, "filePath": "main.rs", "toolName": tool,
+        }))
+        .unwrap();
+        let projects = db.local_project_roots().unwrap();
+        crate::agents::ingest::persist_incoming_event(db, None, None, &projects, &payload).unwrap()
+    }
+
+    /// The steps the window shows for `url`, as their tool names.
+    fn shown_steps(db: &Database, url: &str) -> Vec<String> {
+        let id = db.project_id_for_repo_url(url).unwrap().unwrap();
+        let sessions = crate::agents::sessions_history(db, &id, None).unwrap();
+        sessions.iter().flat_map(|s| s.events.iter().map(|e| e.tool_name.clone())).collect()
+    }
+
+    /// Steps sent by a hook are in no log, so a refresh must not lose them: not those
+    /// from before it, and not those that arrive while it runs. The hooks here really
+    /// arrive while it runs, from another thread, as they do from the hook server.
+    #[test]
+    fn a_refresh_keeps_the_agent_steps_sent_by_hooks() {
+        let dir = temp_dir("agentcity-refresh-hooks");
+        // Enough files that the refresh takes a while.
+        for i in 0..400 {
+            std::fs::write(dir.join(format!("m{i}.rs")), format!("fn f{i}() {{}}\n").repeat(40)).unwrap();
+        }
+        let url = dir.to_string_lossy().into_owned();
+        let db = Database::new_in_memory().unwrap();
+        let old = db.create_project("app", &url, "PRIVATE", "COMPLETED", "local").unwrap();
+        assert!(send_hook(&db, &url, "Before"));
+        let refreshed = db.create_project("app", &url, "PRIVATE", "PENDING", "local").unwrap();
+        let id = refreshed.id.clone();
+
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let (sent, states) = std::thread::scope(|scope| {
+            let hooks = scope.spawn(|| {
+                let (mut sent, mut states) = (Vec::new(), std::collections::BTreeSet::new());
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    let state = db.get_project(&id).unwrap().map(|p| p.status);
+                    let tool = format!("During{}", sent.len());
+                    assert!(send_hook(&db, &url, &tool));
+                    sent.push(tool);
+                    states.insert(state.unwrap_or_else(|| "gone".into()));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                (sent, states)
+            });
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+            runtime.block_on(run_queued_analysis(
+                &db,
+                refreshed,
+                QueuedSource::Local(url.clone()),
+                None,
+                track(&id),
+                Some(old.id.clone()),
+            ));
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+            hooks.join().unwrap()
+        });
+
+        assert!(states.contains("PROCESSING"), "no hook arrived while the refresh ran: {states:?}");
+        assert_eq!(db.project_id_for_repo_url(&url).unwrap().as_deref(), Some(id.as_str()));
+        let mut expected = vec!["Before".to_string()];
+        expected.extend(sent);
+        assert_eq!(shown_steps(&db, &url), expected, "each step kept once, in order");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The hook server matches a step to a project, then writes it. A refresh can replace
+    /// that project in between; the step must go to the new one, not fail.
+    #[test]
+    fn a_hook_step_matched_to_the_replaced_project_is_kept() {
+        let dir = temp_dir("agentcity-refresh-race");
+        let url = dir.to_string_lossy().into_owned();
+        let db = Database::new_in_memory().unwrap();
+        let old = db.create_project("app", &url, "PRIVATE", "COMPLETED", "local").unwrap();
+        let matched_before = db.local_project_roots().unwrap();
+        let new = db.create_project("app", &url, "PRIVATE", "COMPLETED", "local").unwrap();
+        db.replace_project(&old.id, &new.id).unwrap();
+
+        let payload = serde_json::from_value(serde_json::json!({
+            "agentId": "claude", "sessionId": "s1", "cwd": url, "filePath": "main.rs", "toolName": "Edit",
+        }))
+        .unwrap();
+        let stored =
+            crate::agents::ingest::persist_incoming_event(&db, None, None, &matched_before, &payload);
+
+        assert_eq!(stored, Ok(true));
+        assert_eq!(shown_steps(&db, &url), ["Edit"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// If the old project cannot be replaced, the window must keep showing it and its
+    /// steps, not the refreshed one, which has none of them.
+    #[tokio::test]
+    async fn a_refresh_that_cannot_replace_the_old_project_keeps_showing_it() {
+        let dir = temp_dir("agentcity-refresh-stuck");
+        std::fs::write(dir.join("main.rs"), "fn main() {}").unwrap();
+        let url = dir.to_string_lossy().into_owned();
+        let db = Database::new_in_memory().unwrap();
+        let old = db.create_project("app", &url, "PRIVATE", "COMPLETED", "local").unwrap();
+        assert!(send_hook(&db, &url, "Read"));
+        let refreshed = db.create_project("app", &url, "PRIVATE", "PENDING", "local").unwrap();
+        let id = refreshed.id.clone();
+        // Stands in for any failure inside the replacement, such as a full disk.
+        db.execute_batch_for_test(
+            "CREATE TRIGGER stuck BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        );
+
+        run_queued_analysis(&db, refreshed, QueuedSource::Local(url.clone()), None, track(&id), Some(old.id.clone()))
+            .await;
+
+        assert_eq!(db.project_id_for_repo_url(&url).unwrap().as_deref(), Some(old.id.as_str()));
+        assert_eq!(shown_steps(&db, &url), ["Read"]);
+        let failed = db.get_project(&id).unwrap().unwrap();
+        assert_eq!(failed.status, "FAILED");
+        assert!(failed.error.unwrap_or_default().contains("disk full"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

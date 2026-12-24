@@ -1,32 +1,155 @@
 ---
-import Shot from "../ui/Shot.astro"
+import type { ImageMetadata } from "astro"
+import { getImage } from "astro:assets"
+import Icon from "../ui/Icon.astro"
 
-const points = [
-  { title: "Every step in order", body: "Each agent is a small face that jumps from file to file, says what it is doing and leaves a glowing trail. Drag the scrubber to replay a session from the first file to the last." },
-  { title: "Agents found for you", body: "Agentcity finds 14 agents on your computer, from Cursor and OpenCode to Gemini CLI and Zed." },
-  { title: "Your own agents too", body: "Add a JSONL, regex or SQLite profile, or post events to a local HTTP address." },
-]
+const steps = [
+  ["Claude Code", "read", "animatedTrail.ts"],
+  ["Claude Code", "wrote", "LassoPath.ts"],
+  ["Codex", "read", "remoteSelection.test.tsx"],
+  ["Claude Code", "edited", "lasso/index.ts"],
+  ["Codex", "read", "state.ts"],
+  ["Claude Code", "edited", "animatedTrail.ts"],
+  ["Codex", "edited", "state.ts"],
+  ["Claude Code", "edited", "App.tsx"],
+  ["Codex", "edited", "lasso.test.tsx"],
+  ["Codex", "edited", "remoteSelection.test.tsx"],
+] as const
+const files = import.meta.glob<{ default: ImageMetadata }>("../../assets/steps/*.webp", { eager: true })
+const frames = (theme: string) => Promise.all(
+  Object.keys(files).filter((file) => file.endsWith(`-${theme}.webp`)).sort()
+    .map(async (file) => (await getImage({ src: files[file].default, quality: 76 })).src),
+)
+const [dark, light] = await Promise.all([frames("dark"), frames("light")])
+const first = 3
+
+const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini CLI", "OpenCode", "Windsurf", "Cline", "Roo Code", "Aider", "Goose", "Amp", "Antigravity", "Zed"]
 ---
-<section id="agents" class="section section--band" aria-labelledby="agents-title">
-  <div class="container">
-    <div class="section-head">
-      <h2 id="agents-title" class="heading-2">Replay every file your coding agents touched</h2>
-      <p class="body-3 muted">
+<section id="agents" class="section" aria-labelledby="agents-title">
+  <div class="wrap">
+    <div class="lead">
+      <h2 id="agents-title">Replay every file your coding agents touched</h2>
+      <p class="quiet">
         A long diff does not show the order of the work. Agentcity reads the session logs on your computer and draws
         each agent's path across the city, so you know where to start the review.
       </p>
     </div>
-    <Shot
-      name="agents"
-      alt="Claude Code and Codex side by side on the roof of restore.ts, which stands in rainbow glass, and a panel listing the files each of them read and edited"
-    />
-    <ul class="points">
-      {points.map((p) => (
-        <li>
-          <h3 class="title-1">{p.title}</h3>
-          <p class="body-3 muted">{p.body}</p>
-        </li>
-      ))}
-    </ul>
+
+    <div class="replay" data-dark={JSON.stringify(dark)} data-light={JSON.stringify(light)}>
+      <div class="stage shot">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset={light[first]} />
+          <img src={dark[first]} width="924" height="860" loading="lazy" alt="Two agents in the city, each standing on the file it is working on" />
+        </picture>
+      </div>
+      <div class="diary">
+        <div class="controls">
+          <button type="button" class="button play" aria-label="Play the steps"><Icon name="play" size={24} /><Icon name="pause" size={24} /></button>
+          <input type="range" min="0" max={steps.length - 1} value={first} aria-label="Step" />
+        </div>
+        <ol>
+          {steps.map(([agent, did, file], i) => (
+            <li>
+              <button type="button" aria-current={i === first ? "step" : undefined}>
+                <span class="who">{agent}</span> <span class="did">{did}</span> <span class="file">{file}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <p class="quiet">Two sample agents in the Excalidraw repository.</p>
+      </div>
+    </div>
+
+    <div class="found">
+      <p class="sign names">{agents.map((name, i) => <><span>{name}</span>{i < agents.length - 1 && ", "}</>)}</p>
+      <p>
+        Agentcity finds these 14 agents on your computer by itself. For any other agent, add a JSONL, regex or SQLite
+        profile, or post events to a local HTTP address.
+      </p>
+    </div>
   </div>
 </section>
+
+<script>
+  const box = document.querySelector<HTMLElement>(".replay")!
+  const image = box.querySelector("img")!, source = box.querySelector("source")!
+  const range = box.querySelector("input")!, play = box.querySelector<HTMLButtonElement>(".play")!
+  const entries = [...box.querySelectorAll<HTMLButtonElement>("li button")]
+  const day = matchMedia("(prefers-color-scheme: light)")
+  const frames = { dark: JSON.parse(box.dataset.dark!), light: JSON.parse(box.dataset.light!) } as Record<string, string[]>
+  let timer = 0
+
+  function show(step: number) {
+    source.srcset = frames.light[step]
+    image.src = frames.dark[step]
+    range.value = String(step)
+    range.setAttribute("aria-valuetext", entries[step].innerText)
+    entries.forEach((entry, i) => (i === step ? entry.setAttribute("aria-current", "step") : entry.removeAttribute("aria-current")))
+  }
+  function stop() {
+    clearInterval(timer)
+    timer = 0
+    box.classList.remove("playing")
+    play.setAttribute("aria-label", "Play the steps")
+  }
+  // Every picture is there before the replay starts, so no step shows late.
+  const load = () => Promise.all(frames[day.matches ? "light" : "dark"].map((src) => { const i = new Image(); i.src = src; return i.decode().catch(() => {}) }))
+
+  play.addEventListener("click", async () => {
+    if (timer) return stop()
+    box.classList.add("playing")
+    play.setAttribute("aria-label", "Pause")
+    await load()
+    if (Number(range.value) === entries.length - 1) show(0)
+    timer = window.setInterval(() => {
+      const next = Number(range.value) + 1
+      show(next)
+      if (next === entries.length - 1) stop()
+    }, 1100)
+  })
+  range.addEventListener("input", () => { stop(); show(Number(range.value)) })
+  range.addEventListener("pointerdown", load, { once: true })
+  entries.forEach((entry, i) => entry.addEventListener("click", () => { stop(); show(i) }))
+</script>
+
+<style>
+  .stage { margin-inline: calc(var(--gap) * -1); border-inline: 0; border-radius: 0; }
+  .stage img { aspect-ratio: 924 / 860; object-fit: cover; }
+  .controls { display: flex; align-items: center; gap: 16px; padding-block: 16px; }
+  .play { flex: none; width: 56px; padding: 0; }
+  .play :global(svg:last-child), .playing .play :global(svg:first-child) { display: none; }
+  .playing .play :global(svg:last-child) { display: block; }
+
+  input { appearance: none; flex: 1; min-width: 0; height: 44px; margin: 0; background: none; cursor: pointer; }
+  input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input::-webkit-slider-thumb { appearance: none; width: 16px; height: 32px; margin-top: -13px; border-radius: var(--r); background: var(--red); }
+  input::-moz-range-thumb { width: 16px; height: 32px; border: 0; border-radius: var(--r); background: var(--red); }
+
+  /* The phone shows the current entry only: the picture stays in view while you drag. */
+  li:not(:has([aria-current])) { display: none; }
+  li button { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+  .who { font-weight: 600; }
+  .did { color: var(--ink-2); }
+  .file { font-family: var(--mono); font-size: 0.9375rem; line-height: 1.65rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diary > p { margin-top: 6px; font-size: 1rem; }
+
+  .found { display: grid; gap: 24px; margin-top: 64px; }
+  .names { max-width: none; font-size: clamp(2.125rem, 9.4vw, 2.75rem); line-height: 1.02; text-wrap: pretty; }
+  .names span { white-space: nowrap; }
+
+  @media (min-width: 900px) {
+    .replay { display: grid; grid-template-columns: 7fr 5fr; gap: 48px; align-items: stretch; }
+    .stage { margin: 0; border-inline: 1px solid var(--line); border-radius: var(--r); }
+    .diary { display: grid; align-content: space-between; }
+    .controls { padding-top: 0; }
+    li, li:not(:has([aria-current])) { display: block; border-top: 1px solid var(--line); }
+    li button { grid-template-columns: 7rem 3.75rem 1fr; padding: 12px; cursor: pointer; }
+    li button:hover { background: var(--sheet); }
+    li button[aria-current] { background: var(--ink); color: var(--ground); }
+    li button[aria-current] .did { color: inherit; }
+    .diary > p { padding: 12px 12px 0; border-top: 1px solid var(--line); }
+    .found { grid-template-columns: 7fr 5fr; gap: 48px; align-items: end; margin-top: 96px; }
+    .names { font-size: clamp(2.75rem, 4vw, 3.75rem); }
+  }
+</style>

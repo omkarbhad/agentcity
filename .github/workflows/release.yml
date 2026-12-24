@@ -211,6 +211,50 @@ jobs:
         with:
           subject-path: ${{ steps.artifacts.outputs.paths }}
 
+  smoke-windows:
+    name: Smoke test Windows x64 installer
+    needs: release
+    # Build-only runs prove saved cities open in the new installer and fail in v0.2.0.
+    if: ${{ github.ref_type != 'tag' && !cancelled() && needs.release.result == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Download built Windows x64 installer
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-nsis
+          path: smoke-in/new
+      - name: Download old v0.2.0 Windows x64 installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p smoke-in/v020
+          curl -fsSL -o smoke-in/v020/Agentcity_x64-setup.exe \
+            https://github.com/omkarbhad/agentcity/releases/download/v0.2.0/Agentcity_x64-setup.exe
+          echo "9aefabdc60b06e60da824e906588068288b64f89d61073ff7b33578d1fa76a2d  smoke-in/v020/Agentcity_x64-setup.exe" | sha256sum -c -
+      - name: Check saved city opens in new installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="$(find smoke-in/new -name '*setup.exe' | head -n 1)"
+          node scripts/smoke-windows.mjs --installer "$(cygpath -w "$exe")" --expect open --label new-installer --out-dir smoke-out
+      - name: Check old v0.2.0 installer fails the same test
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/smoke-windows.mjs --installer "$(cygpath -w smoke-in/v020/Agentcity_x64-setup.exe)" --expect fail --label v020-installer --out-dir smoke-out
+      - name: Upload smoke test screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-test
+          path: smoke-out
+
   publish:
     name: Publish release
     needs: [create-release, release]

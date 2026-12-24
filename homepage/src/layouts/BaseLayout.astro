@@ -1,8 +1,8 @@
 ---
 import "@fontsource-variable/instrument-sans"
 import textFont from "@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url"
+import signFont from "../assets/fonts/big-shoulders-latin.woff2?url"
 import "@fontsource/dm-mono/400.css"
-import "@fontsource/dm-mono/500.css"
 import "../styles/global.css"
 import Nav from "../components/ui/Nav.astro"
 import Footer from "../components/ui/Footer.astro"
@@ -36,8 +36,9 @@ const ogImage = new URL("/og.png", SITE.url).toString()
     <meta name="description" content={description} />
     <link rel="canonical" href={url} />
     {noindex && <meta name="robots" content="noindex" />}
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17191b" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e3e6e8" />
+    <link rel="preload" href={signFont} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -56,16 +57,14 @@ const ogImage = new URL("/og.png", SITE.url).toString()
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
 
-    <script is:inline>document.documentElement.classList.add("js")</script>
     {schema.map((s) => <script type="application/ld+json" set:html={JSON.stringify(s)} />)}
   </head>
   <body>
-    <a class="skip-link body-4" href="#main">Skip to content</a>
+    <a class="button skip" href="#main">Skip to content</a>
     <Nav />
     <main id="main">
       <slot />
     </main>
     <Footer />
-
   </body>
 </html>

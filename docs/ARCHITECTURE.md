@@ -86,17 +86,17 @@ discoverable in the source tree.
    straight to the window: `get_project_snapshot`, `get_project_network` and `regroup_project`.
 3. **Pipeline orchestration.** `analysis::pipeline::analyze` (src-tauri/src/analysis/pipeline/mod.rs)
    auto-detects whether the input is a GitHub URL or a local path. For GitHub input it calls
-   `download_or_clone_repo`, which first tries the zipball endpoint
-   (`https://api.github.com/repos/{owner}/{repo}/zipball/HEAD`) and falls back to a shallow
+   `download_or_clone_repo`, which first tries the tarball endpoint
+   (`https://api.github.com/repos/{owner}/{repo}/tarball/HEAD`) and falls back to a shallow
    `git clone --depth 1`. Repos are cached under `dirs::data_dir()/codecity/repos/{owner}-{repo}`.
 4. **Source discovery.** `collect_source_files` and `collect_source_tree_entries` walk the
    directory using rules from `agentcity_core::discovery` (skip lists: `node_modules`, `.git`,
    `dist`, `.next`, `build`, `target`, `__pycache__`, `vendor`, `.venv`, lockfiles, etc.).
 5. **Parse phase.** Files are grouped by top-level folder and parsed in batches by
-   `agentcity_core::parser::parse_file_batch`. Tree-sitter grammars cover 31 languages (declared
-   in workspace `Cargo.toml`: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, Ruby, PHP,
+   `agentcity_core::parser::parse_file_batch`. Functions, types and imports are read from
+   31 languages: TypeScript, JavaScript, Python, Rust, Go, Java, CSS, C, C++, CUDA, Ruby, PHP,
    Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, C#, Erlang,
-   Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Elisp, HCL, Proto, and more).
+   Nix, GLSL, OCaml, Groovy and Emacs Lisp. The grammars are declared in the workspace `Cargo.toml`.
    Each `ParsedFile` records functions, classes, types, imports, decorators, complexity, and
    call sites.
 6. **Import resolution.** `parser::resolve_internal_imports_full` cross-references imports
