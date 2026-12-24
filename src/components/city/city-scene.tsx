@@ -435,7 +435,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
 
       <fogExp2 attach="fog" args={[look.fog, cityMetrics.fogDensity * look.fogScale]} />
     </Canvas>
-    {showSecondaryDetails && <CityLabelsOverlay channel={labelChannel} />}
+    {showSecondaryDetails && <CityLabelsOverlay channel={labelChannel} sessions={agents.sessions} />}
     {showSecondaryDetails && agentMode && showBuildingLabels && (
       <AgentWaypointsOverlay channel={waypointChannel} />
     )}

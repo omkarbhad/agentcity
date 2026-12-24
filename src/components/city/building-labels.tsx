@@ -10,6 +10,8 @@ import { isCode } from "@/lib/unused-files"
 import { getFileColor, getFolderAreas, getFolderColor, getInternalFolderKey } from "@/lib/district-colors"
 import { shortFolderNames } from "@/lib/folder-names"
 import { shortNumber } from "@/lib/short-number"
+import type { AgentSession } from "@/lib/tauri"
+import { filesInWork } from "@/lib/visualization/agent-hops"
 import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isPathHidden, useCityStore } from "./use-city-store"
 import { FileIcon } from "./file-icons"
@@ -566,15 +568,23 @@ export function BuildingLabelsProjector({
  * Pure React 2D overlay sitting above the WebGL canvas. Renders projected district
  * waterfront badges and code landmark file tags with zero nested React roots.
  */
-export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel }) {
+export function CityLabelsOverlay({ channel, sessions }: { channel: LabelProjectionChannel; sessions: AgentSession[] }) {
   const [frame, setFrame] = useState<LabelProjectionFrame>(() => channel.getLatest())
   useEffect(() => {
     setFrame(channel.getLatest())
     return channel.subscribe(setFrame)
   }, [channel])
   const isLight = useResolvedTheme() === "light"
-  // An agent may stand on the roof, and its step number is right below that.
-  const below = useCityStore((s) => s.agentMode)
+  const agentMode = useCityStore((s) => s.agentMode)
+  const hiddenAgentIds = useCityStore((s) => s.hiddenAgentIds)
+  const selectedSessionId = useCityStore((s) => s.selectedAgentSessionId)
+  const cursor = useCityStore((s) => s.agentTrailCursor)
+  const inWork = useMemo(
+    () => new Set(agentMode ? filesInWork(sessions, { hiddenAgentIds, selectedSessionId, cursor }) : []),
+    [agentMode, sessions, hiddenAgentIds, selectedSessionId, cursor],
+  )
+  // The card at the pointer names this file already
+  const pointedAt = useCityStore((s) => s.hoveredFile)
   const highlightedFiles = useCityStore((s) => s.highlightedFiles)
   const byFolder = useCityStore((s) => s.layoutMode === "folder")
   const byGroup = useCityStore((s) => s.visualizationMode === "dependencies")
@@ -621,15 +631,16 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
         </Pinned>
       ))}
 
-      {frame.files.map((fl) => (
+      {frame.files.filter((fl) => fl.selected || fl.path !== pointedAt).map((fl) => (
         <Pinned
           key={`file:${fl.index}`}
           pins={channel.pins}
           at={fl.at}
-          offset={`translate(-50%, ${below ? "38px" : "calc(-100% - 4px)"})`}
+          // An agent stands on the roof, and its step number is right below that
+          offset={`translate(-50%, ${inWork.has(fl.path) ? "38px" : fl.selected ? "calc(-100% - 6px)" : "calc(-100% - 4px)"})`}
           className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none cc-overlay-in transition-colors ${
             fl.selected
-              ? "cc-label-selected z-20 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+              ? `cc-label-selected z-20 shadow-[0_2px_10px_rgba(0,0,0,0.5)] ${inWork.has(fl.path) ? "" : "cc-label-pointer"}`
               : fl.hovered || highlightedFiles.has(fl.path)
                 ? "z-20 bg-(--cream) text-(--bg-deep) shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
                 : "bg-[color-mix(in_srgb,var(--bg-deep)_74%,transparent)] text-(--cream-dark) ring-1 ring-[color-mix(in_srgb,var(--cream)_12%,transparent)]"
