@@ -774,8 +774,10 @@ impl Database {
         Ok(())
     }
 
-    /// Delete a project in favour of its newer version, which keeps the chats.
-    /// The rest is made again: agents' steps are read from their own logs.
+    /// Delete a project in favour of its newer version, which keeps what cannot be
+    /// made again: the chats and the agents' steps. Steps sent by a hook are in no log,
+    /// and older ones are past what a first read of a log takes in. The places reached
+    /// in the logs move too, or every step in them would be stored twice.
     pub fn replace_project(&self, old_id: &str, new_id: &str) -> Result<(), String> {
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -784,6 +786,62 @@ impl Database {
             params![old_id, new_id],
         )
         .map_err(|e| e.to_string())?;
+        // A session's id starts with its project's, so it changes along with the steps
+        // that point to it: check those links at the commit, not in between.
+        tx.pragma_update(None, "defer_foreign_keys", true)
+            .map_err(|e| e.to_string())?;
+        // The new project can already have some of the same sessions and logs: it is shown
+        // once finished, a moment before this runs, and a page can open it earlier. Both
+        // are merged; nothing is skipped, so any clash fails the whole replacement.
+        for sql in [
+            // A step the new project has again, from reading the same log again, goes.
+            "DELETE FROM agent_events AS n
+              WHERE n.session_id IN (SELECT id FROM agent_sessions WHERE project_id = ?2)
+                AND EXISTS (SELECT 1 FROM agent_events AS o
+                     WHERE o.session_id = ?1 || substr(n.session_id, length(?2) + 1)
+                       AND o.ts_ms = n.ts_ms AND o.kind = n.kind AND o.tool_name = n.tool_name
+                       AND o.file_path IS n.file_path AND o.summary IS n.summary)",
+            // The new project's steps come after the old one's. They move past them through
+            // negative numbers, so no two steps of a session meet on the way.
+            "UPDATE agent_events SET seq = -(seq + (SELECT COALESCE(MAX(o.seq), 0) FROM agent_events AS o
+                     WHERE o.session_id = ?1 || substr(agent_events.session_id, length(?2) + 1)))
+              WHERE session_id IN (SELECT id FROM agent_sessions WHERE project_id = ?2)",
+            "UPDATE agent_events SET seq = -seq
+              WHERE seq < 0 AND session_id IN (SELECT id FROM agent_sessions WHERE project_id = ?2)",
+            "UPDATE agent_events SET session_id = ?2 || substr(session_id, length(?1) + 1)
+              WHERE session_id IN (SELECT id FROM agent_sessions WHERE project_id = ?1)",
+            // A session both have keeps the new row, spanning both.
+            "UPDATE agent_sessions AS n SET
+                started_at_ms = CASE WHEN n.started_at_ms > 0 AND o.started_at_ms > 0
+                    THEN MIN(n.started_at_ms, o.started_at_ms)
+                    ELSE MAX(n.started_at_ms, o.started_at_ms) END,
+                last_event_at_ms = MAX(n.last_event_at_ms, o.last_event_at_ms),
+                source_path = COALESCE(n.source_path, o.source_path),
+                parent_session_id = COALESCE(n.parent_session_id, CASE
+                    WHEN instr(o.parent_session_id, ?1 || ':') = 1
+                    THEN ?2 || substr(o.parent_session_id, length(?1) + 1)
+                    ELSE o.parent_session_id END)
+              FROM agent_sessions AS o
+             WHERE o.project_id = ?1 AND n.id = ?2 || substr(o.id, length(?1) + 1)",
+            "DELETE FROM agent_sessions
+              WHERE project_id = ?1
+                AND ?2 || substr(id, length(?1) + 1) IN (SELECT id FROM agent_sessions WHERE project_id = ?2)",
+            "UPDATE agent_sessions SET
+                id = ?2 || substr(id, length(?1) + 1),
+                project_id = ?2,
+                parent_session_id = CASE WHEN instr(parent_session_id, ?1 || ':') = 1
+                    THEN ?2 || substr(parent_session_id, length(?1) + 1)
+                    ELSE parent_session_id END
+              WHERE project_id = ?1",
+            // A log both have read: the new project read it last, so its place is the later one.
+            "DELETE FROM agent_cursors
+              WHERE project_id = ?1
+                AND source_path IN (SELECT source_path FROM agent_cursors WHERE project_id = ?2)",
+            "UPDATE agent_cursors SET project_id = ?2 WHERE project_id = ?1",
+        ] {
+            tx.execute(sql, params![old_id, new_id])
+                .map_err(|e| e.to_string())?;
+        }
         tx.execute("DELETE FROM projects WHERE id = ?1", params![old_id])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
@@ -1637,12 +1695,21 @@ impl Database {
         })
     }
 
+    /// Runs SQL straight on the database, for tests that need a state no other call makes.
+    #[cfg(test)]
+    pub(crate) fn execute_batch_for_test(&self, sql: &str) {
+        self.conn.lock().unwrap().execute_batch(sql).unwrap();
+    }
+
     // ---- agent trails & cursors (Phase A) ----
 
+    /// The project shown for a folder: its last finished one. A refresh that runs or has
+    /// failed is a newer row of the same folder, and is not that yet.
     pub fn project_id_for_repo_url(&self, repo_url: &str) -> Result<Option<String>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT id FROM projects WHERE repo_url = ?1 ORDER BY updated_at DESC LIMIT 1",
+            "SELECT id FROM projects WHERE repo_url = ?1
+              ORDER BY status = 'COMPLETED' DESC, updated_at DESC LIMIT 1",
             params![repo_url],
             |r| r.get::<_, String>(0),
         )
@@ -1650,13 +1717,14 @@ impl Database {
         .map_err(|e| e.to_string())
     }
 
-    /// Returns `(project_id, canonical_root)` for all analysed local projects.
+    /// Returns `(project_id, canonical_root)` for all analysed local projects, each folder
+    /// once, with the project `project_id_for_repo_url` gives for it.
     /// Disk canonicalization runs off-lock so the SQLite mutex is never held during filesystem I/O.
     pub fn local_project_roots(&self) -> Result<Vec<(String, PathBuf)>, String> {
         let raw_rows: Vec<(String, String)> = {
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
             let mut stmt = conn
-                .prepare("SELECT id, repo_url FROM projects ORDER BY updated_at DESC")
+                .prepare("SELECT id, repo_url FROM projects ORDER BY status = 'COMPLETED' DESC, updated_at DESC")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
@@ -1666,14 +1734,17 @@ impl Database {
             rows
         };
 
-        let mut roots = Vec::new();
+        let mut roots: Vec<(String, PathBuf)> = Vec::new();
         for (id, repo_url) in raw_rows {
             let expanded = PathBuf::from(crate::expand_local_path(&repo_url));
             if !expanded.is_dir() {
                 continue;
             }
             if let Ok(canonical) = dunce::canonicalize(&expanded) {
-                roots.push((id, strip_verbatim_prefix_local(&canonical)));
+                let root = strip_verbatim_prefix_local(&canonical);
+                if roots.iter().all(|(_, known)| *known != root) {
+                    roots.push((id, root));
+                }
             }
         }
         Ok(roots)
@@ -2507,6 +2578,156 @@ mod agents_db_tests {
             .is_some());
 
         let _ = std::fs::remove_file(&existing_file);
+    }
+
+    #[test]
+    fn agents_replacing_a_project_keeps_sessions_events_and_cursors() {
+        let db = Database::new_in_memory().unwrap();
+        let old = seed_project(&db, "/tmp/replace-proj");
+        let new = seed_project(&db, "/tmp/replace-proj");
+        let session = |project: &str, external: &str, parent: Option<String>| AgentSessionRecord {
+            id: format!("{project}:claude:{external}"),
+            project_id: project.into(),
+            agent_id: "claude".into(),
+            external_id: external.into(),
+            parent_session_id: parent,
+            source_path: Some(format!("/tmp/{external}.jsonl")),
+            started_at_ms: 1000,
+            last_event_at_ms: 2000,
+            status: "idle".into(),
+        };
+        let event = NewAgentEvent {
+            ts_ms: 2000,
+            kind: "edit".into(),
+            file_path: Some("src/main.rs".into()),
+            tool_name: "Edit".into(),
+            summary: None,
+            lines_added: Some(5),
+            lines_removed: Some(2),
+        };
+        let parent = session(&old.id, "parent", None);
+        let child = session(&old.id, "child", Some(parent.id.clone()));
+        let outside = session(&old.id, "outside", Some("another-tool:7".into()));
+        for s in [&parent, &child, &outside] {
+            db.upsert_agent_session(s).unwrap();
+            db.insert_agent_events(&s.id, std::slice::from_ref(&event)).unwrap();
+        }
+        // The new project already knows one of them: that must not stop the replacement.
+        db.upsert_agent_session(&session(&new.id, "outside", None)).unwrap();
+        db.save_agent_cursor(&AgentCursorRecord {
+            project_id: old.id.clone(),
+            source_path: "/tmp/parent.jsonl".into(),
+            agent_id: "claude".into(),
+            byte_offset: 128,
+            last_rowid: 0,
+            file_size: 128,
+            file_id: Some("1:2".into()),
+            mtime_ms: 2000,
+            turn: None,
+        })
+        .unwrap();
+
+        db.replace_project(&old.id, &new.id).unwrap();
+
+        assert!(db.get_project(&old.id).unwrap().is_none());
+        let mut sessions = db.agent_sessions_for_project(&new.id, None, None).unwrap();
+        sessions.sort_by(|a, b| a.session.external_id.cmp(&b.session.external_id));
+        assert_eq!(sessions.len(), 3);
+        for s in &sessions {
+            assert_eq!(s.session.id, format!("{}:claude:{}", new.id, s.session.external_id));
+            assert_eq!(s.events.len(), 1);
+        }
+        assert_eq!(
+            sessions[0].session.parent_session_id,
+            Some(format!("{}:claude:parent", new.id))
+        );
+        // Without its place in the log, the next poll would store every step again.
+        let cursor = db.load_agent_cursor(&new.id, "/tmp/parent.jsonl").unwrap().unwrap();
+        assert_eq!(cursor.byte_offset, 128);
+    }
+
+    /// A refreshed project is shown as soon as it is finished, a moment before it
+    /// replaces the old one, and a page can open it while it runs. A hook or a poll can
+    /// then write to it: the same session, the same log, a step the old one already has.
+    #[test]
+    fn agents_replacing_a_project_merges_a_session_both_have() {
+        let db = Database::new_in_memory().unwrap();
+        let old = seed_project(&db, "/tmp/merge-proj");
+        let new = seed_project(&db, "/tmp/merge-proj");
+        let session = |project: &str, started: i64, last: i64| AgentSessionRecord {
+            id: format!("{project}:claude:s1"),
+            project_id: project.into(),
+            agent_id: "claude".into(),
+            external_id: "s1".into(),
+            parent_session_id: None,
+            source_path: Some("/tmp/s1.jsonl".into()),
+            started_at_ms: started,
+            last_event_at_ms: last,
+            status: "idle".into(),
+        };
+        let step = |ts: i64, tool: &str| NewAgentEvent {
+            ts_ms: ts,
+            kind: "edit".into(),
+            file_path: Some("src/main.rs".into()),
+            tool_name: tool.into(),
+            summary: None,
+            lines_added: None,
+            lines_removed: None,
+        };
+        let cursor = |project: &str, offset: u64, mtime: i64| AgentCursorRecord {
+            project_id: project.into(),
+            source_path: "/tmp/s1.jsonl".into(),
+            agent_id: "claude".into(),
+            byte_offset: offset,
+            last_rowid: 0,
+            file_size: offset,
+            file_id: Some("1:2".into()),
+            mtime_ms: mtime,
+            turn: None,
+        };
+        let (old_s, new_s) = (session(&old.id, 1000, 2000), session(&new.id, 2000, 4000));
+        db.upsert_agent_session(&old_s).unwrap();
+        db.insert_agent_events(&old_s.id, &[step(1000, "Read"), step(2000, "Edit")]).unwrap();
+        db.save_agent_cursor(&cursor(&old.id, 128, 2000)).unwrap();
+        // The new project read the log from further back, so it has the Edit too.
+        db.upsert_agent_session(&new_s).unwrap();
+        db.insert_agent_events(&new_s.id, &[step(2000, "Edit"), step(3000, "Write"), step(4000, "Bash")])
+            .unwrap();
+        db.save_agent_cursor(&cursor(&new.id, 256, 4000)).unwrap();
+
+        db.replace_project(&old.id, &new.id).unwrap();
+
+        let sessions = db.agent_sessions_for_project(&new.id, None, None).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let s = &sessions[0];
+        let tools: Vec<&str> = s.events.iter().map(|e| e.tool_name.as_str()).collect();
+        assert_eq!(tools, ["Read", "Edit", "Write", "Bash"], "each step once, in order");
+        assert_eq!((s.session.started_at_ms, s.session.last_event_at_ms), (1000, 4000));
+        // The new project's place is the later one: the old one would read 128..256 again.
+        let kept = db.load_agent_cursor(&new.id, "/tmp/s1.jsonl").unwrap().unwrap();
+        assert_eq!(kept.byte_offset, 256);
+    }
+
+    #[test]
+    fn agents_a_folder_is_one_project_the_last_finished_one() {
+        let db = Database::new_in_memory().unwrap();
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let add = |status: &str| db.create_project("p", &dir, "PRIVATE", status, "local").unwrap().id;
+        let both = || {
+            let roots = db.local_project_roots().unwrap();
+            assert_eq!(roots.len(), 1);
+            let shown = db.project_id_for_repo_url(&dir).unwrap().unwrap();
+            assert_eq!(roots[0].0, shown);
+            shown
+        };
+
+        let first_try = add("PROCESSING");
+        assert_eq!(both(), first_try);
+        add("COMPLETED");
+        let finished = add("COMPLETED");
+        add("FAILED");
+        add("PROCESSING");
+        assert_eq!(both(), finished);
     }
 
     #[test]
