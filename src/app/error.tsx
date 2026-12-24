@@ -3,6 +3,7 @@
 import { useEffect } from "react"
 import { Button } from "@/components/base/buttons/button"
 import { CopyReport } from "@/components/city/diagnostics-settings"
+import { BASE_PATH } from "@/lib/base-path"
 
 export default function PageError({ error, retry }: { error: unknown; retry: () => void }) {
   useEffect(() => reportError(error), [error])
@@ -16,7 +17,7 @@ export default function PageError({ error, retry }: { error: unknown; retry: () 
         </p>
         <div className="flex gap-2">
           <Button onClick={() => retry()}>Try again</Button>
-          <Button variant="secondary" onClick={() => window.location.assign("/dashboard")}>
+          <Button variant="secondary" onClick={() => window.location.assign(`${BASE_PATH}/dashboard`)}>
             Go to dashboard
           </Button>
           <CopyReport size="small" />

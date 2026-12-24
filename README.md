@@ -19,7 +19,7 @@
   <img src="docs/assets/hero.gif" width="900" alt="Agentcity: coding agents hopping between buildings in a 3D city of the Excalidraw codebase" />
 </p>
 
-<p align="center"><b><a href="https://demo.agentcity.magnova.ai">Try the live demo in your browser</a></b>, nothing to install &middot; <a href="https://agentcity.magnova.ai/film/agentcity.mp4">Watch the 29-second film</a></p>
+<p align="center"><b><a href="https://agentcity.magnova.ai/demo">Try the live demo in your browser</a></b>, nothing to install &middot; <a href="https://agentcity.magnova.ai/film/agentcity.mp4">Watch the 29-second film</a></p>
 
 ## Why Agentcity?
 

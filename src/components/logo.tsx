@@ -1,9 +1,10 @@
+import { BASE_PATH } from "@/lib/base-path"
 import { MascotSprite } from "@/components/city/mascot-sprite"
 import { useSettings } from "@/lib/settings"
 
 /** Agentcity mark: three agents who build together. Size it with className. */
 export const LogoMark = ({ className = "" }: { className?: string }) => (
-  <img src="/logo.webp" alt="Agentcity" draggable={false} className={`shrink-0 ${className}`} />
+  <img src={`${BASE_PATH}/logo.webp`} alt="Agentcity" draggable={false} className={`shrink-0 ${className}`} />
 )
 
 /** Cody's face among icons. Size it with className. */

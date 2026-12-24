@@ -1,5 +1,6 @@
 "use client"
 
+import { BASE_PATH } from "@/lib/base-path"
 import { useEffect, useState } from "react"
 import { FileIcon as LucideFile, FolderIcon, FolderOpenIcon } from "@/components/ui/icons"
 import { AppIcon } from "@/components/ui/app-icon"
@@ -38,7 +39,7 @@ let manifest: IconManifest | null = null
 let manifestRequest: Promise<IconManifest | null> | null = null
 
 function loadManifest(): Promise<IconManifest | null> {
-  manifestRequest ??= fetch("/icons/material/manifest.json")
+  manifestRequest ??= fetch(`${BASE_PATH}/icons/material/manifest.json`)
     .then((r) => (r.ok ? (r.json() as Promise<IconManifest>) : null))
     .then((m) => (manifest = m))
     .catch(() => null)
@@ -65,7 +66,7 @@ function resolveIconSrc(m: IconManifest, rawName: string, folder: boolean, expan
     }
     icon ??= m.file
   }
-  return `/icons/material/${icon}`
+  return `${BASE_PATH}/icons/material/${icon}`
 }
 
 function useIconManifest() {

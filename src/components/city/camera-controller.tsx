@@ -10,9 +10,11 @@ import { getCityBounds } from "@/lib/visualization/city-bounds"
 import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
 import { useCityStore } from "./use-city-store"
 import { isTypingTarget } from "@/lib/keyboard"
+import { IS_PREVIEW } from "@/lib/base-path"
 
 const OVERVIEW_AZIMUTH = Math.PI / 4
-const OVERVIEW_ELEVATION = 0.62
+/** The homepage looks from lower down, so its city stands against the sky. */
+const OVERVIEW_ELEVATION = IS_PREVIEW ? 0.27 : 0.62
 
 /** Screen space the floating toolbar takes at the top of the canvas, and the margin kept at the bottom. */
 const OVERLAY_TOP_PX = 64
@@ -101,6 +103,8 @@ export function getOverview(
     target.addScaledVector(up, ((minY + maxY) / 2 - (top - bottom) / 2) * distance * tanV)
   }
 
+  // On the homepage the city fills the width, and its near shore may leave the frame
+  if (IS_PREVIEW) distance *= 0.58
   const position = target.clone().addScaledVector(toCamera, distance)
   // Zooming goes towards the target, so it has to be the spot on the ground this view looks at, not one below it
   target.addScaledVector(toCamera, -target.y / toCamera.y)
@@ -118,6 +122,27 @@ export function farthestView(spread: number, overview: number): number {
 interface CameraControllerProps {
   snapshot: CitySnapshot
   cityBounds?: CityBounds
+}
+
+/** Turns the city of the homepage, only while it is on the visitor's screen. */
+function Turntable() {
+  const controls = useThree((s) => s.controls) as unknown as { autoRotate: boolean; autoRotateSpeed: number } | null
+  const canvas = useThree((s) => s.gl.domElement)
+  const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => {
+    if (!controls) return
+    const observer = new IntersectionObserver(([entry]) => {
+      controls.autoRotate = entry.isIntersecting
+      invalidate()
+    })
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [controls, canvas, invalidate])
+  // One turn takes 100 seconds on every screen, however often it draws
+  useFrame((_, delta) => {
+    if (controls) controls.autoRotateSpeed = 0.6 * Math.min(delta, 0.1) * 60
+  })
+  return null
 }
 
 export function CameraController({ snapshot, cityBounds }: CameraControllerProps) {
@@ -370,6 +395,8 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   }, [cityBoxes, camera, size, currentBounds.spread])
 
   return (
+    <>
+    {IS_PREVIEW && <Turntable />}
     <OrbitControls
       ref={controlsRef}
       minDistance={2}
@@ -380,7 +407,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       minPolarAngle={0.05}
       makeDefault
       mouseButtons={{
-        LEFT: THREE.MOUSE.PAN,
+        LEFT: IS_PREVIEW ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
         MIDDLE: THREE.MOUSE.DOLLY,
         RIGHT: THREE.MOUSE.ROTATE,
       }}
@@ -392,6 +419,9 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
       rotateSpeed={0.6}
       zoomSpeed={1.0}
       screenSpacePanning={false}
+      enableZoom={!IS_PREVIEW} // the wheel scrolls the homepage
+      enablePan={!IS_PREVIEW}
     />
+    </>
   )
 }

@@ -5,6 +5,9 @@
   const load = (name) => fetch(name).then((r) => r.json())
   const data = load("/demo/city.json")
   let network
+  // The homepage shows only the turning city, and its agents start again when they are done.
+  const preview = new URLSearchParams(location.search).has("preview")
+  if (preview) document.documentElement.classList.add("preview")
   const P = "packages/excalidraw/"
   // [seconds from the start, agent, kind, file]
   const STEPS = [
@@ -119,6 +122,7 @@
   function begin() {
     if (start !== Infinity) return
     start = Date.now() - 11000
+    if (preview) setTimeout(() => { start = Infinity; begin() }, 45000)
     for (const [at] of STEPS) {
       const wait = start + at * 1000 - Date.now()
       if (wait > 0) setTimeout(() => (listeners["agents:event"] ?? []).forEach((id) => callbacks[id]?.({ event: "agents:event", id, payload: null })), wait + 20)
@@ -126,7 +130,7 @@
   }
   // On a phone the city comes first, and the files open over it.
   const phone = matchMedia("(max-width: 767px)")
-  if (phone.matches) {
+  if (phone.matches && !preview) {
     const saved = JSON.parse(localStorage.getItem("codecity-settings") ?? '{"version":7}')
     localStorage.setItem("codecity-settings", JSON.stringify({ ...saved, state: { ...saved.state, sidebarOpen: false } }))
   }
@@ -142,13 +146,15 @@
     // Open the agents once the city stands.
     const steps = ["Agents", "Show agents"]
     const timer = setInterval(() => {
-      if (!steps.length || !location.pathname.startsWith("/project")) return clearInterval(timer)
+      if (!steps.length || !location.pathname.includes("/project")) return clearInterval(timer)
       if (!document.querySelector("canvas")) return
-      const button = [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.innerText.trim()) === steps[0])
+      const button = [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === steps[0])
       if (!button) return
       button.click()
       steps.shift()
+      if (preview && !steps.length) setTimeout(() => parent.postMessage("city-ready", location.origin), 1500)
     }, 700)
+    if (preview) return
     const note = document.createElement("div")
     note.className = "demo-note"
     note.innerHTML = '<span>Demo<span class="long">: Excalidraw with a sample agent session</span></span> <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'

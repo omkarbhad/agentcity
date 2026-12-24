@@ -21,3 +21,8 @@ header.h-11 { padding-left: 12px !important; }
   /* Room in the top bar for the open files */
   header [aria-label="My cities"], header [title="Switch project"] span, header [title="Switch project"] > :last-child { display: none; }
 }
+
+/* On the homepage: the city alone, over the whole frame */
+.preview body * { visibility: hidden; }
+.preview .relative:has(> div > div > canvas) { position: fixed !important; inset: 0; z-index: 50; }
+.preview .relative:has(> div > div > canvas), .preview .relative:has(> div > div > canvas) * { visibility: visible; }

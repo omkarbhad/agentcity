@@ -8,6 +8,7 @@ const stored: Record<string, string> = {}
 beforeAll(() => {
   vi.stubGlobal("fetch", async (url: string) => ({ json: async () => JSON.parse(read(url.replace("/demo/", ""))) }))
   vi.stubGlobal("window", globalThis)
+  vi.stubGlobal("location", { search: "" })
   vi.stubGlobal("addEventListener", () => {})
   vi.stubGlobal("matchMedia", () => ({ matches: true }))
   vi.stubGlobal("localStorage", { getItem: (key: string) => stored[key] ?? null, setItem: (key: string, value: string) => { stored[key] = value } })

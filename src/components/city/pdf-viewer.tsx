@@ -1,5 +1,6 @@
 "use client"
 
+import { BASE_PATH } from "@/lib/base-path"
 import { useEffect, useRef, useState } from "react"
 import {
   MinusIcon,
@@ -104,7 +105,7 @@ export function PdfViewer({
       try {
         const pdfjs = await import("pdfjs-dist")
         if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-          pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"
+          pdfjs.GlobalWorkerOptions.workerSrc = `${BASE_PATH}/pdf.worker.min.mjs`
         }
 
         let bytes: Uint8Array

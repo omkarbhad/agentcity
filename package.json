@@ -9,7 +9,7 @@
     "dev:homepage": "pnpm --dir homepage dev --port 3001",
     "desktop": "tauri dev",
     "build": "next build && node scripts/fix-windows-export.mjs",
-    "build:demo": "next build && node scripts/build-demo.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
     "build:homepage": "pnpm --dir homepage build",
     "build:desktop": "tauri build --debug --no-bundle",
     "bundle:desktop": "tauri build",
