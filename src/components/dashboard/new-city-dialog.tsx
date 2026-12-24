@@ -8,6 +8,7 @@ import { CommandPalette, CommandPaletteItem, CommandPaletteSection } from "@/com
 import { Switch } from "@/components/base/switch/switch"
 import { FileIcon, LanguageIcon } from "@/components/city/file-icons"
 import { ProjectIcon } from "@/components/project-icon"
+import { useRepoFolder } from "@/components/use-repo-folder"
 import { FolderOpenIcon, GithubIcon, PlusIcon, SearchIcon } from "@/components/ui/icons"
 import { formatBytes } from "@/lib/format-bytes"
 import { browseLocalDir, enqueueAnalysis, estimateFolderSize, searchGithubRepos, toOwnerRepo, type BrowseEntry } from "@/lib/tauri"
@@ -88,6 +89,20 @@ function FolderPreview({ path }: { path: string }) {
       )}
       {(data?.reason || error) && <span className="basis-full">{data?.reason ?? errorText(error)}</span>}
     </PreviewHead>
+  )
+}
+
+/** Where the copy of a GitHub repository will be saved. */
+function SaveIn({ isDisabled }: { isDisabled: boolean }) {
+  const { folder, problem, choose } = useRepoFolder()
+  if (!folder) return null
+  return (
+    <div className="flex shrink-0 items-center gap-2 px-6 pt-4 text-[13px] text-text-secondary">
+      <span className="shrink-0">Save in</span>
+      <span className="min-w-0 truncate" title={folder.path}>{folder.isDefault ? "the app's own folder" : folder.path}</span>
+      <Button variant="quiet" size="xs" disabled={isDisabled} onClick={() => void choose()}>Change</Button>
+      {problem && <p role="alert" className="min-w-0 flex-1 text-(--sev-high)">{problem}</p>}
+    </div>
   )
 }
 
@@ -207,6 +222,7 @@ export function NewCityDialog({
       panel={ready && (
         <>
           {kind === "repo" ? <RepoPreview name={repo} /> : <FolderPreview path={text} />}
+          {kind === "repo" && <SaveIn isDisabled={submitting} />}
           <div className="flex shrink-0 items-center gap-4 px-6 py-4">
             <Switch isSelected={respectGitignore} onChange={setRespectGitignore} isDisabled={submitting} className="flex-row-reverse gap-2.5 text-[13px] text-text-secondary">
               <span title="Turn off to include gitignored files. Heavy folders like node_modules stay skipped.">Respect .gitignore</span>

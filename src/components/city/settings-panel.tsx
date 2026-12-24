@@ -1,14 +1,13 @@
 "use client"
 
 import { startTransition, useEffect, useState } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog"
 import { Dialog, DialogContent, DialogTitle } from "@codecity/ui/components/dialog"
 import { Button } from "@/components/base/buttons/button"
 import { AssistantMascot } from "@/components/logo"
 import { AppIcon } from "@/components/ui/app-icon"
 import { ChoiceMenu } from "@/components/ui/choice-menu"
 import { AgentIcon, ChevronDownIcon, CircleAlertIcon, InfoIcon, PaletteIcon, type AppIconType } from "@/components/ui/icons"
+import { useRepoFolder } from "@/components/use-repo-folder"
 import { OPEN_SETTINGS, openSettings, type SettingsTab } from "@/lib/open-settings"
 import {
   APPEARANCES,
@@ -21,7 +20,7 @@ import {
   useSettings,
   type IslandFolderDepth,
 } from "@/lib/settings"
-import { isTauri, repoFolder, setRepoFolder } from "@/lib/tauri"
+import { isTauri } from "@/lib/tauri"
 import { cx } from "@/utils/cx"
 import { AboutSettings } from "./about-settings"
 import { AgentsSettings } from "./agents-settings"
@@ -68,20 +67,7 @@ function FontMenu<K extends string>({
 
 /** Where new copies of GitHub repositories go. */
 function RepoFolderRow() {
-  const queryClient = useQueryClient()
-  const { data: folder } = useQuery({ queryKey: ["repo-folder"], queryFn: repoFolder })
-  const [problem, setProblem] = useState<string | null>(null)
-  const save = async (pick: () => Promise<string | null | undefined>) => {
-    setProblem(null)
-    try {
-      const path = await pick()
-      if (path !== undefined) queryClient.setQueryData(["repo-folder"], await setRepoFolder(path))
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error))
-    }
-  }
-  const choose = async () =>
-    (await openFileDialog({ directory: true, title: "Save GitHub repositories in", defaultPath: folder?.path })) ?? undefined
+  const { folder, problem, choose, reset } = useRepoFolder()
 
   return (
     <>
@@ -97,11 +83,11 @@ function RepoFolderRow() {
         }
       >
         {folder?.isDefault === false && (
-          <Button variant="quiet" size="small" onClick={() => void save(async () => null)}>
+          <Button variant="quiet" size="small" onClick={() => void reset()}>
             Reset
           </Button>
         )}
-        <Button variant="secondary" size="small" onClick={() => void save(choose)}>
+        <Button variant="secondary" size="small" onClick={() => void choose()}>
           Choose folder
         </Button>
       </SettingRow>
