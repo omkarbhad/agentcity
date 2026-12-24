@@ -5,7 +5,7 @@ import { FAQ } from "../../lib/faq"
 <section id="faq" class="section" aria-labelledby="faq-title">
   <div class="wrap faq">
     <h2 id="faq-title">Before you download</h2>
-    <div>
+    <div class="pane">
       {FAQ.map((item) => (
         <details>
           <summary><h3>{item.q}</h3> <Icon name="add" size={22} /></summary>
@@ -18,14 +18,15 @@ import { FAQ } from "../../lib/faq"
 
 <style>
   .faq { display: grid; gap: 32px; }
-  details { border-top: 1px solid var(--line); }
-  details:last-child { border-bottom: 1px solid var(--line); }
-  summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-block: 20px; cursor: pointer; list-style: none; }
+  summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 20px; cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  summary:hover h3 { color: var(--ink-2); }
+  summary:hover { background: var(--hover); }
+  details:first-child summary { border-radius: var(--r) var(--r) 0 0; }
+  details:last-child:not([open]) summary { border-radius: 0 0 var(--r) var(--r); }
+  summary:focus-visible { outline-offset: -3px; border-radius: 10px; }
   summary :global(svg) { flex: none; color: var(--ink-2); transition: transform 240ms var(--ease); }
   details[open] summary :global(svg) { transform: rotate(45deg); }
-  details p { padding: 0 40px 24px 0; overflow-wrap: anywhere; }
+  details p { padding: 0 60px 24px 20px; overflow-wrap: anywhere; }
   @media (min-width: 900px) { .faq { grid-template-columns: 4fr 8fr; gap: 64px; align-items: start; } h2 { position: sticky; top: 100px; } }
   @media (prefers-reduced-motion: reduce) { summary :global(svg) { transition: none; } }
 </style>

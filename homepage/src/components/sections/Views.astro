@@ -29,7 +29,7 @@ import Picture from "../ui/Picture.astro"
           <path class="ink" d="M118 290V96H128V72H138V52H182V72H192V96H202V290M128 96H192M138 72H182M160 52V22M118 134H202M118 172H202M118 210H202M118 248H202M0 290H330" />
           <path class="mark" d="M226 52H238M226 290H238M232 52V290M118 304V316M202 304V316M118 310H202" />
         </svg>
-        <dl>
+        <dl class="pane">
           <div><dt>Height</dt><dd>Lines of code</dd></div>
           <div><dt>Width</dt><dd>Functions</dd></div>
           <div><dt>Color</dt><dd>The folder, or complexity, unused exports and more</dd></div>
@@ -49,11 +49,12 @@ import Picture from "../ui/Picture.astro"
   pattern path { stroke: var(--ink-2); stroke-width: 1.5; }
   .mark { stroke: var(--red-ink); stroke-width: 3; }
   dl { display: grid; }
-  dl div { display: grid; grid-template-columns: 5.5rem 1fr; gap: 12px; padding-block: 16px; border-top: 1px solid var(--line); }
+  dl div { display: grid; grid-template-columns: 5.5rem 1fr; gap: 12px; padding: 16px 20px; }
   dt { font-weight: 600; }
   dd { color: var(--ink-2); }
   @media (min-width: 900px) {
-    .plan { grid-template-columns: 5fr 7fr; gap: 64px; margin-top: 64px; align-items: end; }
-    .key { grid-row: 1; }
+    .plan { grid-template-columns: 5fr 7fr; gap: 48px; margin-top: 64px; align-items: end; }
+    .key { grid-row: 1; justify-items: center; }
+    dl { width: 100%; }
   }
 </style>

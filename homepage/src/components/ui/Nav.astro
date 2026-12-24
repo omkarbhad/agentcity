@@ -3,22 +3,24 @@ import Logo from "./Logo.astro"
 import { SITE } from "../../lib/site"
 ---
 <header class="nav">
-  <nav class="wrap bar" aria-label="Main">
+  <nav class="bar" aria-label="Main">
     <a class="home" href="/" aria-label="Agentcity home"><Logo size={30} /></a>
     <a href="/#agents">Replay</a>
     <a href={SITE.repo} rel="noopener">GitHub</a>
-    <a href="/#download">Download</a>
+    <a class="get-it" href="/#download">Download</a>
   </nav>
 </header>
 
 <style>
-  .nav { position: sticky; top: 0; z-index: 50; background: var(--ground); }
-  .bar { display: flex; align-items: center; gap: clamp(10px, 3vw, 36px); height: 60px; font-size: 0.9375rem; }
-  a { flex: none; padding-block: 10px; font-weight: 500; text-decoration: none; }
-  a:hover { text-decoration: underline; text-underline-offset: 4px; }
-  .home { margin-right: auto; }
-  .home :global(.logo) { gap: 8px; font-size: 1.0625rem; }
+  /* The bar that floats over the city in the app. It takes no room, so the city starts at the top of the page. */
+  .nav { position: sticky; top: 16px; z-index: 50; height: 0; padding-inline: 12px; }
+  .bar { display: flex; align-items: center; gap: 2px; width: fit-content; max-width: 100%; height: 52px; margin-inline: auto; padding: 6px; border-radius: 999px; background: var(--float); box-shadow: var(--float-shadow); font-size: 0.875rem; }
+  a { display: flex; align-items: center; flex: none; height: 40px; padding-inline: 8px; border-radius: 999px; font-weight: 500; text-decoration: none; transition: background-color 160ms; }
+  a:hover { background-color: var(--hover); }
+  .get-it { background: var(--glass); box-shadow: var(--rim); }
+  .get-it:hover { background: var(--glass-hover); }
+  .home :global(.logo) { gap: 8px; font-size: 1rem; }
   /* The mark alone stands for the name on the narrowest phones. */
-  @media (max-width: 349px) { .home :global(.name) { display: none; } }
-  @media (min-width: 768px) { .bar { height: 64px; font-size: 1rem; } .home :global(.logo) { gap: 10px; font-size: 1.1875rem; } }
+  @media (max-width: 389px) { .home :global(.name) { display: none; } }
+  @media (min-width: 520px) { .bar { font-size: 0.9375rem; } a { padding-inline: 16px; } .home { margin-right: 40px; } .home :global(.logo) { font-size: 1.0625rem; } }
 </style>

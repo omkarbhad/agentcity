@@ -17,7 +17,7 @@ const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "f
 
 <span class="accent">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' |
   agentcity-cli hook --agent claude</code></pre>
-      <div>
+      <div class="tools pane">
         <h3>The 12 tools your agent gets</h3>
         <ul>{tools.map((tool) => <li><code>{tool}</code></li>)}</ul>
       </div>
@@ -26,13 +26,14 @@ const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "f
 </section>
 
 <style>
-  .desk { display: grid; gap: 32px; }
-  pre { margin: 0; padding: 20px; overflow-x: auto; border-radius: var(--r); background: var(--sheet); color: var(--ink-2); font-size: 0.875rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .desk { display: grid; gap: 12px; }
+  h3 { padding: 16px 20px; }
+  pre { margin: 0; padding: 20px; overflow-x: auto; border-radius: var(--r); background: var(--pane); box-shadow: var(--rim); color: var(--ink-2); font-size: 0.875rem; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
   pre .accent { color: var(--ink); }
-  ul { columns: 2; margin-top: 12px; }
+  ul { columns: 2; padding: 12px 20px; }
   li { break-inside: avoid; padding-block: 4px; font-size: 0.9375rem; }
   @media (min-width: 900px) {
-    .desk { grid-template-columns: 8fr 4fr; gap: 64px; align-items: center; }
-    pre { padding: 36px; font-size: 1rem; }
+    .desk { grid-template-columns: 7fr 5fr; }
+    pre { display: grid; align-items: center; padding: 36px; font-size: 1rem; }
   }
 </style>

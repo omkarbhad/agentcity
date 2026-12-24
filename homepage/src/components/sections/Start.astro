@@ -6,7 +6,7 @@ import Icon from "../ui/Icon.astro"
     <h2 id="start-title">Paste a GitHub link, get a city</h2>
     <div>
       <p class="field"><Icon name="add" size={24} /> <span>github.com/excalidraw/excalidraw</span></p>
-      <p class="quiet">
+      <p class="quiet more">
         Or search GitHub, or pick a folder on your disk. You choose where it is saved. On a Windows laptop, Excalidraw took
         under 4 seconds and VS Code about 22, download included.
       </p>
@@ -17,8 +17,9 @@ import Icon from "../ui/Icon.astro"
 <style>
   .start, .start div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
   /* The field of the New city dialog in the app. */
-  .field { display: flex; align-items: center; gap: 14px; max-width: none; min-height: 64px; padding: 0 24px; border: 1px solid var(--line); border-radius: 999px; background: var(--sheet); font-size: clamp(1rem, 4.2vw, 1.375rem); }
+  .field { display: flex; align-items: center; gap: 14px; max-width: none; min-height: 64px; padding: 0 24px; border-radius: 999px; background: var(--well); box-shadow: var(--rim); font-size: clamp(1rem, 4.2vw, 1.375rem); }
   .field span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .field :global(svg) { flex: none; }
+  .more { font-size: 1.125rem; }
   @media (min-width: 900px) { .start { grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; } .field { min-height: 76px; } }
 </style>

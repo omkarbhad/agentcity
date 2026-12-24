@@ -11,10 +11,12 @@ const formats = [
 ---
 <section id="viewers" class="section" aria-labelledby="viewers-title">
   <div class="wrap">
-    <h2 id="viewers-title">Open any file in the same window</h2>
     <div class="rows">
-      <p>Double-click a building to open its file.</p>
-      <dl>
+      <div class="text">
+        <h2 id="viewers-title">Open any file in the same window</h2>
+        <p class="quiet">Double-click a building to open its file.</p>
+      </div>
+      <dl class="pane">
         {formats.map(([name, list]) => (
           <div><dt>{name}</dt><dd>{list}</dd></div>
         ))}
@@ -27,12 +29,14 @@ const formats = [
 </section>
 
 <style>
-  .rows { display: grid; gap: 28px; margin-block: 20px 40px; }
-  dl div { display: grid; gap: 4px; padding-block: 16px; border-top: 1px solid var(--line); }
-  dt { font-size: 1.25rem; font-weight: 600; }
+  .rows { display: grid; gap: 28px; margin-bottom: 20px; }
+  .text { display: grid; gap: 16px; }
+  .text p { font-size: 1.125rem; }
+  dl div { display: grid; gap: 2px; padding: 14px 20px; }
+  dt { font-weight: 600; }
   dd { color: var(--ink-2); }
   @media (min-width: 900px) {
-    .rows { grid-template-columns: 4fr 8fr; gap: 64px; margin-block: 40px 56px; }
-    dl div { grid-template-columns: 17rem 1fr; align-items: baseline; }
+    .rows { grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; margin-bottom: 48px; }
+    dl div { grid-template-columns: 12rem 1fr; padding-block: 18px; align-items: baseline; }
   }
 </style>

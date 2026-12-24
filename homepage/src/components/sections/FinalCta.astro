@@ -14,5 +14,6 @@ import Picture from "../ui/Picture.astro"
   .panel { background: var(--sky-far); }
   .final { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 48px; }
   .panel :global(img) { height: clamp(260px, 34vw, 560px); object-position: 34% 60%; }
-  @media (min-width: 768px) { .final { padding-top: 88px; } h2 { font-size: clamp(3.25rem, 6.4vw, 6.5rem); max-width: 12ch; } }
+  @media (min-width: 768px) { .final { padding-top: 88px; } h2 { font-size: clamp(3rem, 5.4vw, 5.75rem); } }
+  @media (min-width: 900px) { .final { grid-template-columns: 7fr 5fr; gap: 64px; align-items: start; } }
 </style>

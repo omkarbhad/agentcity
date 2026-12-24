@@ -42,7 +42,8 @@ import Picture from "../ui/Picture.astro"
 </script>
 
 <style>
-  .copy { position: relative; z-index: 1; display: grid; gap: 20px; padding-top: 36px; }
+  .panel { margin-top: 8px; }
+  .copy { position: relative; z-index: 1; display: grid; gap: 20px; padding-top: 88px; }
   .copy div { display: grid; gap: 24px; }
   .copy p { font-size: 1.125rem; }
   /* Only to look at: a city someone moved would have no way back */
@@ -57,8 +58,9 @@ import Picture from "../ui/Picture.astro"
   .window { padding-block: 72px 0; }
 
   @media (min-width: 768px) {
-    .panel { height: calc(100svh - 76px); min-height: 640px; max-height: 1100px; }
-    .copy { grid-template-columns: 8fr 5fr; gap: 24px 64px; align-items: end; padding-top: 48px; }
+    .panel { margin-top: 12px; }
+    .panel { height: calc(100svh - 24px); min-height: 640px; max-height: 1100px; }
+    .copy { grid-template-columns: 8fr 5fr; gap: 24px 64px; align-items: end; padding-top: 104px; }
     h1 { font-size: clamp(3.5rem, 6.9vw, 7.25rem); }
     /* The city stands a little behind the words. */
     .city { margin-top: -24px; }

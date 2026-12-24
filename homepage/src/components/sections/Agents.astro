@@ -41,9 +41,9 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
           <img src={dark[first]} width="924" height="860" loading="lazy" alt="Two agents in the city, each standing on the file it is working on" />
         </picture>
       </div>
-      <div class="diary">
+      <div class="diary pane">
         <div class="controls">
-          <button type="button" class="button play" aria-label="Play the steps"><Icon name="play" size={24} /><Icon name="pause" size={24} /></button>
+          <button type="button" class="button button--plain play" aria-label="Play the steps"><Icon name="play" size={24} /><Icon name="pause" size={24} /></button>
           <input type="range" min="0" max={steps.length - 1} value={first} aria-label="Step" />
         </div>
         <ol>
@@ -112,8 +112,10 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
 
 <style>
   .stage { margin-inline: calc(var(--gap) * -1); border: 0; border-radius: 0; }
+  .diary { margin-top: 12px; padding: 8px 16px 16px; }
+  .diary > * { border: 0; }
   .stage img { aspect-ratio: 924 / 860; object-fit: cover; }
-  .controls { display: flex; align-items: center; gap: 16px; padding-block: 16px; }
+  .controls { display: flex; align-items: center; gap: 16px; padding-block: 8px; }
   .play { flex: none; width: 52px; height: 52px; padding: 0; }
   .play :global(svg:last-child), .playing .play :global(svg:first-child) { display: none; }
   .playing .play :global(svg:last-child) { display: block; }
@@ -133,18 +135,18 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
   .diary > p { margin-top: 6px; font-size: 1rem; }
 
   .found { display: grid; gap: 24px; margin-top: 64px; }
-  .names { max-width: none; font-size: clamp(1.75rem, 7.4vw, 2.25rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; text-wrap: pretty; }
+  .names { max-width: none; font-size: clamp(1.375rem, 6.2vw, 2.25rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; text-wrap: pretty; }
   .names span { white-space: nowrap; }
 
   @media (min-width: 900px) {
-    .replay { display: grid; grid-template-columns: 7fr 5fr; gap: 48px; align-items: stretch; }
+    .replay { display: grid; grid-template-columns: 7fr 5fr; gap: 12px; align-items: stretch; }
     .stage { margin: 0; border: 1px solid var(--line); border-radius: var(--r); }
-    .diary { display: grid; align-content: space-between; }
-    .controls { padding-top: 0; }
+    .diary { display: grid; align-content: space-between; margin: 0; padding: 16px; }
+    .controls { padding: 0 8px 8px 0; }
     li, li:not(:has([aria-current])) { display: block; }
     li button { grid-template-columns: 7rem 3.75rem 1fr; padding: 10px 14px; border-radius: 10px; cursor: pointer; }
-    li button:hover { background: var(--sheet); }
-    li button[aria-current] { background: var(--on); }
+    li button:hover { background: var(--hover); }
+    li button[aria-current] { background: var(--selected); }
     .diary > p { padding: 12px 14px 0; }
     .found { grid-template-columns: 7fr 5fr; gap: 48px; align-items: end; margin-top: 96px; }
     .names { font-size: clamp(2rem, 2.9vw, 2.75rem); }
