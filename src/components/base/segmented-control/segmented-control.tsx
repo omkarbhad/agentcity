@@ -25,7 +25,7 @@ export interface SegmentedControlProps
   ref?: Ref<HTMLDivElement>;
 }
 
-type Thumb = { left: number; top: number; width: number; height: number };
+type Thumb = { left: number; top: number; width: number; height: number; glide: boolean };
 
 export function SegmentedControl({ className, children, ref, ...props }: SegmentedControlProps) {
   const direction = useDirection();
@@ -35,23 +35,23 @@ export function SegmentedControl({ className, children, ref, ...props }: Segment
   useIsomorphicLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
-    const measure = () => {
+    // The thumb glides to a newly chosen segment, but sticks to its segment while the control is resized.
+    const measure = (glide: boolean) => {
       const selected = el.querySelector<HTMLElement>("[data-selected]");
-      if (selected) {
-        setThumb({
-          left: selected.offsetLeft,
-          top: selected.offsetTop,
-          width: selected.offsetWidth,
-          height: selected.offsetHeight,
-        });
-      }
+      if (!selected) return;
+      const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = selected;
+      setThumb((prev) =>
+        prev?.left === left && prev.top === top && prev.width === width && prev.height === height
+          ? prev
+          : { left, top, width, height, glide },
+      );
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    measure(false);
+    const ro = new ResizeObserver(() => measure(false));
     ro.observe(el);
     const observeItems = () => el.querySelectorAll("button").forEach(item => ro.observe(item));
     observeItems();
-    const mo = new MutationObserver(() => { observeItems(); measure(); });
+    const mo = new MutationObserver(() => { observeItems(); measure(true); });
     mo.observe(el, { attributes: true, childList: true, characterData: true, subtree: true, attributeFilter: ["data-selected"] });
     return () => {
       mo.disconnect();
@@ -81,7 +81,10 @@ export function SegmentedControl({ className, children, ref, ...props }: Segment
       {thumb && (
         <span
           aria-hidden
-          className="pointer-events-none absolute left-0 top-0 rounded-full glass transition-[transform,width,height] duration-200 ease"
+          className={cx(
+            "pointer-events-none absolute left-0 top-0 rounded-full glass",
+            thumb.glide && "transition-[transform,width,height] duration-200 ease",
+          )}
           style={{
             transform: `translate(${thumb.left}px, ${thumb.top}px)`,
             width: thumb.width,

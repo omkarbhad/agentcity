@@ -139,7 +139,7 @@ export function Segments<K extends string>({
       className={cx("shrink-0", className)}
     >
       {options.map((o) => (
-        <SegmentedControlItem key={o.key} id={o.key} className={cx(className?.includes("w-full") && "flex-1")}>
+        <SegmentedControlItem key={o.key} id={o.key} className={cx(className?.includes("w-full") && "flex-1 px-1 text-[13px]")}>
           {o.label}
         </SegmentedControlItem>
       ))}

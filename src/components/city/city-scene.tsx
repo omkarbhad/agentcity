@@ -324,6 +324,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
     <div ref={containerRef} className="relative" style={{ width: "100%", height: "100%" }}>
     <Canvas
       key={canvasKey}
+      // The default waits 50 ms after the last change, so the city would trail a panel being dragged.
+      resize={{ scroll: false, debounce: 0 }}
       gl={{
         antialias: true,
         powerPreference: "high-performance",

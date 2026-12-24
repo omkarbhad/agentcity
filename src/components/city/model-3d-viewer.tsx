@@ -522,6 +522,8 @@ export function Model3DViewer({
           </div>
         ) : model ? (
           <Canvas
+            // The default waits 50 ms after the last change, so the model would trail a panel being dragged.
+            resize={{ scroll: false, debounce: 0 }}
             dpr={[1, 2]}
             onDragStart={(e) => e.preventDefault()}
             camera={{ position: DEFAULT_CAMERA_POSITION, fov: 45, near: 0.05, far: 100 }}

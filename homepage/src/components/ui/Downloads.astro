@@ -57,7 +57,8 @@ const systems = [
 <style>
   .downloads { display: grid; justify-items: center; gap: var(--s-200); }
   .downloads-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-100); }
-  .terminal { width: min(100%, 560px); }
+  /* contain: the long command must not widen the grids around it. */
+  .terminal { width: min(100%, 560px); contain: inline-size; }
   .terminal-line { display: flex; align-items: center; gap: var(--s-100); margin-top: var(--s-100); }
   .terminal-line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); font-size: 13px; text-align: left; scrollbar-width: none; }
   @media (max-width: 479px) {
