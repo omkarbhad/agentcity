@@ -14,9 +14,9 @@ import { SITE } from "../../lib/site"
 <style>
   .nav { position: sticky; top: 0; z-index: 50; background: var(--ground); }
   .bar { display: flex; align-items: center; gap: clamp(10px, 3vw, 36px); height: 60px; font-size: 0.9375rem; }
-  a { flex: none; padding-block: 10px; font-weight: 500; text-decoration: none; color: var(--ink-2); }
-  a:hover { color: var(--ink); }
-  .home { margin-right: auto; color: var(--ink); }
+  a { flex: none; padding-block: 10px; font-weight: 500; text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .home { margin-right: auto; }
   .home :global(.logo) { gap: 8px; font-size: 1.0625rem; }
   /* The mark alone stands for the name on the narrowest phones. */
   @media (max-width: 349px) { .home :global(.name) { display: none; } }

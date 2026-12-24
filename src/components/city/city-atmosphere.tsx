@@ -4,6 +4,7 @@ import { useEffect, useMemo } from "react"
 import * as THREE from "three"
 import { DUSK_SCENE, useSceneLook } from "@/lib/theme"
 import { DRAW_ORDER } from "@/lib/visualization/draw-order"
+import { IS_PREVIEW } from "@/lib/base-path"
 
 /**
  * Atmospheric sky dome for both Dusk (midnight twilight gradient, stars, soft moon glow)
@@ -141,6 +142,8 @@ export function NightSky({ centerX, centerZ, radius }: { centerX: number; center
     material.uniforms.uZenith.value.set(look.sky.zenith)
     material.uniforms.uHorizon.value.set(look.sky.horizon)
     material.uniforms.uGlow.value.set(look.sky.glow)
+    // The homepage's headline stands on this sky: keep the night dark behind it.
+    if (IS_PREVIEW) material.uniforms.uGlow.value.multiplyScalar(0.15)
     material.uniforms.uStars.value = look.stars
   }, [material, look])
   useEffect(() => () => material.dispose(), [material])

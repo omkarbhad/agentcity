@@ -6,18 +6,18 @@
   color-scheme: dark light;
 
   --ground: #000000;
-  --sheet: #161618;
-  --on: #2b2b2f;
-  --line: #2a2a2e;
-  --ink: #fafafa;
-  --ink-2: #b4b4ba;
+  --sheet: #1b1b1f;
+  --on: #34343a;
+  --line: #44444c;
+  --ink: #ffffff;
+  --ink-2: #d2d2d8;
 
   /* White on the brand color passes WCAG AA. */
   --red: #d6333c;
   --red-deep: #bd2831;
   --red-ink: #ff5f58;
   --on-red: #ffffff;
-  --sky: #2a3b51;
+  --sky: #050a16;
   --sky-far: #081120;
 
   --r: 16px;
@@ -33,13 +33,13 @@
 @media (prefers-color-scheme: light) {
   :root {
     --ground: #ffffff;
-    --sheet: #f7f7f9;
+    --sheet: #f1f1f4;
     --on: #e4e4e8;
-    --line: #e4e4e8;
+    --line: #c4c4cc;
     --ink: #0d0d0f;
-    --ink-2: #54545e;
+    --ink-2: #3a3a43;
     --red-ink: #c92633;
-    --sky: #d4e4f6;
+    --sky: #dcedfd;
     --sky-far: #9bbfe7;
   }
 }
@@ -140,6 +140,5 @@ code, pre { font-family: var(--mono); }
   .button, .link { transition: none; }
 }
 
-/* The phone gets another picture, with another sky. */
-@media (max-width: 767px) { :root { --sky: #37435a; } }
-@media (max-width: 767px) and (prefers-color-scheme: light) { :root { --sky: #bdd4ee; } }
+/* The phone gets another picture, with another sky by day. */
+@media (max-width: 767px) and (prefers-color-scheme: light) { :root { --sky: #dcedfd; } }

@@ -26,3 +26,4 @@ header.h-11 { padding-left: 12px !important; }
 .preview body * { visibility: hidden; }
 .preview .relative:has(> div > div > canvas) { position: fixed !important; inset: 0; z-index: 50; }
 .preview .relative:has(> div > div > canvas), .preview .relative:has(> div > div > canvas) * { visibility: visible; }
+.preview canvas { filter: contrast(1.14) saturate(1.12); }
