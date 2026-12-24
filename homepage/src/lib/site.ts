@@ -8,7 +8,7 @@ export const SITE = {
   license: "https://github.com/omkarbhad/agentcity/blob/main/LICENSE",
   contributing: "https://github.com/omkarbhad/agentcity/blob/main/CONTRIBUTING.md",
   issues: "https://github.com/omkarbhad/agentcity/issues",
-  version: "0.2.3",
+  version: "0.2.4",
   owner: "Omkar Bhad",
   ownerUrl: "https://github.com/omkarbhad",
   year: 2026,

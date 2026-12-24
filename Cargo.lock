@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "agentcity"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "agentcity-core",
  "chrono",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "agentcity-cli"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "agentcity-core",
  "clap",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "agentcity-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "globset",
  "ignore",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "agentcity-mcp"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "agentcity-core",
  "anyhow",
