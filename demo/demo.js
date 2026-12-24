@@ -141,7 +141,7 @@
     // One tap opens a file, as phones have no double click.
     target.closest('[role="treeitem"]:not([aria-expanded])')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
     setTimeout(() => { if (openTab() !== before) document.querySelector('[aria-label="Hide sidebar"]')?.click() }, 300)
-  })
+  }, true) // before the app, which may open the file at once
   // A graphics chip stops while it prepares the city. The picture stays until it has drawn without a stop for 1.5 seconds.
   function whenSteady(done) {
     const begun = performance.now()
