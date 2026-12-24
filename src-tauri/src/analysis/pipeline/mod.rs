@@ -150,8 +150,6 @@ pub(crate) fn collect_dir_inventory_with_options(
     base_dir: &Path,
     respect_gitignore: bool,
 ) -> (Vec<PathBuf>, Vec<SourceTreeEntry>) {
-    let mut source_files = Vec::new();
-    let mut entries = Vec::new();
     let mut builder = ignore::WalkBuilder::new(base_dir);
     builder
         .hidden(false)
@@ -183,55 +181,39 @@ pub(crate) fn collect_dir_inventory_with_options(
             true
         });
 
-    for entry in builder.build().flatten() {
-        if entry.depth() == 0 {
-            continue;
-        }
-        let Some(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let Ok(rel) = path.strip_prefix(base_dir) else {
-            continue;
-        };
-        if rel.as_os_str().is_empty() {
-            continue;
-        }
-        if file_type.is_dir() {
-            entries.push(SourceTreeEntry {
-                path: relative_path(base_dir, path),
-                is_file: false,
-                parsed: false,
-            });
-        } else if file_type.is_file() {
-            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            let parsed = (is_supported_extension(ext) || is_supported_filename(name))
-                && !should_skip_file(path);
-            entries.push(SourceTreeEntry {
-                path: relative_path(base_dir, path),
-                is_file: true,
-                parsed,
-            });
-            let in_hidden_dir = rel.parent().is_some_and(|parent| {
-                parent
-                    .components()
-                    .any(|c| c.as_os_str().to_str().is_some_and(|s| s.starts_with('.')))
-            });
-            if !in_hidden_dir && parsed {
-                source_files.push(path.to_path_buf());
+    // Every folder is a slow round trip on Windows, so all threads read them.
+    let found = std::sync::Mutex::new((Vec::new(), Vec::new()));
+    builder.build_parallel().run(|| {
+        Box::new(|entry| {
+            if let Some((source_file, entry)) = entry.ok().and_then(|entry| inventory_entry(base_dir, &entry)) {
+                let mut found = found.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                found.0.extend(source_file);
+                found.1.push(entry);
             }
-        }
-    }
-
+            ignore::WalkState::Continue
+        })
+    });
+    let (mut source_files, mut entries) = found.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
     source_files.sort();
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries.sort_by(|a: &SourceTreeEntry, b| a.path.cmp(&b.path));
     (source_files, entries)
+}
+
+/// What the city keeps of one entry of a folder: the path to parse, if it is source, and its
+/// place in the file tree. `None` for the folder itself, links and names that are not Unicode.
+fn inventory_entry(base_dir: &Path, entry: &ignore::DirEntry) -> Option<(Option<PathBuf>, SourceTreeEntry)> {
+    let file_type = entry.file_type().filter(|kind| entry.depth() > 0 && (kind.is_dir() || kind.is_file()))?;
+    let path = entry.path();
+    let name = path.file_name()?.to_str()?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let parsed = file_type.is_file()
+        && (is_supported_extension(ext) || is_supported_filename(name))
+        && !should_skip_file(path);
+    let relative = relative_path(base_dir, path);
+    let in_hidden_dir = relative.starts_with('.') && relative.contains('/')
+        || relative.rsplit_once('/').is_some_and(|(parent, _)| parent.contains("/."));
+    let source = (parsed && !in_hidden_dir).then(|| path.to_path_buf());
+    Some((source, SourceTreeEntry { path: relative, is_file: file_type.is_file(), parsed }))
 }
 
 /// Files bigger than this are kept in the city but not read (model weights,
