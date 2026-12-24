@@ -102,7 +102,7 @@
     "plugin:event|listen": ({ event, handler }) => { (listeners[event] ??= []).push(handler); return handler },
     "plugin:event|unlisten": () => null,
     "plugin:updater|check": () => null,
-    "plugin:app|version": () => "0.2.0",
+    "plugin:app|version": () => "0.2.1",
     "plugin:shell|open": ({ path }) => { window.open(path, "_blank", "noopener") },
   }
   const listeners = {}, callbacks = {}

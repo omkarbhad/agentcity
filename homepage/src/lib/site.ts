@@ -8,7 +8,7 @@ export const SITE = {
   license: "https://github.com/omkarbhad/agentcity/blob/main/LICENSE",
   contributing: "https://github.com/omkarbhad/agentcity/blob/main/CONTRIBUTING.md",
   issues: "https://github.com/omkarbhad/agentcity/issues",
-  version: "0.2.0",
+  version: "0.2.1",
   owner: "Omkar Bhad",
   year: 2026,
 } as const

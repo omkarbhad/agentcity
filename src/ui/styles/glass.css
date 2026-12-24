@@ -35,8 +35,8 @@
   --selected: rgb(226 229 240 / 0.14);
   --focus: rgb(226 229 240 / 0.42);
 
-  --glass-lit: linear-gradient(180deg, #db373e, #c5283a);
-  --glass-lit-hover: linear-gradient(180deg, #cf303a, #b52036);
+  --glass-lit: linear-gradient(180deg, #c5283a, #c5283a);
+  --glass-lit-hover: linear-gradient(180deg, #b52036, #b52036);
   --glass-lit-text: #ffffff;
 }
 

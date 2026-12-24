@@ -10,11 +10,11 @@ export const FAQ = [
   },
   {
     q: "Which languages does it understand?",
-    a: "It parses 41 languages with tree-sitter grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
+    a: "It reads functions, types and imports from 31 languages with tree-sitter grammars, including TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Scala, Dart and Zig.",
   },
   {
     q: "Which file formats can I open in the viewer?",
-    a: "Beyond 40+ programming languages, Agentcity includes built-in viewers for GitHub-flavored Markdown, Mermaid diagrams, PDFs, Office documents (DOCX/PPTX/XLSX), Jupyter notebooks (.ipynb), ML tensors (.gguf, .safetensors, .npy, .parquet), 3D models, CSV/TSV tables, JSON/JSONL, SQLite databases, ZIP/TAR archives, and media files inside a city or in the standalone File Explorer.",
+    a: "Beyond syntax highlighting for 143 languages in CodeMirror, Agentcity includes built-in viewers for GitHub-flavored Markdown, Mermaid diagrams, PDFs, Office documents (DOCX/PPTX/XLSX), Jupyter notebooks (.ipynb), ML tensors (.gguf, .safetensors, .npy, .parquet), 3D models, CSV/TSV tables, JSON/JSONL, SQLite databases, ZIP/TAR archives, and media files inside a city or in the standalone File Explorer.",
   },
   {
     q: "Which coding agents can Agentcity track?",
@@ -42,7 +42,7 @@ export const FAQ = [
   },
   {
     q: "Why does my computer warn me the first time?",
-    a: "The app is not notarized by Apple or signed for Windows yet. On macOS, click Done, open System Settings, Privacy & Security, and click Open Anyway. The Terminal command beside the Mac download installs the app without this warning. On Windows, click More info, then Run anyway. You only do this once.",
+    a: "The app is not notarized by Apple or signed for Windows yet. On macOS, click Done, open System Settings, Privacy & Security, and click Open Anyway. The Terminal command beside the Mac download installs the app without this warning. On Windows, click More info, then Run anyway. You only do this once. If Smart App Control is on, Windows 11 blocks the app and offers no such button, because Agentcity is not signed yet. You can still use the browser demo there.",
   },
   {
     q: "How can I check a download is genuine?",

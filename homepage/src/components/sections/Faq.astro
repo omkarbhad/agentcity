@@ -2,19 +2,14 @@
 import Icon from "../ui/Icon.astro"
 import { FAQ } from "../../lib/faq"
 ---
-<section id="faq" class="section section--band" aria-labelledby="faq-title">
-  <div class="container faq">
+<section id="faq" class="section" aria-labelledby="faq-title">
+  <div class="wrap faq">
+    <h2 id="faq-title">Questions before you download</h2>
     <div>
-      <h2 id="faq-title" class="heading-2">Questions before you download</h2>
-    </div>
-    <div class="faq-list">
       {FAQ.map((item) => (
-        <details class="faq-item">
-          <summary class="title-2">
-            <span>{item.q}</span>
-            <span class="faq-icon"><Icon name="add" size={20} /></span>
-          </summary>
-          <p class="body-3 muted">{item.a}</p>
+        <details>
+          <summary><h3>{item.q}</h3> <Icon name="add" size={22} /></summary>
+          <p class="quiet">{item.a}</p>
         </details>
       ))}
     </div>
@@ -22,21 +17,15 @@ import { FAQ } from "../../lib/faq"
 </section>
 
 <style>
-  .faq { display: grid; grid-template-columns: 4fr 8fr; gap: var(--s-400) var(--s-700); align-items: start; }
-  @media (max-width: 899px) { .faq { grid-template-columns: 1fr; } }
-  .faq-item { border-bottom: 1px solid var(--surface-3); }
-  .faq-item:first-child { border-top: 1px solid var(--surface-3); }
-  .faq-item summary {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--s-300);
-    padding: var(--s-200) 0;
-    cursor: pointer;
-    list-style: none;
-  }
-  .faq-item summary::-webkit-details-marker { display: none; }
-  .faq-icon { display: inline-flex; color: var(--brand-ink); transition: transform var(--t-move) var(--ease); }
-  .faq-item[open] .faq-icon { transform: rotate(45deg); }
-  .faq-item p { padding-bottom: var(--s-300); max-width: 640px; }
+  .faq { display: grid; gap: 32px; }
+  details { border-top: 1px solid var(--line); }
+  details:last-child { border-bottom: 1px solid var(--line); }
+  summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-block: 20px; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover h3 { text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+  summary :global(svg) { flex: none; color: var(--ink-2); transition: transform 240ms var(--ease); }
+  details[open] summary :global(svg) { transform: rotate(45deg); }
+  details p { padding: 0 40px 24px 0; overflow-wrap: anywhere; }
+  @media (min-width: 900px) { .faq { grid-template-columns: 4fr 8fr; gap: 64px; align-items: start; } h2 { position: sticky; top: 100px; } }
+  @media (prefers-reduced-motion: reduce) { summary :global(svg) { transition: none; } }
 </style>

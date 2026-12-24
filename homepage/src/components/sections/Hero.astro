@@ -1,34 +1,84 @@
 ---
-import Downloads from "../ui/Downloads.astro"
 import Film from "../ui/Film.astro"
-import Shot from "../ui/Shot.astro"
+import Icon from "../ui/Icon.astro"
+import Picture from "../ui/Picture.astro"
+import Skyline from "../ui/Skyline.astro"
+import { DOWNLOADS, SITE } from "../../lib/site"
 ---
 <section class="hero" aria-labelledby="hero-title">
-  <div class="container hero-copy">
-    <h1 id="hero-title" class="heading-1">See your codebase as a 3D city</h1>
-    <p class="title-2 muted hero-sub">
-      Agentcity maps any repository on your own computer, then shows you what Claude Code, Codex and 12 other coding
-      agents changed in it.
-    </p>
-    <Downloads />
-  </div>
-  <div class="container">
-    <Film>
-      <Shot
-        name="city"
-        eager
-        alt="The Agentcity app with the Excalidraw repository open: folders are islands, files are colored towers, and the file tree is on the left"
-      />
-    </Film>
+  <Skyline name="wide" phone="tall" eager alt="A repository as a city on an island: every file is a tower, and Claude Code and Codex stand on the two files they are working on">
+    <div class="boards" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i style={`--i:${i}`} />)}</div>
+  </Skyline>
+  <div class="fence">
+    <div class="wrap copy">
+      <h1 id="hero-title">See your codebase as a 3D city</h1>
+      <p>
+        Every file is a building. Watch Claude Code, Codex and 12 other coding agents move through your repository,
+        and replay what they changed.
+      </p>
+      <div class="actions">
+        <a class="button own" href={DOWNLOADS.macos}><Icon name="download" size={22} /> <span>Download for macOS</span></a>
+        <a class="button demo" href={SITE.demo}><Icon name="play" size={22} /> Open the live demo</a>
+        <a class="link phone" href="#download">Get it for macOS, Windows or Linux</a>
+      </div>
+    </div>
+    <div class="wrap window">
+      <Film>
+        <Picture name="screens/city" phone="screens/agents-phone" alt="The Agentcity app with the Excalidraw repository open, the file tree on the left and the city on the right" />
+      </Film>
+    </div>
   </div>
 </section>
 
-<style>
-  .hero { padding-top: calc(var(--s-900) + var(--s-500)); padding-bottom: var(--s-900); }
-  .hero-copy { display: grid; justify-items: center; text-align: center; gap: var(--s-300); margin-bottom: var(--s-600); }
-  .hero-sub { max-width: 620px; }
-  @media (max-width: 767px) {
-    .hero { padding-top: calc(var(--s-900) + var(--s-200)); padding-bottom: var(--s-700); }
-    .hero-copy { margin-bottom: var(--s-500); }
+<script>
+  import { DOWNLOADS } from "../../lib/site"
+  import { visitorSystem } from "../../lib/visitor"
+
+  const system = visitorSystem()
+  const own = document.querySelector<HTMLAnchorElement>(".own")!
+  if (system) {
+    own.href = DOWNLOADS[system]
+    own.querySelector("span")!.textContent = `Download for ${{ macos: "macOS", windows: "Windows", linux: "Linux" }[system]}`
   }
+</script>
+
+<style>
+  .hero :global(.skyline) { height: clamp(190px, calc(100svh - 545px), 100vw); }
+
+  /* The boards sink and uncover the city, once. They stop at uneven heights, as boards do. */
+  .boards { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, var(--board)); }
+  .boards i { background: linear-gradient(90deg, var(--seam) 2px, transparent 2px) var(--red); transform: translateY(calc(100% - var(--top))); animation: sink 900ms var(--ease) backwards; animation-delay: calc(120ms + var(--i) * 70ms); }
+  .boards i { --top: 6px; }
+  .boards i:nth-child(3n + 1) { --top: 20px; }
+  .boards i:nth-child(4n + 3) { --top: 34px; }
+  .boards i:nth-child(n + 5) { display: none; }
+  @keyframes sink { from { transform: none; } }
+
+  .copy { display: grid; gap: 16px; padding-block: 24px 40px; }
+  .copy > p { font-size: 1.125rem; }
+  .actions { display: grid; gap: 12px; justify-items: start; }
+  .actions .button { width: 100%; min-height: 56px; font-size: 1.125rem; }
+  .own { display: none; }
+  .phone { padding: 6px 0; font-weight: 500; }
+  .window { padding-bottom: 48px; }
+
+  @media (min-width: 768px) {
+    .hero :global(.skyline) { height: max(300px, calc(100svh - 68px - 316px)); }
+    .hero :global(.skyline img) { object-position: 50% 46%; }
+    .boards { grid-template-columns: repeat(8, var(--board)); }
+    .boards i:nth-child(n + 5) { display: block; }
+    h1 { font-size: min(7.2vw, 6.2rem); white-space: nowrap; }
+    .copy { grid-template-columns: 1fr auto; gap: 24px 48px; align-items: center; padding-block: 32px 64px; }
+    .copy h1 { grid-column: 1 / -1; }
+    .copy > p { font-size: 1.25rem; line-height: 1.45; max-width: 46ch; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+    .actions .button { width: auto; }
+    .own { display: inline-flex; }
+    .own + .demo { background: var(--paint); color: #ffffff; }
+    .own + .demo:hover { background: #000000; }
+    .phone { display: none; }
+    .window { padding-bottom: 128px; }
+  }
+  @media (min-width: 768px) and (max-width: 1100px) { .copy { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .boards i { animation: none; } }
 </style>

@@ -87,7 +87,7 @@ function Sidebar({ children }: { children: React.ReactNode }) {
     return (
       <Dialog.Root open={openMobile} onOpenChange={setOpenMobile}>
         <Dialog.Portal>
-          <Dialog.Overlay className="cc-overlay-in fixed inset-0 z-50 bg-black/60" />
+          <Dialog.Overlay data-dims-window className="cc-overlay-in fixed inset-0 z-50 bg-black/60" />
           <Dialog.Content
             aria-describedby={undefined}
             className="cc-drill-in fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"

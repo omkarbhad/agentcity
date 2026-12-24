@@ -1,15 +1,27 @@
 ---
 import Downloads from "../ui/Downloads.astro"
+import Skyline from "../ui/Skyline.astro"
 ---
-<section id="download" class="section final" aria-labelledby="final-title">
-  <div class="container final-inner">
-    <h2 id="final-title" class="heading-2">Open your repository as a city</h2>
-    <p class="title-2 muted">Pick a folder or paste a GitHub link.</p>
-    <Downloads />
+<section id="download" aria-labelledby="final-title">
+  <Skyline name="far" alt="The same city from the other side, seen low over the water" />
+  <div class="fence">
+    <div class="wrap final">
+      <h2 id="final-title">Open your repository as a city</h2>
+      <p>Pick a folder on your disk or paste a GitHub link. The Linux kernel, with 85,000 files, takes about half a minute.</p>
+      <Downloads />
+    </div>
   </div>
 </section>
 
 <style>
-  .final { border-top: 1px solid var(--surface-3); }
-  .final-inner { display: grid; justify-items: center; text-align: center; gap: var(--s-300); }
+  section :global(.skyline) { height: clamp(220px, 34vw, 520px); }
+  section :global(.skyline img) { object-position: 34% 60%; }
+  .final { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 32px 64px; }
+  .final > p { font-size: 1.125rem; }
+  .final :global(.downloads) { margin-top: 12px; }
+  @media (min-width: 768px) {
+    .final { padding-block: 48px 96px; }
+    h2 { font-size: min(8.4vw, 8rem); }
+    .final > p { font-size: 1.25rem; }
+  }
 </style>

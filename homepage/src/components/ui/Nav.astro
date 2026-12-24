@@ -3,169 +3,63 @@ import Logo from "./Logo.astro"
 import Icon from "./Icon.astro"
 import { NAV_LINKS, SITE } from "../../lib/site"
 ---
-<header class="nav-wrap">
-  <nav class="nav" aria-label="Main">
-    <a class="nav-brand" href="/" aria-label="Agentcity home"><Logo size={24} /></a>
-
-    <ul class="nav-links">
-      {NAV_LINKS.map((link) => (
-        <li><a class="nav-link title-4" href={link.href} data-section={link.id}>{link.label}</a></li>
-      ))}
-      <li>
-        <a class="nav-link title-4" href={SITE.repo} rel="noopener">
-          <Icon name="github" size={16} /> GitHub
-        </a>
-      </li>
+<header class="nav">
+  <nav class="wrap bar" aria-label="Main">
+    <a class="home" href="/" aria-label="Agentcity home"><Logo size={30} /></a>
+    <ul class="links">
+      {NAV_LINKS.map((link) => <li><a href={link.href}>{link.label}</a></li>)}
+      <li><a href={SITE.repo} rel="noopener"><Icon name="github" size={18} /> GitHub</a></li>
     </ul>
-
-    <a class="nav-cta button button--primary button-sm" href="/#download"><Icon name="download" size={16} /> Download</a>
-
-    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
-      <span class="nav-toggle-line"></span>
-      <span class="nav-toggle-line"></span>
-    </button>
+    <a class="button get" href="/#download">Download</a>
+    <details class="menu">
+      <summary aria-label="Menu"><span></span><span></span></summary>
+      <ul class="sign">
+        {NAV_LINKS.map((link) => <li><a href={link.href}>{link.label}</a></li>)}
+        <li><a href={SITE.repo} rel="noopener">GitHub</a></li>
+        <li><a href="/#download">Download</a></li>
+      </ul>
+    </details>
   </nav>
-
-  <div id="mobile-menu" class="mobile-menu" aria-hidden="true">
-    <ul>
-      {NAV_LINKS.map((link) => (
-        <li><a class="heading-5" href={link.href}>{link.label}</a></li>
-      ))}
-      <li><a class="heading-5" href={SITE.repo} rel="noopener">GitHub</a></li>
-      <li><a class="heading-5 accent" href="/#download">Download Agentcity</a></li>
-    </ul>
-  </div>
 </header>
 
 <style>
-  .nav-wrap {
+  .nav { position: sticky; top: 0; z-index: 50; background: var(--ground); }
+  .bar { display: flex; align-items: center; gap: 12px; height: 60px; }
+  .home { margin-right: auto; text-decoration: none; }
+  .links { display: none; }
+  .get { min-height: 44px; padding: 8px 16px; font-size: 1rem; }
+
+  .menu summary { position: relative; width: 44px; height: 44px; margin-right: -10px; cursor: pointer; list-style: none; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu span { position: absolute; left: 10px; width: 24px; height: 3px; background: var(--ink); transition: transform 240ms var(--ease); }
+  .menu span:first-child { top: 16px; }
+  .menu span:last-child { top: 25px; }
+  .menu[open] span:first-child { transform: translateY(4.5px) rotate(45deg); }
+  .menu[open] span:last-child { transform: translateY(-4.5px) rotate(-45deg); }
+  .menu ul {
     position: fixed;
-    top: var(--s-200);
-    left: 0;
-    right: 0;
-    z-index: 50;
-    display: flex;
-    justify-content: center;
-    padding-inline: var(--s-200);
-    pointer-events: none;
+    inset: 60px 0 0;
+    overflow-y: auto;
+    padding: 12px var(--gap) 40px;
+    background: repeating-linear-gradient(90deg, var(--seam) 0 2px, transparent 2px var(--board)) var(--red);
+    color: var(--on-red);
   }
-  .nav {
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: var(--s-300);
-    padding: var(--s-75) var(--s-75) var(--s-75) var(--s-200);
-    background: var(--nav-bg);
-    border-radius: var(--r-lg);
-    border: 1px solid var(--surface-4);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
-  }
-  .nav-brand { display: inline-flex; text-decoration: none; }
-  .nav-links { display: flex; align-items: center; gap: var(--s-50); margin: 0; padding: 0; list-style: none; }
-  .nav-link {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--s-50);
-    padding: var(--s-75) var(--s-100);
-    color: var(--text-2);
-    text-decoration: none;
-    transition: color var(--t-fade) var(--ease);
-  }
-  .nav-link:hover { color: var(--text-1); }
-  .nav-link[aria-current="true"] { color: var(--brand-ink); }
+  .menu a { display: block; padding: 10px 0; font-size: 2.75rem; text-decoration: none; }
 
-  .nav-toggle {
-    display: none;
-    position: relative;
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    border: 1px solid var(--surface-4);
-    border-radius: var(--r);
-    background: var(--surface-2);
-    cursor: pointer;
+  @media (min-width: 1080px) {
+    .bar { height: 68px; gap: 32px; }
+    .links { display: flex; gap: 28px; font-size: 1rem; font-weight: 500; }
+    .links a { display: inline-flex; align-items: center; gap: 6px; padding: 10px 0; text-decoration: none; text-underline-offset: 6px; }
+    .links a:hover { text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 3px; }
+    .menu { display: none; }
   }
-  .nav-toggle-line {
-    position: absolute;
-    left: 12px;
-    width: 16px;
-    height: 2px;
-    background: var(--text-1);
-    transition: transform var(--t-move) var(--ease);
-  }
-  .nav-toggle-line:first-child { top: 15px; }
-  .nav-toggle-line:last-child { top: 23px; }
-  .nav-toggle[aria-expanded="true"] .nav-toggle-line:first-child { transform: translateY(4px) rotate(45deg); }
-  .nav-toggle[aria-expanded="true"] .nav-toggle-line:last-child { transform: translateY(-4px) rotate(-45deg); }
-
-  .mobile-menu {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    display: flex;
-    align-items: center;
-    padding: var(--s-900) var(--s-300) var(--s-600);
-    background: var(--bg);
-    backdrop-filter: blur(24px);
-    -webkit-backdrop-filter: blur(24px);
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: auto;
-    transition: opacity var(--t-fade) var(--ease), visibility 0s linear var(--t-fade);
-  }
-  .mobile-menu ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-300); }
-  .mobile-menu a { color: var(--text-1); text-decoration: none; }
-  .mobile-menu li { opacity: 0; transform: translateY(var(--s-300)); transition: opacity var(--t-move) var(--ease), transform var(--t-move) var(--ease); }
-  .mobile-menu.is-open { opacity: 1; visibility: visible; transition: opacity var(--t-fade) var(--ease); }
-  .mobile-menu.is-open li { opacity: 1; transform: none; }
-  .mobile-menu.is-open li:nth-child(1) { transition-delay: 0ms; }
-  .mobile-menu.is-open li:nth-child(2) { transition-delay: 60ms; }
-  .mobile-menu.is-open li:nth-child(3) { transition-delay: 120ms; }
-  .mobile-menu.is-open li:nth-child(4) { transition-delay: 180ms; }
-  .mobile-menu.is-open li:nth-child(5) { transition-delay: 240ms; }
-  .mobile-menu.is-open li:nth-child(6) { transition-delay: 300ms; }
-
-  @media (max-width: 899px) {
-    .nav-links { display: none; }
-    .nav-toggle { display: inline-block; }
-    .nav { gap: var(--s-200); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .nav-toggle-line, .mobile-menu li { transition: opacity var(--t-fade) var(--ease); }
-    .mobile-menu li { transform: none; }
-  }
+  @media (prefers-reduced-motion: reduce) { .menu span { transition: none; } }
 </style>
 
 <script>
-  const toggle = document.querySelector<HTMLButtonElement>(".nav-toggle")
-  const menu = document.getElementById("mobile-menu")
-  function setOpen(open: boolean) {
-    if (!toggle || !menu) return
-    toggle.setAttribute("aria-expanded", String(open))
-    toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu")
-    menu.classList.toggle("is-open", open)
-    menu.setAttribute("aria-hidden", String(!open))
-    document.body.style.overflow = open ? "hidden" : ""
-  }
-  toggle?.addEventListener("click", () => setOpen(toggle.getAttribute("aria-expanded") !== "true"))
-  menu?.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => setOpen(false)))
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false) })
-
-  // Mark the nav link for the section in view
-  const links = document.querySelectorAll<HTMLAnchorElement>(".nav-link[data-section]")
-  const sections = [...links].map((l) => document.getElementById(l.dataset.section!)).filter(Boolean) as HTMLElement[]
-  if (sections.length) {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const { target, isIntersecting } of entries) {
-          const link = [...links].find((l) => l.dataset.section === target.id)
-          if (isIntersecting) link?.setAttribute("aria-current", "true")
-          else link?.removeAttribute("aria-current")
-        }
-      },
-      { rootMargin: "-45% 0px -50% 0px" }
-    )
-    sections.forEach((s) => observer.observe(s))
-  }
+  const menu = document.querySelector<HTMLDetailsElement>(".menu")!
+  menu.addEventListener("toggle", () => (document.body.style.overflow = menu.open ? "hidden" : ""))
+  menu.addEventListener("click", (event) => { if ((event.target as Element).closest("a")) menu.open = false })
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") menu.open = false })
+  matchMedia("(min-width: 1080px)").addEventListener("change", () => (menu.open = false))
 </script>

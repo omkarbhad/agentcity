@@ -1,16 +1,15 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro"
-import Icon from "../components/ui/Icon.astro"
 import { SITE } from "../lib/site"
 ---
 <BaseLayout title="Privacy: Agentcity" description="How the Agentcity desktop app and this website handle your data." path="/privacy">
-  <article class="section container doc">
-    <a class="text-link body-5" href="/"><Icon name="arrow-right" size={16} class="flip" /> Back to home</a>
-    <h1 class="heading-2">Privacy</h1>
-    <p class="body-3 muted">Last updated December 23, 2026.</p>
+  <article class="wrap doc">
+    <a class="link" href="/">Back to home</a>
+    <h1>Privacy</h1>
+    <p class="quiet">Last updated December 23, 2026.</p>
 
-    <h2 class="heading-5">The desktop app</h2>
-    <ul class="body-3 muted">
+    <h2>The desktop app</h2>
+    <ul>
       <li>The app has no analytics and sends no usage data.</li>
       <li>When you analyze a GitHub repository, the app downloads it to your computer and analyzes it there. Folders you pick from your disk are analyzed in place.</li>
       <li>The AI assistant and Markdown translation are off until you set up a model. If you choose a cloud provider, they send your messages and the text or code they work on to that provider. With a local model, nothing leaves your computer.</li>
@@ -18,21 +17,14 @@ import { SITE } from "../lib/site"
       <li>The app checks GitHub Releases for new versions.</li>
     </ul>
 
-    <h2 class="heading-5">This website</h2>
-    <ul class="body-3 muted">
+    <h2>This website</h2>
+    <ul>
       <li>This site sets no cookies and runs no analytics. Fonts, pictures and the film are served from this site.</li>
       <li>The browser demo runs in your browser with recorded data. The source files you open in it are loaded from GitHub.</li>
       <li>Download links go to GitHub, which has its own privacy policy.</li>
     </ul>
 
-    <h2 class="heading-5">Questions</h2>
-    <p class="body-3 muted">Open an issue on <a class="text-link" href={SITE.issues} rel="noopener">GitHub</a>.</p>
+    <h2>Questions</h2>
+    <p class="quiet">Open an issue on <a class="link" href={SITE.issues} rel="noopener">GitHub</a>.</p>
   </article>
 </BaseLayout>
-
-<style>
-  .doc { max-width: 760px; display: grid; gap: var(--s-300); padding-top: calc(var(--s-900) + var(--s-700)); }
-  .doc h2 { margin-top: var(--s-300); }
-  .doc ul { margin: 0; padding-left: var(--s-300); display: grid; gap: var(--s-100); }
-  .doc :global(.flip) { transform: scaleX(-1); }
-</style>

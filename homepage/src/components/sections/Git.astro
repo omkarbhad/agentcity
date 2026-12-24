@@ -1,29 +1,30 @@
 ---
-import Shot from "../ui/Shot.astro"
-
-const points = [
-  { title: "Commits on the map", body: "Pick a commit and the files it changed light up in the city." },
-  { title: "Stage and commit", body: "Read each diff, stage the files you want and commit them. Your own hooks run as usual." },
-  { title: "Your Git, on your disk", body: "The app uses the Git you already have. It never fetches or pushes." },
-]
+import Picture from "../ui/Picture.astro"
 ---
-<section id="git" class="section" aria-labelledby="git-title">
-  <div class="container">
-    <div class="section-head">
-      <h2 id="git-title" class="heading-2">Check the changes, then commit them</h2>
-      <p class="body-3 muted">
-        Branches, commits and changed files sit in the sidebar next to the file tree, so you can review what an agent
-        did and commit it without leaving the city.
-      </p>
+<section id="git" class="fence" aria-labelledby="git-title">
+  <div class="git">
+    <div class="shot">
+      <Picture name="screens/git" phone="screens/git-phone" sizes="(min-width: 900px) 62vw, 100vw" alt="The Git sidebar with the commits of a repository, next to the city" />
     </div>
-    <Shot name="git" alt="The Git sidebar with the commit graph of a repository, and the files of the picked commit lit up in the city" />
-    <ul class="points">
-      {points.map((p) => (
-        <li>
-          <h3 class="title-1">{p.title}</h3>
-          <p class="body-3 muted">{p.body}</p>
-        </li>
-      ))}
-    </ul>
+    <div class="text">
+      <h2 id="git-title">Check the changes, then commit them</h2>
+      <p>Pick a commit and the files it changed light up in the city. Read each diff, stage the files you want and commit them there. Your own hooks run as usual.</p>
+      <p>The app uses the Git you already have. It never fetches or pushes.</p>
+    </div>
   </div>
 </section>
+
+<style>
+  section { padding-block: 56px; }
+  .git { display: flex; flex-direction: column-reverse; gap: 32px; }
+  .text { display: grid; gap: 16px; padding-inline: var(--gap); }
+  .shot { margin-inline: var(--gap); }
+  .shot { border: 0; }
+  @media (min-width: 900px) {
+    section { padding-block: 112px; }
+    .git { display: grid; grid-template-columns: 62vw 1fr; gap: 64px; align-items: center; }
+    .shot { margin-inline: 0; border-radius: 0 var(--r) var(--r) 0; }
+    .text { padding-left: 0; }
+    h2 { font-size: clamp(3rem, 4.4vw, 4.5rem); }
+  }
+</style>

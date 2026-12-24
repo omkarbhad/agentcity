@@ -39,7 +39,7 @@ graph TD
 
     subgraph Core["codecity-core (pure)"]
         Discovery[discovery<br/>skip rules, supported ext]
-        Parser[parser<br/>tree-sitter, 41 languages]
+        Parser[parser<br/>tree-sitter, 31 languages]
         Network[network<br/>Louvain, hubs, FCoSE]
         Layout[layout<br/>districts, CitySnapshot]
     end
@@ -93,10 +93,10 @@ discoverable in the source tree.
    directory using rules from `codecity_core::discovery` (skip lists: `node_modules`, `.git`,
    `dist`, `.next`, `build`, `target`, `__pycache__`, `vendor`, `.venv`, lockfiles, etc.).
 5. **Parse phase.** Files are grouped by top-level folder and parsed in batches by
-   `codecity_core::parser::parse_file_batch`. Tree-sitter grammars cover 41 languages (declared
-   in workspace `Cargo.toml`: TypeScript, JavaScript, Python, Rust, Go, Java, C, C++, Ruby, PHP,
+   `codecity_core::parser::parse_file_batch`. Functions, types and imports are read from
+   31 languages: TypeScript, JavaScript, Python, Rust, Go, Java, CSS, C, C++, CUDA, Ruby, PHP,
    Swift, Kotlin, Bash, Zig, Lua, Haskell, Dart, Elixir, Scala, R, Julia, Perl, C#, Erlang,
-   Dockerfile, Nix, GLSL, Make, OCaml, WGSL, Groovy, GraphQL, Elisp, HCL, Proto, and more).
+   Nix, GLSL, OCaml, Groovy and Emacs Lisp. The grammars are declared in the workspace `Cargo.toml`.
    Each `ParsedFile` records functions, classes, types, imports, decorators, complexity, and
    call sites.
 6. **Import resolution.** `parser::resolve_internal_imports_full` cross-references imports

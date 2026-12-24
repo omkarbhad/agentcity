@@ -1,38 +1,60 @@
 ---
-import Shot from "../ui/Shot.astro"
-
-const half = "(min-width: 1200px) 564px, (min-width: 768px) 46vw, calc(100vw - 48px)"
-const facts = [
-  { title: "Height is lines of code", body: "In the 3D city, long files are tall towers. Width grows with the number of functions." },
-  { title: "Color is up to you", body: "Color files by folder, dependencies, complexity, unused exports, file size or types." },
-  { title: "Selection follows you", body: "Pick a file in one view and it stays selected in the next." },
-]
+import Picture from "../ui/Picture.astro"
 ---
 <section id="views" class="section" aria-labelledby="views-title">
-  <div class="container">
-    <div class="section-head">
-      <h2 id="views-title" class="heading-2">Find the files the rest of your code depends on</h2>
-      <p class="body-3 muted">
-        The network view draws every import and labels the hubs. The 2D map groups the same files by folder, and a
-        bigger tile is a longer file.
+  <div class="wrap">
+    <div class="lead">
+      <h2 id="views-title">Find the files the rest of your code depends on</h2>
+      <p class="quiet">
+        The network view draws every import and names the hubs. The 2D map groups the same files by folder. Pick a file
+        in one view and it stays selected in the next.
       </p>
     </div>
-    <div class="pair">
-      <Shot name="network" sizes={half} alt="The network view of Excalidraw: 908 files and 3,600 links, with the most connected files labelled and a list of entry points, hubs and clusters" />
-      <Shot name="map" sizes={half} alt="The 2D map of the same repository, with one colored block per folder and one tile per file" />
+
+    <div class="shot network">
+      <Picture name="screens/network" phone="screens/network-phone" alt="The network view of Excalidraw: one dot per file, a line for every import, and the most used files named" />
     </div>
-    <ul class="points">
-      {facts.map((f) => (
-        <li>
-          <h3 class="title-1">{f.title}</h3>
-          <p class="body-3 muted">{f.body}</p>
-        </li>
-      ))}
-    </ul>
+
+    <div class="plan">
+      <div class="shot">
+        <Picture name="screens/map" phone="screens/map-phone" sizes="(min-width: 900px) 58vw, 100vw" alt="The 2D map of the same repository, with one colored block per folder and one tile per file" />
+      </div>
+      <div class="key">
+        <svg viewBox="0 0 330 330" role="img" aria-label="A tower with its height marked as lines of code and its width marked as functions">
+          <defs>
+            <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V7" /></pattern>
+          </defs>
+          <g class="far"><path d="M10 290V196H64V290M64 290V236H92V290M246 290V150H290V290M290 290V214H322V290" /></g>
+          <path class="body" d="M118 290V96H128V72H138V52H182V72H192V96H202V290Z" />
+          <path class="tone" d="M160 52H182V72H192V96H202V290H160Z" />
+          <path class="ink" d="M118 290V96H128V72H138V52H182V72H192V96H202V290M128 96H192M138 72H182M160 52V22M118 134H202M118 172H202M118 210H202M118 248H202M0 290H330" />
+          <path class="mark" d="M226 52H238M226 290H238M232 52V290M118 304V316M202 304V316M118 310H202" />
+        </svg>
+        <dl>
+          <div><dt>Height</dt><dd>Lines of code. A long file is a tall tower.</dd></div>
+          <div><dt>Width</dt><dd>The number of functions in the file.</dd></div>
+          <div><dt>Color</dt><dd>The folder, or what you pick: dependencies, complexity, unused exports, file size or types.</dd></div>
+        </dl>
+      </div>
+    </div>
   </div>
 </section>
 
 <style>
-  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-300); }
-  @media (max-width: 767px) { .pair { grid-template-columns: 1fr; } }
+  .plan { display: grid; gap: 40px; margin-top: 40px; }
+  .key { display: grid; gap: 24px; }
+  svg { width: min(100%, 300px); fill: none; stroke: var(--ink); stroke-width: 2; }
+  .far { stroke: var(--line); }
+  .body { fill: var(--sheet); stroke: none; }
+  .tone { fill: url(#hatch); stroke: none; }
+  pattern path { stroke: var(--ink-2); stroke-width: 1.5; }
+  .mark { stroke: var(--red-ink); stroke-width: 3; }
+  dl { display: grid; }
+  dl div { display: grid; grid-template-columns: 5.5rem 1fr; gap: 12px; padding-block: 16px; border-top: 1px solid var(--line); }
+  dt { font-weight: 600; }
+  dd { color: var(--ink-2); }
+  @media (min-width: 900px) {
+    .plan { grid-template-columns: 5fr 7fr; gap: 64px; margin-top: 64px; align-items: end; }
+    .key { grid-row: 1; }
+  }
 </style>

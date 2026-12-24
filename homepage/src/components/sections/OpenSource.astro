@@ -1,34 +1,25 @@
 ---
 import Icon from "../ui/Icon.astro"
 import { SITE } from "../../lib/site"
-
-const facts = [
-  { title: "MIT license", body: "Use it at home or at work. Change it, share it and build on it, as long as you keep the license notice." },
-  { title: "No account, no analytics", body: "Repositories are downloaded and analyzed on your computer. The app sends no usage data." },
-  { title: "Signed updates", body: "New versions come from GitHub Releases and are checked against a signing key before they install." },
-]
 ---
 <section id="open-source" class="section" aria-labelledby="open-title">
-  <div class="container">
-    <div class="section-head">
-      <h2 id="open-title" class="heading-2">Open source, and your code stays with you</h2>
-      <p class="open-link">
-        <a class="button button--secondary button-md" href={SITE.repo} rel="noopener"><Icon name="github" /> View the source on GitHub</a>
-      </p>
+  <div class="wrap">
+    <div class="notice">
+      <h2 id="open-title">Open source, and your code stays with you</h2>
+      <div class="terms">
+        <p><strong>MIT license.</strong> Use it at home or at work, change it, share it and build on it.</p>
+        <p><strong>No account and no analytics.</strong> Repositories are downloaded and analyzed on your computer. The app sends no usage data.</p>
+        <p><strong>Signed updates.</strong> New versions come from GitHub Releases and are checked against a signing key before they install.</p>
+        <a class="button button--plain" href={SITE.repo} rel="noopener"><Icon name="github" size={22} /> View the source on GitHub</a>
+      </div>
     </div>
-    <ul class="points">
-      {facts.map((f) => (
-        <li>
-          <h3 class="title-1">{f.title}</h3>
-          <p class="body-3 muted">{f.body}</p>
-        </li>
-      ))}
-    </ul>
   </div>
 </section>
 
 <style>
-  .open-link { justify-self: end; }
-  .points { margin-top: 0; }
-  @media (max-width: 899px) { .open-link { justify-self: start; } }
+  .notice { display: grid; gap: 28px; padding: 28px 20px; border-radius: var(--r); background: var(--sheet); }
+  .terms { display: grid; gap: 16px; justify-items: start; }
+  .button { margin-top: 8px; }
+  @media (max-width: 767px) { .notice { margin-inline: calc(var(--gap) * -1); border-radius: 0; } .button { width: 100%; } }
+  @media (min-width: 900px) { .notice { grid-template-columns: 1fr 1fr; gap: 64px; padding: 64px; } }
 </style>
