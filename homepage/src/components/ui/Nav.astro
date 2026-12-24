@@ -14,12 +14,11 @@ import { SITE } from "../../lib/site"
 <style>
   .nav { position: sticky; top: 0; z-index: 50; background: var(--ground); }
   .bar { display: flex; align-items: center; gap: clamp(10px, 3vw, 36px); height: 60px; font-size: 0.9375rem; }
-  a { flex: none; padding-block: 10px; font-weight: 500; text-decoration: none; text-underline-offset: 6px; }
-  a:hover { text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 3px; }
-  .home { margin-right: auto; }
-  .home:hover { text-decoration: none; }
-  .home :global(.logo) { gap: 8px; font-size: 1.25rem; }
+  a { flex: none; padding-block: 10px; font-weight: 500; text-decoration: none; color: var(--ink-2); }
+  a:hover { color: var(--ink); }
+  .home { margin-right: auto; color: var(--ink); }
+  .home :global(.logo) { gap: 8px; font-size: 1.0625rem; }
   /* The mark alone stands for the name on the narrowest phones. */
-  @media (max-width: 349px) { .home :global(.sign) { display: none; } }
-  @media (min-width: 768px) { .bar { height: 68px; font-size: 1rem; } .home :global(.logo) { gap: 10px; font-size: 1.625rem; } }
+  @media (max-width: 349px) { .home :global(.name) { display: none; } }
+  @media (min-width: 768px) { .bar { height: 64px; font-size: 1rem; } .home :global(.logo) { gap: 10px; font-size: 1.1875rem; } }
 </style>

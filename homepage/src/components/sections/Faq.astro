@@ -22,7 +22,7 @@ import { FAQ } from "../../lib/faq"
   details:last-child { border-bottom: 1px solid var(--line); }
   summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding-block: 20px; cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  summary:hover h3 { text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 3px; text-underline-offset: 6px; }
+  summary:hover h3 { color: var(--ink-2); }
   summary :global(svg) { flex: none; color: var(--ink-2); transition: transform 240ms var(--ease); }
   details[open] summary :global(svg) { transform: rotate(45deg); }
   details p { padding: 0 40px 24px 0; overflow-wrap: anywhere; }

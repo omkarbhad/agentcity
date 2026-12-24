@@ -1,27 +1,18 @@
 ---
 import Downloads from "../ui/Downloads.astro"
-import Skyline from "../ui/Skyline.astro"
+import Picture from "../ui/Picture.astro"
 ---
-<section id="download" aria-labelledby="final-title">
-  <Skyline name="far" alt="The same city from the other side, seen low over the water" />
-  <div class="fence">
-    <div class="wrap final">
-      <h2 id="final-title">Open your repository as a city</h2>
-      <p>Free for macOS, Windows and Linux.</p>
-      <Downloads />
-    </div>
+<section id="download" class="panel" aria-labelledby="final-title">
+  <div class="wrap final">
+    <h2 id="final-title">Open your repository as a city</h2>
+    <Downloads />
   </div>
+  <Picture name="city/far" sizes="100vw" alt="The same city from the other side, seen low over the water" />
 </section>
 
 <style>
-  section :global(.skyline) { height: clamp(220px, 34vw, 520px); }
-  section :global(.skyline img) { object-position: 34% 60%; }
-  .final { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 32px 64px; }
-  .final > p { font-size: 1.125rem; }
-  .final :global(.downloads) { margin-top: 12px; }
-  @media (min-width: 768px) {
-    .final { padding-block: 48px 96px; }
-    h2 { font-size: min(8.4vw, 8rem); }
-    .final > p { font-size: 1.25rem; }
-  }
+  .panel { background: var(--sky-far); }
+  .final { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 48px; }
+  .panel :global(img) { height: clamp(260px, 34vw, 560px); object-position: 34% 60%; }
+  @media (min-width: 768px) { .final { padding-top: 88px; } h2 { font-size: clamp(3.25rem, 6.4vw, 6.5rem); max-width: 12ch; } }
 </style>

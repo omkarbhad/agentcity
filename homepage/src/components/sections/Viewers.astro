@@ -16,7 +16,7 @@ const formats = [
       <p>Double-click a building to open its file.</p>
       <dl>
         {formats.map(([name, list]) => (
-          <div><dt class="sign">{name}</dt><dd>{list}</dd></div>
+          <div><dt>{name}</dt><dd>{list}</dd></div>
         ))}
       </dl>
     </div>
@@ -29,11 +29,10 @@ const formats = [
 <style>
   .rows { display: grid; gap: 28px; margin-block: 20px 40px; }
   dl div { display: grid; gap: 4px; padding-block: 16px; border-top: 1px solid var(--line); }
-  dt { font-size: 1.875rem; }
+  dt { font-size: 1.25rem; font-weight: 600; }
   dd { color: var(--ink-2); }
   @media (min-width: 900px) {
     .rows { grid-template-columns: 4fr 8fr; gap: 64px; margin-block: 40px 56px; }
     dl div { grid-template-columns: 17rem 1fr; align-items: baseline; }
-    dt { font-size: 2.25rem; }
   }
 </style>

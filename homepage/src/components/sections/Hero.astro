@@ -2,56 +2,42 @@
 import Film from "../ui/Film.astro"
 import Get from "../ui/Get.astro"
 import Picture from "../ui/Picture.astro"
-import Skyline from "../ui/Skyline.astro"
 ---
-<section class="hero" aria-labelledby="hero-title">
-  <Skyline name="wide" phone="tall" eager alt="A repository as a city on an island: every file is a tower, and Claude Code and Codex stand on the two files they are working on">
-    <div class="boards" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <i style={`--i:${i}`} />)}</div>
-  </Skyline>
-  <div class="fence">
+<section aria-labelledby="hero-title">
+  <div class="panel">
     <div class="wrap copy">
-      <h1 id="hero-title">See your codebase <span>as a 3D city</span></h1>
-      <p>
-        Every file is a building. Replay what Claude Code, Codex and 12 other coding agents changed in it. Free, with no account.
-      </p>
-      <Get />
+      <h1 id="hero-title">See your agents working in a 3D code city</h1>
+      <div>
+        <p>
+          Your code is the city, and every file is a building. Watch Claude Code, Codex and 12 other coding agents go from file to
+          file. Free, with no account.
+        </p>
+        <Get />
+      </div>
     </div>
-    <div class="wrap window">
-      <Film>
-        <Picture name="screens/city" phone="screens/agents-phone" alt="The Agentcity app with the Excalidraw repository open, the file tree on the left and the city on the right" />
-      </Film>
-    </div>
+    <Picture name="city/wide" phone="city/tall" eager sizes="100vw" alt="A repository as a city on an island: every file is a tower, and Claude Code and Codex stand on the two files they are working on" />
+  </div>
+  <div class="wrap window">
+    <Film>
+      <Picture name="screens/city" phone="screens/agents-phone" alt="The Agentcity app with the Excalidraw repository open, the file tree on the left and the city on the right" />
+    </Film>
   </div>
 </section>
 
 <style>
-  .hero :global(.skyline) { height: clamp(190px, calc(100svh - 545px), 100vw); }
-
-  /* The boards sink and uncover the city, once. They stop at uneven heights, as boards do. */
-  .boards { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, var(--board)); }
-  .boards i { background: linear-gradient(90deg, var(--seam) 2px, transparent 2px) var(--red); transform: translateY(calc(100% - var(--top))); animation: sink 900ms var(--ease) backwards; animation-delay: calc(120ms + var(--i) * 70ms); }
-  .boards i { --top: 6px; }
-  .boards i:nth-child(3n + 1) { --top: 20px; }
-  .boards i:nth-child(4n + 3) { --top: 34px; }
-  .boards i:nth-child(n + 5) { display: none; }
-  @keyframes sink { from { transform: none; } }
-
-  .copy { display: grid; gap: 16px; padding-block: 24px 40px; }
-  .copy > p { font-size: 1.125rem; }
-  .window { padding-bottom: 48px; }
+  .copy { position: relative; z-index: 1; display: grid; gap: 20px; padding-top: 36px; }
+  .copy div { display: grid; gap: 24px; }
+  .copy p { font-size: 1.125rem; }
+  .panel :global(img) { min-height: 280px; object-position: 50% 100%; }
+  .window { padding-block: 72px 0; }
 
   @media (min-width: 768px) {
-    .hero :global(.skyline) { height: max(240px, calc(100svh - 68px - min(21.2vw, 35.2svh, 21.2rem) - 190px)); }
-    .hero :global(.skyline img) { object-position: 50% 46%; }
-    .boards { grid-template-columns: repeat(8, var(--board)); }
-    .boards i:nth-child(n + 5) { display: block; }
-    /* As wide as the page, but never so tall that the button leaves the first screen. */
-    h1 { font-size: min(12vw, 20svh, 12rem); line-height: 0.88; }
-    h1 span { display: block; }
-    .copy { grid-template-columns: 1fr auto; gap: 28px 48px; align-items: center; padding-block: 28px 64px; }
-    .copy h1 { grid-column: 1 / -1; }
-    .copy > p { font-size: 1.375rem; line-height: 1.4; max-width: 40ch; }
-    .window { padding-bottom: 128px; }
+    .panel { height: calc(100svh - 76px); min-height: 640px; max-height: 1100px; }
+    .copy { grid-template-columns: 8fr 5fr; gap: 24px 64px; align-items: end; padding-top: 48px; }
+    h1 { font-size: clamp(3.5rem, 6.9vw, 7.25rem); }
+    /* The city stands a little behind the words. */
+    .panel :global(picture) { margin-top: -24px; }
+    .panel :global(img) { min-height: 0; }
+    .window { padding-top: 128px; }
   }
-  @media (prefers-reduced-motion: reduce) { .boards i { animation: none; } }
 </style>

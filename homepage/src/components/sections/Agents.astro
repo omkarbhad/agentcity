@@ -60,7 +60,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
     </div>
 
     <div class="found">
-      <p class="sign names">{agents.map((name, i) => <><span>{name}</span>{i < agents.length - 1 && ", "}</>)}</p>
+      <p class="names">{agents.map((name, i) => <><span>{name}</span>{i < agents.length - 1 && ", "}</>)}</p>
       <p>
         Found on your computer by themselves. Any other agent can post events to a local HTTP address.
       </p>
@@ -111,18 +111,18 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
 </script>
 
 <style>
-  .stage { margin-inline: calc(var(--gap) * -1); border-inline: 0; border-radius: 0; }
+  .stage { margin-inline: calc(var(--gap) * -1); border: 0; border-radius: 0; }
   .stage img { aspect-ratio: 924 / 860; object-fit: cover; }
   .controls { display: flex; align-items: center; gap: 16px; padding-block: 16px; }
-  .play { flex: none; width: 56px; padding: 0; }
+  .play { flex: none; width: 52px; height: 52px; padding: 0; }
   .play :global(svg:last-child), .playing .play :global(svg:first-child) { display: none; }
   .playing .play :global(svg:last-child) { display: block; }
 
   input { appearance: none; flex: 1; min-width: 0; height: 44px; margin: 0; background: none; cursor: pointer; }
   input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
   input::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
-  input::-webkit-slider-thumb { appearance: none; width: 16px; height: 32px; margin-top: -13px; border-radius: var(--r); background: var(--red); }
-  input::-moz-range-thumb { width: 16px; height: 32px; border: 0; border-radius: var(--r); background: var(--red); }
+  input::-webkit-slider-thumb { appearance: none; width: 24px; height: 24px; margin-top: -9px; border-radius: 50%; background: var(--ink); }
+  input::-moz-range-thumb { width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--ink); }
 
   /* The phone shows the current entry only: the picture stays in view while you drag. */
   li:not(:has([aria-current])) { display: none; }
@@ -133,21 +133,20 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
   .diary > p { margin-top: 6px; font-size: 1rem; }
 
   .found { display: grid; gap: 24px; margin-top: 64px; }
-  .names { max-width: none; font-size: clamp(2.125rem, 9.4vw, 2.75rem); line-height: 1.02; text-wrap: pretty; }
+  .names { max-width: none; font-size: clamp(1.75rem, 7.4vw, 2.25rem); font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; text-wrap: pretty; }
   .names span { white-space: nowrap; }
 
   @media (min-width: 900px) {
     .replay { display: grid; grid-template-columns: 7fr 5fr; gap: 48px; align-items: stretch; }
-    .stage { margin: 0; border-inline: 1px solid var(--line); border-radius: var(--r); }
+    .stage { margin: 0; border: 1px solid var(--line); border-radius: var(--r); }
     .diary { display: grid; align-content: space-between; }
     .controls { padding-top: 0; }
-    li, li:not(:has([aria-current])) { display: block; border-top: 1px solid var(--line); }
-    li button { grid-template-columns: 7rem 3.75rem 1fr; padding: 12px; cursor: pointer; }
+    li, li:not(:has([aria-current])) { display: block; }
+    li button { grid-template-columns: 7rem 3.75rem 1fr; padding: 10px 14px; border-radius: 10px; cursor: pointer; }
     li button:hover { background: var(--sheet); }
-    li button[aria-current] { background: var(--ink); color: var(--ground); }
-    li button[aria-current] .did { color: inherit; }
-    .diary > p { padding: 12px 12px 0; border-top: 1px solid var(--line); }
+    li button[aria-current] { background: var(--on); }
+    .diary > p { padding: 12px 14px 0; }
     .found { grid-template-columns: 7fr 5fr; gap: 48px; align-items: end; margin-top: 96px; }
-    .names { font-size: clamp(2.75rem, 4vw, 3.75rem); }
+    .names { font-size: clamp(2rem, 2.9vw, 2.75rem); }
   }
 </style>

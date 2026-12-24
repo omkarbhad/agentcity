@@ -2,7 +2,7 @@
   <img src="public/logo.webp" width="112" height="112" alt="Agentcity logo: three smiling characters, a red one with ears, an amber one with feelers and a blue one with a curl" />
   <h1>Agentcity</h1>
   <p><sub>(formerly codecity)</sub></p>
-  <h3>See your codebase as a 3D city and watch AI coding agents edit it live.</h3>
+  <h3>See your agents working in a 3D code city.</h3>
   <p>Every file is a building. Every agent is a small face that jumps to the roof it is working on and leaves a glowing trail.<br />Track Claude Code, Codex, Cursor and 11 more agents across 31 language grammars, then replay every file they touched before you merge.</p>
 
   <p>

@@ -1,52 +1,46 @@
-/* Agentcity homepage. The page is the painted fence around a building site:
-   red boards with signwriting, and the city behind them. Between the fences
-   lies plain concrete with flat notices. Built for the phone first; every
-   min-width rule adds room. Light or dark follows the visitor's setting. */
-
-@font-face {
-  font-family: "Big Shoulders";
-  font-weight: 700 800;
-  font-display: swap;
-  src: url("../assets/fonts/big-shoulders-latin.woff2") format("woff2");
-}
+/* Agentcity homepage. It uses the theme of the app: the colors, corners and
+   buttons below are those of src/ui/styles/globals.css. Built for the phone
+   first; every min-width rule adds room. Light or dark follows the visitor. */
 
 :root {
   color-scheme: dark light;
 
-  --ground: #17191b;
-  --sheet: #222528;
-  --line: #3b4044;
-  --ink: #f1f3f4;
-  --ink-2: #b3b9be;
+  --ground: #000000;
+  --sheet: #161618;
+  --on: #2b2b2f;
+  --line: #2a2a2e;
+  --ink: #fafafa;
+  --ink-2: #b4b4ba;
 
-  /* White on the fence and on buttons passes WCAG AA (4.83:1). */
-  --red: #dc2626;
-  --red-deep: #b91c1c;
-  --seam: #c21f1f;
-  --red-ink: #ff8a80;
+  /* White on the brand color passes WCAG AA. */
+  --red: #d6333c;
+  --red-deep: #bd2831;
+  --red-ink: #ff5f58;
   --on-red: #ffffff;
-  --paint: #141617;
+  --sky: #2a3b51;
+  --sky-far: #081120;
 
-  --r: 4px;
+  --r: 16px;
   --gap: 20px;
-  --board: 25vw;
-  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
 
-  --sign: "Big Shoulders", "Arial Narrow", sans-serif;
   --font: "Instrument Sans Variable", system-ui, sans-serif;
   --mono: "DM Mono", ui-monospace, monospace;
 }
-@media (min-width: 768px) { :root { --gap: 40px; --board: 12.5vw; } }
+@media (min-width: 768px) { :root { --gap: 40px; } }
 @media (min-width: 1200px) { :root { --gap: 64px; } }
 
 @media (prefers-color-scheme: light) {
   :root {
-    --ground: #e3e6e8;
-    --sheet: #f6f7f8;
-    --line: #bcc3c8;
-    --ink: #17191b;
-    --ink-2: #4b5257;
-    --red-ink: #b01a1a;
+    --ground: #ffffff;
+    --sheet: #f7f7f9;
+    --on: #e4e4e8;
+    --line: #e4e4e8;
+    --ink: #0d0d0f;
+    --ink-2: #54545e;
+    --red-ink: #c92633;
+    --sky: #d4e4f6;
+    --sky-far: #9bbfe7;
   }
 }
 
@@ -73,11 +67,11 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 /* ── Lettering ──────────────────────────────────────────────── */
-h1, h2, .sign { font-family: var(--sign); font-weight: 800; line-height: 0.95; letter-spacing: -0.005em; text-wrap: balance; }
-h1 { font-size: clamp(3.5rem, 17.4vw, 5rem); }
-h2 { font-size: clamp(2.75rem, 12vw, 3.5rem); }
+h1, h2 { font-weight: 600; line-height: 1.02; letter-spacing: -0.035em; text-wrap: balance; }
+h1 { font-size: clamp(3rem, 14.4vw, 4.25rem); }
+h2 { font-size: clamp(2.25rem, 9.6vw, 2.75rem); }
 h3 { font-size: 1.125rem; line-height: 1.35; font-weight: 600; }
-@media (min-width: 768px) { h2 { font-size: clamp(3.5rem, 5.4vw, 5rem); } }
+@media (min-width: 768px) { h2 { font-size: clamp(2.75rem, 4.6vw, 4.25rem); } }
 .quiet { color: var(--ink-2); }
 code, pre { font-family: var(--mono); }
 
@@ -92,13 +86,13 @@ code, pre { font-family: var(--mono); }
 .lead { display: grid; gap: 16px; margin-bottom: 32px; }
 @media (min-width: 900px) { .lead { grid-template-columns: 7fr 5fr; gap: 24px 64px; align-items: end; margin-bottom: 48px; } }
 
-/* ── Fence ──────────────────────────────────────────────────── */
-.fence {
-  background: repeating-linear-gradient(90deg, var(--seam) 0 2px, transparent 2px var(--board)) var(--red);
-  color: var(--on-red);
-}
-.fence .shot { border-color: transparent; }
-.fence ::selection { background: var(--paint); }
+/* ── A city in a rounded panel, as in the window of the app ── */
+.panel { display: flex; flex-direction: column; margin-inline: 8px; overflow: hidden; border-radius: 24px; background: var(--sky); }
+.panel .wrap { max-width: 1392px; padding-inline: calc(var(--gap) - 8px); }
+.panel picture { flex: 1; display: block; min-height: 0; }
+/* The top of the picture melts into the sky of the panel. */
+.panel img { width: 100%; height: 100%; object-fit: cover; mask-image: linear-gradient(transparent, #000000 22%); }
+@media (min-width: 768px) { .panel { margin-inline: 12px; } .panel .wrap { padding-inline: calc(var(--gap) - 12px); } }
 
 /* ── Pictures of the app ────────────────────────────────────── */
 .shot { overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--sheet); }
@@ -110,11 +104,12 @@ code, pre { font-family: var(--mono); }
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 52px;
-  padding: 12px 22px;
+  min-height: 48px;
+  padding: 10px 22px;
   border: 0;
-  border-radius: var(--r);
-  background: var(--red);
+  border-radius: 999px;
+  background: linear-gradient(rgb(255 255 255 / 0.08), transparent) var(--red);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
   color: var(--on-red);
   font-weight: 600;
   line-height: 1.2;
@@ -122,15 +117,11 @@ code, pre { font-family: var(--mono); }
   cursor: pointer;
   transition: background-color 160ms, color 160ms, transform 160ms var(--ease);
 }
-.button:hover { background: var(--red-deep); }
+.button:hover { background-color: var(--red-deep); }
 .button:active { transform: translateY(2px); }
 .button svg { flex: none; }
-.button--plain { background: var(--ink); color: var(--ground); }
-.button--plain:hover { background: var(--ink-2); }
-.fence .button { background: #ffffff; color: var(--paint); }
-.fence .button:hover { background: #ffe1de; }
-.fence .button--plain { background: var(--paint); color: #ffffff; }
-.fence .button--plain:hover { background: #000000; }
+.button--plain { background: var(--on); color: var(--ink); }
+.button--plain:hover { background: var(--line); }
 
 .link { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; transition: text-decoration-thickness 120ms; }
 .link:hover { text-decoration-thickness: 3px; }
@@ -148,3 +139,7 @@ code, pre { font-family: var(--mono); }
   html { scroll-behavior: auto; }
   .button, .link { transition: none; }
 }
+
+/* The phone gets another picture, with another sky. */
+@media (max-width: 767px) { :root { --sky: #37435a; } }
+@media (max-width: 767px) and (prefers-color-scheme: light) { :root { --sky: #bdd4ee; } }

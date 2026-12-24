@@ -1,29 +1,20 @@
 ---
 import Picture from "../ui/Picture.astro"
 ---
-<section id="git" class="fence" aria-labelledby="git-title">
-  <div class="git">
+<section id="git" class="section" aria-labelledby="git-title">
+  <div class="wrap git">
     <div class="shot">
       <Picture name="screens/git" phone="screens/git-phone" sizes="(min-width: 900px) 62vw, 100vw" alt="The Git sidebar with the commits of a repository, next to the city" />
     </div>
     <div class="text">
       <h2 id="git-title">Check the changes, then commit them</h2>
-      <p>Pick a commit and its files light up in the city. Read each diff, stage what you want and commit. Agentcity never fetches or pushes.</p>
+      <p class="quiet">Pick a commit and its files light up in the city. Read each diff, stage what you want and commit. Agentcity never fetches or pushes.</p>
     </div>
   </div>
 </section>
 
 <style>
-  section { padding-block: 56px; }
-  .git { display: flex; flex-direction: column-reverse; gap: 32px; }
-  .text { display: grid; gap: 16px; padding-inline: var(--gap); }
-  .shot { margin-inline: var(--gap); }
-  .shot { border: 0; }
-  @media (min-width: 900px) {
-    section { padding-block: 112px; }
-    .git { display: grid; grid-template-columns: 62vw 1fr; gap: 64px; align-items: center; }
-    .shot { margin-inline: 0; border-radius: 0 var(--r) var(--r) 0; }
-    .text { padding-left: 0; }
-    h2 { font-size: clamp(3rem, 4.4vw, 4.5rem); }
-  }
+  .git { display: grid; gap: 32px; }
+  .text { display: grid; gap: 16px; }
+  @media (min-width: 900px) { .git { grid-template-columns: 8fr 4fr; gap: 64px; align-items: center; } h2 { font-size: clamp(2.25rem, 3.4vw, 3.25rem); } }
 </style>

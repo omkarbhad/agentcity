@@ -1,60 +1,24 @@
 ---
-// The same plot three times: marked out, under construction, finished. The street runs through all three.
+import Icon from "../ui/Icon.astro"
 ---
 <section id="start" class="section" aria-labelledby="start-title">
-  <div class="wrap">
+  <div class="wrap start">
     <h2 id="start-title">Paste a GitHub link, get a city</h2>
-    <ol>
-      <li>
-        <svg viewBox="33 0 320 200" preserveAspectRatio="xMinYMax" aria-hidden="true">
-          <path class="far" d="M34 200V188M34 190L118 200M286 200V188M286 190L202 200M34 188H286" stroke-dasharray="6 7" />
-          <path class="ink" d="M34 200V176M286 200V176M160 200V150" />
-          <path class="sign" d="M92 98H228V150H92Z" />
-          <path class="chalk" d="M108 115H212M108 132H176" />
-        </svg>
-        <h3>Choose the code</h3>
-        <p class="quiet">A GitHub link, a search, or a folder on your disk.</p>
-      </li>
-      <li>
-        <svg viewBox="53 0 320 200" preserveAspectRatio="xMinYMax" aria-hidden="true">
-          <path class="body" d="M54 200V132H112V200ZM132 200V96H196V200Z" />
-          <path class="far" d="M54 132V104H112V132M132 96V58H196V96M83 104V200M164 58V200" stroke-dasharray="6 7" />
-          <path class="ink" d="M54 200V132H112V200M54 154H112M54 177H112M132 200V96H196V200M132 122H196M132 148H196M132 174H196" />
-          <path class="ink" d="M240 200V20M256 200V20M240 20H256M240 44L256 20M240 68L256 44M240 92L256 68M240 116L256 92M240 140L256 116M240 164L256 140M240 188L256 164M100 32H300M248 6L100 32M248 6L300 32M248 6V20M164 32V58" />
-          <path class="sign" d="M148 58H180V74H148ZM280 32H300V48H280Z" />
-        </svg>
-        <h3>Choose where it goes</h3>
-        <p class="quiet">The app's own folder, or any other.</p>
-      </li>
-      <li>
-        <svg viewBox="53 0 420 200" preserveAspectRatio="xMinYMax" aria-hidden="true">
-          <path class="body" d="M306 200V76H362V200ZM382 200V148H440V200Z" />
-          <path class="ink" d="M306 200V76H362V200M334 76V48M306 101H362M306 126H362M306 151H362M306 176H362M382 200V148H440V200M382 174H440" />
-          <path class="body" d="M54 200V104H112V200ZM132 200V58H142V40H186V58H196V200ZM216 200V126H286V200Z" />
-          <path class="ink" d="M54 200V104H112V200M54 128H112M54 152H112M54 176H112M132 200V58H196V200M142 58V40H186V58M164 40V12M132 86H196M132 114H196M132 142H196M132 170H196M216 200V126H286V200M216 150H286M216 175H286" />
-          <path class="sign" d="M164 12H190V26H164Z" />
-        </svg>
-        <h3>Walk in</h3>
-        <p class="quiet">On a Windows laptop, Excalidraw took under 4 seconds and VS Code about 22, download included.</p>
-      </li>
-    </ol>
+    <div>
+      <p class="field"><Icon name="add" size={24} /> <span>github.com/excalidraw/excalidraw</span></p>
+      <p class="quiet">
+        Or search GitHub, or pick a folder on your disk. You choose where it is saved. On a Windows laptop, Excalidraw took
+        under 4 seconds and VS Code about 22, download included.
+      </p>
+    </div>
   </div>
 </section>
 
 <style>
-  ol { display: grid; gap: 40px; margin-top: 32px; }
-  li { display: grid; align-content: start; gap: 8px; }
-  svg { width: 100%; height: 200px; margin-bottom: 12px; border-bottom: 2px solid var(--ink); fill: none; stroke-width: 2; }
-  li:first-child svg { margin-top: -64px; }
-  .far { stroke: var(--ink-2); }
-  .ink { stroke: var(--ink); }
-  .body { fill: var(--sheet); }
-  .sign { fill: var(--red); }
-  .chalk { stroke: var(--on-red); stroke-width: 5; }
-  p { max-width: 38ch; }
-  @media (min-width: 768px) {
-    ol { grid-template-columns: 3fr 4fr 5fr; gap: 0; margin-top: 56px; }
-    li svg, li:first-child svg { height: clamp(170px, 18vw, 260px); margin-top: 0; }
-    p { padding-right: 24px; }
-  }
+  .start, .start div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  /* The field of the New city dialog in the app. */
+  .field { display: flex; align-items: center; gap: 14px; max-width: none; min-height: 64px; padding: 0 24px; border: 1px solid var(--line); border-radius: 999px; background: var(--sheet); font-size: clamp(1rem, 4.2vw, 1.375rem); }
+  .field span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .field :global(svg) { flex: none; }
+  @media (min-width: 900px) { .start { grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; } .field { min-height: 76px; } }
 </style>

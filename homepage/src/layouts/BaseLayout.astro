@@ -1,7 +1,6 @@
 ---
 import "@fontsource-variable/instrument-sans"
 import textFont from "@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url"
-import signFont from "../assets/fonts/big-shoulders-latin.woff2?url"
 import "@fontsource/dm-mono/400.css"
 import "../styles/global.css"
 import Nav from "../components/ui/Nav.astro"
@@ -17,8 +16,8 @@ interface Props {
 }
 
 const {
-  title = "Agentcity: see your codebase as a 3D city",
-  description = "See any repository as a 3D city and replay what Claude Code, Codex and 12 other coding agents changed. Free and open source for macOS, Windows and Linux.",
+  title = "Agentcity: see your agents working in a 3D code city",
+  description = "Watch Claude Code, Codex and 12 other coding agents work in a 3D city of your code, and replay every change. Free and open source for macOS, Windows and Linux.",
   path = "/",
   schema = [],
   noindex = false,
@@ -36,9 +35,8 @@ const ogImage = new URL("/og.png", SITE.url).toString()
     <meta name="description" content={description} />
     <link rel="canonical" href={url} />
     {noindex && <meta name="robots" content="noindex" />}
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17191b" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e3e6e8" />
-    <link rel="preload" href={signFont} as="font" type="font/woff2" crossorigin />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -51,7 +49,7 @@ const ogImage = new URL("/og.png", SITE.url).toString()
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Agentcity app showing a repository as a city of colored towers" />
+    <meta property="og:image:alt" content="The Agentcity app with two coding agents at work in a city of colored towers" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
