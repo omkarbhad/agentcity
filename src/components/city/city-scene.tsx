@@ -170,9 +170,10 @@ function FrameDriver({ fps }: { fps: number }) {
   return null
 }
 
-const IDLE_AFTER_MS = 60_000
+/** Long enough to enjoy the water, short enough not to keep the graphics card busy for nobody. */
+const IDLE_AFTER_MS = 10_000
 
-/** Whether the window has focus, and whether the person has left it alone for a minute. */
+/** Whether the window has focus, and whether the person has left it alone for a while. */
 function useWindowAttention() {
   const [focused, setFocused] = useState(true)
   const [idle, setIdle] = useState(false)
