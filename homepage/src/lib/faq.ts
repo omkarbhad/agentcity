@@ -33,6 +33,10 @@ export const FAQ = [
     a: "The Linux kernel, with 85,000 files on the map, takes about half a minute to analyze and then opens in seconds. Large repositories load folder by folder, so you can look around while the rest appears.",
   },
   {
+    q: "Do I need a fast graphics card?",
+    a: "No. A city also runs on the graphics built into your processor, and Agentcity lowers the sharpness when drawing is slow. On a Windows laptop with two graphics cards it uses the faster one if the laptop is plugged in when you start the app.",
+  },
+  {
     q: "Can I use it from the terminal or with an AI agent?",
     a: "Yes. The repository includes a command line tool that writes a JSON snapshot of any folder, and an MCP server that lets agents ask for hubs, entry points, callers, callees and paths between files.",
   },

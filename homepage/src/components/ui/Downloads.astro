@@ -21,6 +21,10 @@ const systems = [
     On Debian and Ubuntu you can take <a class="link" href={DOWNLOADS.deb}>the .deb</a>. All other files are
     on <a class="link" href={SITE.releases} rel="noopener">the release page</a>.
   </p>
+  <p class="windows" hidden>
+    The app is not signed for Windows yet, so Windows warns you the first time. Click More info, then Run anyway. If
+    Smart App Control is on, Windows 11 blocks the app. You can still use <a class="link" href={SITE.demo}>the live demo</a>.
+  </p>
   <div class="terminal" hidden>
     <p>On a Mac you can also paste this in Terminal. macOS then opens the app without a warning.</p>
     <div class="line">
@@ -34,7 +38,9 @@ const systems = [
   import { visitorSystem } from "../../lib/visitor"
 
   const box = document.querySelector<HTMLElement>(".terminal")!
-  box.hidden = visitorSystem() !== "macos"
+  const system = visitorSystem()
+  box.hidden = system !== "macos"
+  document.querySelector<HTMLElement>(".windows")!.hidden = system !== "windows"
   const button = box.querySelector("button")!
   button.addEventListener("click", async () => {
     try {
