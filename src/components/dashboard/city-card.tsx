@@ -32,7 +32,7 @@ export function cityLabel({ repoUrl, name }: Pick<Project, "repoUrl" | "name">) 
 
 const isUnderway = ({ status }: Project) => status === "PROCESSING" || status === "PENDING"
 
-/** How far the analysis is, asked every few seconds while it runs. */
+/** How far the analysis is, asked twice a second while it runs: a small city takes under one. */
 function useProgress(project: Project, running: boolean) {
   const queryClient = useQueryClient()
   const [progress, setProgress] = useState({ percent: project.progress ?? 0, message: project.progressMessage })
@@ -45,7 +45,7 @@ function useProgress(project: Project, running: boolean) {
       if (now.status === "COMPLETED" || now.status === "FAILED") void queryClient.invalidateQueries({ queryKey: ["projects"] })
     }
     void ask()
-    const timer = setInterval(ask, 5000)
+    const timer = setInterval(ask, 500)
     return () => clearInterval(timer)
   }, [project.id, running, queryClient])
   return { ...progress, percent: Math.round(Math.max(0, Math.min(100, progress.percent))) }
