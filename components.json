@@ -12,7 +12,7 @@
     "baseColor": "zinc",
     "cssVariables": true
   },
-  "iconLibrary": "mingcute",
+  "iconLibrary": "lucide",
   "aliases": {
     "components": "@/components",
     "hooks": "@/hooks",

@@ -225,15 +225,16 @@ export function SettingsDialog({ initialTab }: { initialTab?: SettingsTab }) {
                   <button
                     key={id}
                     type="button"
+                    aria-label={id === "ai" ? codyName : label}
                     aria-current={active ? "page" : undefined}
                     onClick={() => setTab(id)}
                     className={cx(
-                      "flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-[14px] transition-colors",
+                      "flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-[14px] max-sm:shrink-0 max-sm:px-3 transition-colors",
                       active ? "bg-(--selected) text-text-primary" : "text-text-secondary hover:bg-(--hover) hover:text-text-primary",
                     )}
                   >
                     {icon ? <AppIcon icon={icon} className="size-4 shrink-0" /> : <AssistantMascot />}
-                    <span className="truncate">{id === "ai" ? codyName : label}</span>
+                    <span className={cx("truncate", !active && "max-sm:hidden")}>{id === "ai" ? codyName : label}</span>
                   </button>
                 )
               })}

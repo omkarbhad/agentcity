@@ -164,7 +164,7 @@
       button.click()
       steps.shift()
       if (preview && !steps.length) whenSteady(() => parent.postMessage("city-ready", location.origin))
-    }, 700)
+    }, 100)
     if (preview) return
     const note = document.createElement("div")
     note.className = "demo-note"

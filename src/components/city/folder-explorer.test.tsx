@@ -30,10 +30,10 @@ const SAMPLE_ENTRIES: BrowseEntry[] = [
 describe("AppIcon", () => {
   it("draws in the colour of the text around it, or in the one its class asks for", () => {
     const html = renderToStaticMarkup(<AppIcon icon={FolderIcon} className="text-(--dim)" />)
-    expect(html).toContain('class="text-(--dim)"')
+    expect(html).toMatch(/class="[^"]*text-\(--dim\)"/)
     // A colour in the style attribute would win over the class
     expect(html).not.toMatch(/style="[^"]*color/)
-    expect(html).toContain('fill="currentColor"')
+    expect(html).toContain('stroke="currentColor"')
   })
 })
 
