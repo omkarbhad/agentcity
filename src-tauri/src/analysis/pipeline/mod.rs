@@ -1,9 +1,9 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{Read, Seek, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::db::Database;
@@ -73,7 +73,7 @@ pub fn cancel_analysis(db: &Database, project_id: &str) -> Result<(), String> {
     mark_cancelled(project_id);
     // The repo cache (`repos/<owner>/<repo>`) is shared with other projects of
     // the same repo and the code viewer, so it is left alone. The archive
-    // staging dir cleans itself up on failure (see `extract_zip_archive`).
+    // staging dir cleans itself up on failure (see `extract_tar_archive`).
     db.delete_project(project_id)
 }
 
@@ -273,7 +273,7 @@ fn safe_archive_path(name: &str) -> Option<PathBuf> {
     }
 }
 
-/// Caps on a downloaded repo archive, so a huge or malicious zip (zip bomb,
+/// Caps on a downloaded repo archive, so a huge or malicious one (a gzip bomb,
 /// lying size headers) can't exhaust memory or disk.
 const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_EXTRACTED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -294,93 +294,154 @@ fn sibling_temp_path(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Returns the commit the archive was made from, which GitHub names in the zip comment.
-fn extract_zip_archive<R: Read + Seek>(reader: R, destination: &Path) -> Result<Option<String>, String> {
-    let mut archive = zip::ZipArchive::new(reader)
-        .map_err(|e| format!("Failed to read downloaded archive: {}", e))?;
-
+/// Unpacks a `.tar.gz` while it still arrives, and returns the commit it was made from, which
+/// git names in the first entry.
+fn extract_tar_archive(reader: impl Read, destination: &Path) -> Result<Option<String>, String> {
     // Extract next to the destination, then swap it in, so readers never see a
     // half-written repo and a failed extraction leaves the old cache intact.
     let staging = sibling_temp_path(destination, "extract");
-    let result = extract_into(&mut archive, &staging).and_then(|()| {
+    let result = extract_into(reader, &staging).and_then(|commit| {
         repo_place::check_replaceable(destination)?;
         if destination.exists() {
-            std::fs::remove_dir_all(destination).map_err(|e| {
+            let old = sibling_temp_path(destination, "old");
+            std::fs::rename(destination, &old).map_err(|e| {
                 format!("Failed to clear cached repo {}: {}", destination.display(), e)
             })?;
+            // Seconds for a large repo on Windows, and nobody needs to wait for it.
+            std::thread::spawn(move || std::fs::remove_dir_all(old));
         }
         std::fs::rename(&staging, destination)
-            .map_err(|e| format!("Failed to move extracted repo into place: {}", e))
+            .map_err(|e| format!("Failed to move extracted repo into place: {}", e))?;
+        Ok(commit)
     });
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&staging);
     }
-    result.map(|()| {
-        std::str::from_utf8(archive.comment())
-            .ok()
-            .filter(|text| text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(str::to_string)
+    result
+}
+
+/// Creating a file is slow on Windows, where each one is also scanned, so all threads write.
+fn extract_into(reader: impl Read, destination: &Path) -> Result<Option<String>, String> {
+    std::fs::create_dir_all(destination)
+        .map_err(|e| format!("Failed to create repo cache {}: {}", destination.display(), e))?;
+
+    let (files, waiting) = std::sync::mpsc::sync_channel::<(PathBuf, Vec<u8>)>(256);
+    let waiting = std::sync::Mutex::new(waiting);
+    let failed = AtomicBool::new(false);
+    let write_waiting = || {
+        let mut result = Ok(());
+        loop {
+            let next = waiting.lock().unwrap_or_else(|e| e.into_inner()).recv();
+            let Ok((path, content)) = next else { return result };
+            // After a failure the rest is only taken away, so the reader never waits for room.
+            if result.is_ok() {
+                result = write_new(&path, &mut content.as_slice());
+                failed.fetch_or(result.is_err(), Ordering::Relaxed);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(4, usize::from);
+        let writers: Vec<_> = (0..threads).map(|_| scope.spawn(write_waiting)).collect();
+        // Takes `files` along, so the writers end when it does.
+        let commit = read_entries(reader, destination, files, &failed);
+        for writer in writers {
+            writer.join().map_err(|_| "Archive extraction panicked".to_string())??;
+        }
+        commit
     })
 }
 
-fn extract_into<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<R>,
+/// Hands every small file of the archive to `files` and writes the few big ones itself.
+fn read_entries(
+    reader: impl Read,
     destination: &Path,
-) -> Result<(), String> {
-    if archive.len() > MAX_ARCHIVE_ENTRIES {
-        return Err(format!(
-            "Repository archive has too many files ({}, limit {})",
-            archive.len(),
-            MAX_ARCHIVE_ENTRIES
-        ));
-    }
-
-    std::fs::create_dir_all(destination).map_err(|e| {
-        format!(
-            "Failed to create repo cache {}: {}",
-            destination.display(),
-            e
-        )
-    })?;
-
-    let mut total: u64 = 0;
-    for index in 0..archive.len() {
-        let file = archive
-            .by_index(index)
-            .map_err(|e| format!("Failed to read archive entry: {}", e))?;
-
-        let Some(relative_path) = safe_archive_path(&crate::files::zip_name(&file)) else {
+    files: std::sync::mpsc::SyncSender<(PathBuf, Vec<u8>)>,
+    failed: &AtomicBool,
+) -> Result<Option<String>, String> {
+    let unreadable = |e: std::io::Error| format!("Failed to read repo archive: {}", e);
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader).take(MAX_EXTRACTED_BYTES));
+    let mut commit = None;
+    for (index, entry) in archive.entries().map_err(unreadable)?.enumerate() {
+        if index >= MAX_ARCHIVE_ENTRIES {
+            return Err(format!("Repository archive has too many files (limit {})", MAX_ARCHIVE_ENTRIES));
+        }
+        if failed.load(Ordering::Relaxed) {
+            break;
+        }
+        let mut entry = entry.map_err(unreadable)?;
+        let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() {
+            let mut about = String::new();
+            entry.take(1024).read_to_string(&mut about).map_err(unreadable)?;
+            commit = about
+                .split_once("comment=")
+                .and_then(|(_, text)| text.lines().next())
+                .filter(|text| text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_string);
+            continue;
+        }
+        let Some(path) = safe_archive_path(&String::from_utf8_lossy(&entry.path_bytes())) else {
             continue;
         };
-
-        let output_path = destination.join(relative_path);
-        if file.is_dir() {
-            std::fs::create_dir_all(&output_path)
-                .map_err(|e| format!("Failed to create {}: {}", output_path.display(), e))?;
-            continue;
-        }
-
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
-        }
-
-        let name = crate::files::zip_name(&file);
-        let mut out = std::fs::File::create(&output_path)
-            .map_err(|e| format!("Failed to write {}: {}", output_path.display(), e))?;
-        // Stream to disk with a hard cap; the header's size is untrusted.
-        let written = std::io::copy(&mut file.take(MAX_ENTRY_BYTES), &mut out)
-            .map_err(|e| format!("Failed to extract {}: {}", name, e))?;
-        total += written;
-        if total > MAX_EXTRACTED_BYTES {
-            return Err(format!(
-                "Repository archive expands past {} GB",
-                MAX_EXTRACTED_BYTES / (1024 * 1024 * 1024)
-            ));
+        let path = destination.join(path);
+        if kind.is_dir() {
+            std::fs::create_dir_all(&path)
+                .map_err(|e| format!("Failed to create {}: {}", path.display(), e))?;
+        } else if kind.is_symlink() {
+            // Never a real link, which could point out of the folder: a file that says where to.
+            let target = entry.link_name_bytes().map(|name| name.into_owned()).unwrap_or_default();
+            let _ = files.send((path, target));
+        } else if entry.size() > 1024 * 1024 {
+            write_new(&path, &mut entry.take(MAX_ENTRY_BYTES))?;
+        } else {
+            let mut content = Vec::with_capacity(entry.size() as usize);
+            entry.read_to_end(&mut content).map_err(unreadable)?;
+            let _ = files.send((path, content));
         }
     }
+    // To the very end, where gzip keeps its checksum.
+    std::io::copy(&mut archive.into_inner(), &mut std::io::sink()).map_err(unreadable)?;
+    Ok(commit)
+}
 
-    Ok(())
+fn write_new(path: &Path, content: &mut impl Read) -> Result<(), String> {
+    let mut created = std::fs::File::create_new(path);
+    if created.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        created = std::fs::File::create_new(path);
+    }
+    match created {
+        // `Readme` and `README` are one file here. Two threads must not both write it.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        created => created
+            .and_then(|mut file| std::io::copy(content, &mut file))
+            .map(|_| ())
+            .map_err(|e| format!("Failed to write {}: {}", path.display(), e)),
+    }
+}
+
+/// What the download has brought so far, read as one file.
+struct Arriving {
+    chunks: tokio::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    chunk: std::io::Cursor<Vec<u8>>,
+}
+
+impl Read for Arriving {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let read = self.chunk.read(buf)?;
+            if read > 0 || buf.is_empty() {
+                return Ok(read);
+            }
+            match self.chunks.blocking_recv() {
+                Some(next) => self.chunk = std::io::Cursor::new(next?),
+                None => return Ok(0),
+            }
+        }
+    }
 }
 
 /// One lock per cached repo, so two analyses of the same repo don't replace
@@ -403,7 +464,7 @@ async fn download_repo_archive(
 
     let archive_dir = repo_cache_dir(&owner, &repo, true)?;
     let archive_url = format!(
-        "https://api.github.com/repos/{}/{}/zipball/HEAD",
+        "https://api.github.com/repos/{}/{}/tarball/HEAD",
         owner, repo
     );
 
@@ -447,42 +508,34 @@ async fn download_repo_archive(
         ));
     }
 
-    // Stream to a temp file next to the cache instead of holding it in RAM.
-    let zip_path = sibling_temp_path(&archive_dir, "download.zip");
-    let result = async {
-        let mut file = std::fs::File::create(&zip_path)
-            .map_err(|e| format!("Failed to create {}: {}", zip_path.display(), e))?;
-        let mut size: u64 = 0;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| format!("Failed to read repo archive: {}", e))?
-        {
-            size += chunk.len() as u64;
-            if size > MAX_ARCHIVE_BYTES {
-                return Err(format!(
-                    "Repository archive is larger than {} MB",
-                    MAX_ARCHIVE_BYTES / (1024 * 1024)
-                ));
+    let (arrived, chunks) = tokio::sync::mpsc::channel(256);
+    let destination = archive_dir.clone();
+    let unpacked = tokio::task::spawn_blocking(move || {
+        extract_tar_archive(Arriving { chunks, chunk: Default::default() }, &destination)
+    });
+    let mut size: u64 = 0;
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(None) => break,
+            Ok(Some(chunk)) => {
+                size += chunk.len() as u64;
+                if size > MAX_ARCHIVE_BYTES {
+                    Err(std::io::Error::other(format!("it is larger than {} MB", MAX_ARCHIVE_BYTES / (1024 * 1024))))
+                } else {
+                    Ok(chunk.to_vec())
+                }
             }
-            file.write_all(&chunk)
-                .map_err(|e| format!("Failed to save repo archive: {}", e))?;
+            Err(e) => Err(std::io::Error::other(e)),
+        };
+        let last = chunk.is_err();
+        // Unpacking may have failed and stopped listening; its result says why.
+        if arrived.send(chunk).await.is_err() || last {
+            break;
         }
-        drop(file);
-
-        let zip_path = zip_path.clone();
-        let archive_dir = archive_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&zip_path)
-                .map_err(|e| format!("Failed to open repo archive: {}", e))?;
-            extract_zip_archive(std::io::BufReader::new(file), &archive_dir)
-        })
-        .await
-        .map_err(|e| format!("Archive extraction panicked: {}", e))?
     }
-    .await;
-    let _ = std::fs::remove_file(&zip_path);
-    let fingerprint = result?.map(|head| GitFingerprint {
+    drop(arrived);
+    let commit = unpacked.await.map_err(|e| format!("Archive extraction panicked: {}", e))??;
+    let fingerprint = commit.map(|head| GitFingerprint {
         head: Some(head),
         status_hash: String::new(),
         started_at: chrono::Utc::now().to_rfc3339(),
@@ -1670,29 +1723,38 @@ mod tests {
 
     #[test]
     fn extraction_truncates_huge_entries_and_skips_unsafe_paths() {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored)
-                .large_file(true);
-            zip.start_file("repo-abc/small.txt", opts).unwrap();
-            zip.write_all(b"hello").unwrap();
-            zip.start_file("repo-abc/../escape.txt", opts).unwrap();
-            zip.write_all(b"nope").unwrap();
-            zip.start_file("repo-abc/big.bin", opts).unwrap();
-            let chunk = vec![0u8; 1024 * 1024];
-            for _ in 0..(MAX_ENTRY_BYTES / chunk.len() as u64 + 1) {
-                zip.write_all(&chunk).unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut add = |name: &str, kind: tar::EntryType, size: u64, content: &mut dyn Read| {
+            let mut header = tar::Header::new_gnu();
+            // Not `set_path`, which refuses the unsafe one.
+            header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_entry_type(kind);
+            header.set_size(size);
+            if kind.is_symlink() {
+                header.set_link_name("../../secret").unwrap();
             }
-            zip.finish().unwrap();
-        }
-        buf.set_position(0);
+            header.set_cksum();
+            tar.append(&header, content).unwrap();
+        };
+        let about = format!("52 comment={commit}\n");
+        add("pax_global_header", tar::EntryType::XGlobalHeader, about.len() as u64, &mut about.as_bytes());
+        add("repo-abc/small.txt", tar::EntryType::Regular, 5, &mut &b"hello"[..]);
+        add("repo-abc/../escape.txt", tar::EntryType::Regular, 4, &mut &b"nope"[..]);
+        add("repo-abc/link", tar::EntryType::Symlink, 0, &mut std::io::empty());
+        let big = MAX_ENTRY_BYTES + 1024 * 1024;
+        add("repo-abc/big.bin", tar::EntryType::Regular, big, &mut std::io::repeat(0).take(big));
+        let archive = tar.into_inner().unwrap().finish().unwrap();
 
-        let root = temp_dir("agentcity-zip");
+        let root = temp_dir("agentcity-tar");
         let dest = root.join("next.js");
-        extract_zip_archive(buf, &dest).unwrap();
+        // A download that breaks off leaves nothing behind.
+        assert!(extract_tar_archive(&archive[..archive.len() - 20], &dest).is_err());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        assert_eq!(extract_tar_archive(archive.as_slice(), &dest).unwrap().as_deref(), Some(commit));
 
+        assert_eq!(std::fs::read_to_string(dest.join("link")).unwrap(), "../../secret");
+        assert!(!dest.join("link").is_symlink());
         assert_eq!(std::fs::read_to_string(dest.join("small.txt")).unwrap(), "hello");
         assert_eq!(std::fs::metadata(dest.join("big.bin")).unwrap().len(), MAX_ENTRY_BYTES);
         assert!(!root.join("escape.txt").exists());
