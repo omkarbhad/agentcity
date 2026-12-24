@@ -3,7 +3,6 @@
 import { useEffect, useMemo } from "react"
 import * as THREE from "three"
 import { DUSK_SCENE, useSceneLook } from "@/lib/theme"
-import type { DistrictData } from "@/lib/types/city"
 import { DRAW_ORDER } from "@/lib/visualization/draw-order"
 
 /**
@@ -142,7 +141,7 @@ export function NightSky({ centerX, centerZ, radius }: { centerX: number; center
     material.uniforms.uZenith.value.set(look.sky.zenith)
     material.uniforms.uHorizon.value.set(look.sky.horizon)
     material.uniforms.uGlow.value.set(look.sky.glow)
-    material.uniforms.uStars.value = look.streetLights > 0 ? 1 : 0
+    material.uniforms.uStars.value = look.stars
   }, [material, look])
   useEffect(() => () => material.dispose(), [material])
 
@@ -150,78 +149,5 @@ export function NightSky({ centerX, centerZ, radius }: { centerX: number; center
     <mesh position={[centerX, 0, centerZ]} material={material} renderOrder={DRAW_ORDER.sky} frustumCulled={false}>
       <sphereGeometry args={[radius, 48, 24]} />
     </mesh>
-  )
-}
-
-const LAMP_SPACING = 2.4
-const LAMP_OFFSET = 0.45
-const LAMP_HEIGHT = 0.55
-const MAX_LAMPS = 4000
-
-/** Soft white street lamps along the streets around each district block. */
-export function StreetLights({ districts }: { districts: DistrictData[] }) {
-  const look = useSceneLook()
-  // A fresh geometry per layout (disposed below): swapping just the attribute would leave the old GPU buffer behind
-  const geometry = useMemo(() => {
-    const points: number[] = []
-    for (const { bounds } of districts) {
-      if (points.length / 3 >= MAX_LAMPS) break
-      if (bounds.width * bounds.depth < 6) continue
-      const x0 = bounds.x - LAMP_OFFSET
-      const z0 = bounds.z - LAMP_OFFSET
-      const x1 = bounds.x + bounds.width + LAMP_OFFSET
-      const z1 = bounds.z + bounds.depth + LAMP_OFFSET
-      const edges = [
-        [x0, z0, x1, z0],
-        [x1, z0, x1, z1],
-        [x1, z1, x0, z1],
-        [x0, z1, x0, z0],
-      ]
-      for (const [ax, az, bx, bz] of edges) {
-        const steps = Math.max(1, Math.floor(Math.hypot(bx - ax, bz - az) / LAMP_SPACING))
-        for (let i = 0; i < steps; i++) {
-          const t = i / steps
-          points.push(ax + (bx - ax) * t, LAMP_HEIGHT, az + (bz - az) * t)
-        }
-      }
-    }
-    const g = new THREE.BufferGeometry()
-    g.setAttribute("position", new THREE.Float32BufferAttribute(points, 3))
-    return g
-  }, [districts])
-  useEffect(() => () => geometry.dispose(), [geometry])
-
-  const glow = useMemo(() => {
-    const size = 64
-    const canvas = document.createElement("canvas")
-    canvas.width = size
-    canvas.height = size
-    const ctx = canvas.getContext("2d")!
-    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
-    g.addColorStop(0, "rgba(255,255,255,1)")
-    g.addColorStop(0.18, "rgba(255,255,255,0.85)")
-    g.addColorStop(0.45, "rgba(255,255,255,0.18)")
-    g.addColorStop(1, "rgba(255,255,255,0)")
-    ctx.fillStyle = g
-    ctx.fillRect(0, 0, size, size)
-    return new THREE.CanvasTexture(canvas)
-  }, [])
-  useEffect(() => () => glow.dispose(), [glow])
-
-  if (geometry.getAttribute("position").count === 0 || look.streetLights === 0) return null
-
-  return (
-    <points frustumCulled={false} geometry={geometry}>
-      <pointsMaterial
-        map={glow}
-        color="#dfe6f5"
-        size={0.55}
-        sizeAttenuation
-        transparent
-        opacity={look.streetLights}
-        depthWrite={false}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
   )
 }

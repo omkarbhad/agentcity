@@ -1,7 +1,7 @@
 import { Euler, Vector3 } from "three"
 
 /**
- * Cone orientation for the harbor lighthouse searchlight. `ConeGeometry` puts
+ * Cone orientation for the harbor lighthouse searchlight. The geometry has
  * the apex at +Y and the open base at -Y; rotating -90° about X brings the
  * apex to -Z (the lantern) and flares the base toward +Z (the sea). The old
  * sign (+90°) flipped that: apex at sea, base at the lantern.
@@ -9,10 +9,10 @@ import { Euler, Vector3 } from "three"
 export const LIGHTHOUSE_BEAM_ROTATION: readonly [number, number, number] = [-Math.PI / 2, 0, 0]
 
 /** Mesh `position` z in `LighthouseBeams` (harbor-traffic.tsx). */
-export const LIGHTHOUSE_BEAM_OFFSET_Z = 3.4
+export const LIGHTHOUSE_BEAM_OFFSET_Z = 11.1
 
-/** Cone height in `LighthouseBeams` (`coneGeometry` args). */
-export const LIGHTHOUSE_BEAM_LENGTH = 6.6
+/** Cone height in `LighthouseBeams` (`cylinderGeometry` args). */
+export const LIGHTHOUSE_BEAM_LENGTH = 22
 
 /**
  * World-space z of the beam's apex (cone tip, local +Y) and base center

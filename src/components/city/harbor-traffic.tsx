@@ -208,6 +208,46 @@ export function BridgeCars({ bridges }: { bridges: readonly BridgeSpan[] }) {
 /** The turning searchlights, at night. */
 export function LighthouseBeams({ spots }: { spots: readonly Point2D[] }) {
   const beams = useRef<(THREE.Group | null)[]>([])
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: /* glsl */ `
+          varying float vNear;
+          varying vec3 vPos;
+          varying vec3 vViewDir;
+          void main() {
+            vNear = uv.y;
+            vPos = position;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewDir = -mvPos.xyz;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        // Fades to the end and to the sides: a haze of light, not a blade. The normal is worked
+        // out for each pixel, because one from the corners would draw every triangle as a sharp ray.
+        fragmentShader: /* glsl */ `
+          uniform mat3 normalMatrix;
+          varying float vNear;
+          varying vec3 vPos;
+          varying vec3 vViewDir;
+          void main() {
+            vec2 around = normalize(vPos.xz);
+            float facing = abs(dot(normalize(normalMatrix * vec3(around.x, 0.39, around.y)), normalize(vViewDir)));
+            float middle = pow(abs(around.y), 3.5);
+            float reach = pow(vNear, 1.6) * (1.0 - 0.2 * smoothstep(0.7, 1.0, vNear));
+            gl_FragColor = vec4(1.0, 0.84, 0.56, 0.8 * facing * middle * reach);
+            #include <colorspace_fragment>
+          }
+        `,
+      }),
+    []
+  )
+  useEffect(() => () => material.dispose(), [material])
   useFrame(({ clock }) => {
     beams.current.forEach((beam, i) => {
       if (beam) beam.rotation.y = clock.elapsedTime * (i % 2 === 0 ? 0.55 : -0.48) + i * 2.1
@@ -221,17 +261,14 @@ export function LighthouseBeams({ spots }: { spots: readonly Point2D[] }) {
         beams.current[i] = el
       }}
     >
-      <mesh position={[0, -0.05, LIGHTHOUSE_BEAM_OFFSET_Z]} rotation={LIGHTHOUSE_BEAM_ROTATION}>
-        <coneGeometry args={[0.95, LIGHTHOUSE_BEAM_LENGTH, 12, 1, true]} />
-        <meshBasicMaterial
-          color="#ffe4a8"
-          transparent
-          opacity={0.14}
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-          side={THREE.DoubleSide}
-          toneMapped={false}
-        />
+      {/* Wider than high, so it spreads over the sea without dipping into it */}
+      <mesh
+        position={[0, -0.05, LIGHTHOUSE_BEAM_OFFSET_Z]}
+        rotation={LIGHTHOUSE_BEAM_ROTATION}
+        scale={[1, 1, 0.28]}
+        material={material}
+      >
+        <cylinderGeometry args={[0.5, 9, LIGHTHOUSE_BEAM_LENGTH, 48, 1, true]} />
       </mesh>
     </group>
   ))

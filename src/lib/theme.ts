@@ -74,7 +74,8 @@ export interface SceneLook {
   /** Low light from the camera side that lifts the walls facing the viewer (neutral, not tinted). */
   warm: { color: string; intensity: number }
   windowGlow: number
-  streetLights: number
+  /** 1 for a night sky with stars, 0 for a day sky with clouds. */
+  stars: 0 | 1
   /** Island & ocean colours matched to this lighting mood. */
   island: {
     deck: string
@@ -109,7 +110,7 @@ export const DUSK_SCENE: SceneLook = {
   fill: { color: "#9ebce8", intensity: 0.72 },
   warm: { color: "#ffddb5", intensity: 0.44 },
   windowGlow: 0.65,
-  streetLights: 0.55,
+  stars: 1,
   island: {
     deck: "#44464c",
     deckGrain: "#4c4e54",
@@ -143,7 +144,7 @@ const DAY_SCENE: SceneLook = {
   fill: { color: "#9dc0ea", intensity: 0.44 },
   warm: { color: "#ffefd6", intensity: 0.22 },
   windowGlow: 0.05,
-  streetLights: 0,
+  stars: 0,
   island: {
     deck: "#aab3c0",
     deckGrain: "#9da7b5",

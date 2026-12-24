@@ -402,7 +402,7 @@ export function addLighthouse(kit: SceneryKit, c: SceneryColors, { x, z }: Point
     .solid("drum", c.trim, [0, 2.44, 0], [0.74, 0.1, 0.74])
     .solid("cone", c.red, [0, 2.88, 0], [0.62, 0.32, 0.62])
   const room = [0.4, 0.36, 0.4] as const
-  if (c.night) kit.light("drum", c.glass, [0, 2.54, 0], room).pool(c.glow, [0, 0.1, 0], 6, 6, 0.4)
+  if (c.night) kit.light("drum", c.glass, [0, 2.54, 0], room).pool(c.glow, [0, 0.1, 0], 7, 7, 0.5)
   else kit.solid("drum", c.glass, [0, 2.54, 0], room)
 }
 

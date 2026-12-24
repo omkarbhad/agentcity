@@ -20,7 +20,7 @@ import {
   CityLabelsOverlay,
   createLabelChannel,
 } from "./building-labels"
-import { NightSky, StreetLights } from "./city-atmosphere"
+import { NightSky } from "./city-atmosphere"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
 import { applyReadableCityLayout } from "@/lib/visualization/city-layout"
@@ -209,7 +209,6 @@ const MemoGround = memo(Ground)
 const MemoDistrictGround = memo(DistrictGround)
 const MemoInstancedBuildings = memo(InstancedBuildings)
 const MemoNightSky = memo(NightSky)
-const MemoStreetLights = memo(StreetLights)
 
 /** A graphics driver that never answers must not keep the city out of sight. */
 const PREPARE_LIMIT_MS = 6000
@@ -397,9 +396,8 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
         <CameraController snapshot={snapshot} cityBounds={cityBounds} />
         <CameraFarPlane far={farPlane} />
 
-        {/* Sky atmosphere; dotted street lamps stay on Infinite plain mode only */}
+        {/* Sky atmosphere */}
         <MemoNightSky centerX={cityBounds.centerX} centerZ={cityBounds.centerZ} radius={farPlane * 0.8} />
-        {terrainStyle === "plain" && <MemoStreetLights districts={snapshot.districts} />}
         {/* Last, so everything else is in the scene */}
         <PrepareMaterials onReady={handlePrepared} />
       </Suspense>

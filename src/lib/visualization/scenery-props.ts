@@ -83,13 +83,13 @@ export function shrub(kit: SceneryKit, c: SceneryColors, x: number, y: number, z
 /** A street lamp, with its light on the ground at night. */
 export function lamp(kit: SceneryKit, c: SceneryColors, x: number, y: number, z: number, height = 0.72) {
   kit.at(x, y, z).solid("post", c.metal, [0, -0.1, 0], [0.055, height + 0.1, 0.055])
-  const globe = [0.15, 0.15, 0.15] as const
+  const globe = [0.19, 0.19, 0.19] as const
   if (!c.night) {
     kit.solid("rock", c.lamp, [0, height - 0.03, 0], globe)
     return
   }
   kit.light("rock", c.lamp, [0, height - 0.03, 0], globe)
-  kit.pool(c.glow, [0, 0.02, 0], 3, 3, 0.26)
+  kit.pool(c.glow, [0, 0.02, 0], 5, 5, 0.45)
 }
 
 export function bench(kit: SceneryKit, c: SceneryColors, x: number, y: number, z: number, ry: number) {
