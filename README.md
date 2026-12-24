@@ -12,7 +12,7 @@
     &nbsp;
     <a href="https://github.com/omkarbhad/agentcity/releases/latest/download/Agentcity_amd64.AppImage"><img src="https://img.shields.io/badge/Download-Linux-F2B705?style=for-the-badge&logo=linux&logoColor=111111" alt="Download for Linux" /></a>
   </p>
-  <p><sub>Active beta &middot; v0.2.1 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
+  <p><sub>Active beta &middot; v0.2.2 &middot; Runs locally &middot; No account &middot; <a href="LICENSE">MIT</a></sub></p>
 </div>
 
 <p align="center">
@@ -120,7 +120,7 @@ Double-click a building to inspect it in a tab. Alongside CodeMirror 6 editing a
 
 ## Status, license, and non-goals
 
-Agentcity is in **active beta (`v0.2.1`)**.
+Agentcity is in **active beta (`v0.2.2`)**.
 
 - **License:** [MIT](LICENSE). Bundled fonts, icons and components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Not notarized yet:** macOS warns about the app if a browser downloaded it. Click **Done**, then **System Settings -> Privacy & Security -> Open Anyway**. Or install it from Terminal, without the warning:
