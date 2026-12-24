@@ -28,6 +28,11 @@ mod speech;
 mod translate;
 mod turns;
 
+// Many threads allocate at once while a city is analysed; the Windows heap makes them wait.
+#[cfg(windows)]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub struct AppState {
     db: analysis::Database,
     app_handle: AppHandle,
