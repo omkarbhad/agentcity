@@ -606,7 +606,7 @@ export function CityLabelsOverlay({ channel }: { channel: LabelProjectionChannel
           pins={channel.pins}
           at={fl.at}
           offset={`translate(-50%, ${below ? "38px" : "calc(-100% - 4px)"})`}
-          className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none transition-colors ${
+          className={`absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap rounded-full py-1 pl-1.5 pr-2.5 text-[12px] font-medium leading-none cc-overlay-in transition-colors ${
             fl.selected
               ? "cc-label-selected z-20 shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
               : fl.hovered || highlightedFiles.has(fl.path)

@@ -28,6 +28,28 @@ export function getBuildingHeight(file: Pick<FileData, "lines">, minHeight = MIN
 export const SELECTED_SCALE = 1.1
 export const HOVERED_SCALE = 1.05
 
+/** The buildings that stand out, or are on their way back, by file index: how large each is drawn now. */
+export const standingOut = new Map<number, number>()
+
+/** Brings `standingOut` `seconds` further, about 0.25 s in all. False when nothing moved. */
+export function easeStandingOut(selected: number | null, hovered: number | null, seconds: number): boolean {
+  for (const index of [selected, hovered]) {
+    if (index !== null && !standingOut.has(index)) standingOut.set(index, 1)
+  }
+  let moved = false
+  for (const [index, scale] of standingOut) {
+    const target = index === selected ? SELECTED_SCALE : index === hovered ? HOVERED_SCALE : 1
+    if (scale === target) {
+      if (target === 1) standingOut.delete(index)
+      continue
+    }
+    const left = (target - scale) * Math.exp(-18 * seconds)
+    standingOut.set(index, Math.abs(left) < 0.0005 ? target : target - left)
+    moved = true
+  }
+  return moved
+}
+
 /**
  * World-space Y coordinate of a building's rooftop, accounting for the island plaza
  * elevation when not on plain terrain. Matches both InstancedBuildings and

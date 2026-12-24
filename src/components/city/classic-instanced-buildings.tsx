@@ -7,12 +7,13 @@ import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore, isPathHidden } from "./use-city-store"
 import { DIMMED, getBuildingColor, clamp } from "@/lib/visualization/color-utils"
 import {
+  easeStandingOut,
   getBuildingHeight,
   getBuildingWidth,
-  HOVERED_SCALE,
-  SELECTED_SCALE,
+  standingOut,
 } from "@/lib/visualization/building-dimensions"
 import { useSceneLook } from "@/lib/theme"
+import { useReducedMotion } from "./use-agent-crew"
 import { useResolvedTheme } from "@/lib/settings"
 import { getFileColor } from "@/lib/district-colors"
 import { isTypingTarget } from "@/lib/keyboard"
@@ -660,9 +661,9 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, onSettled 
     invalidate()
   }, [spires, snapshot.files, getBuildingBaseColor, visualizationMode, decorationData, relatedFiles, orderedFileIndices, loadedFileCount, buildingGeometry, selectedFile, isLightTheme, invalidate])
 
-  // Track previous selected/hovered indices for smooth scale reset
   const prevSelectedIndex = useRef<number | null>(null)
-  const prevHoveredIndex = useRef<number | null>(null)
+  const shadowsStale = useRef(false)
+  const still = useReducedMotion()
   const matrixVersion = useRef(0)
   const appliedMatrixVersion = useRef(0)
 
@@ -688,84 +689,33 @@ export function ClassicInstancedBuildings({ snapshot, onLoadProgress, onSettled 
       invalidate()
     }
 
-    // Reset scale for previously selected/hovered buildings that are no longer active
     const hoveredIndex = useCityStore.getState().hoveredIndex
-    let needsUpdate = false
-    const prevSel = prevSelectedIndex.current
-    const prevHov = prevHoveredIndex.current
-
-    if (prevSel !== null && prevSel !== selectedIndex && prevSel !== hoveredIndex) {
-      const file = snapshot.files[prevSel]
-      const dim = file ? getDimensions(file) : undefined
-      const instanceIndex = fileIndexToInstanceIndex.get(prevSel)
-      if (file && dim && instanceIndex !== undefined && instanceIndex < loadedFileCount && !(visibleMask && !visibleMask[prevSel])) {
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
-        dummy.scale.set(dim.width, dim.height, dim.depth)
-        dummy.updateMatrix()
-        meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-        needsUpdate = true
-      }
-    }
-
-    if (prevHov !== null && prevHov !== hoveredIndex && prevHov !== selectedIndex && prevHov !== prevSel) {
-      const file = snapshot.files[prevHov]
-      const dim = file ? getDimensions(file) : undefined
-      const instanceIndex = fileIndexToInstanceIndex.get(prevHov)
-      if (file && dim && instanceIndex !== undefined && instanceIndex < loadedFileCount && !(visibleMask && !visibleMask[prevHov])) {
-        dummy.position.set(file.position.x, dim.height / 2, file.position.z)
-        dummy.scale.set(dim.width, dim.height, dim.depth)
-        dummy.updateMatrix()
-        meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
-        needsUpdate = true
-      }
-    }
-
-    // Scales are static, so only rewrite them when the selection/hover changed or the
-    // layout effect rewrote every matrix (which resets them to 1)
-    const selectionOrLayoutChanged =
-      prevSel !== selectedIndex || appliedMatrixVersion.current !== matrixVersion.current
-    const changed = selectionOrLayoutChanged || prevHov !== hoveredIndex
+    const layoutChanged = appliedMatrixVersion.current !== matrixVersion.current
+    if (layoutChanged || prevSelectedIndex.current !== selectedIndex) shadowsStale.current = true
     prevSelectedIndex.current = selectedIndex
-    prevHoveredIndex.current = hoveredIndex
     appliedMatrixVersion.current = matrixVersion.current
 
-    if (changed && (selectedIndex !== null || hoveredIndex !== null)) {
-      for (const i of [selectedIndex, hoveredIndex]) {
-        if (i === null || !loadedIndices.has(i)) continue
-        if (visibleMask && !visibleMask[i]) continue
-
-        const isSelected = i === selectedIndex
-        const isHovered = i === hoveredIndex
-
+    // After a rest the first frame's delta is the whole rest, which would skip the way there
+    const easing = easeStandingOut(selectedIndex, hoveredIndex, still ? Infinity : Math.min(delta, 1 / 30))
+    if (easing || layoutChanged) {
+      for (const [i, scale] of standingOut) {
         const file = snapshot.files[i]
+        const instanceIndex = fileIndexToInstanceIndex.get(i)
+        if (!file || !loadedIndices.has(i) || (visibleMask && !visibleMask[i])) continue
+        if (instanceIndex === undefined || instanceIndex >= loadedFileCount) continue
         const dim = getDimensions(file)
-
-        let scale = 1
-        if (isSelected) {
-          // Static, not pulsing: a changing height would reshuffle the facade's window grid every frame
-          scale = SELECTED_SCALE
-        } else if (isHovered) {
-          scale = HOVERED_SCALE
-        }
-
         // Grow from the ground: centre at half the scaled height, so the base stays at y=0
         dummy.position.set(file.position.x, (dim.height * scale) / 2, file.position.z)
         dummy.scale.set(dim.width * scale, dim.height * scale, dim.depth * scale)
         dummy.updateMatrix()
-        const instanceIndex = fileIndexToInstanceIndex.get(i)
-        if (instanceIndex !== undefined && instanceIndex < loadedFileCount) {
-          meshRef.current!.setMatrixAt(instanceIndex, dummy.matrix)
-          needsUpdate = true
-        }
-      }
-    }
-
-    if (needsUpdate) {
-      meshRef.current.instanceMatrix.needsUpdate = true
-      if (selectionOrLayoutChanged) {
-        gl.shadowMap.needsUpdate = true
+        meshRef.current.setMatrixAt(instanceIndex, dummy.matrix)
+        meshRef.current.instanceMatrix.needsUpdate = true
       }
       invalidate()
+    }
+    if (!easing && shadowsStale.current) {
+      shadowsStale.current = false
+      gl.shadowMap.needsUpdate = true
     }
   })
 

@@ -7,11 +7,12 @@ import type { CitySnapshot } from "@/lib/types/city"
 import { useCityStore, isPathHidden } from "./use-city-store"
 import { DIMMED, getBuildingColor, clamp } from "@/lib/visualization/color-utils"
 import {
+  easeStandingOut,
   getBuildingHeight,
   getBuildingWidth,
-  HOVERED_SCALE,
   ISLAND_PLAZA_Y,
   SELECTED_SCALE,
+  standingOut,
 } from "@/lib/visualization/building-dimensions"
 import { useSceneLook } from "@/lib/theme"
 import { getFileColor } from "@/lib/district-colors"
@@ -19,6 +20,7 @@ import { useResolvedTheme, useSettings } from "@/lib/settings"
 import { isTypingTarget } from "@/lib/keyboard"
 import { createBuildingMaterial } from "./building-material"
 import { loadingSteps } from "@/lib/visualization/loading-steps"
+import { useReducedMotion } from "./use-agent-crew"
 import { ClassicInstancedBuildings } from "./classic-instanced-buildings"
 import {
   ARCHETYPE_COUNT,
@@ -728,7 +730,8 @@ function IslandInstancedBuildings({ snapshot, onLoadProgress, onSettled }: Insta
   }, [spires, snapshot.files, getBuildingBaseColor, visualizationMode, decorationData, relatedFiles, orderedFileIndices, loadedFileCount, fullSlotMap, geometries, selectedFile, isLightTheme, invalidate])
 
   const prevSelectedIndex = useRef<number | null>(null)
-  const prevHoveredIndex = useRef<number | null>(null)
+  const shadowsStale = useRef(false)
+  const still = useReducedMotion()
   const appliedMatrixVersion = useRef(0)
 
   const setBuildingScale = useCallback(
@@ -781,29 +784,15 @@ function IslandInstancedBuildings({ snapshot, onLoadProgress, onSettled }: Insta
     const dirty = dirtyMeshRef.current
     dirty.fill(false)
 
-    const prevSel = prevSelectedIndex.current
-    const prevHov = prevHoveredIndex.current
-    if (prevSel !== null && prevSel !== selectedIndex && prevSel !== hoveredIndex) {
-      setBuildingScale(prevSel, 1, dummy, dirty)
-    }
-    if (prevHov !== null && prevHov !== hoveredIndex && prevHov !== selectedIndex && prevHov !== prevSel) {
-      setBuildingScale(prevHov, 1, dummy, dirty)
-    }
-
-    const selectionOrLayoutChanged =
-      prevSel !== selectedIndex || appliedMatrixVersion.current !== matrixVersion.current
-    const changed = selectionOrLayoutChanged || prevHov !== hoveredIndex
+    const layoutChanged = appliedMatrixVersion.current !== matrixVersion.current
+    if (layoutChanged || prevSelectedIndex.current !== selectedIndex) shadowsStale.current = true
     prevSelectedIndex.current = selectedIndex
-    prevHoveredIndex.current = hoveredIndex
     appliedMatrixVersion.current = matrixVersion.current
 
-    if (changed && (selectedIndex !== null || hoveredIndex !== null)) {
-      if (selectedIndex !== null && loadedIndices.has(selectedIndex)) {
-        setBuildingScale(selectedIndex, SELECTED_SCALE, dummy, dirty)
-      }
-      if (hoveredIndex !== null && hoveredIndex !== selectedIndex && loadedIndices.has(hoveredIndex)) {
-        setBuildingScale(hoveredIndex, HOVERED_SCALE, dummy, dirty)
-      }
+    // After a rest the first frame's delta is the whole rest, which would skip the way there
+    const easing = easeStandingOut(selectedIndex, hoveredIndex, still ? Infinity : Math.min(delta, 1 / 30))
+    if (easing || layoutChanged) {
+      for (const [i, scale] of standingOut) if (loadedIndices.has(i)) setBuildingScale(i, scale, dummy, dirty)
     }
 
     let anyDirty = false
@@ -815,12 +804,11 @@ function IslandInstancedBuildings({ snapshot, onLoadProgress, onSettled }: Insta
         anyDirty = true
       }
     }
-    if (anyDirty) {
-      if (selectionOrLayoutChanged) {
-        gl.shadowMap.needsUpdate = true
-      }
-      invalidate()
+    if (!easing && shadowsStale.current) {
+      shadowsStale.current = false
+      gl.shadowMap.needsUpdate = true
     }
+    if (anyDirty || easing) invalidate()
   })
 
   const resolveFileIndex = useCallback(

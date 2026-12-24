@@ -10,9 +10,8 @@ import { crewAction, crewText, flightLift, nameRise, sidestep, type CrewMember, 
 import {
   getBuildingWidth,
   getRooftopY,
-  HOVERED_SCALE,
   ISLAND_PLAZA_Y,
-  SELECTED_SCALE,
+  standingOut,
 } from "@/lib/visualization/building-dimensions"
 import { filesInWork } from "@/lib/visualization/agent-hops"
 import { TRAIL_RIBBON, trailMaterial } from "@/lib/visualization/flight-trail"
@@ -68,8 +67,7 @@ const DOT = new THREE.SphereGeometry(0.5, 10, 8)
 
 /** The middle of the roof, also while the building stands out. */
 function standOn(site: WorkerSite, out: THREE.Vector3) {
-  const { selectedIndex, hoveredIndex } = useCityStore.getState()
-  const scale = site.index === selectedIndex ? SELECTED_SCALE : site.index === hoveredIndex ? HOVERED_SCALE : 1
+  const scale = standingOut.get(site.index) ?? 1
   return out.set(site.x, site.baseY + (site.height - site.baseY) * scale, site.z)
 }
 

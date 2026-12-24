@@ -1,9 +1,34 @@
 import { describe, expect, it } from "vitest"
 import {
+  easeStandingOut,
   getBuildingHeight,
   getRooftopY,
+  HOVERED_SCALE,
   ISLAND_PLAZA_Y,
+  standingOut,
 } from "@/lib/visualization/building-dimensions"
+
+describe("easeStandingOut", () => {
+  it("grows a building in steps, shrinks it again and then forgets it", () => {
+    expect(easeStandingOut(null, 7, 1 / 60)).toBe(true)
+    expect(standingOut.get(7)).toBeGreaterThan(1)
+    expect(standingOut.get(7)).toBeLessThan(HOVERED_SCALE)
+
+    let frames = 1
+    while (easeStandingOut(null, 7, 1 / 60)) frames++
+    expect(standingOut.get(7)).toBe(HOVERED_SCALE)
+    expect(frames).toBeLessThan(20)
+
+    while (easeStandingOut(null, null, 1 / 60));
+    expect(standingOut.size).toBe(0)
+  })
+
+  it("lands at once when motion is reduced", () => {
+    easeStandingOut(null, 7, Infinity)
+    expect(standingOut.get(7)).toBe(HOVERED_SCALE)
+    standingOut.clear()
+  })
+})
 
 describe("getRooftopY", () => {
   it("exports ISLAND_PLAZA_Y = 0.1", () => {

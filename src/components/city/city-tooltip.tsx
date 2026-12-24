@@ -21,30 +21,14 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
   const mousePosRef = useRef({ x: 0, y: 0 })
   const tooltipRef = useRef<HTMLDivElement>(null)
-  const hoveredFileRef = useRef(hoveredFile)
-  hoveredFileRef.current = hoveredFile
 
   useEffect(() => {
-    let rafId = 0
     function handleMouseMove(e: MouseEvent) {
-      mousePosRef.current.x = e.clientX
-      mousePosRef.current.y = e.clientY
-      if (!hoveredFileRef.current) return
-      cancelAnimationFrame(rafId)
-      rafId = requestAnimationFrame(() => {
-        if (tooltipRef.current) {
-          tooltipRef.current.style.transform = computeTooltipTransform(
-            mousePosRef.current.x,
-            mousePosRef.current.y
-          )
-        }
-      })
+      mousePosRef.current = { x: e.clientX, y: e.clientY }
+      if (tooltipRef.current) tooltipRef.current.style.transform = computeTooltipTransform(e.clientX, e.clientY)
     }
     window.addEventListener("mousemove", handleMouseMove, { passive: true })
-    return () => {
-      window.removeEventListener("mousemove", handleMouseMove)
-      cancelAnimationFrame(rafId)
-    }
+    return () => window.removeEventListener("mousemove", handleMouseMove)
   }, [])
 
   const filesByPath = useMemo(() => {
@@ -53,9 +37,13 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
     return map
   }, [snapshot.files])
 
-  const file = hoveredFile ? filesByPath.get(hoveredFile) ?? null : null
+  const hovered = hoveredFile && hoveredFile !== selectedFile ? filesByPath.get(hoveredFile) : undefined
+  // The last file stays on the card while it fades, so a gap between two buildings does not make it blink
+  const lastRef = useRef(hovered)
+  if (hovered) lastRef.current = hovered
+  const file = lastRef.current
 
-  if (!file || file.path === selectedFile) return null
+  if (!file) return null
 
   const initialTransform =
     typeof window !== "undefined"
@@ -67,7 +55,7 @@ export function CityTooltip({ snapshot }: CityTooltipProps) {
   return (
     <div
       ref={tooltipRef}
-      className="glass-float pointer-events-none fixed left-0 top-0 z-[100] max-w-[300px] rounded-[14px] px-3 py-2 cc-fade-fast will-change-transform"
+      className={`glass-float pointer-events-none fixed left-0 top-0 z-[100] max-w-[300px] rounded-[14px] px-3 py-2 will-change-transform starting:opacity-0 transition-[opacity,visibility] duration-150 ${hovered ? "" : "invisible opacity-0"}`}
       style={{ transform: initialTransform }}
     >
       <p className="flex items-center gap-2 text-[13px] text-(--cream)">
