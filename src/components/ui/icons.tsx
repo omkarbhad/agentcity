@@ -69,7 +69,11 @@ import Sun from "@mingcute/react/core-filled/sun"
 import Table from "@mingcute/react/core-filled/table"
 import TerminalBox from "@mingcute/react/core-filled/terminal-box"
 import Translate2 from "@mingcute/react/core-filled/translate-2"
-import Tree2 from "@mingcute/react/core-filled/tree-2"
+import Anchor from "@mingcute/react/core-filled/anchor"
+import InfinityLoop from "@mingcute/react/core-filled/infinity"
+import Mountain from "@mingcute/react/core-filled/mountain"
+import Wave from "@mingcute/react/core-filled/wave"
+import Tree from "@mingcute/react/core-filled/tree"
 import Unlink from "@mingcute/react/core-filled/unlink"
 import Up from "@mingcute/react/core-filled/up"
 import Volume from "@mingcute/react/core-filled/volume"
@@ -160,7 +164,11 @@ export const TableIcon = icon(Table)
 export const TerminalIcon = icon(TerminalBox)
 export const TranslateIcon = icon(Translate2)
 export const Trash2Icon = icon(Delete2)
-export const TreesIcon = icon(Tree2)
+export const AnchorIcon = icon(Anchor)
+export const InfinityIcon = icon(InfinityLoop)
+export const MountainIcon = icon(Mountain)
+export const WaveIcon = icon(Wave)
+export const TreesIcon = icon(Tree)
 export const TriangleAlertIcon = icon(Alert)
 export const UnlinkIcon = icon(Unlink)
 export const WaypointsIcon = icon(Share2)

@@ -11,6 +11,7 @@ import { getBuildingHeight } from "@/lib/visualization/building-dimensions"
 import { useCityStore } from "./use-city-store"
 import { isTypingTarget } from "@/lib/keyboard"
 import { IS_PREVIEW } from "@/lib/base-path"
+import { twoFingers, type Finger } from "@/lib/visualization/two-fingers"
 
 const OVERVIEW_AZIMUTH = Math.PI / 4
 /** The homepage looks from lower down, so its city stands against the sky. */
@@ -22,6 +23,9 @@ const OVERLAY_BOTTOM_PX = 20
 const SIDE_MARGIN = 0.94
 /** Spires and their needles rise above the roof of the tallest towers. */
 const SKYLINE_HEADROOM = 1.35
+/** The camera never goes below the ground, which is one-sided. */
+const MAX_POLAR = Math.PI / 2 - 0.05
+const MIN_POLAR = 0.05
 /** The shore of an island reaches this far past its district. */
 const SHORE = 5
 
@@ -142,6 +146,74 @@ function Turntable() {
   useFrame((_, delta) => {
     if (controls) controls.autoRotateSpeed = 1.2 * Math.min(delta, 0.1) * 60
   })
+  return null
+}
+
+/** Two fingers on a touch screen. The orbit controls know no twist, and jump when one finger moved before the other came. */
+function TwoFingers() {
+  const controls = useThree((s) => s.controls) as unknown as {
+    domElement: HTMLElement
+    target: THREE.Vector3
+    enabled: boolean
+    enableZoom: boolean
+    rotateSpeed: number
+    update: () => void
+  } | null
+  const camera = useThree((s) => s.camera)
+  const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => {
+    if (!controls) return
+    const fingers = new Map<number, Finger>()
+    const offset = new THREE.Vector3()
+    const view = new THREE.Spherical()
+    let gesture: ReturnType<typeof twoFingers> | null = null
+    const count = () => {
+      gesture = fingers.size === 2 ? twoFingers([...fingers.values()]) : null
+      controls.enabled = !gesture
+    }
+    // Asked each time: the controls move to another element once the canvas knows its container
+    const onCity = (event: Event) => controls.domElement.contains(event.target as Node)
+    const down = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || !onCity(event)) return
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      count()
+    }
+    const move = (event: PointerEvent) => {
+      if (!fingers.has(event.pointerId)) return
+      fingers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (!gesture) return
+      const { twist, x, y, zoom } = gesture([...fingers.values()])
+      const perPixel = (2 * Math.PI * controls.rotateSpeed) / controls.domElement.clientHeight
+      view.setFromVector3(offset.subVectors(camera.position, controls.target))
+      view.theta += twist - x * perPixel
+      view.phi = THREE.MathUtils.clamp(view.phi - y * perPixel, MIN_POLAR, MAX_POLAR)
+      if (controls.enableZoom) view.radius *= zoom
+      camera.position.setFromSpherical(view).add(controls.target)
+      controls.update() // keeps the distance within its limits and looks at the target
+      invalidate()
+    }
+    const up = (event: PointerEvent) => {
+      if (fingers.delete(event.pointerId)) count()
+    }
+    // Safari would zoom the whole page
+    const keepPage = (event: Event) => {
+      if (onCity(event)) event.preventDefault()
+    }
+    // Before the orbit controls hear of the second finger
+    window.addEventListener("pointerdown", down, true)
+    window.addEventListener("gesturestart", keepPage, { passive: false })
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+    window.addEventListener("pointercancel", up)
+    return () => {
+      controls.enabled = true
+      window.removeEventListener("pointerdown", down, true)
+      window.removeEventListener("gesturestart", keepPage)
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      window.removeEventListener("pointercancel", up)
+    }
+  }, [controls, camera, invalidate])
   return null
 }
 
@@ -397,14 +469,15 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   return (
     <>
     {IS_PREVIEW && <Turntable />}
+    <TwoFingers />
     <OrbitControls
       ref={controlsRef}
       minDistance={2}
       maxDistance={maxDist}
       enableDamping
       dampingFactor={0.08}
-      maxPolarAngle={Math.PI / 2 - 0.05} // never below the ground, which is one-sided
-      minPolarAngle={0.05}
+      maxPolarAngle={MAX_POLAR}
+      minPolarAngle={MIN_POLAR}
       makeDefault
       mouseButtons={{
         LEFT: IS_PREVIEW ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,

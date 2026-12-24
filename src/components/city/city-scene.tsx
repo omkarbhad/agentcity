@@ -20,6 +20,7 @@ import {
   CityLabelsOverlay,
   createLabelChannel,
 } from "./building-labels"
+import { compileScene } from "@/lib/visualization/compile-scene"
 import { IS_PREVIEW } from "@/lib/base-path"
 import { NightSky } from "./city-atmosphere"
 import { useSceneLook } from "@/lib/theme"
@@ -227,8 +228,9 @@ function PrepareMaterials({ onReady }: { onReady: () => void }) {
       if (!gone) onReady()
     }
     const limit = setTimeout(ready, PREPARE_LIMIT_MS)
-    gl.compileAsync(scene, camera).then(ready, ready)
+    const stop = compileScene(gl, scene, camera, ready)
     return () => {
+      stop()
       gone = true
       clearTimeout(limit)
     }
@@ -250,9 +252,13 @@ function ShowPrepared({ children }: { children: React.ReactNode }) {
     }
     const limit = setTimeout(show, PREPARE_LIMIT_MS)
     // The agents take their places after the first render
-    const start = setTimeout(() => gl.compileAsync(scene, camera).then(show, show), 100)
+    let stop = () => {}
+    const start = setTimeout(() => {
+      stop = compileScene(gl, scene, camera, show)
+    }, 100)
     return () => {
       clearTimeout(start)
+      stop()
       clearTimeout(limit)
     }
   }, [gl, scene, camera, invalidate])

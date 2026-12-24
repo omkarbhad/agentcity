@@ -19,7 +19,7 @@ header.h-11 { padding-left: 12px !important; }
   div:has(> section.\@container) > div:has(+ [role="separator"] + section) { position: absolute; inset: 0 8px 8px; z-index: 40; width: auto !important; background: var(--bg-deep); }
 
   /* The whole toolbar of the city fits: its menus go without their arrows */
-  .glass-float.overflow-x-auto { justify-content: center; }
+  .glass-float.overflow-x-auto { justify-content: center; gap: 2px; }
   .glass-float.overflow-x-auto button { height: 36px; }
   .glass-float.overflow-x-auto button[aria-haspopup] svg:last-child:not(:first-child) { display: none; }
 

@@ -27,6 +27,10 @@ import {
   FileTextIcon,
   PaletteIcon,
   AgentIcon,
+  AnchorIcon,
+  InfinityIcon,
+  MountainIcon,
+  WaveIcon,
   TreesIcon,
   BracesIcon,
   BrainIcon,
@@ -56,7 +60,7 @@ import { AgentsPanel } from "./agents-panel"
 import { FileTree } from "./file-tree"
 import { GitPanel } from "./git-panel"
 import { SearchModal } from "./search-modal"
-import { FOLDER_DEPTHS, useCodyName, useSettings, type IslandFolderDepth } from "@/lib/settings"
+import { FOLDER_DEPTHS, TERRAIN_STYLES, useCodyName, useSettings, type IslandFolderDepth, type TerrainStyle } from "@/lib/settings"
 import { SidePanel } from "./side-panel"
 import { HelpDialog } from "./help-dialog"
 import { CityTooltip } from "./city-tooltip"
@@ -173,6 +177,9 @@ const LAYOUTS: (Choice<LayoutMode> & { icon: AppIconType })[] = [
   { key: "semantic", label: "Cluster", hint: "Files that import each other", icon: ClusterIcon },
 ]
 
+const GROUND_ICONS: Record<TerrainStyle, AppIconType> = { plain: InfinityIcon, seawall: AnchorIcon, organic: WaveIcon, plinth: MountainIcon }
+const GROUNDS = TERRAIN_STYLES.map((style) => ({ ...style, icon: GROUND_ICONS[style.key] }))
+
 const VIEWS = [
   { key: "3d", label: "3D", icon: BoxIcon },
   { key: "2d", label: "2D", icon: LayoutGridIcon },
@@ -254,7 +261,7 @@ function ToolbarMenu<K extends string>({ label, icon, value, items, onChange }: 
         trailingIcon={ChevronDownIcon}
         aria-label={`${label}: ${current?.label}`}
         title={label}
-        className={BAR_MENU_BUTTON}
+        className={cx(BAR_MENU_BUTTON, "@max-[520px]:[&>span]:hidden")}
       >
         <span className="hidden @[520px]:inline">{current?.label}</span>
       </Button>
@@ -296,7 +303,9 @@ function CanvasToolbar() {
   const setViewDimension = useCityStore((s) => s.setViewDimension)
   const showTrees = useSettings((s) => s.showTrees)
   const setShowTrees = useSettings((s) => s.setShowTrees)
-  const hasTrees = useSettings((s) => s.terrainStyle !== "plain") && viewDimension === "3d"
+  const terrainStyle = useSettings((s) => s.terrainStyle)
+  const setTerrainStyle = useSettings((s) => s.setTerrainStyle)
+  const hasTrees = terrainStyle !== "plain" && viewDimension === "3d"
   const hasFolderIslands = useSettings((s) => s.islandLayout === "archipelago") && hasTrees && layoutMode === "folder"
   const folderDepth = useSettings((s) => s.islandFolderDepth)
   const setFolderDepth = useSettings((s) => s.setIslandFolderDepth)
@@ -339,7 +348,15 @@ function CanvasToolbar() {
             onChange={(depth) => startTransition(() => setFolderDepth(Number(depth) as IslandFolderDepth))}
           />
         )}
-        {hasTrees && <BarDivider />}
+        {viewDimension === "3d" && <BarDivider />}
+        {viewDimension === "3d" && (
+          <ToolbarMenu
+            label="Ground"
+            value={terrainStyle}
+            items={GROUNDS}
+            onChange={(style) => startTransition(() => setTerrainStyle(style))}
+          />
+        )}
         {hasTrees && (
           <Button
             variant="quiet"
@@ -349,7 +366,7 @@ function CanvasToolbar() {
             title={showTrees ? "Hide trees and parks" : "Show trees and parks"}
             onClick={() => startTransition(() => setShowTrees(!showTrees))}
             leadingIcon={TreesIcon}
-            className={BAR_BUTTON}
+            className={cx(BAR_BUTTON, "@max-[640px]:[&>span]:hidden")}
           >
             <span className="hidden @[640px]:inline">Trees</span>
           </Button>

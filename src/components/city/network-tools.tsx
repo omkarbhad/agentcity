@@ -22,7 +22,7 @@ function Insight({ label, hint, icon, count, children }: { label: string; hint: 
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <Button variant="quiet" size="xs" leadingIcon={icon} trailingIcon={ChevronDownIcon} disabled={count === 0} title={hint} aria-label={label} className={BAR_MENU_BUTTON}>
+        <Button variant="quiet" size="xs" leadingIcon={icon} trailingIcon={ChevronDownIcon} disabled={count === 0} title={hint} aria-label={label} className={cx(BAR_MENU_BUTTON, "@max-[640px]:[&>span]:hidden")}>
           <span className="hidden @[640px]:inline">{label}</span>
         </Button>
       </Popover.Trigger>
