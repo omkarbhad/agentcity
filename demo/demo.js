@@ -1,36 +1,77 @@
 // Lets the app run as a web page: answers its requests from a recording, instead of the Rust backend.
-// The city, the Git history and the changes are Excalidraw's own. The order of the agents' steps is made up.
+// The cities, the Git history and the changes are the projects' own. The order of the agents' steps is made up.
 (() => {
-  const RAW = "https://raw.githubusercontent.com/excalidraw/excalidraw/c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c/"
-  const load = (name) => fetch(name).then((r) => r.json())
-  const data = load("/demo/city.json")
-  let network
+  const load = (name) => fetch(`/demo/${name}.json`).then((r) => r.json())
   // The homepage shows only the turning city, and its agents start again when they are done.
   const preview = new URLSearchParams(location.search).has("preview")
   if (preview) document.documentElement.classList.add("preview")
   const P = "packages/excalidraw/"
-  // [seconds from the start, agent, kind, file]
-  const STEPS = [
-    [0, "claude", "read", P + "lasso/index.ts"],
-    [3, "codex", "read", P + "tests/lasso.test.tsx"],
-    [6, "claude", "read", P + "animatedTrail.ts"],
-    [10, "claude", "create", P + "lasso/LassoPath.ts"],
-    [13, "codex", "read", P + "tests/remoteSelection.test.tsx"],
-    [17, "claude", "edit", P + "lasso/index.ts"],
-    [21, "codex", "read", "packages/laser-pointer/src/state.ts"],
-    [25, "claude", "edit", P + "animatedTrail.ts"],
-    [29, "codex", "edit", "packages/laser-pointer/src/state.ts"],
-    [33, "claude", "edit", P + "components/App.tsx"],
-    [37, "codex", "edit", P + "tests/lasso.test.tsx"],
-    [42, "codex", "edit", P + "tests/remoteSelection.test.tsx"],
-  ]
+  const F = "src/flask/"
+  const T = "tokio/src/"
+  // Steps are [seconds from the start, agent, kind, file]
+  const DEMOS = [{
+    id: "demo", url: "/excalidraw", city: "city", network: "network",
+    raw: "excalidraw/excalidraw/c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c/",
+    title: { claude: "Draw the lasso as one smooth outline", codex: "Test the new lasso" },
+    steps: [
+      [0, "claude", "read", P + "lasso/index.ts"],
+      [3, "codex", "read", P + "tests/lasso.test.tsx"],
+      [6, "claude", "read", P + "animatedTrail.ts"],
+      [10, "claude", "create", P + "lasso/LassoPath.ts"],
+      [13, "codex", "read", P + "tests/remoteSelection.test.tsx"],
+      [17, "claude", "edit", P + "lasso/index.ts"],
+      [21, "codex", "read", "packages/laser-pointer/src/state.ts"],
+      [25, "claude", "edit", P + "animatedTrail.ts"],
+      [29, "codex", "edit", "packages/laser-pointer/src/state.ts"],
+      [33, "claude", "edit", P + "components/App.tsx"],
+      [37, "codex", "edit", P + "tests/lasso.test.tsx"],
+      [42, "codex", "edit", P + "tests/remoteSelection.test.tsx"],
+    ],
+  }, {
+    id: "flask", url: "/flask", city: "flask-city", network: "flask-network",
+    raw: "pallets/flask/89992954ec71b594b1b911f98977cdc8ad46a057/",
+    title: { claude: "Add a decorator for QUERY requests", codex: "Test the new decorator" },
+    steps: [
+      [0, "claude", "read", F + "app.py"],
+      [3, "codex", "read", "tests/test_basic.py"],
+      [6, "claude", "read", F + "sansio/scaffold.py"],
+      [10, "claude", "edit", F + "sansio/scaffold.py"],
+      [14, "codex", "read", F + "views.py"],
+      [18, "claude", "read", F + "sansio/app.py"],
+      [22, "codex", "read", F + "sansio/scaffold.py"],
+      [27, "codex", "edit", "tests/test_basic.py"],
+      [33, "claude", "edit", "CHANGES.rst"],
+    ],
+  }, {
+    id: "tokio", url: "/tokio", city: "tokio-city", network: "tokio-network",
+    raw: "tokio-rs/tokio/78acf807505db99cf405a6df0f65163f9fbbb5a2/",
+    title: { claude: "Keep a split stream usable after a panic", codex: "Test the split after a panic" },
+    steps: [
+      [0, "claude", "read", T + "io/split.rs"],
+      [3, "codex", "read", "tokio/tests/io_split.rs"],
+      [6, "claude", "read", T + "loom/std/mutex.rs"],
+      [10, "claude", "edit", T + "loom/std/mutex.rs"],
+      [14, "codex", "read", T + "io/util/split.rs"],
+      [18, "claude", "edit", T + "loom/std/parking_lot.rs"],
+      [22, "claude", "edit", T + "loom/mocked.rs"],
+      [27, "codex", "read", T + "io/split.rs"],
+      [31, "claude", "edit", T + "io/split.rs"],
+      [37, "codex", "edit", "tokio/tests/io_split.rs"],
+    ],
+  }]
+  // A request names its project by id or by path. Others are about the one on the page.
+  const demoOf = ({ id, projectId, repoUrl } = {}) => {
+    const named = id ?? projectId ?? repoUrl ?? new URLSearchParams(location.search).get("id")
+    return DEMOS.find((d) => named === d.id || named === d.url) ?? DEMOS[0]
+  }
+  const dataOf = (params) => { const d = demoOf(params); return (d.data ??= load(d.city)) }
+  dataOf()
   const TOOL = { read: "Read", edit: "Edit", create: "Write" }
-  const TITLE = { claude: "Draw the lasso as one smooth outline", codex: "Test the new lasso" }
-  // The first steps are already done when the city opens.
-  let start = Infinity
-  const past = () => STEPS.map((step, seq) => ({ step, seq })).filter(({ step }) => start + step[0] * 1000 <= Date.now())
-  const session = (agent) => {
-    const mine = past().filter(({ step }) => step[1] === agent)
+  // Each city has its own start. The first steps are already done when it opens.
+  const past = ({ steps, start = Infinity }) => steps.map((step, seq) => ({ step, seq })).filter(({ step }) => start + step[0] * 1000 <= Date.now())
+  const session = (demo, agent) => {
+    const { start, steps, title } = demo
+    const mine = past(demo).filter(({ step }) => step[1] === agent)
     const events = mine.map(({ step: [at, , kind, filePath], seq }) => ({
       seq, tsMs: start + at * 1000, at: new Date(start + at * 1000).toISOString(), kind, filePath, toolName: TOOL[kind],
     }))
@@ -40,44 +81,45 @@
       const edits = touches.filter((e) => e.kind !== "read").length
       return { path, edited: edits > 0, edits, at: touches.at(-1).at }
     })
-    const done = STEPS.filter((s) => s[1] === agent).length === events.length && Date.now() - (last?.tsMs ?? 0) > 6000
+    const done = steps.filter((s) => s[1] === agent).length === events.length && Date.now() - (last?.tsMs ?? 0) > 6000
     return {
-      agent, id: agent + "-demo", active: !done, idleSeconds: last ? Math.round((Date.now() - last.tsMs) / 1000) : 0,
-      currentFile: last?.filePath ?? null, files, events, title: TITLE[agent],
+      agent, id: `${agent}-${demo.id}`, active: !done, idleSeconds: last ? Math.round((Date.now() - last.tsMs) / 1000) : 0,
+      currentFile: last?.filePath ?? null, files, events, title: title[agent],
       turn: done ? { state: "done", sinceMs: last.tsMs, tool: null } : null,
     }
   }
-  const edited = () => [...new Set(past().filter(({ step }) => step[2] !== "read").map(({ step }) => step[3]))]
-  const sourceOf = async (path) => {
-    const r = await fetch(RAW + path.split("/").map(encodeURIComponent).join("/"))
+  const sessions = (params) => ["claude", "codex"].map((agent) => session(demoOf(params), agent))
+  const edited = (demo) => [...new Set(past(demo).filter(({ step }) => step[2] !== "read").map(({ step }) => step[3]))]
+  const sourceOf = async ({ filePath, ...params }) => {
+    const r = await fetch("https://raw.githubusercontent.com/" + demoOf(params).raw + filePath.split("/").map(encodeURIComponent).join("/"))
     if (!r.ok) throw new Error("This file could not be loaded")
     return r
   }
-  const project = async (id) => { const p = (await data).project; return !id || id === p.id ? p : null }
   const rpc = {
-    "projects.list": async () => [await project()],
-    "projects.get": ({ id }) => project(id),
-    "projects.getThumbnailData": async () => (await data).thumb,
-    "projects.checkStatus": async () => ({ ...(await data).status, stale: false }),
+    "projects.list": () => load("projects"),
+    "projects.get": async (params) => (await dataOf(params)).project,
+    "projects.getThumbnailData": async (params) => (await dataOf(params)).thumb,
+    "projects.checkStatus": async (params) => ({ ...(await dataOf(params)).status, stale: false }),
     "projects.newerCommit": () => null,
     "files.capabilities": () => ({ editable: true, reason: null }),
-    "files.findProjectIcon": async () => (await data).icon,
-    "files.search": async ({ query, mode, maxFiles = 50 }) => {
+    "files.findProjectIcon": async (params) => (await dataOf(params)).icon,
+    "files.search": async ({ query, mode, maxFiles = 50, ...params }) => {
+      const all = (await dataOf(params)).snapshot.files
       const q = query.toLowerCase()
-      const files = mode === "content" ? [] : (await data).snapshot.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, maxFiles)
-      return { folders: [], files: files.map((f) => ({ path: f.path, name: f.path.split("/").pop(), score: 1 })), content: [], scannedFiles: 1137, truncated: false, elapsedMs: 1 }
+      const files = mode === "content" ? [] : all.filter((f) => f.path.toLowerCase().includes(q)).slice(0, maxFiles)
+      return { folders: [], files: files.map((f) => ({ path: f.path, name: f.path.split("/").pop(), score: 1 })), content: [], scannedFiles: all.length, truncated: false, elapsedMs: 1 }
     },
-    "analysis.getSourceFile": ({ filePath }) => sourceOf(filePath).then((r) => r.text()),
-    "agents.activity": async () => { begin(); const uncommitted = edited(); return { sessions: [session("claude"), session("codex")], uncommitted, profiles: (await data).profiles } },
-    "agents.sessions.history": () => [session("claude"), session("codex")],
-    "agents.profiles.list": async () => (await data).profiles,
+    "analysis.getSourceFile": (params) => sourceOf(params).then((r) => r.text()),
+    "agents.activity": async (params) => { const demo = demoOf(params); begin(demo); return { sessions: sessions(params), uncommitted: edited(demo), profiles: (await dataOf(params)).profiles } },
+    "agents.sessions.history": sessions,
+    "agents.profiles.list": async () => (await dataOf()).profiles,
     "agents.discover": () => [],
     "git.repos": () => [""],
-    "git.overview": async () => { const o = (await data).overview; const e = new Set(edited()); const changes = o.changes.filter((c) => e.has(c.path)); return { ...o, changes, totalChanges: changes.length } },
-    "git.log": async ({ skip }) => { const l = (await data).log; return skip ? { ...l, commits: [] } : l },
-    "git.commitDetail": async ({ sha }) => (await data).details[sha],
-    "git.patch": async ({ source, paths }) => {
-      const { patches } = await data
+    "git.overview": async (params) => { const o = (await dataOf(params)).overview; const e = new Set(edited(demoOf(params))); const changes = o.changes.filter((c) => e.has(c.path)); return { ...o, changes, totalChanges: changes.length } },
+    "git.log": async ({ skip, ...params }) => { const l = (await dataOf(params)).log; return skip ? { ...l, commits: [] } : l },
+    "git.commitDetail": async ({ sha, ...params }) => (await dataOf(params)).details[sha],
+    "git.patch": async ({ source, paths, ...params }) => {
+      const { patches } = await dataOf(params)
       if (source.kind !== "commit") return patches[`${source.kind}:${paths.at(-1) ?? ""}`]
       const patch = patches[source.sha + ":"]
       if (!paths.length) return patch
@@ -99,9 +141,9 @@
       if (!answer) { return { ...base, error: { code: -32000, message: "This needs the desktop app" } } }
       try { return { ...base, result: await answer(request.params ?? {}) } } catch (e) { return { ...base, error: { code: -32000, message: e.message } } }
     },
-    get_project_snapshot: async () => (await data).snapshot,
-    get_project_network: () => (network ??= load("/demo/network.json")),
-    regroup_project: async ({ mode, folder }) => { if (folder) throw new Error("This needs the desktop app"); return (await data).groups[mode] },
+    get_project_snapshot: async (params) => (await dataOf(params)).snapshot,
+    get_project_network: (params) => load(demoOf(params).network),
+    regroup_project: async ({ mode, folder, ...params }) => { if (folder) throw new Error("This needs the desktop app"); return (await dataOf(params)).groups[mode] },
     "plugin:event|listen": ({ event, handler }) => { (listeners[event] ??= []).push(handler); return handler },
     "plugin:event|unlisten": () => null,
     "plugin:updater|check": () => null,
@@ -119,12 +161,12 @@
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
   }
   // The agents start when the app first asks for them, with their first steps already done.
-  function begin() {
-    if (start !== Infinity) return
-    start = Date.now() - 11000
-    if (preview) setTimeout(() => { start = Infinity; begin() }, 45000)
-    for (const [at] of STEPS) {
-      const wait = start + at * 1000 - Date.now()
+  function begin(demo) {
+    if (demo.start) return
+    demo.start = Date.now() - 11000
+    if (preview) setTimeout(() => { demo.start = undefined; begin(demo) }, 45000)
+    for (const [at] of demo.steps) {
+      const wait = demo.start + at * 1000 - Date.now()
       if (wait > 0) setTimeout(() => (listeners["agents:event"] ?? []).forEach((id) => callbacks[id]?.({ event: "agents:event", id, payload: null })), wait + 20)
     }
   }
@@ -186,7 +228,7 @@
     if (preview) return
     const note = document.createElement("div")
     note.className = "demo-note"
-    note.innerHTML = '<span class="long">Demo: Excalidraw with a sample agent session</span><button type="button"></button> <a href="https://agentcity.magnova.ai/#download">Get the app for your own code</a>'
+    note.innerHTML = '<span class="long">Demo with sample agents</span><button type="button"></button> <a href="https://agentcity.magnova.ai/#download">Get the app</a>'
     note.querySelector("button").onclick = () => { if (!closePanel()) document.querySelector('header [aria-label="Agents"]')?.click() }
     document.body.append(note)
   })

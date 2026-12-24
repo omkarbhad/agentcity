@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { beforeAll, expect, it, vi } from "vitest"
 
 const read = (name: string) => readFileSync(`demo/${name}`, "utf8")
@@ -16,9 +16,9 @@ beforeAll(() => {
   new Function(read("demo.js"))()
 })
 
-it("opens the recorded city with its agents and Git history", async () => {
+it.each(["excalidraw", "flask", "tokio"])("opens the recorded city of %s with its agents and Git history", async (name) => {
   const app = await import("./tauri")
-  const [project] = await app.getProjects()
+  const project = (await app.getProjects()).find((p) => p.name === name)!
   const snapshot = await app.getProjectSnapshot(project.id)
   expect(snapshot).toHaveProperty("files.length", project.file_count)
   expect(await app.regroupProject(project.id, snapshot as never, "extension")).toHaveProperty("groupedBy", "extension")
@@ -26,9 +26,11 @@ it("opens the recorded city with its agents and Git history", async () => {
   const { sessions } = await app.getAgentActivity(project.repo_url)
   expect(sessions.map((session) => session.agent)).toEqual(["claude", "codex"])
   const paths = new Set((snapshot as { files: { path: string }[] }).files.map((file) => file.path))
-  for (const step of read("demo.js").matchAll(/\[\d+, "\w+", "\w+", (P \+ )?"([^"]+)"\]/g)) {
-    expect(paths).toContain((step[1] ? "packages/excalidraw/" : "") + step[2])
-  }
+  const folders = { P: "packages/excalidraw/", F: "src/flask/", T: "tokio/src/" }
+  const story = read("demo.js").split(`url: "/${name}"`)[1].split("url:")[0]
+  const steps = [...story.matchAll(/\[\d+, "\w+", "\w+", (?:([PFT]) \+ )?"([^"]+)"\]/g)]
+  expect(steps.length).toBeGreaterThan(8)
+  for (const [, folder, file] of steps) expect(paths).toContain((folder ? folders[folder as "P"] : "") + file)
 
   const repo = { repoUrl: project.repo_url, dir: "" }
   const { commits } = await app.gitLog(repo, null, 0, 30)
@@ -48,7 +50,7 @@ it("changes nothing and says why", async () => {
 })
 
 it("holds no private path and no email address", () => {
-  for (const name of ["city.json", "network.json"]) {
+  for (const name of readdirSync("demo").filter((file) => file.endsWith(".json"))) {
     expect(read(name)).not.toMatch(/\/(Users|private|home)\/\w+\/|[\w.]+@[\w-]+\.(com|hu|org|net|dev|io)\b/)
   }
 })

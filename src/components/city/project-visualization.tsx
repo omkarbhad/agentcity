@@ -304,8 +304,7 @@ function ProjectVisualizationInner({ snapshot: originalSnapshot, projectName, pr
   return (
     <div role="application" aria-label={`Agentcity 3D visualization of ${projectName}`}>
       <div className="sr-only" role="status" aria-live="polite">
-        Interactive 3D city visualization. Use the file tree on the left to browse files.
-        Press Escape to deselect the current file. Press R to reset camera. WASD to pan.
+        3D city. Escape deselects, R resets the view, WASD moves.
       </div>
 
       <ProjectShell

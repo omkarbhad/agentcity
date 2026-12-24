@@ -31,8 +31,7 @@ header.h-11 { padding-left: 12px !important; }
   /* Large enough for a finger */
   header button { min-width: 40px; height: 40px; }
 
-  /* The demo has one city, so nothing to switch to */
-  header [aria-label="My cities"], header [title="Switch project"] { display: none; }
+  header [aria-label="My cities"] { display: none; }
 
   /* Open files get a line of their own below the top bar */
   header:has([role="tablist"]) { flex-wrap: wrap; align-content: flex-start; row-gap: 0; height: 88px; }
