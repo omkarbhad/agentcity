@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::db::Database;
@@ -1322,6 +1323,9 @@ async fn parse_and_save(
     }
 }
 
+/// How often the loader hears how many files are parsed.
+const PARSE_REPORT_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
 async fn save_parsed(
     db: &Database,
     project: &super::db::ProjectRecord,
@@ -1336,76 +1340,77 @@ async fn save_parsed(
         return fail_project(db, &project.id, msg, 0, 0);
     }
 
-    const PARSE_CHUNK_SIZE: usize = 1024;
-    let total_chunks = file_paths.len().div_ceil(PARSE_CHUNK_SIZE).max(1);
     let mut parsed = Vec::with_capacity(file_paths.len());
     let mut tsconfigs: Vec<(String, String)> = Vec::new();
     let mut zon_files: Vec<(String, String)> = Vec::new();
-    let mut files_parsed = 0_i64;
 
-    for (chunk_idx, chunk) in file_paths.chunks(PARSE_CHUNK_SIZE).enumerate() {
-        if is_cancelled(&project.id) {
-            return cancelled_result(&project.id);
-        }
-
+    // One batch for all threads: smaller ones each wait for their slowest file.
+    let done = Arc::new(AtomicUsize::new(0));
+    let (done_by_threads, project_id) = (Arc::clone(&done), project.id.clone());
+    let mut parsing = tokio::task::spawn_blocking(move || {
+        file_paths
+            .par_iter()
+            .map_init(parser::AnalysisParser::new, |parser_inst, abs_path| {
+                if is_cancelled(&project_id) {
+                    return None;
+                }
+                let content = read_source_text(abs_path);
+                done_by_threads.fetch_add(1, Ordering::Relaxed);
+                let content = content?;
+                let relative = relative_path(&base_dir, abs_path);
+                let parsed_file = parser_inst.parse_file(&relative, &content);
+                let name = relative.rsplit('/').next().unwrap_or(&relative);
+                let extra_config = if is_tsconfig_name(name) {
+                    Some((true, relative, content))
+                } else if name == "build.zig.zon" {
+                    Some((false, relative, content))
+                } else {
+                    None
+                };
+                Some((parsed_file, extra_config))
+            })
+            .collect::<Vec<_>>()
+    });
+    let results = loop {
+        let files_parsed = done.load(Ordering::Relaxed) as i64;
         report_progress(
             db,
             &project.id,
-            55.0 + (chunk_idx as f64 / total_chunks as f64) * 20.0,
+            55.0 + files_parsed as f64 / files_discovered as f64 * 20.0,
             "parse",
             &format!("Parsing files ({}/{})", files_parsed, files_discovered),
             files_discovered,
             files_parsed,
         );
-
-        let chunk_paths: Vec<PathBuf> = chunk.to_vec();
-        let base_dir_clone = base_dir.clone();
-        let chunk_results = match tokio::task::spawn_blocking(move || {
-            chunk_paths
-                .par_iter()
-                .map_init(parser::AnalysisParser::new, |parser_inst, abs_path| {
-                    let content = read_source_text(abs_path)?;
-                    let relative = relative_path(&base_dir_clone, abs_path);
-                    let parsed_file = parser_inst.parse_file(&relative, &content);
-                    let name = relative.rsplit('/').next().unwrap_or(&relative);
-                    let extra_config = if is_tsconfig_name(name) {
-                        Some((true, relative, content))
-                    } else if name == "build.zig.zon" {
-                        Some((false, relative, content))
-                    } else {
-                        None
-                    };
-                    Some((parsed_file, extra_config))
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-        {
-            Ok(results) => results,
-            Err(e) => {
+        match tokio::time::timeout(PARSE_REPORT_EVERY, &mut parsing).await {
+            Err(_) => continue,
+            Ok(Ok(results)) => break results,
+            Ok(Err(e)) => {
                 return fail_project(
                     db,
                     &project.id,
-                    format!("Parsing batch failed: {e}"),
+                    format!("Parsing files failed: {e}"),
                     files_discovered,
                     files_parsed,
                 )
             }
-        };
-
-        for item in chunk_results.into_iter().flatten() {
-            let (parsed_file, extra_config) = item;
-            if let Some((is_ts, rel, content)) = extra_config {
-                if is_ts {
-                    tsconfigs.push((rel, content));
-                } else {
-                    zon_files.push((rel, content));
-                }
-            }
-            parsed.push(parsed_file);
-            files_parsed += 1;
         }
+    };
+    if is_cancelled(&project.id) {
+        return cancelled_result(&project.id);
     }
+
+    for (parsed_file, extra_config) in results.into_iter().flatten() {
+        if let Some((is_ts, rel, content)) = extra_config {
+            if is_ts {
+                tsconfigs.push((rel, content));
+            } else {
+                zon_files.push((rel, content));
+            }
+        }
+        parsed.push(parsed_file);
+    }
+    let files_parsed = parsed.len() as i64;
 
     if parsed.is_empty() {
         return fail_project(db, &project.id, "No readable source files found", 0, 0);
