@@ -788,8 +788,38 @@ fn recover_window(webview: &tauri::Webview) {
     };
 }
 
+/// Has WebView2 draw on the fast graphics card of a PC that has two. Chromium ignores the city's
+/// `powerPreference` on Windows, and WebView2 reads its arguments only when the app starts.
+/// On battery Windows keeps its own, thriftier choice. With one card this changes nothing.
+#[cfg(windows)]
+fn use_fast_graphics<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    // The kernel's SYSTEM_POWER_STATUS: the first byte is 0 on battery.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetSystemPowerStatus(status: *mut [u32; 3]) -> i32;
+    }
+    let mut status = [u32::MAX; 3];
+    // SAFETY: the array has the size and alignment of SYSTEM_POWER_STATUS.
+    let known = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+    if known && status[0].to_le_bytes()[0] == 0 {
+        return;
+    }
+    for window in &mut context.config_mut().app.windows {
+        // Setting arguments drops wry's own, so the first two are repeated here.
+        window.additional_browser_args = Some(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+             --autoplay-policy=no-user-gesture-required --force_high_performance_gpu"
+                .into(),
+        );
+    }
+}
+
 pub fn run() {
     errors::start();
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    use_fast_graphics(&mut context);
     #[cfg(target_os = "macos")]
     {
         disable_writing_tools();
@@ -879,7 +909,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![rpc::rpc, get_project_snapshot, get_project_network, regroup_project])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application");
 
     app.run(|_app, _event| {
