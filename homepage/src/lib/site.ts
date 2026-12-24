@@ -10,6 +10,7 @@ export const SITE = {
   issues: "https://github.com/omkarbhad/agentcity/issues",
   version: "0.2.2",
   owner: "Omkar Bhad",
+  ownerUrl: "https://github.com/omkarbhad",
   year: 2026,
 } as const
 
@@ -25,12 +26,3 @@ export const DOWNLOADS = {
 // macOS warns about an app that a browser downloaded, as long as Apple has not notarized it. Terminal downloads have no such mark.
 // The old copy goes first: files unpacked over it would keep its mark.
 export const MAC_INSTALL = `curl -fLo /tmp/agentcity.tgz ${latest}/Agentcity_universal.app.tar.gz && rm -rf /Applications/Agentcity.app && tar xzf /tmp/agentcity.tgz -C /Applications && open -a Agentcity`
-
-export const NAV_LINKS = [
-  { href: "/#agents", id: "agents", label: "Agent replay" },
-  { href: "/#views", id: "views", label: "Views" },
-  { href: "/#viewers", id: "viewers", label: "File viewers" },
-  { href: "/#git", id: "git", label: "Git" },
-  { href: "/#developers", id: "developers", label: "CLI and MCP" },
-  { href: "/#faq", id: "faq", label: "FAQ" },
-] as const

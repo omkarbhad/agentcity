@@ -30,8 +30,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
     <div class="lead">
       <h2 id="agents-title">Replay every file your coding agents touched</h2>
       <p class="quiet">
-        A long diff does not show the order of the work. Agentcity reads the session logs on your computer and draws
-        each agent's path across the city, so you know where to start the review.
+        Agentcity reads the session logs on your computer and draws each agent's path, so you know where to start the review.
       </p>
     </div>
 
@@ -63,8 +62,7 @@ const agents = ["Claude Code", "Codex", "Cursor", "GitHub Copilot CLI", "Gemini 
     <div class="found">
       <p class="sign names">{agents.map((name, i) => <><span>{name}</span>{i < agents.length - 1 && ", "}</>)}</p>
       <p>
-        Agentcity finds these 14 agents on your computer by itself. For any other agent, add a JSONL, regex or SQLite
-        profile, or post events to a local HTTP address.
+        Found on your computer by themselves. Any other agent can post events to a local HTTP address.
       </p>
     </div>
   </div>

@@ -1,16 +1,13 @@
 ---
-import Icon from "../ui/Icon.astro"
 import { SITE } from "../../lib/site"
 ---
 <section id="open-source" class="section" aria-labelledby="open-title">
   <div class="wrap">
     <div class="notice">
-      <h2 id="open-title">Open source, and your code stays with you</h2>
+      <h2 id="open-title">Free, for home and for work</h2>
       <div class="terms">
-        <p><strong>MIT license.</strong> Use it at home or at work, change it, share it and build on it.</p>
-        <p><strong>No account and no analytics.</strong> Repositories are downloaded and analyzed on your computer. The app sends no usage data.</p>
-        <p><strong>Signed updates.</strong> New versions come from GitHub Releases and are checked against a signing key before they install.</p>
-        <a class="button button--plain" href={SITE.repo} rel="noopener"><Icon name="github" size={22} /> View the source on GitHub</a>
+        <p>Open source under the MIT license. No account and no analytics: your repositories are analyzed on your own computer.</p>
+        <p>Made by <a class="link" href={SITE.ownerUrl} rel="noopener">{SITE.owner}</a>. <a class="link" href={SITE.repo} rel="noopener">Read the source on GitHub</a>.</p>
       </div>
     </div>
   </div>
@@ -18,8 +15,7 @@ import { SITE } from "../../lib/site"
 
 <style>
   .notice { display: grid; gap: 28px; padding: 28px 20px; border-radius: var(--r); background: var(--sheet); }
-  .terms { display: grid; gap: 16px; justify-items: start; }
-  .button { margin-top: 8px; }
-  @media (max-width: 767px) { .notice { margin-inline: calc(var(--gap) * -1); border-radius: 0; } .button { width: 100%; } }
+  .terms { display: grid; align-content: center; gap: 16px; font-size: 1.25rem; }
+  @media (max-width: 767px) { .notice { margin-inline: calc(var(--gap) * -1); border-radius: 0; } }
   @media (min-width: 900px) { .notice { grid-template-columns: 1fr 1fr; gap: 64px; padding: 64px; } }
 </style>

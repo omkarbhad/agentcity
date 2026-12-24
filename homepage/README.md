@@ -46,7 +46,7 @@ homepage/
     ├── pages/                  index, privacy, terms, 404
     ├── layouts/BaseLayout.astro
     ├── components/sections/    one file per page section
-    ├── components/ui/          nav, footer, buttons, logo, icons
+    ├── components/ui/          nav, footer, download button, logo, icons
     ├── lib/                    site facts (site.ts), FAQ copy, icon set
     └── styles/global.css       design tokens and shared classes
 ```

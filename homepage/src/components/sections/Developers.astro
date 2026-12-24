@@ -8,18 +8,12 @@ const tools = ["overview", "entry_points", "hubs", "explain", "find_callers", "f
     <div class="lead">
       <h2 id="dev-title">Give your terminal and your agent the same map</h2>
       <p class="quiet">
-        A command line tool writes a JSON snapshot of any folder. An MCP server answers your agent's questions about
-        the code. <a class="link" href={SITE.repo} rel="noopener">Read the setup on GitHub</a>.
+        Your agent asks the MCP server about the code. The command line tool writes the same map as JSON.{" "}
+        <a class="link" href={SITE.repo} rel="noopener">Read the setup on GitHub</a>.
       </p>
     </div>
     <div class="desk">
       <pre tabindex="0"><code><span class="accent">$</span> agentcity-cli analyze .
-scanning .
-discovered 176 files
-parsed 176 files in 4.74s
-resolved imports in 0.01s
-built snapshot (layout + network + FCoSE) in 0.07s
-<span class="accent">snapshot: 176 files, 28 districts, 156 communities, 9 entry points</span>
 
 <span class="accent">$</span> echo '&#123;"tool":"Edit","file_path":"src/lib.rs"&#125;' |
   agentcity-cli hook --agent claude</code></pre>

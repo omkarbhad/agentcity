@@ -1,32 +1,21 @@
 ---
-import Icon from "./Icon.astro"
+import Get from "./Get.astro"
 import { DOWNLOADS, MAC_INSTALL, SITE } from "../../lib/site"
-
-const systems = [
-  { id: "macos", icon: "apple", label: "macOS", note: "11 or newer, Apple silicon and Intel" },
-  { id: "windows", icon: "windows", label: "Windows", note: "x64, ARM64 and 32-bit" },
-  { id: "linux", icon: "linux", label: "Linux", note: "AppImage for x64; ARM64 on releases" },
-] as const
 ---
 <div class="downloads">
-  <ul>
-    {systems.map(({ id, icon, label, note }) => (
-      <li>
-        <a class="button" href={DOWNLOADS[id]}><Icon name={icon} size={24} /> Download for {label}</a>
-        <p>{note}</p>
-      </li>
-    ))}
-  </ul>
-  <p>
-    On Debian and Ubuntu you can take <a class="link" href={DOWNLOADS.deb}>the .deb</a>. All other files are
-    on <a class="link" href={SITE.releases} rel="noopener">the release page</a>.
-  </p>
+  <Get>
+    <p>
+      All versions: <a class="link" href={DOWNLOADS.macos}>macOS 11 or newer</a>, <a class="link" href={DOWNLOADS.windows}>Windows</a>,
+      Linux as an <a class="link" href={DOWNLOADS.linux}>AppImage</a> or <a class="link" href={DOWNLOADS.deb}>.deb</a>,
+      and <a class="link" href={SITE.releases} rel="noopener">ARM64 files on GitHub</a>.
+    </p>
+  </Get>
   <p class="windows" hidden>
-    The app is not signed for Windows yet, so Windows warns you the first time. Click More info, then Run anyway. If
-    Smart App Control is on, Windows 11 blocks the app. You can still use <a class="link" href={SITE.demo}>the live demo</a>.
+    Windows warns you the first time, because the app is not signed yet. Click More info, then Run anyway. If Smart App
+    Control is on, it blocks the app; <a class="link" href={SITE.demo}>the live demo</a> still works.
   </p>
   <div class="terminal" hidden>
-    <p>On a Mac you can also paste this in Terminal. macOS then opens the app without a warning.</p>
+    <p>Paste this in Terminal and macOS opens the app without a warning.</p>
     <div class="line">
       <code tabindex="0">{MAC_INSTALL}</code>
       <button type="button" class="button button--plain">Copy</button>
@@ -37,8 +26,8 @@ const systems = [
 <script>
   import { visitorSystem } from "../../lib/visitor"
 
-  const box = document.querySelector<HTMLElement>(".terminal")!
   const system = visitorSystem()
+  const box = document.querySelector<HTMLElement>(".terminal")!
   box.hidden = system !== "macos"
   document.querySelector<HTMLElement>(".windows")!.hidden = system !== "windows"
   const button = box.querySelector("button")!
@@ -55,16 +44,10 @@ const systems = [
 </script>
 
 <style>
-  .downloads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  ul { display: grid; gap: 20px; }
-  li .button { width: 100%; justify-content: flex-start; min-height: 60px; font-size: 1.125rem; }
-  li p { margin-top: 8px; }
+  .downloads { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .terminal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .terminal[hidden] { display: none; }
   .line { display: flex; gap: 8px; max-width: 760px; }
   .line code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 14px 16px; border-radius: var(--r); background: var(--paint); font-size: 0.875rem; scrollbar-width: none; }
   .line .button { min-width: 100px; }
-  @media (min-width: 768px) {
-    ul { grid-template-columns: repeat(3, 1fr); gap: 24px; }
-  }
 </style>

@@ -6,8 +6,7 @@ import Picture from "../ui/Picture.astro"
     <div class="lead">
       <h2 id="views-title">Find the files the rest of your code depends on</h2>
       <p class="quiet">
-        The network view draws every import and names the hubs. The 2D map groups the same files by folder. Pick a file
-        in one view and it stays selected in the next.
+        The network draws every import and names the hubs. The 2D map shows the same files by folder.
       </p>
     </div>
 
@@ -31,9 +30,9 @@ import Picture from "../ui/Picture.astro"
           <path class="mark" d="M226 52H238M226 290H238M232 52V290M118 304V316M202 304V316M118 310H202" />
         </svg>
         <dl>
-          <div><dt>Height</dt><dd>Lines of code. A long file is a tall tower.</dd></div>
-          <div><dt>Width</dt><dd>The number of functions in the file.</dd></div>
-          <div><dt>Color</dt><dd>The folder, or what you pick: dependencies, complexity, unused exports, file size or types.</dd></div>
+          <div><dt>Height</dt><dd>Lines of code</dd></div>
+          <div><dt>Width</dt><dd>Functions</dd></div>
+          <div><dt>Color</dt><dd>The folder, or complexity, unused exports and more</dd></div>
         </dl>
       </div>
     </div>

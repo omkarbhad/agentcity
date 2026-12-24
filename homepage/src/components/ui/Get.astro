@@ -1,0 +1,31 @@
+---
+// The one button of the page. It names the visitor's own system; phones and pages without JavaScript get the demo.
+import Icon from "./Icon.astro"
+import { SITE } from "../../lib/site"
+---
+<div class="get">
+  <a class="button" href={SITE.demo}><Icon name="play" size={24} /> <span>Open the live demo</span></a>
+  <slot><a class="link other" href="#download">Get it for macOS, Windows or Linux</a></slot>
+</div>
+
+<script>
+  import { DOWNLOADS, SITE } from "../../lib/site"
+  import { visitorSystem } from "../../lib/visitor"
+
+  const system = visitorSystem()
+  if (system) document.querySelectorAll(".get").forEach((get) => {
+    const button = get.querySelector<HTMLAnchorElement>(".button")!
+    button.href = DOWNLOADS[system]
+    button.querySelector("svg")!.remove()
+    button.querySelector("span")!.textContent = `Download free for ${{ macos: "macOS", windows: "Windows", linux: "Linux" }[system]}`
+    const other = get.querySelector<HTMLAnchorElement>(".other")
+    if (other) { other.href = SITE.demo; other.textContent = "Or try it in your browser" }
+  })
+</script>
+
+<style>
+  .get { display: grid; gap: 14px; }
+  .get .button { min-height: 64px; padding-inline: 32px; font-size: 1.25rem; }
+  .other { justify-self: start; padding-block: 6px; font-weight: 500; }
+  @media (min-width: 768px) { .get { justify-items: start; } }
+</style>
