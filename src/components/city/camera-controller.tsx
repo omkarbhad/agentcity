@@ -16,6 +16,8 @@ import { twoFingers, type Finger } from "@/lib/visualization/two-fingers"
 const OVERVIEW_AZIMUTH = Math.PI / 4
 /** The homepage looks from lower down, so its city stands against the sky. */
 const OVERVIEW_ELEVATION = IS_PREVIEW ? 0.27 : 0.62
+/** From higher up, the city fills more of a screen that is taller than wide. */
+const TALL_ELEVATION = IS_PREVIEW ? 0.27 : 0.9
 
 /** Screen space the floating toolbar takes at the top of the canvas, and the margin kept at the bottom. */
 const OVERLAY_TOP_PX = 64
@@ -26,6 +28,10 @@ const SKYLINE_HEADROOM = 1.35
 /** The camera never goes below the ground, which is one-sided. */
 const MAX_POLAR = Math.PI / 2 - 0.05
 const MIN_POLAR = 0.05
+/** Fingers bring the camera this close to the spot it turns around, and then move that spot along. */
+const TOUCH_CLOSEST = 12
+/** And this low. Any lower, the ground leaves the bottom of the screen. */
+const TOUCH_LOWEST = 5
 /** The shore of an island reaches this far past its district. */
 const SHORE = 5
 
@@ -71,10 +77,11 @@ export function getOverview(
   const top = 1 - (2 * clear.top) / Math.max(1, size.height)
   const bottom = 1 - (2 * clear.bottom) / Math.max(1, size.height)
 
+  const elevation = size.height > size.width ? TALL_ELEVATION : OVERVIEW_ELEVATION
   const toCamera = new THREE.Vector3(
-    Math.sin(OVERVIEW_AZIMUTH) * Math.cos(OVERVIEW_ELEVATION),
-    Math.sin(OVERVIEW_ELEVATION),
-    Math.cos(OVERVIEW_AZIMUTH) * Math.cos(OVERVIEW_ELEVATION)
+    Math.sin(OVERVIEW_AZIMUTH) * Math.cos(elevation),
+    Math.sin(elevation),
+    Math.cos(OVERVIEW_AZIMUTH) * Math.cos(elevation)
   )
   const forward = toCamera.clone().negate()
   const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize()
@@ -150,7 +157,7 @@ function Turntable() {
 }
 
 /** Two fingers on a touch screen. The orbit controls know no twist, and jump when one finger moved before the other came. */
-function TwoFingers() {
+function TwoFingers({ onStart }: { onStart: () => void }) {
   const controls = useThree((s) => s.controls) as unknown as {
     domElement: HTMLElement
     target: THREE.Vector3
@@ -161,15 +168,47 @@ function TwoFingers() {
   } | null
   const camera = useThree((s) => s.camera)
   const invalidate = useThree((s) => s.invalidate)
+  /** What the fingers asked for and the camera has not done yet. */
+  const rest = useRef({ turn: 0, tilt: 0, zoom: 0 })
+  const offset = useRef(new THREE.Vector3())
+  const view = useRef(new THREE.Spherical())
+
+  // Follows the fingers softly, and glides to a stop once they are up
+  useFrame((_, delta) => {
+    const { turn, tilt, zoom } = rest.current
+    if (!controls || Math.abs(turn) + Math.abs(tilt) + Math.abs(zoom) < 0.0005) return
+    const share = 1 - Math.exp(-Math.min(delta, 0.05) * 14)
+    rest.current = { turn: turn * (1 - share), tilt: tilt * (1 - share), zoom: zoom * (1 - share) }
+
+    const { target } = controls
+    const v = view.current.setFromVector3(offset.current.subVectors(camera.position, target))
+    v.theta += turn * share
+    if (controls.enableZoom) v.radius *= Math.exp(zoom * share)
+    if (v.radius < TOUCH_CLOSEST) {
+      const onward = TOUCH_CLOSEST - v.radius
+      target.x -= Math.sin(v.theta) * onward
+      target.z -= Math.cos(v.theta) * onward
+      v.radius = TOUCH_CLOSEST
+    }
+    const lowest = Math.acos(THREE.MathUtils.clamp((TOUCH_LOWEST - target.y) / v.radius, 0, 1))
+    v.phi = THREE.MathUtils.clamp(v.phi + tilt * share, MIN_POLAR, Math.min(lowest, MAX_POLAR))
+    camera.position.setFromSpherical(v).add(target)
+    controls.update() // keeps the distance within its limits and looks at the target
+    invalidate()
+  })
+
   useEffect(() => {
     if (!controls) return
     const fingers = new Map<number, Finger>()
-    const offset = new THREE.Vector3()
-    const view = new THREE.Spherical()
     let gesture: ReturnType<typeof twoFingers> | null = null
     const count = () => {
       gesture = fingers.size === 2 ? twoFingers([...fingers.values()]) : null
-      controls.enabled = !gesture
+      if (gesture) {
+        controls.enabled = false
+        onStart()
+      }
+      // The controls did not see where a finger that stays down went, and would jump there
+      if (fingers.size === 0) controls.enabled = true
     }
     // Asked each time: the controls move to another element once the canvas knows its container
     const onCity = (event: Event) => controls.domElement.contains(event.target as Node)
@@ -184,12 +223,9 @@ function TwoFingers() {
       if (!gesture) return
       const { twist, x, y, zoom } = gesture([...fingers.values()])
       const perPixel = (2 * Math.PI * controls.rotateSpeed) / controls.domElement.clientHeight
-      view.setFromVector3(offset.subVectors(camera.position, controls.target))
-      view.theta += twist - x * perPixel
-      view.phi = THREE.MathUtils.clamp(view.phi - y * perPixel, MIN_POLAR, MAX_POLAR)
-      if (controls.enableZoom) view.radius *= zoom
-      camera.position.setFromSpherical(view).add(controls.target)
-      controls.update() // keeps the distance within its limits and looks at the target
+      rest.current.turn += twist - x * perPixel
+      rest.current.tilt -= y * perPixel
+      rest.current.zoom += Math.log(zoom)
       invalidate()
     }
     const up = (event: PointerEvent) => {
@@ -213,14 +249,28 @@ function TwoFingers() {
       window.removeEventListener("pointerup", up)
       window.removeEventListener("pointercancel", up)
     }
-  }, [controls, camera, invalidate])
+  }, [controls, invalidate, onStart])
   return null
+}
+
+/**
+ * On a phone, how far in front of a low and close camera drawing starts. Buildings nearer than that
+ * would only stand in the way. The ground at the bottom of the screen always stays.
+ */
+function clearFront(camera: THREE.PerspectiveCamera, target: THREE.Vector3): number {
+  const distance = camera.position.distanceTo(target)
+  if (distance > 60) return 1
+  const half = THREE.MathUtils.degToRad(camera.fov / 2)
+  const down = Math.asin(THREE.MathUtils.clamp((camera.position.y - target.y) / distance, -1, 1)) + half
+  const ground = down > 0 ? (camera.position.y * Math.cos(half)) / Math.sin(Math.min(down, Math.PI / 2)) : Infinity
+  return Math.min(distance * 0.4, ground * 0.9)
 }
 
 export function CameraController({ snapshot, cityBounds }: CameraControllerProps) {
   const selectedFile = useCityStore((s) => s.selectedFile)
   const { camera, size, invalidate } = useThree()
 
+  const onPhone = useMemo(() => window.matchMedia("(pointer: coarse)").matches, [])
   const controlsRef = useRef<React.ComponentRef<typeof OrbitControls>>(null)
 
   const flyState = useRef({
@@ -398,7 +448,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   useFrame((_, delta) => {
     // Nothing stands between the camera and the tallest roof. Starting the depth range there
     // keeps the ground of a huge city from flickering when it is seen from far away.
-    const near = Math.max(1, (camera.position.y - maxHeight * SKYLINE_HEADROOM) * 0.5)
+    const near = Math.max(1, (camera.position.y - maxHeight * SKYLINE_HEADROOM) * 0.5, onPhone ? clearFront(camera as THREE.PerspectiveCamera, getControlsTarget()) : 0)
     if (Math.abs(near - camera.near) > camera.near * 0.1) {
       camera.near = near
       camera.updateProjectionMatrix()
@@ -461,6 +511,10 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
     }
   })
 
+  const stopFlight = useCallback(() => {
+    flyState.current.active = false
+  }, [])
+
   const maxDist = useMemo(() => {
     const { position, target } = getOverview(cityBoxes, camera, size)
     return farthestView(currentBounds.spread, position.distanceTo(target))
@@ -469,7 +523,7 @@ export function CameraController({ snapshot, cityBounds }: CameraControllerProps
   return (
     <>
     {IS_PREVIEW && <Turntable />}
-    <TwoFingers />
+    <TwoFingers onStart={stopFlight} />
     <OrbitControls
       ref={controlsRef}
       minDistance={2}

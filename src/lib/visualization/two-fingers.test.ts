@@ -39,6 +39,16 @@ describe("twoFingers", () => {
     expect(slide.y).toBeGreaterThan(30)
   })
 
+  it("goes from a twist to a slide while the fingers stay down", () => {
+    const both = play([at(100, 100), at(200, 100)], (t) => {
+      const turn = Math.min(t, 0.5) * 2
+      const slid = Math.max(0, t - 0.5) * 300
+      return [at(150 - 50 * Math.cos(turn) + slid, 100 - 50 * Math.sin(turn)), at(150 + 50 * Math.cos(turn) + slid, 100 + 50 * Math.sin(turn))]
+    })
+    expect(both.twist).toBeGreaterThan(0.75)
+    expect(both.x).toBeGreaterThan(100)
+  })
+
   it("zooms with a pinch and does nothing else", () => {
     const pinch = play([at(100, 100), at(200, 100)], (t) => [at(100 - 50 * t, 100), at(200 + 50 * t, 100)])
     expect(pinch.zoom).toBeCloseTo(0.5)
