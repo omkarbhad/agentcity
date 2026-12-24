@@ -20,6 +20,7 @@ import {
   CityLabelsOverlay,
   createLabelChannel,
 } from "./building-labels"
+import { IS_PREVIEW } from "@/lib/base-path"
 import { NightSky } from "./city-atmosphere"
 import { useSceneLook } from "@/lib/theme"
 import { useSettings } from "@/lib/settings"
@@ -235,6 +236,29 @@ function PrepareMaterials({ onReady }: { onReady: () => void }) {
   return null
 }
 
+/**
+ * Shows its children once the graphics driver has prepared everything in the scene, hidden parts too.
+ * Otherwise the city stops at the first landing, the first trail and every other first.
+ */
+function ShowPrepared({ children }: { children: React.ReactNode }) {
+  const { gl, scene, camera, invalidate } = useThree()
+  const group = useRef<THREE.Group>(null)
+  useEffect(() => {
+    const show = () => {
+      if (group.current) group.current.visible = true
+      invalidate()
+    }
+    const limit = setTimeout(show, PREPARE_LIMIT_MS)
+    // The agents take their places after the first render
+    const start = setTimeout(() => gl.compileAsync(scene, camera).then(show, show), 100)
+    return () => {
+      clearTimeout(start)
+      clearTimeout(limit)
+    }
+  }, [gl, scene, camera, invalidate])
+  return <group ref={group} visible={false}>{children}</group>
+}
+
 /** Says when there is something to see, so the loader can go. */
 function FirstFrame({ onDrawn }: { onDrawn?: () => void }) {
   const told = useRef(false)
@@ -338,7 +362,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
       // The type three really draws. Plain `shadows` asks for one it replaces in the first frame,
       // and then every material is prepared twice
       shadows="percentage"
-      dpr={[1, sharpness]}
+      dpr={[1, IS_PREVIEW ? Math.min(sharpness, 1.5) : sharpness]}
       camera={{ position: [40, 40, 40], fov: 50, near: 1, far: farPlane }}
       style={{ width: "100%", height: "100%" }}
       eventSource={containerRef as React.RefObject<HTMLElement>}
@@ -376,9 +400,9 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
             <BuildingLabelsProjector snapshot={snapshot} cityBounds={cityBounds} channel={labelChannel} />
             <SelectionMarker snapshot={snapshot} />
             <DependencyPipes snapshot={snapshot} />
-            {projectId && <CityPhotographer snapshot={snapshot} cityBounds={cityBounds} projectId={projectId} />}
-            {agentMode && (
-              <>
+            {projectId && !IS_PREVIEW && <CityPhotographer snapshot={snapshot} cityBounds={cityBounds} projectId={projectId} />}
+            {agentMode && agents.sessions.length > 0 && (
+              <ShowPrepared>
                 <AgentWorkers
                   snapshot={snapshot}
                   sessions={agents.sessions}
@@ -390,7 +414,7 @@ export function CitySceneCanvas({ snapshot: rawSnapshot, projectId, onBuildingLo
                   profiles={agents.profiles}
                   channel={waypointChannel}
                 />
-              </>
+              </ShowPrepared>
             )}
           </>
         )}

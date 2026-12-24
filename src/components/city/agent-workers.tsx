@@ -137,6 +137,8 @@ function AgentMascot({ member, live, color, icon, name, sites, showBadge, crowde
   const ribbon = useRef<THREE.Mesh>(null)
   const badge = useRef<HTMLDivElement>(null)
 
+  // Sparks have colors from the start, or the graphics driver prepares them twice
+  useEffect(() => sparks.current?.setColorAt(0, new THREE.Color()), [])
   const mascot = useMemo(() => mascotFor(agentId, { color, icon }), [agentId, color, icon])
   const geometry = useMemo(() => mascotGeometry(mascot), [mascot])
   const material = useMemo(() => mascotMaterial(mascot), [mascot])

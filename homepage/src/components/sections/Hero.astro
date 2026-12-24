@@ -49,7 +49,9 @@ import Picture from "../ui/Picture.astro"
   @media (pointer: coarse) { .city :global(iframe) { pointer-events: none; } }
   .city { position: relative; display: flex; flex: 1; min-height: 0; }
   .city :global(img) { min-height: 340px; object-position: 50% 100%; }
-  .city :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; mask-image: linear-gradient(transparent, #000000 22%); transition: opacity 900ms; }
+  .city :global(iframe) { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity 900ms; }
+  /* Melts the live city into the panel. A mask would be redone for every frame. */
+  .city::after { content: ""; position: absolute; inset: 0 0 auto; height: 22%; background: linear-gradient(var(--sky), transparent); pointer-events: none; }
   .city :global(picture) { transition: opacity 900ms; }
   .live :global(iframe) { opacity: 1; }
   .live :global(picture) { opacity: 0; }

@@ -142,6 +142,17 @@
     target.closest('[role="treeitem"]:not([aria-expanded])')?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))
     setTimeout(() => { if (openTab() !== before) document.querySelector('[aria-label="Hide sidebar"]')?.click() }, 300)
   })
+  // A graphics chip stops while it prepares the city. The picture stays until it has drawn without a stop for 1.5 seconds.
+  function whenSteady(done) {
+    const begun = performance.now()
+    let last = begun, since = begun
+    requestAnimationFrame(function frame(now) {
+      if (now - last > 150) since = now
+      last = now
+      if (now - since > 1500 && document.querySelector(".cc-agent-label") || now - begun > 10000) return done()
+      requestAnimationFrame(frame)
+    })
+  }
   addEventListener("DOMContentLoaded", () => {
     // Open the agents once the city stands.
     const steps = ["Agents", "Show agents"]
@@ -152,7 +163,7 @@
       if (!button) return
       button.click()
       steps.shift()
-      if (preview && !steps.length) setTimeout(() => parent.postMessage("city-ready", location.origin), 1500)
+      if (preview && !steps.length) whenSteady(() => parent.postMessage("city-ready", location.origin))
     }, 700)
     if (preview) return
     const note = document.createElement("div")

@@ -138,9 +138,9 @@ function Turntable() {
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [controls, canvas, invalidate])
-  // One turn takes 100 seconds on every screen, however often it draws
+  // One turn takes 50 seconds on every screen, however often it draws
   useFrame((_, delta) => {
-    if (controls) controls.autoRotateSpeed = 0.6 * Math.min(delta, 0.1) * 60
+    if (controls) controls.autoRotateSpeed = 1.2 * Math.min(delta, 0.1) * 60
   })
   return null
 }

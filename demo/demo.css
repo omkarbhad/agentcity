@@ -18,6 +18,11 @@ header.h-11 { padding-left: 12px !important; }
   div:has(> section.\@container) > section ~ :is(aside, div):not([role="separator"]) { display: flex; width: auto !important; height: 44%; margin-top: 8px; }
   div:has(> section.\@container) > div:has(+ [role="separator"] + section) { position: absolute; inset: 0 8px 8px; z-index: 40; width: auto !important; background: var(--bg-deep); }
 
+  /* The whole toolbar of the city fits: its menus go without their arrows */
+  .glass-float.overflow-x-auto { justify-content: center; }
+  .glass-float.overflow-x-auto button { height: 36px; }
+  .glass-float.overflow-x-auto button[aria-haspopup] svg:last-child:not(:first-child) { display: none; }
+
   /* Room in the top bar for the open files */
   header [aria-label="My cities"], header [title="Switch project"] span, header [title="Switch project"] > :last-child { display: none; }
 }
@@ -26,4 +31,5 @@ header.h-11 { padding-left: 12px !important; }
 .preview body * { visibility: hidden; }
 .preview .relative:has(> div > div > canvas) { position: fixed !important; inset: 0; z-index: 50; }
 .preview .relative:has(> div > div > canvas), .preview .relative:has(> div > div > canvas) * { visibility: visible; }
-.preview canvas { filter: contrast(1.14) saturate(1.12); }
+/* Too much work for a phone to redo in every frame */
+@media (pointer: fine) { .preview canvas { filter: contrast(1.14) saturate(1.12); } }
