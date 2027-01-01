@@ -70,7 +70,7 @@
     "tailwind-merge": "^3.7.3",
     "three": "^0.183.2",
     "vis-data": "^8.0.6",
-    "vis-network": "^10.1.6",
+    "vis-network": "^10.3.18",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
