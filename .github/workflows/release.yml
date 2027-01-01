@@ -225,7 +225,7 @@ jobs:
         with:
           node-version: 22
       - name: Download built Windows x64 installer
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-x64-nsis
           path: smoke-in/new
