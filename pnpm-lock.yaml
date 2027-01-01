@@ -40,8 +40,8 @@ importers:
         specifier: ^1.2.5
         version: 1.2.5
       '@openuidev/lang-core':
-        specifier: ^1.4.1
-        version: 1.4.1(zod@4.6.7)
+        specifier: ^1.4.3
+        version: 1.4.3(zod@4.6.7)
       '@openuidev/react-lang':
         specifier: ^1.4.1
         version: 1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -332,6 +332,9 @@ packages:
 
   '@codemirror/view@6.44.4':
     resolution: {integrity: sha512-maYm2JmzsFS2M48pVUJrWpUFb3DSt8NrmQXOhkov0poun+2ZWfVMm+46DhBmafTW1vK52pxXD7CMBZfhNMr8lA==}
+
+  '@codemirror/view@6.44.5':
+    resolution: {integrity: sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==}
 
   '@date-fns/tz@1.5.0':
     resolution: {integrity: sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg==}
@@ -1113,8 +1116,8 @@ packages:
       '@openuidev/react-lang':
         optional: true
 
-  '@openuidev/lang-core@1.4.1':
-    resolution: {integrity: sha512-lpi/BHPosnNWxrOf0K+Ofj2xziVNfCXRMXqO0DWSD0Nf2ZJ5q0hSJiV+cujUBqV4t/ud4XvSJHF7yIAleoFeuQ==}
+  '@openuidev/lang-core@1.4.3':
+    resolution: {integrity: sha512-IxGtcidXhKxox5b3Lk5h0qag6rc8Qk/82LPB7th13ISnYu9bo8cD9vcbbVTJGLjndVaamZYE3GRU6ICEX5UzAw==}
     peerDependencies:
       '@modelcontextprotocol/sdk': '>=1.0.0'
       zod: ^3.25.0 || ^4.0.0
@@ -4310,7 +4313,7 @@ snapshots:
   '@codemirror/search@6.7.3':
     dependencies:
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       crelt: 1.0.7
 
   '@codemirror/state@6.7.6':
@@ -4323,10 +4326,17 @@ snapshots:
     dependencies:
       '@codemirror/language': 6.13.1
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
       '@lezer/highlight': 1.2.5
 
   '@codemirror/view@6.44.4':
+    dependencies:
+      '@codemirror/state': 6.7.6
+      crelt: 1.0.7
+      style-mod: 4.1.5
+      w3c-keyname: 2.2.8
+
+  '@codemirror/view@6.44.5':
     dependencies:
       '@codemirror/state': 6.7.6
       crelt: 1.0.7
@@ -4982,7 +4992,7 @@ snapshots:
     optionalDependencies:
       '@openuidev/react-lang': 1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
 
-  '@openuidev/lang-core@1.4.1(zod@4.6.7)':
+  '@openuidev/lang-core@1.4.3(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
 
@@ -5042,7 +5052,7 @@ snapshots:
   '@openuidev/react-lang@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
     dependencies:
       '@openuidev/devtools': 0.3.2(@openuidev/observability@0.0.4)(@openuidev/react-lang@1.4.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@openuidev/lang-core': 1.4.1(zod@4.6.7)
+      '@openuidev/lang-core': 1.4.3(zod@4.6.7)
       '@openuidev/observability': 0.0.4
       react: 19.3.1
       zod: 4.6.7
@@ -6471,7 +6481,7 @@ snapshots:
       '@codemirror/lint': 6.9.8
       '@codemirror/search': 6.7.3
       '@codemirror/state': 6.7.6
-      '@codemirror/view': 6.44.4
+      '@codemirror/view': 6.44.5
 
   comma-separated-tokens@2.0.3: {}
 
